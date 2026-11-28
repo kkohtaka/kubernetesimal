@@ -317,7 +317,8 @@ func TestRunnerGivesUpOnACommandThatDoesNotFinish(t *testing.T) {
 }
 
 func TestRunnerStopsWaitingForACommandWhenItIsCancelled(t *testing.T) {
-	t.Run("[ETCD-081] a command is not waited for after the caller gave up", func(t *testing.T) {
+	// This claims no requirement: here the caller gives up, not the time limits of the Runner.
+	t.Run("a command is not waited for after the caller gave up", func(t *testing.T) {
 		privateKey, publicKey := newKeyPair(t)
 		s := startServer(t, publicKey, 0)
 		s.hang = make(chan struct{})
@@ -341,12 +342,17 @@ func TestRunnerWithoutTimeLimitsUsesTheDefaults(t *testing.T) {
 	privateKey, publicKey := newKeyPair(t)
 	s := startServer(t, publicKey, 0)
 
-	// A limit of zero would end every connection before it starts.
-	err := (&kssh.Runner{}).Run(context.Background(), privateKey, s.host, s.port, "true")
-	require.NoError(t, err)
+	// A limit of zero, or below, would end every connection before it starts.
+	for _, runner := range []*kssh.Runner{
+		{},
+		{ConnectTimeout: -time.Second, CommandTimeout: -time.Second},
+	} {
+		err := runner.Run(context.Background(), privateKey, s.host, s.port, "true")
+		require.NoError(t, err)
+	}
 
 	_, commands := s.recorded()
-	assert.Equal(t, []string{"true"}, commands)
+	assert.Equal(t, []string{"true", "true"}, commands)
 }
 
 func TestRunnerHasTimeLimitsUnlessToldOtherwise(t *testing.T) {
