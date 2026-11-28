@@ -21,8 +21,16 @@ jobs:
 
     runs-on: ubuntu-24.04
 
-    # The token that pays for the review lives in this environment, which requires a reviewer to approve each run.
-    # A run therefore waits until the owner releases it, and nothing in a pull request can reach the token before.
+    # The token that pays for the review lives in this environment. Nobody has to approve a run. What keeps a pull
+    # request from reaching the token is this:
+    #
+    # - A pull request from a fork gets no secrets, so its review is skipped.
+    # - Only a job that names the environment gets the token, and a pull request can only change such a job by
+    #   changing a workflow. The GitHub App that opens the pull requests of this project may not change workflows.
+    # - This job runs nothing from the pull request: see the step that restores the instructions.
+    #
+    # Someone with the owner's credentials can change a workflow and read the token. An approval would not stop
+    # them, because the same credentials approve.
     environment: claude-review
 
     permissions:
@@ -44,6 +52,28 @@ jobs:
         with:
           # The full history is needed to compare with the base branch.
           fetch-depth: 0
+      # Claude Code reads instructions and configuration from the working tree: CLAUDE.md files, and settings,
+      # hooks, skills, and servers under .claude and in .mcp.json. A pull request could use them to tell its own
+      # reviewer what to find, or to run commands in this job, which holds the token. The review therefore runs
+      # with what the base branch has. The reviewer still sees what the pull request changes in these files, in
+      # the diff.
+      - name: Take the instructions for the reviewer from the base branch
+        if: ${{ env.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        env:
+          BASE: origin/${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          pattern='(^|/)(\.claude/.*|CLAUDE\.md|CLAUDE\.local\.md|\.mcp\.json)$'
+          # Remove what the pull request has, including files that the base branch does not have.
+          find . -path ./.git -prune -o \
+            \( -name .claude -o -name CLAUDE.md -o -name CLAUDE.local.md -o -name .mcp.json \) -print0 \
+            | xargs -0 -r rm -rf --
+          # Put back what the base branch has.
+          git ls-tree -r -z --name-only "${BASE}" \
+            | grep -z -E "${pattern}" \
+            | xargs -0 -r git checkout "${BASE}" --
+          echo "The reviewer runs with these files of ${BASE}:"
+          git ls-tree -r --name-only "${BASE}" | grep -E "${pattern}" || echo "(none)"
       - uses: anthropics/claude-code-action@v1
         if: ${{ env.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         with:
