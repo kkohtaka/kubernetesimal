@@ -53,15 +53,18 @@ type fakeGitHub struct {
 	nextID   int64
 }
 
-func newFakeGitHub(t *testing.T) (*fakeGitHub, *httptest.Server) {
+func newFakeGitHub(t *testing.T) *fakeGitHub {
 	f := &fakeGitHub{t: t, nextID: 1000}
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
+
+	api, graphql := apiURL, graphqlURL
+	apiURL, graphqlURL = server.URL, server.URL+"/graphql"
+	t.Cleanup(func() { apiURL, graphqlURL = api, graphql })
+
 	t.Setenv("GH_TOKEN", "secret")
-	t.Setenv("GITHUB_API_URL", server.URL)
-	t.Setenv("GITHUB_GRAPHQL_URL", server.URL+"/graphql")
 	t.Setenv("REVIEWER_LOGIN", "github-actions[bot]")
-	return f, server
+	return f
 }
 
 func (f *fakeGitHub) record(format string, args ...any) {
@@ -96,25 +99,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
-		query, _ := body["query"].(string)
-		vars, _ := body["variables"].(map[string]any)
-		switch {
-		case strings.Contains(query, "resolveReviewThread"):
-			f.record("resolve %s", vars["threadId"])
-			reply(http.StatusOK, map[string]any{"data": map[string]any{"resolveReviewThread": map[string]any{
-				"thread": map[string]any{"isResolved": true}}}})
-		case strings.Contains(query, "reviewThreads"):
-			assert.Equal(f.t, "o", vars["owner"])
-			assert.Equal(f.t, "r", vars["name"])
-			assert.EqualValues(f.t, 7, vars["number"])
-			reply(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
-				"pullRequest": map[string]any{"reviewThreads": map[string]any{
-					"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
-					"nodes":    f.threads,
-				}}}}})
-		default:
-			reply(http.StatusOK, map[string]any{"errors": []any{map[string]any{"message": "unknown query"}}})
-		}
+		f.serveGraphQL(body, reply)
 
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/7/comments":
 		if r.URL.Query().Get("page") != "1" {
@@ -140,23 +125,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusCreated, map[string]any{"id": f.id(), "html_url": "https://example.com/reply"})
 
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/pulls/7/comments":
-		path, _ := body["path"].(string)
-		_, onLine := body["line"]
-		switch {
-		case path == "nowhere.go", path == "file-only.go" && onLine:
-			reply(http.StatusUnprocessableEntity, map[string]any{"message": "Validation Failed"})
-			return
-		}
-		assert.Equal(f.t, headSHA, body["commit_id"])
-		if onLine {
-			assert.Equal(f.t, "RIGHT", body["side"])
-			f.record("comment %s:%v: %s", path, body["line"], body["body"])
-		} else {
-			assert.Equal(f.t, "file", body["subject_type"])
-			f.record("comment %s: %s", path, body["body"])
-		}
-		id := f.id()
-		reply(http.StatusCreated, map[string]any{"id": id, "html_url": fmt.Sprintf("https://example.com/%d", id)})
+		f.serveReviewComment(body, reply)
 
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/statuses/"+headSHA:
 		f.statuses = append(f.statuses, body)
@@ -166,6 +135,49 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		f.t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
 		http.Error(w, "not found", http.StatusNotFound)
 	}
+}
+
+func (f *fakeGitHub) serveGraphQL(body map[string]any, reply func(int, any)) {
+	query, _ := body["query"].(string)
+	vars, _ := body["variables"].(map[string]any)
+	switch {
+	case strings.Contains(query, "resolveReviewThread"):
+		f.record("resolve %s", vars["threadId"])
+		reply(http.StatusOK, map[string]any{"data": map[string]any{"resolveReviewThread": map[string]any{
+			"thread": map[string]any{"isResolved": true}}}})
+	case strings.Contains(query, "reviewThreads"):
+		assert.Equal(f.t, "o", vars["owner"])
+		assert.Equal(f.t, "r", vars["name"])
+		assert.EqualValues(f.t, 7, vars["number"])
+		reply(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
+			"pullRequest": map[string]any{"reviewThreads": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+				"nodes":    f.threads,
+			}}}}})
+	default:
+		reply(http.StatusOK, map[string]any{"errors": []any{map[string]any{"message": "unknown query"}}})
+	}
+}
+
+// serveReviewComment takes a new review comment. It refuses any comment on nowhere.go, and a comment on a line of
+// file-only.go, the way GitHub refuses a comment on a line outside the diff.
+func (f *fakeGitHub) serveReviewComment(body map[string]any, reply func(int, any)) {
+	path, _ := body["path"].(string)
+	_, onLine := body["line"]
+	if path == "nowhere.go" || path == "file-only.go" && onLine {
+		reply(http.StatusUnprocessableEntity, map[string]any{"message": "Validation Failed"})
+		return
+	}
+	assert.Equal(f.t, headSHA, body["commit_id"])
+	if onLine {
+		assert.Equal(f.t, "RIGHT", body["side"])
+		f.record("comment %s:%v: %s", path, body["line"], body["body"])
+	} else {
+		assert.Equal(f.t, "file", body["subject_type"])
+		f.record("comment %s: %s", path, body["body"])
+	}
+	id := f.id()
+	reply(http.StatusCreated, map[string]any{"id": id, "html_url": fmt.Sprintf("https://example.com/%d", id)})
 }
 
 func rawThreadNode(id, path string, line int, resolved bool, comments ...map[string]any) map[string]any {
@@ -197,7 +209,7 @@ func writeJSON(t *testing.T, v any) string {
 }
 
 func TestStateAndApply(t *testing.T) {
-	f, _ := newFakeGitHub(t)
+	f := newFakeGitHub(t)
 	f.threads = []map[string]any{
 		rawThreadNode("T1", "a.go", 10, false,
 			rawCommentNode(11, "github-actions", finding("The test is weak.", waitingAuthor)),
@@ -217,7 +229,7 @@ func TestStateAndApply(t *testing.T) {
 	require.Equal(t, 0, code, out)
 
 	var s State
-	data, err := os.ReadFile(statePath)
+	data, err := os.ReadFile(filepath.Clean(statePath))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &s))
 	assert.Equal(t, "feedface", s.LastReviewed)
@@ -264,7 +276,7 @@ func TestStateAndApply(t *testing.T) {
 }
 
 func TestApplyFailsWhileSomethingWaitsForTheAuthor(t *testing.T) {
-	f, _ := newFakeGitHub(t)
+	f := newFakeGitHub(t)
 	statePath := writeJSON(t, State{Head: headSHA})
 	result := &Result{Evidence: evidenceHasGaps, Headline: "x",
 		Findings: []Finding{{Path: "nowhere.go", Line: 1, Body: "Lost.", WaitingFor: waitingOwner}}}
@@ -281,7 +293,7 @@ func TestApplyFailsWhileSomethingWaitsForTheAuthor(t *testing.T) {
 }
 
 func TestApplyWithoutAResult(t *testing.T) {
-	f, _ := newFakeGitHub(t)
+	f := newFakeGitHub(t)
 	statePath := writeJSON(t, State{Head: headSHA, Threads: []Thread{thread("a", waitingAuthor, true)}})
 	empty := filepath.Join(t.TempDir(), "empty.json")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
@@ -298,7 +310,7 @@ func TestApplyWithoutAResult(t *testing.T) {
 }
 
 func TestApplyOfAReviewThatWasSkipped(t *testing.T) {
-	f, _ := newFakeGitHub(t)
+	f := newFakeGitHub(t)
 	statePath := writeJSON(t, State{Head: headSHA})
 
 	code, out := runTool(t, "apply", "-repo", "o/r", "-pr", "7", "-state", statePath, "-skip", skipChangesReview)
@@ -309,7 +321,7 @@ func TestApplyOfAReviewThatWasSkipped(t *testing.T) {
 }
 
 func TestApplyOfAnInvalidResult(t *testing.T) {
-	f, _ := newFakeGitHub(t)
+	f := newFakeGitHub(t)
 	statePath := writeJSON(t, State{Head: headSHA})
 	path := filepath.Join(t.TempDir(), "bad.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"evidence":`), 0o600))
@@ -322,7 +334,7 @@ func TestApplyOfAnInvalidResult(t *testing.T) {
 }
 
 func TestPending(t *testing.T) {
-	f, _ := newFakeGitHub(t)
+	f := newFakeGitHub(t)
 
 	code, out := runTool(t, "pending", "-repo", "o/r", "-head", headSHA)
 
@@ -338,11 +350,12 @@ func TestUsageErrors(t *testing.T) {
 		"unknown command":  {"review"},
 		"state without pr": {"state", "-repo", "o/r", "-head", headSHA, "-out", "x"},
 		"bad repository":   {"pending", "-repo", "o", "-head", headSHA},
+		"odd repository":   {"pending", "-repo", "o/r/../x", "-head", headSHA},
 		"apply no state":   {"apply", "-repo", "o/r", "-pr", "7"},
 		"unknown skip":     {"apply", "-repo", "o/r", "-pr", "7", "-state", "x", "-skip", "tired"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _ = newFakeGitHub(t)
+			_ = newFakeGitHub(t)
 			code, _ := runTool(t, args...)
 			assert.Equal(t, 2, code)
 		})
@@ -350,7 +363,7 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestAPIErrorsAreReported(t *testing.T) {
-	_, _ = newFakeGitHub(t)
+	_ = newFakeGitHub(t)
 	t.Setenv("GH_TOKEN", "wrong")
 
 	code, out := runTool(t, "pending", "-repo", "o/r", "-head", headSHA)
@@ -360,7 +373,7 @@ func TestAPIErrorsAreReported(t *testing.T) {
 }
 
 func TestMissingToken(t *testing.T) {
-	_, _ = newFakeGitHub(t)
+	_ = newFakeGitHub(t)
 	t.Setenv("GH_TOKEN", "")
 
 	code, out := runTool(t, "pending", "-repo", "o/r", "-head", headSHA)
