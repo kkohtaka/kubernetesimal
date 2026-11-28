@@ -35,8 +35,20 @@ as the code is.
    changes to generated files.
 6. **Finish.** Set `status: implemented` once every requirement is claimed by a passing test. If only part of the
    specification is implemented, leave it `approved` and list what remains.
-7. **Report** with the pull request template: the traceability table from `make spec-check`, the API, permission,
-   and guardrail changes in plain words, and anything that was not verified automatically.
+7. **Open the pull request** with the pull request template: the traceability table from `make spec-check`, the
+   API, permission, and guardrail changes in plain words, and anything that was not verified automatically.
+8. **Answer the review** without being asked, as
+   [ADR 0005](../../../docs/adr/0005-merge-readiness-from-the-pull-request.md) decides. After every push, wait for
+   the checks and for the commit status "Review result", then answer every open thread of the review in the thread,
+   starting with one of:
+   - "Fixed in `<commit>`." and what changed, after pushing the fix.
+   - "Not changed." and why the finding is wrong.
+   - "For the owner:" and the question that only the owner can decide, with the options.
+
+   Do not resolve threads, and do not keep a log of the review in the description: keep the description accurate.
+   Fix what a failing check reports. Repeat until "Review result" passes and every check passes.
+9. **Report once**, when nothing waits for you: what is left for the owner, which is the threads that wait for them
+   and the changes that need a human review, and nothing that the pull request already shows.
 
 ## What counts as cheating
 

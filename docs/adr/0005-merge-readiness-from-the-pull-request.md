@@ -1,6 +1,6 @@
 # 0005. Merge readiness from the state of the pull request
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-29
 
 ## Context

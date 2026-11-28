@@ -1,3 +1,8 @@
+<!--
+Answers to the review go into its threads, not into this description. Keep this description accurate as the pull
+request changes. See docs/adr/0005-merge-readiness-from-the-pull-request.md.
+-->
+
 ## Summary
 
 <!-- What changes and why, in a few sentences. -->
