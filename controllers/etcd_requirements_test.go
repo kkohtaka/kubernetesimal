@@ -654,18 +654,34 @@ var _ = Describe("An etcd cluster", func() {
 			return func() int { return writes.Attempts(namespace, kind) }
 		}
 
-		for _, kind := range []string{"Service", "EtcdNodeDeployment"} {
+		// The kinds of the objects that belong to an Etcd object, in the order in which the operator creates them,
+		// and what the status holds by the time the operator gets to each kind.
+		for _, c := range []struct {
+			kind   string
+			status OmegaMatcher
+		}{
+			{"Secret", HaveField("CACertificateRef", BeNil())},
+			{"Service", SatisfyAll(
+				HaveField("SSHPrivateKeyRef", Not(BeNil())),
+				HaveField("ServiceRef", BeNil()),
+			)},
+			{"EndpointSlice", SatisfyAll(
+				HaveField("ServiceRef", Not(BeNil())),
+				HaveField("EndpointSliceRef", BeNil()),
+			)},
+			{"EtcdNodeDeployment", HaveField("EndpointSliceRef", Not(BeNil()))},
+		} {
+			kind, status := c.kind, c.status
 			It(fmt.Sprintf("[ETCD-080] tries again until it can create a %s, and keeps its status meanwhile", kind), func() {
 				writes.Fail(namespace, kind)
 				e := newEtcd(ctx, namespace)
 
 				By("failing to create the object, more than once")
 				Eventually(attemptsOf(kind), timeout, interval).Should(BeNumerically(">=", 2))
+				// What the operator did before the write that fails is in the status, and nothing after it.
+				Eventually(etcdStatus(ctx, e), timeout, interval).Should(status)
 				before, err := etcdStatus(ctx, e)()
 				Expect(err).NotTo(HaveOccurred())
-				// What the operator did before the write that fails is in the status.
-				Expect(before.CACertificateRef).NotTo(BeNil())
-				Expect(before.SSHPrivateKeyRef).NotTo(BeNil())
 
 				attempts := writes.Attempts(namespace, kind)
 				Eventually(attemptsOf(kind), timeout, interval).Should(BeNumerically(">=", attempts+2))
