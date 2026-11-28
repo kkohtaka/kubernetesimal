@@ -14,8 +14,13 @@ specification, and reviews the *evidence* that it does so. Implementation code i
 4. **Verify.** CI runs the tests and the checks: `make spec-check` fails when a requirement of an implemented
    specification has no test, `make cover-check` when changed code is not covered, and `make api-check` when the
    API breaks without being recorded. An independent agent then reviews the pull request against the
-   specification and reports whether each test really verifies the requirement it claims. The owner reads that
-   review and the traceability table, and reviews the API and permission changes.
+   specification and reports whether each test really verifies the requirement it claims. Each finding is a review
+   thread. The author answers it in the thread, the review settles it on its next run, and what only the owner can
+   decide waits for the owner. The commit status "Review result" fails while a finding waits for the author. See
+   [ADR 0005](../adr/0005-merge-readiness-from-the-pull-request.md).
+5. **Merge.** A pull request is ready when every required check passes and no conversation is open. The owner reads
+   the summary of the review and the traceability table, reviews the API and permission changes, settles the threads
+   that wait for them, and merges.
 
 Changing the behavior of something that is already specified starts again at step 1, by editing its specification.
 
