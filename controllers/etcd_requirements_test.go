@@ -660,7 +660,12 @@ var _ = Describe("An etcd cluster", func() {
 			kind   string
 			status OmegaMatcher
 		}{
-			{"Secret", HaveField("CACertificateRef", BeNil())},
+			{"Secret", SatisfyAll(
+				HaveField("CACertificateRef", BeNil()),
+				HaveField("ClientCertificateRef", BeNil()),
+				HaveField("SSHPrivateKeyRef", BeNil()),
+				HaveField("ServiceRef", BeNil()),
+			)},
 			{"Service", SatisfyAll(
 				HaveField("SSHPrivateKeyRef", Not(BeNil())),
 				HaveField("ServiceRef", BeNil()),
