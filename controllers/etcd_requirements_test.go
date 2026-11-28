@@ -40,6 +40,7 @@ import (
 	. "github.com/onsi/gomega"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -697,6 +698,51 @@ var _ = Describe("An etcd cluster", func() {
 				waitForNode(ctx, namespace)
 			})
 		}
+
+		It("[ETCD-080] tries again until it can update the EndpointSlice, and keeps its status meanwhile", func() {
+			e := newEtcd(ctx, namespace)
+			node, address := waitForNode(ctx, namespace)
+			Eventually(nodeStatus(ctx, node), timeout, interval).
+				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
+
+			// The EndpointSlice of the cluster Service lists the member as not ready.
+			readyEndpoints := func() ([]bool, error) {
+				var slice discoveryv1.EndpointSlice
+				if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(e), &slice); err != nil {
+					return nil, err
+				}
+				var ready []bool
+				for _, endpoint := range slice.Endpoints {
+					ready = append(ready, endpoint.Conditions.Ready != nil && *endpoint.Conditions.Ready)
+				}
+				return ready, nil
+			}
+			Eventually(func() ([]bool, error) {
+				if _, err := reconciledStatus(ctx, e)(); err != nil {
+					return nil, err
+				}
+				return readyEndpoints()
+			}, timeout, time.Second).Should(Equal([]bool{false}))
+			before, err := etcdStatus(ctx, e)()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(before.EndpointSliceRef).NotTo(BeNil())
+
+			By("failing to list the member as ready, more than once")
+			writes.Fail(namespace, "EndpointSlice")
+			answerForMember(fmt.Sprintf("%s:2379", address))
+			Eventually(nodeStatus(ctx, node), timeout, interval).
+				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
+			_, err = reconciledStatus(ctx, e)()
+			Expect(err).NotTo(HaveOccurred())
+
+			Eventually(attemptsOf("EndpointSlice"), timeout, interval).Should(BeNumerically(">=", 4))
+			Expect(etcdStatus(ctx, e)()).To(Equal(before))
+			Expect(readyEndpoints()).To(Equal([]bool{false}))
+
+			By("listing the member as ready once it can, without another change to the Etcd object")
+			writes.Reset()
+			Eventually(readyEndpoints, timeout, interval).Should(Equal([]bool{true}))
+		})
 
 		It("[ETCD-080] tries again until it can update its members, and keeps its status meanwhile", func() {
 			e := newEtcd(ctx, namespace)
