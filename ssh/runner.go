@@ -55,7 +55,7 @@ const (
 var noDeadline time.Time
 
 // Runner runs commands on machines over SSH. A machine that does not answer costs it at most ConnectTimeout, and a
-// command that does not finish at most CommandTimeout.
+// command that does not finish at most CommandTimeout. A time limit of zero means the default.
 type Runner struct {
 	ConnectTimeout time.Duration
 	CommandTimeout time.Duration
@@ -72,7 +72,7 @@ func NewRunner() *Runner {
 // Run connects to a machine and runs one command on it. It returns a ConnectError when it could not connect, and
 // another error when the command ran and failed, or did not finish in time.
 func (r *Runner) Run(ctx context.Context, privateKey []byte, address string, port int, command string) error {
-	connectCtx, cancelConnect := context.WithTimeout(ctx, r.ConnectTimeout)
+	connectCtx, cancelConnect := context.WithTimeout(ctx, orDefault(r.ConnectTimeout, DefaultConnectTimeout))
 	defer cancelConnect()
 	client, closer, err := StartSSHConnection(connectCtx, privateKey, address, port)
 	if err != nil {
@@ -80,7 +80,14 @@ func (r *Runner) Run(ctx context.Context, privateKey []byte, address string, por
 	}
 	defer closer()
 
-	commandCtx, cancelCommand := context.WithTimeout(ctx, r.CommandTimeout)
+	commandCtx, cancelCommand := context.WithTimeout(ctx, orDefault(r.CommandTimeout, DefaultCommandTimeout))
 	defer cancelCommand()
 	return RunCommandOverSSHSession(commandCtx, client, command)
+}
+
+func orDefault(timeout, fallback time.Duration) time.Duration {
+	if timeout > 0 {
+		return timeout
+	}
+	return fallback
 }
