@@ -258,44 +258,62 @@ func TestDecideRejectsInvalidResults(t *testing.T) {
 	}
 }
 
-func TestDecideAcceptsGapsThatTheOwnerSettled(t *testing.T) {
-	// The owner settles a finding by resolving its thread, also when the claim stays weak. A later run still calls
-	// the claim weak, and has nothing open: that is not a contradiction.
-	r := validResult()
-	r.Evidence = evidenceHasGaps
-	r.Requirements = []Requirement{{Requirement: "ETCD-002", Tests: "t", Verified: verifiedWeak, Note: "n"}}
-	s := stateWith()
-	s.Settled = []Thread{thread("accepted", waitingOwner, false)}
-	p := decide(s, r)
-	assert.Empty(t, p.Invalid)
+func weakClaim(id, finding string) []Requirement {
+	return []Requirement{{Requirement: id, Tests: "t", Verified: verifiedWeak, Note: "n", Finding: finding}}
 }
 
-func TestDecideAcceptsGapsThatAreOpen(t *testing.T) {
-	r := validResult()
-	r.Evidence = evidenceHasGaps
-	r.Findings = []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingOwner}}
-	assert.Empty(t, decide(stateWith(), r).Invalid)
+func TestDecideAcceptsGapsThatAreHeld(t *testing.T) {
+	settled := stateWith(thread("open", waitingOwner, false))
+	settled.Settled = []Thread{thread("accepted", waitingOwner, false)}
+	keepOpen := []Decision{{ID: "open", Decision: waitingOwner}}
 
-	r = validResult()
-	r.Evidence = evidenceHasGaps
-	r.Threads = []Decision{{ID: "a", Decision: waitingAuthor}}
-	assert.Empty(t, decide(stateWith(thread("a", waitingAuthor, false)), r).Invalid)
-}
-
-func TestDecideRefusesGapsThatNobodyCanSettle(t *testing.T) {
-	weak := []Requirement{{Requirement: "ETCD-002", Tests: "t", Verified: verifiedWeak, Note: "n"}}
-	for name, c := range map[string]struct {
-		state  State
-		result *Result
-	}{
-		"has gaps":     {stateWith(), &Result{Evidence: evidenceHasGaps, Headline: "x"}},
-		"a weak claim": {stateWith(), &Result{Evidence: evidenceHasGaps, Headline: "x", Requirements: weak}},
-		// A thread that the review resolves is not settled by the owner, and leaves nothing open.
-		"a resolved finding": {stateWith(thread("a", waitingAuthor, false)), &Result{Evidence: evidenceHasGaps,
-			Headline: "x", Threads: []Decision{{ID: "a", Decision: decisionResolve}}}},
+	for name, r := range map[string]*Result{
+		// The owner settles a finding by resolving its thread, also when the claim stays weak. A later run still
+		// calls the claim weak, and has nothing open: that is not a contradiction.
+		"a weak claim that the owner settled": {Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: weakClaim("ETCD-002", "accepted"), Threads: []Decision{{ID: "open", Decision: decisionResolve}}},
+		"a weak claim with an open thread": {Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: weakClaim("ETCD-002", "open"), Threads: keepOpen},
+		"a weak claim with a new finding": {Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: weakClaim("ETCD-002", "new:1"), Threads: keepOpen,
+			Findings: []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingOwner}}},
+		"gaps with an open thread": {Evidence: evidenceHasGaps, Headline: "x", Threads: keepOpen},
+		"gaps with a new finding": {Evidence: evidenceHasGaps, Headline: "x",
+			Threads:  []Decision{{ID: "open", Decision: decisionResolve}},
+			Findings: []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingAuthor}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Contains(t, decide(c.state, c.result).Invalid, "gaps")
+			assert.Empty(t, decide(settled, r).Invalid)
+		})
+	}
+}
+
+func TestDecideRefusesGapsThatNothingHolds(t *testing.T) {
+	s := stateWith(thread("open", waitingAuthor, false))
+	s.Settled = []Thread{thread("accepted", waitingOwner, false)}
+	resolve := []Decision{{ID: "open", Decision: decisionResolve}}
+
+	for name, c := range map[string]struct {
+		result *Result
+		want   string
+	}{
+		// An old decision of the owner does not cover a new gap that nobody reported.
+		"gaps next to an old decision": {&Result{Evidence: evidenceHasGaps, Headline: "x", Threads: resolve}, "gaps"},
+		"a weak claim without a finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: weakClaim("ETCD-002", ""), Threads: resolve}, "ETCD-002"},
+		"a weak claim with an unknown finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: weakClaim("ETCD-002", "elsewhere"), Threads: resolve}, "ETCD-002"},
+		"a weak claim with a finding that the review resolves": {&Result{Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: weakClaim("ETCD-002", "open"), Threads: resolve}, "ETCD-002"},
+		"a weak claim with a new finding that does not exist": {&Result{Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: weakClaim("ETCD-002", "new:2"), Threads: resolve,
+			Findings: []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingAuthor}}}, "ETCD-002"},
+		"a claim that is verified, with a finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: []Requirement{{Requirement: "ETCD-003", Tests: "t", Verified: verifiedYes, Finding: "accepted"}},
+			Threads:      []Decision{{ID: "open", Decision: waitingAuthor}}}, "ETCD-003"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Contains(t, decide(s, c.result).Invalid, c.want)
 		})
 	}
 }
