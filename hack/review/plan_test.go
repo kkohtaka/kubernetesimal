@@ -227,6 +227,12 @@ func TestDecideRejectsInvalidResults(t *testing.T) {
 		"an unknown verification": {stateWith(), func(r *Result) {
 			r.Requirements = []Requirement{{Requirement: "ETCD-001", Tests: "t", Verified: "maybe"}}
 		}, "ETCD-001"},
+		"evidence that holds with a weak claim": {stateWith(), func(r *Result) {
+			r.Requirements = []Requirement{{Requirement: "ETCD-002", Tests: "t", Verified: verifiedWeak, Note: "n"}}
+		}, "ETCD-002"},
+		"evidence that holds with a claim that does not": {stateWith(), func(r *Result) {
+			r.Requirements = []Requirement{{Requirement: "ETCD-003", Tests: "t", Verified: verifiedNo, Note: "n"}}
+		}, "ETCD-003"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := validResult()
@@ -238,6 +244,16 @@ func TestDecideRejectsInvalidResults(t *testing.T) {
 			assert.Empty(t, p.Findings)
 		})
 	}
+}
+
+func TestDecideAcceptsGapsWithoutOpenThreads(t *testing.T) {
+	// The owner settles a finding by resolving its thread, also when the claim stays weak. A later run still calls
+	// the claim weak, and has nothing open: that is not a contradiction.
+	r := validResult()
+	r.Evidence = evidenceHasGaps
+	r.Requirements = []Requirement{{Requirement: "ETCD-002", Tests: "t", Verified: verifiedWeak, Note: "n"}}
+	p := decide(stateWith(), r)
+	assert.Empty(t, p.Invalid)
 }
 
 func TestDecideKeepsEveryOpenThreadOpenForAnInvalidResult(t *testing.T) {
