@@ -274,61 +274,79 @@ func within(t *testing.T, limit time.Duration, f func() error) error {
 }
 
 func TestRunnerGivesUpOnAMachineThatDoesNotCompleteTheConnection(t *testing.T) {
-	privateKey, _ := newKeyPair(t)
-	host, port := startSilentListener(t)
+	t.Run("[ETCD-081] a machine that accepts a connection and says nothing is given up on", func(t *testing.T) {
+		privateKey, _ := newKeyPair(t)
+		host, port := startSilentListener(t)
 
-	runner := kssh.NewRunner()
-	runner.ConnectTimeout = 300 * time.Millisecond
+		runner := kssh.NewRunner()
+		runner.ConnectTimeout = 300 * time.Millisecond
 
-	err := within(t, 5*time.Second, func() error {
-		return runner.Run(context.Background(), privateKey, host, port, "true")
+		err := within(t, 5*time.Second, func() error {
+			return runner.Run(context.Background(), privateKey, host, port, "true")
+		})
+		require.Error(t, err)
+
+		var connectErr *kssh.ConnectError
+		require.True(t, errors.As(err, &connectErr), "got %v", err)
 	})
-	require.Error(t, err)
-
-	var connectErr *kssh.ConnectError
-	require.True(t, errors.As(err, &connectErr), "got %v", err)
 }
 
 func TestRunnerGivesUpOnACommandThatDoesNotFinish(t *testing.T) {
-	privateKey, publicKey := newKeyPair(t)
-	s := startServer(t, publicKey, 0)
-	s.hang = make(chan struct{})
-	t.Cleanup(func() { close(s.hang) })
+	t.Run("[ETCD-081] a command that does not finish is given up on", func(t *testing.T) {
+		privateKey, publicKey := newKeyPair(t)
+		s := startServer(t, publicKey, 0)
+		s.hang = make(chan struct{})
+		t.Cleanup(func() { close(s.hang) })
 
-	runner := kssh.NewRunner()
-	runner.CommandTimeout = 300 * time.Millisecond
+		runner := kssh.NewRunner()
+		runner.CommandTimeout = 300 * time.Millisecond
 
-	err := within(t, 5*time.Second, func() error {
-		return runner.Run(context.Background(), privateKey, s.host, s.port, "sleep infinity")
+		err := within(t, 5*time.Second, func() error {
+			return runner.Run(context.Background(), privateKey, s.host, s.port, "sleep infinity")
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unable to complete a command")
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+
+		var connectErr *kssh.ConnectError
+		assert.False(t, errors.As(err, &connectErr), "the machine was reached, so this is not a failure to connect")
+
+		_, commands := s.recorded()
+		assert.Equal(t, []string{"sleep infinity"}, commands)
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unable to complete a command")
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
-
-	var connectErr *kssh.ConnectError
-	assert.False(t, errors.As(err, &connectErr), "the machine was reached, so this is not a failure to connect")
-
-	_, commands := s.recorded()
-	assert.Equal(t, []string{"sleep infinity"}, commands)
 }
 
 func TestRunnerStopsWaitingForACommandWhenItIsCancelled(t *testing.T) {
+	t.Run("[ETCD-081] a command is not waited for after the caller gave up", func(t *testing.T) {
+		privateKey, publicKey := newKeyPair(t)
+		s := startServer(t, publicKey, 0)
+		s.hang = make(chan struct{})
+		t.Cleanup(func() { close(s.hang) })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			cancel()
+		}()
+
+		err := within(t, 5*time.Second, func() error {
+			return kssh.NewRunner().Run(ctx, privateKey, s.host, s.port, "sleep infinity")
+		})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestRunnerWithoutTimeLimitsUsesTheDefaults(t *testing.T) {
 	privateKey, publicKey := newKeyPair(t)
 	s := startServer(t, publicKey, 0)
-	s.hang = make(chan struct{})
-	t.Cleanup(func() { close(s.hang) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		cancel()
-	}()
+	// A limit of zero would end every connection before it starts.
+	err := (&kssh.Runner{}).Run(context.Background(), privateKey, s.host, s.port, "true")
+	require.NoError(t, err)
 
-	err := within(t, 5*time.Second, func() error {
-		return kssh.NewRunner().Run(ctx, privateKey, s.host, s.port, "sleep infinity")
-	})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	_, commands := s.recorded()
+	assert.Equal(t, []string{"true"}, commands)
 }
 
 func TestRunnerHasTimeLimitsUnlessToldOtherwise(t *testing.T) {
