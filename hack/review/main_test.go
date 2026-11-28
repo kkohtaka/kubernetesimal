@@ -45,12 +45,13 @@ import (
 type fakeGitHub struct {
 	t *testing.T
 
-	mu       sync.Mutex
-	threads  []map[string]any
-	comments []map[string]any // issue comments
-	writes   []string
-	statuses []map[string]any
-	nextID   int64
+	mu          sync.Mutex
+	failResolve bool
+	threads     []map[string]any
+	comments    []map[string]any // issue comments
+	writes      []string
+	statuses    []map[string]any
+	nextID      int64
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -141,6 +142,8 @@ func (f *fakeGitHub) serveGraphQL(body map[string]any, reply func(int, any)) {
 	query, _ := body["query"].(string)
 	vars, _ := body["variables"].(map[string]any)
 	switch {
+	case strings.Contains(query, "resolveReviewThread") && f.failResolve:
+		reply(http.StatusOK, map[string]any{"errors": []any{map[string]any{"message": "Resource not accessible"}}})
 	case strings.Contains(query, "resolveReviewThread"):
 		f.record("resolve %s", vars["threadId"])
 		reply(http.StatusOK, map[string]any{"data": map[string]any{"resolveReviewThread": map[string]any{
@@ -380,4 +383,19 @@ func TestMissingToken(t *testing.T) {
 
 	assert.Equal(t, 2, code)
 	assert.Contains(t, out, "GH_TOKEN")
+}
+
+func TestApplyMarksTheStatusWhenItCannotWrite(t *testing.T) {
+	f := newFakeGitHub(t)
+	f.failResolve = true
+	statePath := writeJSON(t, State{Head: headSHA, Threads: []Thread{thread("a", waitingAuthor, true)}})
+	result := &Result{Evidence: evidenceHolds, Headline: "x", Threads: []Decision{{ID: "a", Decision: decisionResolve}}}
+
+	code, out := runTool(t, "apply", "-repo", "o/r", "-pr", "7", "-state", statePath, "-result", writeJSON(t, result))
+
+	assert.Equal(t, 2, code)
+	assert.Contains(t, out, "Resource not accessible")
+	require.Len(t, f.statuses, 1, "the status does not stay pending")
+	assert.Equal(t, statusError, f.statuses[0]["state"])
+	assert.Equal(t, "The review could not write its result", f.statuses[0]["description"])
 }
