@@ -139,7 +139,7 @@ const threadsQuery = `query($owner: String!, $name: String!, $number: Int!, $aft
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id isResolved path line originalLine
+          id isResolved resolvedBy { login } path line originalLine
           comments(first: 100) { nodes { databaseId url body author { login } } }
         }
       }
@@ -160,8 +160,11 @@ func (c *client) reviewThreads(owner, name string, number int) ([]rawThread, err
 							EndCursor   string `json:"endCursor"`
 						} `json:"pageInfo"`
 						Nodes []struct {
-							ID           string `json:"id"`
-							IsResolved   bool   `json:"isResolved"`
+							ID         string `json:"id"`
+							IsResolved bool   `json:"isResolved"`
+							ResolvedBy *struct {
+								Login string `json:"login"`
+							} `json:"resolvedBy"`
 							Path         string `json:"path"`
 							Line         *int   `json:"line"`
 							OriginalLine *int   `json:"originalLine"`
@@ -187,6 +190,9 @@ func (c *client) reviewThreads(owner, name string, number int) ([]rawThread, err
 		page := data.Repository.PullRequest.ReviewThreads
 		for _, n := range page.Nodes {
 			t := rawThread{ID: n.ID, Resolved: n.IsResolved, Path: n.Path}
+			if n.ResolvedBy != nil {
+				t.ResolvedBy = n.ResolvedBy.Login
+			}
 			switch {
 			case n.Line != nil:
 				t.Line = *n.Line

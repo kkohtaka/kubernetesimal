@@ -177,24 +177,17 @@ func runState(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// readResult reads the reviewer's result. It returns the reason to skip when there is none, and a plan that only
+// parseResult reads the reviewer's result. It returns the reason to skip when there is none, and a plan that only
 // keeps the threads open when the result is not JSON.
-func readResult(path string, s State) (*Result, Plan, string, error) {
-	var raw []byte
-	if path != "" {
-		var err error
-		if raw, err = os.ReadFile(filepath.Clean(path)); err != nil {
-			return nil, Plan{}, "", err
-		}
-	}
+func parseResult(raw []byte, s State) (*Result, Plan, string) {
 	if strings.TrimSpace(string(raw)) == "" {
-		return nil, Plan{}, skipNoResult, nil
+		return nil, Plan{}, skipNoResult
 	}
 	r := &Result{}
 	if err := json.Unmarshal(raw, r); err != nil {
-		return r, Plan{Invalid: fmt.Sprintf("the result is not JSON: %v", err), Open: allOpen(s)}, "", nil
+		return r, Plan{Invalid: fmt.Sprintf("the result is not JSON: %v", err), Open: allOpen(s)}, ""
 	}
-	return r, decide(s, r), "", nil
+	return r, decide(s, r), ""
 }
 
 // settleThreads writes the replies and resolves the threads of a plan, thread by thread.
@@ -260,29 +253,48 @@ func runApply(args []string, stdout, stderr io.Writer) (int, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return 0, fmt.Errorf("apply: the state is not valid: %w", err)
 	}
+	var raw []byte
+	if f.skip == "" && f.result != "" {
+		if raw, err = os.ReadFile(filepath.Clean(f.result)); err != nil {
+			return 0, err
+		}
+	}
 	c, err := newClient()
 	if err != nil {
 		return 0, err
 	}
 
-	skip := f.skip
+	o, url, err := applyResult(c, owner, name, f.pr, f.skip, raw, s)
+	if err != nil {
+		// The status would otherwise stay pending. Writing it may fail for the same reason, which the error says.
+		_ = c.setStatus(owner, name, s.Head, statusError, "The review could not write its result", "")
+		return 0, err
+	}
+	fmt.Fprintf(stdout, "%s: %s\n%s\n", o.State, o.Description, url)
+	if o.State != statusSuccess {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+// applyResult writes the result of the review to the pull request, and returns the status it set and the address of
+// the summary.
+func applyResult(c *client, owner, name string, number int, skip string, raw []byte, s State) (Outcome, string, error) {
 	var r *Result
 	var p Plan
 	if skip == "" {
-		if r, p, skip, err = readResult(f.result, s); err != nil {
-			return 0, err
-		}
+		r, p, skip = parseResult(raw, s)
 	}
 	if skip != "" {
 		r, p = nil, Plan{}
 	}
 
-	if err := settleThreads(c, owner, name, f.pr, s, p); err != nil {
-		return 0, err
+	if err := settleThreads(c, owner, name, number, s, p); err != nil {
+		return Outcome{}, "", err
 	}
-	posted, unplaced, err := postFindings(c, owner, name, f.pr, s.Head, p.Findings)
+	posted, unplaced, err := postFindings(c, owner, name, number, s.Head, p.Findings)
 	if err != nil {
-		return 0, err
+		return Outcome{}, "", err
 	}
 	open := append(append([]OpenItem(nil), p.Open...), posted...)
 	counted := append([]OpenItem(nil), open...)
@@ -291,19 +303,15 @@ func runApply(args []string, stdout, stderr io.Writer) (int, error) {
 	}
 
 	o := outcome(r, counted, p.Invalid, skip)
-	url, err := c.upsertSummary(owner, name, f.pr, s.SummaryCommentID, summary(s, r, o, open, p.Invalid, unplaced))
+	url, err := c.upsertSummary(owner, name, number, s.SummaryCommentID, summary(s, r, o, open, p.Invalid, unplaced))
 	if err != nil {
-		return 0, err
+		return Outcome{}, "", err
 	}
 	if err := c.setStatus(owner, name, s.Head, o.State, o.Description, url); err != nil {
-		return 0, err
+		return Outcome{}, "", err
 	}
-	fmt.Fprintf(stdout, "%s: %s\n", o.State, o.Description)
 	if p.Invalid != "" {
-		fmt.Fprintln(stdout, p.Invalid)
+		o.Description += ": " + p.Invalid
 	}
-	if o.State != statusSuccess {
-		return 1, nil
-	}
-	return 0, nil
+	return o, url, nil
 }

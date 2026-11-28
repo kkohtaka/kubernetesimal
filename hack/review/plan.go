@@ -64,6 +64,7 @@ const (
 	statusSuccess = "success"
 	statusFailure = "failure"
 	statusPending = "pending"
+	statusError   = "error"
 )
 
 // Why the review did not judge the pull request.
@@ -106,11 +107,13 @@ type Thread struct {
 	FirstCommentID int64 `json:"firstCommentId"`
 }
 
-// State is what the review finds on the pull request before it runs.
+// State is what the review finds on the pull request before it runs. Settled are the threads of the review that
+// someone other than the review resolved: the owner's decisions.
 type State struct {
 	Head             string   `json:"head"`
 	LastReviewed     string   `json:"lastReviewed"`
 	Threads          []Thread `json:"threads"`
+	Settled          []Thread `json:"settled"`
 	SummaryCommentID int64    `json:"summaryCommentId"`
 }
 
@@ -186,11 +189,12 @@ type rawComment struct {
 }
 
 type rawThread struct {
-	ID       string
-	Resolved bool
-	Path     string
-	Line     int
-	Comments []rawComment
+	ID         string
+	Resolved   bool
+	ResolvedBy string
+	Path       string
+	Line       int
+	Comments   []rawComment
 }
 
 type issueComment struct {
@@ -214,7 +218,7 @@ func firstLine(s string) string {
 
 // buildState keeps the open threads that the reviewer started, and finds out who each one waits for.
 func buildState(head, reviewer string, raw []rawThread, summary *issueComment) State {
-	s := State{Head: head, Threads: []Thread{}}
+	s := State{Head: head, Threads: []Thread{}, Settled: []Thread{}}
 	if summary != nil {
 		s.SummaryCommentID = summary.ID
 		if m := commitPattern.FindStringSubmatch(summary.Body); m != nil {
@@ -222,11 +226,14 @@ func buildState(head, reviewer string, raw []rawThread, summary *issueComment) S
 		}
 	}
 	for _, r := range raw {
-		if r.Resolved || len(r.Comments) == 0 {
+		if len(r.Comments) == 0 {
 			continue
 		}
 		first := r.Comments[0]
 		if !sameLogin(first.Author, reviewer) || !strings.Contains(first.Body, findingMarker) {
+			continue
+		}
+		if r.Resolved && sameLogin(r.ResolvedBy, reviewer) {
 			continue
 		}
 		t := Thread{ID: r.ID, Path: r.Path, Line: r.Line, URL: first.URL, WaitingFor: waitingAuthor,
@@ -244,6 +251,10 @@ func buildState(head, reviewer string, raw []rawThread, summary *issueComment) S
 			t.Comments = append(t.Comments, Comment{Author: author, Body: stripMarkers(c.Body)})
 		}
 		t.Answered = last < len(r.Comments)-1
+		if r.Resolved {
+			s.Settled = append(s.Settled, t)
+			continue
+		}
 		s.Threads = append(s.Threads, t)
 	}
 	return s
@@ -278,7 +289,7 @@ func validate(s State, r *Result) string {
 		switch req.Verified {
 		case verifiedYes:
 		case verifiedWeak, verifiedNo:
-			// Gaps without an open thread are fine: the owner may have accepted them. Evidence that holds is not.
+			// A gap needs a finding, or a thread that the owner settled: see decide. Evidence that holds has none.
 			if r.Evidence == evidenceHolds {
 				problems = append(problems, fmt.Sprintf("requirement %q is verified %q, so the evidence does not hold",
 					req.Requirement, req.Verified))
@@ -375,7 +386,24 @@ func decide(s State, r *Result) Plan {
 		p.Open = append(p.Open, openItem(t, d.Decision))
 	}
 	p.Findings = r.Findings
+	if hasGaps(r) && len(p.Open) == 0 && len(p.Findings) == 0 && len(s.Settled) == 0 {
+		return Plan{Invalid: "the evidence has gaps, but no finding stays open and the owner settled none",
+			Open: allOpen(s)}
+	}
 	return p
+}
+
+// hasGaps says whether the reviewer found the evidence short of holding.
+func hasGaps(r *Result) bool {
+	if r.Evidence != evidenceHolds {
+		return true
+	}
+	for _, req := range r.Requirements {
+		if req.Verified != verifiedYes {
+			return true
+		}
+	}
+	return false
 }
 
 // outcome decides the commit status. Findings for the owner do not fail it: the rule that conversations have to be
