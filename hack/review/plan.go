@@ -276,7 +276,13 @@ func validate(s State, r *Result) string {
 	}
 	for _, req := range r.Requirements {
 		switch req.Verified {
-		case verifiedYes, verifiedWeak, verifiedNo:
+		case verifiedYes:
+		case verifiedWeak, verifiedNo:
+			// Gaps without an open thread are fine: the owner may have accepted them. Evidence that holds is not.
+			if r.Evidence == evidenceHolds {
+				problems = append(problems, fmt.Sprintf("requirement %q is verified %q, so the evidence does not hold",
+					req.Requirement, req.Verified))
+			}
 		default:
 			problems = append(problems, fmt.Sprintf("requirement %q: verified must be %s, %s, or %s, not %q",
 				req.Requirement, verifiedYes, verifiedWeak, verifiedNo, req.Verified))
