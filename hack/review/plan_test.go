@@ -258,8 +258,9 @@ func TestDecideRejectsInvalidResults(t *testing.T) {
 	}
 }
 
-func weakClaim(id, finding string) []Requirement {
-	return []Requirement{{Requirement: id, Tests: "t", Verified: verifiedWeak, Note: "n", Finding: finding}}
+// weakClaim is a claim of ETCD-002 that is verified weakly, and names the finding that holds the gap.
+func weakClaim(finding string) []Requirement {
+	return []Requirement{{Requirement: "ETCD-002", Tests: "t", Verified: verifiedWeak, Note: "n", Finding: finding}}
 }
 
 func TestDecideAcceptsGapsThatAreHeld(t *testing.T) {
@@ -271,11 +272,11 @@ func TestDecideAcceptsGapsThatAreHeld(t *testing.T) {
 		// The owner settles a finding by resolving its thread, also when the claim stays weak. A later run still
 		// calls the claim weak, and has nothing open: that is not a contradiction.
 		"a weak claim that the owner settled": {Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: weakClaim("ETCD-002", "accepted"), Threads: []Decision{{ID: "open", Decision: decisionResolve}}},
+			Requirements: weakClaim("accepted"), Threads: []Decision{{ID: "open", Decision: decisionResolve}}},
 		"a weak claim with an open thread": {Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: weakClaim("ETCD-002", "open"), Threads: keepOpen},
+			Requirements: weakClaim("open"), Threads: keepOpen},
 		"a weak claim with a new finding": {Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: weakClaim("ETCD-002", "new:1"), Threads: keepOpen,
+			Requirements: weakClaim("new:1"), Threads: keepOpen,
 			Findings: []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingOwner}}},
 		"gaps with an open thread": {Evidence: evidenceHasGaps, Headline: "x", Threads: keepOpen},
 		"gaps with a new finding": {Evidence: evidenceHasGaps, Headline: "x",
@@ -300,13 +301,13 @@ func TestDecideRefusesGapsThatNothingHolds(t *testing.T) {
 		// An old decision of the owner does not cover a new gap that nobody reported.
 		"gaps next to an old decision": {&Result{Evidence: evidenceHasGaps, Headline: "x", Threads: resolve}, "gaps"},
 		"a weak claim without a finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: weakClaim("ETCD-002", ""), Threads: resolve}, "ETCD-002"},
+			Requirements: weakClaim(""), Threads: resolve}, "ETCD-002"},
 		"a weak claim with an unknown finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: weakClaim("ETCD-002", "elsewhere"), Threads: resolve}, "ETCD-002"},
+			Requirements: weakClaim("elsewhere"), Threads: resolve}, "ETCD-002"},
 		"a weak claim with a finding that the review resolves": {&Result{Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: weakClaim("ETCD-002", "open"), Threads: resolve}, "ETCD-002"},
+			Requirements: weakClaim("open"), Threads: resolve}, "ETCD-002"},
 		"a weak claim with a new finding that does not exist": {&Result{Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: weakClaim("ETCD-002", "new:2"), Threads: resolve,
+			Requirements: weakClaim("new:2"), Threads: resolve,
 			Findings: []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingAuthor}}}, "ETCD-002"},
 		"a claim that is verified, with a finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
 			Requirements: []Requirement{{Requirement: "ETCD-003", Tests: "t", Verified: verifiedYes, Finding: "accepted"}},

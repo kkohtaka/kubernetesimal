@@ -117,12 +117,14 @@ type State struct {
 	SummaryCommentID int64    `json:"summaryCommentId"`
 }
 
-// Requirement is one row of the table of claimed requirements.
+// Requirement is one row of the table of claimed requirements. A claim that is not verified names the finding that
+// holds the gap: the id of an open or settled thread, or "new:N" for the Nth new finding.
 type Requirement struct {
 	Requirement string `json:"requirement"`
 	Tests       string `json:"tests"`
 	Verified    string `json:"verified"`
 	Note        string `json:"note"`
+	Finding     string `json:"finding"`
 }
 
 // Decision is what the reviewer decided about an open thread.
@@ -287,13 +289,7 @@ func validate(s State, r *Result) string {
 	}
 	for _, req := range r.Requirements {
 		switch req.Verified {
-		case verifiedYes:
-		case verifiedWeak, verifiedNo:
-			// A gap needs a finding, or a thread that the owner settled: see decide. Evidence that holds has none.
-			if r.Evidence == evidenceHolds {
-				problems = append(problems, fmt.Sprintf("requirement %q is verified %q, so the evidence does not hold",
-					req.Requirement, req.Verified))
-			}
+		case verifiedYes, verifiedWeak, verifiedNo:
 		default:
 			problems = append(problems, fmt.Sprintf("requirement %q: verified must be %s, %s, or %s, not %q",
 				req.Requirement, verifiedYes, verifiedWeak, verifiedNo, req.Verified))
@@ -301,7 +297,53 @@ func validate(s State, r *Result) string {
 	}
 	problems = append(problems, validateThreads(s, r.Threads)...)
 	problems = append(problems, validateFindings(r.Findings)...)
+	problems = append(problems, validateGaps(s, r)...)
 	return strings.Join(problems, "; ")
+}
+
+// validateGaps checks that every gap is held by something that can be settled: a claim that is not verified names
+// an open thread, a thread that the owner settled, or a new finding, and evidence with gaps but no such claim keeps a
+// finding open. A gap in the summary alone would pass unnoticed.
+func validateGaps(s State, r *Result) []string {
+	var problems []string
+	open := map[string]bool{}
+	for _, d := range r.Threads {
+		if d.Decision == waitingAuthor || d.Decision == waitingOwner {
+			open[d.ID] = true
+		}
+	}
+	settled := map[string]bool{}
+	for _, t := range s.Settled {
+		settled[t.ID] = true
+	}
+	weak := false
+	for _, req := range r.Requirements {
+		if req.Verified == verifiedYes {
+			if req.Finding != "" {
+				problems = append(problems, fmt.Sprintf("requirement %q is verified, and names a finding", req.Requirement))
+			}
+			continue
+		}
+		weak = true
+		if r.Evidence == evidenceHolds {
+			problems = append(problems, fmt.Sprintf("requirement %q is verified %q, so the evidence does not hold",
+				req.Requirement, req.Verified))
+		}
+		var n int
+		isNew := false
+		if _, err := fmt.Sscanf(req.Finding, "new:%d", &n); err == nil {
+			isNew = n >= 1 && n <= len(r.Findings) && req.Finding == fmt.Sprintf("new:%d", n)
+		}
+		if !open[req.Finding] && !settled[req.Finding] && !isNew {
+			problems = append(problems, fmt.Sprintf(
+				"requirement %q is verified %q, and names %q, which is no open thread, settled thread, or new finding",
+				req.Requirement, req.Verified, req.Finding))
+		}
+	}
+	if r.Evidence != evidenceHolds && !weak && len(open) == 0 && len(r.Findings) == 0 {
+		problems = append(problems, "the evidence has gaps, but no finding stays open")
+	}
+	return problems
 }
 
 // validateThreads checks that every open thread is settled once, and that a reply comes where one is due: after an
@@ -386,24 +428,7 @@ func decide(s State, r *Result) Plan {
 		p.Open = append(p.Open, openItem(t, d.Decision))
 	}
 	p.Findings = r.Findings
-	if hasGaps(r) && len(p.Open) == 0 && len(p.Findings) == 0 && len(s.Settled) == 0 {
-		return Plan{Invalid: "the evidence has gaps, but no finding stays open and the owner settled none",
-			Open: allOpen(s)}
-	}
 	return p
-}
-
-// hasGaps says whether the reviewer found the evidence short of holding.
-func hasGaps(r *Result) bool {
-	if r.Evidence != evidenceHolds {
-		return true
-	}
-	for _, req := range r.Requirements {
-		if req.Verified != verifiedYes {
-			return true
-		}
-	}
-	return false
 }
 
 // outcome decides the commit status. Findings for the owner do not fail it: the rule that conversations have to be
