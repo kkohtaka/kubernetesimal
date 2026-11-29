@@ -144,6 +144,10 @@ func (f *fakeGitHub) serveGraphQL(body map[string]any, reply func(int, any)) {
 	switch {
 	case strings.Contains(query, "resolveReviewThread") && f.failResolve:
 		reply(http.StatusOK, map[string]any{"errors": []any{map[string]any{"message": "Resource not accessible"}}})
+	case strings.Contains(query, "unresolveReviewThread"):
+		f.record("reopen %s", vars["threadId"])
+		reply(http.StatusOK, map[string]any{"data": map[string]any{"unresolveReviewThread": map[string]any{
+			"thread": map[string]any{"isResolved": false}}}})
 	case strings.Contains(query, "resolveReviewThread"):
 		f.record("resolve %s", vars["threadId"])
 		reply(http.StatusOK, map[string]any{"data": map[string]any{"resolveReviewThread": map[string]any{
@@ -184,10 +188,14 @@ func (f *fakeGitHub) serveReviewComment(body map[string]any, reply func(int, any
 }
 
 func rawThreadNode(id, path string, line int, resolved bool, comments ...map[string]any) map[string]any {
-	return map[string]any{
+	node := map[string]any{
 		"id": id, "isResolved": resolved, "path": path, "line": line, "originalLine": line,
 		"comments": map[string]any{"nodes": comments},
 	}
+	if resolved {
+		node["resolvedBy"] = map[string]any{"login": "github-actions"}
+	}
+	return node
 }
 
 func rawCommentNode(id int64, login, body string) map[string]any {
@@ -373,6 +381,80 @@ func TestAPIErrorsAreReported(t *testing.T) {
 
 	assert.Equal(t, 2, code)
 	assert.Contains(t, out, "401")
+}
+
+func TestApplyReopensWhatTheAuthorResolved(t *testing.T) {
+	f := newFakeGitHub(t)
+	reopened := thread("a", waitingAuthor, false)
+	reopened.Reopen = true
+	statePath := writeJSON(t, State{Head: headSHA, Threads: []Thread{reopened}})
+	result := &Result{Evidence: evidenceHasGaps, Headline: "x",
+		Threads: []Decision{{ID: "a", Decision: waitingAuthor, Reply: "Only the review or the owner resolves a thread."}}}
+
+	code, out := runTool(t, "apply", "-repo", "o/r", "-pr", "7", "-state", statePath, "-result", writeJSON(t, result))
+
+	assert.Equal(t, 1, code, out)
+	require.GreaterOrEqual(t, len(f.writes), 2)
+	assert.Equal(t, "reopen a", f.writes[0])
+	assert.True(t, strings.HasPrefix(f.writes[1], "reply 1: Only the review"), f.writes[1])
+}
+
+func TestStateCountsOnlyTheOwnersResolutionsAsDecisions(t *testing.T) {
+	f := newFakeGitHub(t)
+	byAuthor := rawThreadNode("A", "a.go", 1, true, rawCommentNode(1, "github-actions", finding("x", waitingAuthor)))
+	byAuthor["resolvedBy"] = map[string]any{"login": author}
+	byOwner := rawThreadNode("O", "o.go", 1, true, rawCommentNode(2, "github-actions", finding("y", waitingOwner)))
+	byOwner["resolvedBy"] = map[string]any{"login": "o"}
+	f.threads = []map[string]any{byAuthor, byOwner}
+
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	code, out := runTool(t, "state", "-repo", "o/r", "-pr", "7", "-head", headSHA, "-out", statePath)
+	require.Equal(t, 0, code, out)
+
+	var s State
+	data, err := os.ReadFile(filepath.Clean(statePath))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &s))
+	require.Len(t, s.Threads, 1)
+	assert.Equal(t, "A", s.Threads[0].ID)
+	assert.True(t, s.Threads[0].Reopen)
+	require.Len(t, s.Settled, 1, "the owner of the repository o settles")
+	assert.Equal(t, "O", s.Settled[0].ID)
+}
+
+func TestApplyMarksTheStatusWhenItCannotStart(t *testing.T) {
+	for name, args := range map[string][]string{
+		"no state file":  {"-state", "missing.json"},
+		"no result file": {"-result", "missing.json"},
+		"a broken state": {"-state", "broken"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeGitHub(t)
+			dir := t.TempDir()
+			broken := filepath.Join(dir, "broken.json")
+			require.NoError(t, os.WriteFile(broken, []byte("{"), 0o600))
+			state := writeJSON(t, State{Head: headSHA})
+			flags := map[string]string{"-state": state, "-result": ""}
+			for i := 0; i < len(args); i += 2 {
+				switch args[i+1] {
+				case "broken":
+					flags[args[i]] = broken
+				default:
+					flags[args[i]] = filepath.Join(dir, args[i+1])
+				}
+			}
+			cmd := []string{"apply", "-repo", "o/r", "-pr", "7", "-head", headSHA, "-state", flags["-state"]}
+			if flags["-result"] != "" {
+				cmd = append(cmd, "-result", flags["-result"])
+			}
+
+			code, _ := runTool(t, cmd...)
+
+			assert.Equal(t, 2, code)
+			require.Len(t, f.statuses, 1, "the status does not stay pending")
+			assert.Equal(t, statusError, f.statuses[0]["state"])
+		})
+	}
 }
 
 func TestMissingToken(t *testing.T) {
