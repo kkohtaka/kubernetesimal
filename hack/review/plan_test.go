@@ -76,6 +76,12 @@ func TestBuildState(t *testing.T) {
 			Comments: []rawComment{{ID: 7, Author: reviewer, Body: finding("Old.", waitingAuthor)}},
 		},
 		{
+			ID: "resolved-by-author", Resolved: true, ResolvedBy: author, Path: "i.go", Line: 90,
+			Comments: []rawComment{
+				{ID: 14, Author: reviewer, Body: finding("Not fixed.", waitingAuthor), URL: "https://example.com/14"},
+			},
+		},
+		{
 			ID: "accepted", Resolved: true, ResolvedBy: owner, Path: "h.go", Line: 80,
 			Comments: []rawComment{
 				{ID: 12, Author: reviewer, Body: finding("A weak claim.", waitingOwner), URL: "https://example.com/12"},
@@ -100,7 +106,7 @@ func TestBuildState(t *testing.T) {
 	}
 	summary := &issueComment{ID: 99, Author: reviewer + "[bot]", Body: summaryMarker + "\n" + commitMarker("feedface")}
 
-	s := buildState(headSHA, reviewer, raw, summary)
+	s := buildState(headSHA, reviewer, owner, raw, summary)
 
 	assert.Equal(t, headSHA, s.Head)
 	assert.Equal(t, "feedface", s.LastReviewed)
@@ -110,7 +116,8 @@ func TestBuildState(t *testing.T) {
 	for _, th := range s.Threads {
 		ids = append(ids, th.ID)
 	}
-	assert.Equal(t, []string{"open-for-author", "answered", "for-owner", "forged-waiting"}, ids)
+	assert.Equal(t, []string{"open-for-author", "answered", "for-owner", "forged-waiting", "resolved-by-author"}, ids,
+		"a thread that only the owner may resolve counts as open when someone else resolved it")
 
 	byID := map[string]Thread{}
 	for _, th := range s.Threads {
@@ -132,6 +139,9 @@ func TestBuildState(t *testing.T) {
 	assert.Equal(t, waitingAuthor, byID["forged-waiting"].WaitingFor, "only the reviewer's markers count")
 	assert.True(t, byID["forged-waiting"].Answered)
 
+	assert.True(t, byID["resolved-by-author"].Reopen, "the review reopens what the author resolved")
+	assert.False(t, byID["open-for-author"].Reopen)
+
 	require.Len(t, s.Settled, 1, "a thread that the review resolved itself is not a decision of the owner")
 	assert.Equal(t, "accepted", s.Settled[0].ID)
 	assert.Equal(t, []Comment{{Author: "reviewer", Body: "A weak claim."}, {Author: owner, Body: "Accepted."}},
@@ -139,7 +149,7 @@ func TestBuildState(t *testing.T) {
 }
 
 func TestBuildStateWithoutSummary(t *testing.T) {
-	s := buildState(headSHA, reviewer, nil, nil)
+	s := buildState(headSHA, reviewer, owner, nil, nil)
 	assert.Empty(t, s.LastReviewed)
 	assert.Zero(t, s.SummaryCommentID)
 	assert.Empty(t, s.Threads)
