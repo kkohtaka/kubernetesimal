@@ -103,12 +103,14 @@ type Thread struct {
 	WaitingFor string    `json:"waitingFor"`
 	Answered   bool      `json:"answered"`
 	Comments   []Comment `json:"comments"`
+	// Reopen says that someone other than the review or the owner resolved the thread. The review reopens it.
+	Reopen bool `json:"reopen"`
 
 	FirstCommentID int64 `json:"firstCommentId"`
 }
 
 // State is what the review finds on the pull request before it runs. Settled are the threads of the review that
-// someone other than the review resolved: the owner's decisions.
+// the owner of the repository resolved: the owner's decisions.
 type State struct {
 	Head             string   `json:"head"`
 	LastReviewed     string   `json:"lastReviewed"`
@@ -218,8 +220,9 @@ func firstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-// buildState keeps the open threads that the reviewer started, and finds out who each one waits for.
-func buildState(head, reviewer string, raw []rawThread, summary *issueComment) State {
+// buildState keeps the open threads that the reviewer started, and finds out who each one waits for. A thread that
+// the owner resolved is settled. A thread that anyone else but the review resolved counts as open.
+func buildState(head, reviewer, owner string, raw []rawThread, summary *issueComment) State {
 	s := State{Head: head, Threads: []Thread{}, Settled: []Thread{}}
 	if summary != nil {
 		s.SummaryCommentID = summary.ID
@@ -253,9 +256,12 @@ func buildState(head, reviewer string, raw []rawThread, summary *issueComment) S
 			t.Comments = append(t.Comments, Comment{Author: author, Body: stripMarkers(c.Body)})
 		}
 		t.Answered = last < len(r.Comments)-1
-		if r.Resolved {
+		switch {
+		case r.Resolved && sameLogin(r.ResolvedBy, owner):
 			s.Settled = append(s.Settled, t)
 			continue
+		case r.Resolved:
+			t.Reopen = true
 		}
 		s.Threads = append(s.Threads, t)
 	}
