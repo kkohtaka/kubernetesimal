@@ -140,7 +140,7 @@ const threadsQuery = `query($owner: String!, $name: String!, $number: Int!, $aft
         pageInfo { hasNextPage endCursor }
         nodes {
           id isResolved resolvedBy { login } path line originalLine
-          comments(first: 100) { nodes { databaseId url body author { login } } }
+          comments(first: 100) { pageInfo { hasNextPage } nodes { databaseId url body author { login } } }
         }
       }
     }
@@ -169,6 +169,9 @@ func (c *client) reviewThreads(owner, name string, number int) ([]rawThread, err
 							Line         *int   `json:"line"`
 							OriginalLine *int   `json:"originalLine"`
 							Comments     struct {
+								PageInfo struct {
+									HasNextPage bool `json:"hasNextPage"`
+								} `json:"pageInfo"`
 								Nodes []struct {
 									DatabaseID int64  `json:"databaseId"`
 									URL        string `json:"url"`
@@ -189,6 +192,10 @@ func (c *client) reviewThreads(owner, name string, number int) ([]rawThread, err
 		}
 		page := data.Repository.PullRequest.ReviewThreads
 		for _, n := range page.Nodes {
+			// The last comments decide who a thread waits for. Rather than guess without them, give up.
+			if n.Comments.PageInfo.HasNextPage {
+				return nil, fmt.Errorf("thread %q has more than 100 comments, which this tool does not read", n.ID)
+			}
 			t := rawThread{ID: n.ID, Resolved: n.IsResolved, Path: n.Path}
 			if n.ResolvedBy != nil {
 				t.ResolvedBy = n.ResolvedBy.Login
