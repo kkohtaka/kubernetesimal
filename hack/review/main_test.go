@@ -457,6 +457,19 @@ func TestApplyMarksTheStatusWhenItCannotStart(t *testing.T) {
 	}
 }
 
+func TestStateRefusesThreadsWithMoreCommentsThanItReads(t *testing.T) {
+	f := newFakeGitHub(t)
+	long := rawThreadNode("L", "l.go", 1, false, rawCommentNode(1, "github-actions", finding("x", waitingAuthor)))
+	long["comments"].(map[string]any)["pageInfo"] = map[string]any{"hasNextPage": true}
+	f.threads = []map[string]any{long}
+
+	code, out := runTool(t, "state", "-repo", "o/r", "-pr", "7", "-head", headSHA,
+		"-out", filepath.Join(t.TempDir(), "state.json"))
+
+	assert.Equal(t, 2, code)
+	assert.Contains(t, out, `thread "L"`)
+}
+
 func TestMissingToken(t *testing.T) {
 	_ = newFakeGitHub(t)
 	t.Setenv("GH_TOKEN", "")
