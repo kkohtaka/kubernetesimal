@@ -27,12 +27,13 @@ SOFTWARE.
 //
 //	review pending -repo OWNER/NAME -head SHA
 //	review state   -repo OWNER/NAME -pr N -head SHA -out FILE
-//	review apply   -repo OWNER/NAME -pr N -state FILE [-result FILE] [-skip REASON]
+//	review apply   -repo OWNER/NAME -pr N -state FILE [-head SHA] [-result FILE] [-skip REASON]
 //
 // "pending" marks the commit status "Review result" as pending. "state" writes the open threads that the review
 // started, and the commit it reviewed last, for the agent to read. "apply" takes the agent's structured result,
 // replies to and resolves threads, posts new findings, rewrites the summary, and sets the commit status. It exits
-// with 1 when the status is a failure, and with 2 when it could not do its work.
+// with 1 when the status is a failure, and with 2 when it could not do its work, after setting the status to an error
+// when it can. Only the owner of the repository settles a thread: a thread that someone else resolved is reopened.
 //
 // It reads the token from GH_TOKEN, and the reviewer's login from REVIEWER_LOGIN, by default github-actions[bot], the
 // user of the job's token.
@@ -165,7 +166,7 @@ func runState(args []string, stdout, stderr io.Writer) error {
 			last = &comments[i]
 		}
 	}
-	s := buildState(f.head, reviewer, raw, last)
+	s := buildState(f.head, reviewer, owner, raw, last)
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
@@ -201,6 +202,11 @@ func settleThreads(c *client, owner, name string, number int, s State, p Plan) e
 		resolves[id] = true
 	}
 	for _, t := range s.Threads {
+		if t.Reopen && !resolves[t.ID] {
+			if err := c.reopen(t.ID); err != nil {
+				return err
+			}
+		}
 		for _, rp := range replies[t.ID] {
 			if err := c.reply(owner, name, number, rp.CommentID, rp.Body); err != nil {
 				return err
@@ -245,18 +251,34 @@ func runApply(args []string, stdout, stderr io.Writer) (int, error) {
 	default:
 		return 0, fmt.Errorf("apply: unknown reason %q to skip", f.skip)
 	}
+
+	head := f.head
+	// fail sets the status to an error, so that it does not stay pending, when the head commit and the token are
+	// known. Writing the status may fail for the same reason as the rest, which the returned error says.
+	fail := func(err error) (int, error) {
+		if head != "" {
+			if c, cerr := newClient(); cerr == nil {
+				_ = c.setStatus(owner, name, head, statusError, "The review could not write its result", "")
+			}
+		}
+		return 0, err
+	}
+
 	data, err := os.ReadFile(filepath.Clean(f.state))
 	if err != nil {
-		return 0, err
+		return fail(err)
 	}
 	var s State
 	if err := json.Unmarshal(data, &s); err != nil {
-		return 0, fmt.Errorf("apply: the state is not valid: %w", err)
+		return fail(fmt.Errorf("apply: the state is not valid: %w", err))
+	}
+	if head == "" {
+		head = s.Head
 	}
 	var raw []byte
 	if f.skip == "" && f.result != "" {
 		if raw, err = os.ReadFile(filepath.Clean(f.result)); err != nil {
-			return 0, err
+			return fail(err)
 		}
 	}
 	c, err := newClient()
@@ -266,9 +288,7 @@ func runApply(args []string, stdout, stderr io.Writer) (int, error) {
 
 	o, url, err := applyResult(c, owner, name, f.pr, f.skip, raw, s)
 	if err != nil {
-		// The status would otherwise stay pending. Writing it may fail for the same reason, which the error says.
-		_ = c.setStatus(owner, name, s.Head, statusError, "The review could not write its result", "")
-		return 0, err
+		return fail(err)
 	}
 	fmt.Fprintf(stdout, "%s: %s\n%s\n", o.State, o.Description, url)
 	if o.State != statusSuccess {

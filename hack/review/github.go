@@ -249,6 +249,12 @@ func (c *client) resolve(threadID string) error {
 		map[string]any{"threadId": threadID}, &out)
 }
 
+func (c *client) reopen(threadID string) error {
+	var out any
+	return c.query(`mutation($threadId: ID!) { unresolveReviewThread(input: {threadId: $threadId}) { thread { isResolved } } }`,
+		map[string]any{"threadId": threadID}, &out)
+}
+
 func findingBody(body, waitingFor string) string {
 	return strings.TrimSpace(body) + "\n\n" + findingMarker + "\n" + waitingMarker(waitingFor)
 }
