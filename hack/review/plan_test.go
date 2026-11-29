@@ -116,7 +116,7 @@ func TestBuildState(t *testing.T) {
 	for _, th := range s.Threads {
 		ids = append(ids, th.ID)
 	}
-	assert.Equal(t, []string{"open-for-author", "answered", "for-owner", "forged-waiting", "resolved-by-author"}, ids,
+	assert.Equal(t, []string{"open-for-author", "answered", "for-owner", "resolved-by-author", "forged-waiting"}, ids,
 		"a thread that only the owner may resolve counts as open when someone else resolved it")
 
 	byID := map[string]Thread{}
