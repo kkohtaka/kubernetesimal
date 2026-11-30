@@ -22,7 +22,8 @@ specification, and reviews the *evidence* that it does so. Implementation code i
    the summary of the review and the traceability table, reviews the API and permission changes, answers the threads
    that wait for them, and merges. The owner resolves a thread only when nothing more has to change for it, such as
    when accepting a claim as it is. When the answer asks for a change, the owner leaves the thread open: the review
-   then hands it to the author, and resolves it once the change is there.
+   then hands it to the author, and resolves it once the change is there. The author has stopped after reporting, so
+   the owner starts the `pr-followup` skill to have the change made.
 
 Changing the behavior of something that is already specified starts again at step 1, by editing its specification.
 
