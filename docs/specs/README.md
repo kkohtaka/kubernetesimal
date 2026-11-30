@@ -19,8 +19,10 @@ specification, and reviews the *evidence* that it does so. Implementation code i
    decide waits for the owner. The commit status "Review result" fails while a finding waits for the author. See
    [ADR 0005](../adr/0005-merge-readiness-from-the-pull-request.md).
 5. **Merge.** A pull request is ready when every required check passes and no conversation is open. The owner reads
-   the summary of the review and the traceability table, reviews the API and permission changes, settles the threads
-   that wait for them, and merges.
+   the summary of the review and the traceability table, reviews the API and permission changes, answers the threads
+   that wait for them, and merges. The owner resolves a thread only when nothing more has to change for it, such as
+   when accepting a claim as it is. When the answer asks for a change, the owner leaves the thread open: the review
+   then hands it to the author, and resolves it once the change is there.
 
 Changing the behavior of something that is already specified starts again at step 1, by editing its specification.
 
