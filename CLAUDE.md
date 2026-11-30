@@ -81,7 +81,7 @@ the evidence that the specification is met. The rules below keep that workable.
 - **Approved requirements are not edited during implementation.** If a requirement is wrong, ambiguous, or impossible,
   stop and report it. Never claim a requirement on a test that does not verify it.
 - **Guardrails are changed only on request.** `.github/`, `.claude/`, `CLAUDE.md`, `CODEOWNERS`, `.golangci.yml`,
-  `.changie.yaml`, `hack/speccheck`, `hack/covercheck`, `hack/crdcompat`, `hack/release`, and the lint, test, and check targets in the `Makefile` define how changes are verified. Do not change them as a side effect of
+  `.changie.yaml`, `hack/speccheck`, `hack/covercheck`, `hack/crdcompat`, `hack/release`, `hack/review`, and the lint, test, and check targets in the `Makefile` define how changes are verified. Do not change them as a side effect of
   another task.
 - **Changed code is covered.** At least 80% of the statements a change adds or modifies must be executed by tests.
   Do not lower the threshold or widen the exclusions to pass.
