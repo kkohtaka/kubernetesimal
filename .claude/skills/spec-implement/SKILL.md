@@ -47,8 +47,10 @@ as the code is.
 
    Do not resolve threads, and do not keep a log of the review in the description: keep the description accurate.
    Fix what a failing check reports. Repeat until "Review result" passes and every check passes.
-9. **Report once**, when nothing waits for you: what is left for the owner, which is the threads that wait for them
-   and the changes that need a human review, and nothing that the pull request already shows.
+9. **Report once and stop**, when nothing waits for you: what is left for the owner, which is the threads that wait
+   for them and the changes that need a human review, and nothing that the pull request already shows. Do not stay
+   to wait for the owner's answers, which may take days. When an answer needs more work, the owner starts the
+   `pr-followup` skill in a new session, which picks the pull request up from what it shows.
 
 ## What counts as cheating
 
