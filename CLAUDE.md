@@ -13,8 +13,7 @@ requests. This holds regardless of the language used in the conversation.
 | Command | Purpose |
 |---|---|
 | `make test` | Regenerate manifests and code, run `go fmt` and `go vet`, then run all tests with envtest. |
-| `make lint` | Run golangci-lint and report issues introduced since `origin/main`. |
-| `make lint-all` | Run golangci-lint and report every issue, including the pre-existing backlog. |
+| `make lint` | Run golangci-lint on all code and report every issue. |
 | `make spec-check` | Check that the requirements in `docs/specs` are traceable to tests, and print the table. |
 | `make cover-check` | Check that the code changed since `origin/main` is covered by tests. Run `make test` first. |
 | `make api-check` | Check that the CRDs have no unacknowledged incompatible changes since `origin/main`. |

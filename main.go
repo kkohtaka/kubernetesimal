@@ -111,6 +111,7 @@ func main() {
 		Controller: config.Controller{RecoverPanic: ptr.To(true)},
 	}
 	if configFile != "" {
+		//nolint:staticcheck // SA1019: replacing it changes the config format, see https://github.com/kkohtaka/kubernetesimal/issues/329
 		ctrlOpts, err = ctrlOpts.AndFrom(ctrl.ConfigFile().AtPath(configFile).OfKind(&ctrlConfig))
 		if err != nil {
 			setupLog.Error(err, "unable to load the config file")

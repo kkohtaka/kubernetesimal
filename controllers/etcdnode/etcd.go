@@ -232,7 +232,7 @@ func probeEtcdMember(
 				certificate,
 			},
 			RootCAs:            rootCAs,
-			InsecureSkipVerify: true,
+			InsecureSkipVerify: true, //nolint:gosec // G402: member certificates are not verified yet, see https://github.com/kkohtaka/kubernetesimal/issues/327
 		},
 	)
 }
