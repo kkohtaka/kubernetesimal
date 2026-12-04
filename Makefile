@@ -59,15 +59,9 @@ vet: ## Run go vet against code.
 BASE ?= origin/main
 MERGE_BASE = $(shell git merge-base $(BASE) HEAD)
 
-# LINT_BASE is the revision that 'make lint' compares against. Use 'make lint-all' to see every issue.
-LINT_BASE ?= $(BASE)
-
+# The linters judge all code, not only what changed since BASE.
 .PHONY: lint
-lint: golangci-lint ## Run golangci-lint and report issues introduced since LINT_BASE.
-	$(GOLANGCI_LINT) run --new-from-merge-base=$(LINT_BASE) ./...
-
-.PHONY: lint-all
-lint-all: golangci-lint ## Run golangci-lint and report all issues, including pre-existing ones.
+lint: golangci-lint ## Run golangci-lint and report every issue.
 	$(GOLANGCI_LINT) run ./...
 
 # COVERAGE_MIN is the percentage of changed statements that tests have to cover.

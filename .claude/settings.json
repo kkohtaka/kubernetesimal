@@ -3,7 +3,6 @@
     "allow": [
       "Bash(make test)",
       "Bash(make lint)",
-      "Bash(make lint-all)",
       "Bash(make manifests)",
       "Bash(make generate)",
       "Bash(make manifests generate)",

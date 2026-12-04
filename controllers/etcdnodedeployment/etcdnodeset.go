@@ -40,13 +40,13 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	intstrutil "k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/rand"
-	"k8s.io/utils/integer"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/hash"
+	"github.com/kkohtaka/kubernetesimal/intconv"
 	k8s_etcdnodeset "github.com/kkohtaka/kubernetesimal/k8s/etcdnodeset"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -444,9 +444,10 @@ func computeHash(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec, collisio
 
 	// Add collisionCount in the hash if it exists.
 	if collisionCount != nil {
-		collisionCountBytes := make([]byte, 8)
-		binary.LittleEndian.PutUint32(collisionCountBytes, uint32(*collisionCount))
-		templateSpecHasher.Write(collisionCountBytes)
+		// Eight bytes: the collision count in little-endian two's complement, then four zero bytes.
+		// binary.Write and the Write of a hash.Hash never return an error for a fixed-size value.
+		_ = binary.Write(templateSpecHasher, binary.LittleEndian, *collisionCount)
+		_, _ = templateSpecHasher.Write(make([]byte, 4))
 	}
 	return rand.SafeEncodeString(fmt.Sprint(templateSpecHasher.Sum32()))
 }
@@ -742,7 +743,7 @@ func resolveFenceposts(maxSurge, maxUnavailable *intstrutil.IntOrString, desired
 		unavailable = 1
 	}
 
-	return int32(surge), int32(unavailable), nil
+	return intconv.ClampToInt32(surge), intconv.ClampToInt32(unavailable), nil
 }
 
 func newEtcdNodeSetNewReplicas(
@@ -762,7 +763,7 @@ func newEtcdNodeSetNewReplicas(
 
 	// Find the total number of nodes
 	currentNodeCount := getReplicaCountForEtcdNodeSets(allSets)
-	maxTotalNodes := *(spec.Replicas) + int32(maxSurge)
+	maxTotalNodes := *(spec.Replicas) + intconv.ClampToInt32(maxSurge)
 	if currentNodeCount >= maxTotalNodes {
 		// Cannot scale up.
 		return currentSpecReplicas, nil
@@ -772,7 +773,7 @@ func newEtcdNodeSetNewReplicas(
 	scaleUpCount := maxTotalNodes - currentNodeCount
 
 	// Do not exceed the number of desired replicas.
-	scaleUpCount = int32(integer.IntMin(int(scaleUpCount), int(*(spec.Replicas)-currentSpecReplicas)))
+	scaleUpCount = min(scaleUpCount, *(spec.Replicas)-currentSpecReplicas)
 	return currentSpecReplicas + scaleUpCount, nil
 }
 
@@ -920,10 +921,10 @@ func cleanupUnhealthyReplicas(
 			continue
 		}
 
-		scaledDownCount := int32(integer.IntMin(
-			int(maxCleanupCount-totalScaledDown),
-			int(*(targetSet.Spec.Replicas)-targetSet.Status.AvailableReplicas),
-		))
+		scaledDownCount := min(
+			maxCleanupCount-totalScaledDown,
+			*(targetSet.Spec.Replicas)-targetSet.Status.AvailableReplicas,
+		)
 		newReplicasCount := *(targetSet.Spec.Replicas) - scaledDownCount
 		if newReplicasCount > *(targetSet.Spec.Replicas) {
 			return nil, 0, fmt.Errorf(
@@ -1007,10 +1008,10 @@ func scaleDownOldReplicaSetsForRollingUpdate(
 			continue
 		}
 		// Scale down.
-		scaleDownCount := int32(integer.IntMin(
-			int(*(targetSet.Spec.Replicas)),
-			int(totalScaleDownCount-totalScaledDown),
-		))
+		scaleDownCount := min(
+			*(targetSet.Spec.Replicas),
+			totalScaleDownCount-totalScaledDown,
+		)
 		newReplicasCount := *(targetSet.Spec.Replicas) - scaleDownCount
 		if newReplicasCount > *(targetSet.Spec.Replicas) {
 			return 0, fmt.Errorf(

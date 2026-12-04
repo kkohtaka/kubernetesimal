@@ -48,7 +48,7 @@ func StartSSHConnection(ctx context.Context, privateKey []byte, address string, 
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeys(signer),
 		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec // G106: host keys are not verified yet, see https://github.com/kkohtaka/kubernetesimal/issues/328
 	}
 
 	target := net.JoinHostPort(address, strconv.Itoa(port))
@@ -75,7 +75,8 @@ func StartSSHConnection(ctx context.Context, privateKey []byte, address string, 
 	}
 
 	client := ssh.NewClient(clientConn, channels, requests)
-	return client, func() { client.Close() }, nil
+	// The caller is done with the client when it calls this, and has nothing to do about a failure to close it.
+	return client, func() { _ = client.Close() }, nil
 }
 
 // RunCommandOverSSHSession runs a command and waits for it. When the context ends first, it closes the connection,

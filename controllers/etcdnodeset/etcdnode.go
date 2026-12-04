@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/kkohtaka/kubernetesimal/controller/expectations"
+	"github.com/kkohtaka/kubernetesimal/intconv"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -73,7 +74,7 @@ func reconcileEtcdNodes(
 	}
 
 	filteredNodes := filterControlledEtcdNodes(ctx, set, activeNodes)
-	status.ActiveReplicas = int32(len(filteredNodes))
+	status.ActiveReplicas = intconv.ClampToInt32(len(filteredNodes))
 
 	diff := len(filteredNodes) - int(*spec.Replicas)
 	if diff < 0 {

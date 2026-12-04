@@ -64,7 +64,7 @@ func cleanupDeployment(
 
 	cleanableSets := filterAliveEtcdNodeSets(oldSets)
 
-	diff := int32(len(cleanableSets)) - *spec.RevisionHistoryLimit
+	diff := len(cleanableSets) - int(*spec.RevisionHistoryLimit)
 	if diff <= 0 {
 		return nil
 	}
@@ -72,7 +72,7 @@ func cleanupDeployment(
 	sort.Sort(etcdNodeSetsByRevision(cleanableSets))
 	logger.V(4).Info("Looking to cleanup old EtcdNodeSets")
 
-	for i := int32(0); i < diff; i++ {
+	for i := 0; i < diff; i++ {
 		set := cleanableSets[i]
 		// Avoid delete an EtcdNodeSet with non-zero replica counts
 		if set.Status.Replicas != 0 ||

@@ -274,29 +274,7 @@ func TestRenderedManifests(t *testing.T) {
 			"config/default": objects,
 			"the release":    releaseManifests(t),
 		} {
-			for _, object := range rendered {
-				if strings.HasSuffix(object.GroupVersionKind().Group, "cert-manager.io") {
-					t.Errorf("%s contains the %s %q of cert-manager", name, object.GetKind(), object.GetName())
-				}
-				for key := range object.GetAnnotations() {
-					if strings.Contains(key, "cert-manager.io") {
-						t.Errorf("%s: the %s %q has the annotation %q", name, object.GetKind(), object.GetName(), key)
-					}
-				}
-				switch object.GetKind() {
-				case "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration":
-					t.Errorf("%s contains the %s %q", name, object.GetKind(), object.GetName())
-				}
-				if strings.Contains(object.GetName(), "webhook") {
-					t.Errorf("%s contains the %s %q", name, object.GetKind(), object.GetName())
-				}
-			}
-			for _, crd := range ofKind(rendered, "CustomResourceDefinition") {
-				if strategy, found, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy"); found &&
-					strategy != "None" {
-					t.Errorf("%s: %q is converted by a %s", name, crd.GetName(), strategy)
-				}
-			}
+			assertNeedsNoCertManager(t, name, rendered)
 		}
 		for _, deployment := range deployments(t, objects) {
 			for _, volume := range deployment.Spec.Template.Spec.Volumes {
@@ -315,4 +293,33 @@ func TestRenderedManifests(t *testing.T) {
 			t.Errorf("the memory limit of the operator is %s", limit.String())
 		}
 	})
+}
+
+// assertNeedsNoCertManager fails t if the rendered manifests contain anything of cert-manager, a webhook, or a CRD
+// that a webhook converts. name says which manifests they are.
+func assertNeedsNoCertManager(t *testing.T, name string, rendered []unstructured.Unstructured) {
+	t.Helper()
+	for _, object := range rendered {
+		if strings.HasSuffix(object.GroupVersionKind().Group, "cert-manager.io") {
+			t.Errorf("%s contains the %s %q of cert-manager", name, object.GetKind(), object.GetName())
+		}
+		for key := range object.GetAnnotations() {
+			if strings.Contains(key, "cert-manager.io") {
+				t.Errorf("%s: the %s %q has the annotation %q", name, object.GetKind(), object.GetName(), key)
+			}
+		}
+		switch object.GetKind() {
+		case "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration":
+			t.Errorf("%s contains the %s %q", name, object.GetKind(), object.GetName())
+		}
+		if strings.Contains(object.GetName(), "webhook") {
+			t.Errorf("%s contains the %s %q", name, object.GetKind(), object.GetName())
+		}
+	}
+	for _, crd := range ofKind(rendered, "CustomResourceDefinition") {
+		if strategy, found, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy"); found &&
+			strategy != "None" {
+			t.Errorf("%s: %q is converted by a %s", name, crd.GetName(), strategy)
+		}
+	}
 }

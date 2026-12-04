@@ -75,7 +75,7 @@ in virtual machines. The PKI design of M2 depends on it.
 
 - The specification of the etcd layer is `implemented`.
 - End-to-end tests run in CI for every pull request, and an etcd cluster of three members forms in them.
-- `make lint-all` reports nothing.
+- `make lint` judges all code and reports nothing.
 - The remaining work of M0 is done.
 
 ## M2. Harden the etcd layer
