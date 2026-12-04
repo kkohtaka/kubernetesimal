@@ -88,98 +88,14 @@ func reconcileUserData(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileUserData")
 	defer span.End()
 
-	publicKey, err := k8s_secret.GetValueFromSecretKeySelector(
-		ctx,
-		c,
-		obj.GetNamespace(),
-		&spec.SSHPublicKeyRef,
-	)
+	secrets, err := getUserDataSecrets(ctx, c, obj, spec)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, errors.NewRequeueError("waiting for an SSH public key prepared").Wrap(err)
-		}
-		return nil, fmt.Errorf("unable to get an SSH public key: %w", err)
+		return nil, err
 	}
 
-	caCertificate, err := k8s_secret.GetValueFromSecretKeySelector(
-		ctx,
-		c,
-		obj.GetNamespace(),
-		&spec.CACertificateRef,
-	)
+	service, peerService, err := getUserDataServices(ctx, c, obj, spec, status)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, errors.NewRequeueError("waiting for a CA certificate prepared").Wrap(err)
-		}
-		return nil, fmt.Errorf("unable to get a CA certificate: %w", err)
-	}
-
-	caPrivateKey, err := k8s_secret.GetValueFromSecretKeySelector(
-		ctx,
-		c,
-		obj.GetNamespace(),
-		&spec.CAPrivateKeyRef,
-	)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, errors.NewRequeueError("waiting for a CA private key prepared").Wrap(err)
-		}
-		return nil, fmt.Errorf("unable to get a CA private key: %w", err)
-	}
-
-	var loginPassword string
-	if spec.LoginPasswordSecretKeySelector != nil {
-		if v, err := k8s_secret.GetValueFromSecretKeySelector(
-			ctx,
-			c,
-			obj.GetNamespace(),
-			spec.LoginPasswordSecretKeySelector,
-		); err != nil {
-			return nil, fmt.Errorf("unable to get a login password: %w", err)
-		} else {
-			loginPassword = string(v)
-		}
-	}
-
-	var service corev1.Service
-	if err := c.Get(
-		ctx,
-		types.NamespacedName{
-			Namespace: obj.GetNamespace(),
-			Name:      spec.ServiceRef.Name,
-		},
-		&service,
-	); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, errors.NewRequeueError("waiting for the etcd Service prepared").Wrap(err)
-		}
-		return nil, fmt.Errorf("unable to get a service %s/%s: %w", obj.GetNamespace(), spec.ServiceRef.Name, err)
-	}
-	if service.Spec.ClusterIP == "" {
-		return nil, errors.NewRequeueError("waiting for a cluster IP of the etcd Service prepared")
-	}
-
-	var peerService corev1.Service
-	if err := c.Get(
-		ctx,
-		types.NamespacedName{
-			Namespace: obj.GetNamespace(),
-			Name:      status.PeerServiceRef.Name,
-		},
-		&peerService,
-	); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, errors.NewRequeueError("waiting for the etcd peer Service prepared").Wrap(err)
-		}
-		return nil, fmt.Errorf(
-			"unable to get a peer service %s/%s: %w",
-			obj.GetNamespace(),
-			status.PeerServiceRef.Name,
-			err,
-		)
-	}
-	if peerService.Spec.ClusterIP == "" {
-		return nil, errors.NewRequeueError("waiting for a cluster IP of the etcd peer Service prepared")
+		return nil, err
 	}
 
 	etcdVersion := spec.Version
@@ -304,13 +220,13 @@ func reconcileUserData(
 			LeaveClusterScript          string
 			CACertificate, CAPrivateKey string
 		}{
-			LoginPassword:      loginPassword,
-			AuthorizedKeys:     []string{string(publicKey)},
+			LoginPassword:      secrets.loginPassword,
+			AuthorizedKeys:     []string{string(secrets.publicKey)},
 			StartClusterScript: base64.StdEncoding.EncodeToString(startClusterScriptBuf.Bytes()),
 			JoinClusterScript:  base64.StdEncoding.EncodeToString(joinClusterScriptBuf.Bytes()),
 			LeaveClusterScript: base64.StdEncoding.EncodeToString(leaveClusterScriptBuf.Bytes()),
-			CACertificate:      base64.StdEncoding.EncodeToString(caCertificate),
-			CAPrivateKey:       base64.StdEncoding.EncodeToString(caPrivateKey),
+			CACertificate:      base64.StdEncoding.EncodeToString(secrets.caCertificate),
+			CAPrivateKey:       base64.StdEncoding.EncodeToString(secrets.caPrivateKey),
 		},
 	); err != nil {
 		return nil, fmt.Errorf("unable to render a cloud-config from a template: %w", err)
@@ -331,6 +247,134 @@ func reconcileUserData(
 			Name: secret.Name,
 		}, nil
 	}
+}
+
+// userDataSecrets holds the values that the user data takes from Secrets.
+type userDataSecrets struct {
+	publicKey     []byte
+	caCertificate []byte
+	caPrivateKey  []byte
+	loginPassword string
+}
+
+// getUserDataSecrets reads the values that the user data takes from Secrets.
+func getUserDataSecrets(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+) (userDataSecrets, error) {
+	publicKey, err := k8s_secret.GetValueFromSecretKeySelector(
+		ctx,
+		c,
+		obj.GetNamespace(),
+		&spec.SSHPublicKeyRef,
+	)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return userDataSecrets{}, errors.NewRequeueError("waiting for an SSH public key prepared").Wrap(err)
+		}
+		return userDataSecrets{}, fmt.Errorf("unable to get an SSH public key: %w", err)
+	}
+
+	caCertificate, err := k8s_secret.GetValueFromSecretKeySelector(
+		ctx,
+		c,
+		obj.GetNamespace(),
+		&spec.CACertificateRef,
+	)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return userDataSecrets{}, errors.NewRequeueError("waiting for a CA certificate prepared").Wrap(err)
+		}
+		return userDataSecrets{}, fmt.Errorf("unable to get a CA certificate: %w", err)
+	}
+
+	caPrivateKey, err := k8s_secret.GetValueFromSecretKeySelector(
+		ctx,
+		c,
+		obj.GetNamespace(),
+		&spec.CAPrivateKeyRef,
+	)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return userDataSecrets{}, errors.NewRequeueError("waiting for a CA private key prepared").Wrap(err)
+		}
+		return userDataSecrets{}, fmt.Errorf("unable to get a CA private key: %w", err)
+	}
+
+	var loginPassword string
+	if spec.LoginPasswordSecretKeySelector != nil {
+		if v, err := k8s_secret.GetValueFromSecretKeySelector(
+			ctx,
+			c,
+			obj.GetNamespace(),
+			spec.LoginPasswordSecretKeySelector,
+		); err != nil {
+			return userDataSecrets{}, fmt.Errorf("unable to get a login password: %w", err)
+		} else {
+			loginPassword = string(v)
+		}
+	}
+
+	return userDataSecrets{
+		publicKey:     publicKey,
+		caCertificate: caCertificate,
+		caPrivateKey:  caPrivateKey,
+		loginPassword: loginPassword,
+	}, nil
+}
+
+// getUserDataServices reads the etcd Service and the peer Service, and requeues until both have a cluster IP.
+func getUserDataServices(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+) (*corev1.Service, *corev1.Service, error) {
+	var service corev1.Service
+	if err := c.Get(
+		ctx,
+		types.NamespacedName{
+			Namespace: obj.GetNamespace(),
+			Name:      spec.ServiceRef.Name,
+		},
+		&service,
+	); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil, errors.NewRequeueError("waiting for the etcd Service prepared").Wrap(err)
+		}
+		return nil, nil, fmt.Errorf("unable to get a service %s/%s: %w", obj.GetNamespace(), spec.ServiceRef.Name, err)
+	}
+	if service.Spec.ClusterIP == "" {
+		return nil, nil, errors.NewRequeueError("waiting for a cluster IP of the etcd Service prepared")
+	}
+
+	var peerService corev1.Service
+	if err := c.Get(
+		ctx,
+		types.NamespacedName{
+			Namespace: obj.GetNamespace(),
+			Name:      status.PeerServiceRef.Name,
+		},
+		&peerService,
+	); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil, errors.NewRequeueError("waiting for the etcd peer Service prepared").Wrap(err)
+		}
+		return nil, nil, fmt.Errorf(
+			"unable to get a peer service %s/%s: %w",
+			obj.GetNamespace(),
+			status.PeerServiceRef.Name,
+			err,
+		)
+	}
+	if peerService.Spec.ClusterIP == "" {
+		return nil, nil, errors.NewRequeueError("waiting for a cluster IP of the etcd peer Service prepared")
+	}
+
+	return &service, &peerService, nil
 }
 
 func reconcileVirtualMachineInstance(

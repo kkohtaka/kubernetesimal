@@ -65,12 +65,12 @@ func reconcileSSHKeyPair(
 	defer span.End()
 
 	if status.SSHPrivateKeyRef != nil {
-		if name := status.SSHPrivateKeyRef.LocalObjectReference.Name; name != newSSHKeyPairName(obj) {
+		if name := status.SSHPrivateKeyRef.Name; name != newSSHKeyPairName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store an SSH private key", name)
 		}
 	}
 	if status.SSHPublicKeyRef != nil {
-		if name := status.SSHPublicKeyRef.LocalObjectReference.Name; name != newSSHKeyPairName(obj) {
+		if name := status.SSHPublicKeyRef.Name; name != newSSHKeyPairName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store an SSH public key", name)
 		}
 	}

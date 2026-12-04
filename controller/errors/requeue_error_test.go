@@ -29,8 +29,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/kkohtaka/kubernetesimal/controller/errors"
 )
 
 func TestShouldRequeue(t *testing.T) {

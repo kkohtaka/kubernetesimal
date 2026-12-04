@@ -34,7 +34,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	pointerutils "k8s.io/utils/pointer"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -129,7 +129,7 @@ func reconcileEndpointSlice(
 
 		endpoints = append(endpoints, discoveryv1.Endpoint{
 			Addresses: peerService.Spec.ClusterIPs,
-			Hostname:  pointerutils.StringPtr(peerService.Name),
+			Hostname:  ptr.To(peerService.Name),
 			Conditions: discoveryv1.EndpointConditions{
 				Ready:       &ready,
 				Serving:     &serving,

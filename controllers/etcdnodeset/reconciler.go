@@ -76,7 +76,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var ens kubernetesimalv1alpha1.EtcdNodeSet
 	if err := r.Get(ctx, req.NamespacedName, &ens); err != nil {
 		if apierrors.IsNotFound(err) {
-			r.Expectations.DeleteExpectations(req.NamespacedName.String())
+			r.Expectations.DeleteExpectations(req.String())
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err

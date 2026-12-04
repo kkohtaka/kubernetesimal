@@ -66,12 +66,12 @@ func reconcileCACertificate(
 	defer span.End()
 
 	if status.CAPrivateKeyRef != nil {
-		if name := status.CAPrivateKeyRef.LocalObjectReference.Name; name != newCACertificateName(obj) {
+		if name := status.CAPrivateKeyRef.Name; name != newCACertificateName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store a CA private key", name)
 		}
 	}
 	if status.CACertificateRef != nil {
-		if name := status.CACertificateRef.LocalObjectReference.Name; name != newCACertificateName(obj) {
+		if name := status.CACertificateRef.Name; name != newCACertificateName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store a CA certificate", name)
 		}
 	}
@@ -170,12 +170,12 @@ func reconcileClientCertificate(
 	defer span.End()
 
 	if status.ClientPrivateKeyRef != nil {
-		if name := status.ClientPrivateKeyRef.LocalObjectReference.Name; name != newClientCertificateName(obj) {
+		if name := status.ClientPrivateKeyRef.Name; name != newClientCertificateName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store a client private key", name)
 		}
 	}
 	if status.ClientCertificateRef != nil {
-		if name := status.ClientCertificateRef.LocalObjectReference.Name; name != newClientCertificateName(obj) {
+		if name := status.ClientCertificateRef.Name; name != newClientCertificateName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store a client certificate", name)
 		}
 	}
@@ -275,12 +275,12 @@ func reconcilePeerCertificate(
 	defer span.End()
 
 	if status.PeerPrivateKeyRef != nil {
-		if name := status.PeerPrivateKeyRef.LocalObjectReference.Name; name != newPeerCertificateName(obj) {
+		if name := status.PeerPrivateKeyRef.Name; name != newPeerCertificateName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store a private key for peer communication", name)
 		}
 	}
 	if status.PeerCertificateRef != nil {
-		if name := status.PeerCertificateRef.LocalObjectReference.Name; name != newPeerCertificateName(obj) {
+		if name := status.PeerCertificateRef.Name; name != newPeerCertificateName(obj) {
 			return nil, nil, fmt.Errorf("invalid Secret name %s to store a certificate for peer communication", name)
 		}
 	}

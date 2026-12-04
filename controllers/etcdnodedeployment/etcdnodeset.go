@@ -29,6 +29,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,7 +38,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	intstrutil "k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/utils/integer"
@@ -55,7 +55,6 @@ import (
 func reconcileEtcdNodeSets(
 	ctx context.Context,
 	c client.Client,
-	scheme *runtime.Scheme,
 	deployment client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeDeploymentStatus,
@@ -80,18 +79,19 @@ func reconcileEtcdNodeSets(
 	)
 	if err != nil {
 		return nil, err
-	} else if collision {
+	}
+	if collision {
 		if status.CollisionCount == nil {
 			status.CollisionCount = new(int32)
 		}
 		*status.CollisionCount++
 		logger.V(2).Info("Found a hash collision", "collisionCount", *status.CollisionCount)
 		return status, nil
-	} else {
-		status.Revision = &newRevision
 	}
+	status.Revision = &newRevision
 
-	allSets := append(oldSets, newSet)
+	// Clip oldSets so that appending newSet never writes into the backing array of oldSets.
+	allSets := append(slices.Clip(oldSets), newSet)
 
 	// Scale up, if we can.
 	scaledUp, err := reconcileNewEtcdNodeSet(ctx, c, spec, allSets, newSet)
@@ -242,7 +242,7 @@ func reconcileOldEtcdNodeSets(
 	)
 
 	// Scale down old EtcdNodeSets, need check maxUnavailable to ensure we can scale down
-	allSets = append(oldSets, newSet)
+	allSets = append(slices.Clip(oldSets), newSet)
 	scaledDownCount, err := scaleDownOldReplicaSetsForRollingUpdate(ctx, c, spec, allSets, oldSets)
 	if err != nil {
 		return false, nil
@@ -957,7 +957,7 @@ func filterActiveEtcdNodeSets(sets []*kubernetesimalv1alpha1.EtcdNodeSet) []*kub
 
 func filterAliveEtcdNodeSets(sets []*kubernetesimalv1alpha1.EtcdNodeSet) []*kubernetesimalv1alpha1.EtcdNodeSet {
 	aliveFilter := func(set *kubernetesimalv1alpha1.EtcdNodeSet) bool {
-		return set != nil && set.ObjectMeta.DeletionTimestamp == nil
+		return set != nil && set.DeletionTimestamp == nil
 	}
 	var filtered []*kubernetesimalv1alpha1.EtcdNodeSet
 	for i := range sets {

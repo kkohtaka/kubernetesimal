@@ -31,8 +31,6 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/kkohtaka/kubernetesimal/controller/expectations"
-	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,6 +40,9 @@ import (
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	"github.com/kkohtaka/kubernetesimal/controller/expectations"
+	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	k8s_etcdnode "github.com/kkohtaka/kubernetesimal/k8s/etcdnode"
@@ -61,8 +62,6 @@ func reconcileEtcdNodes(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileEtcdNodes")
 	defer span.End()
 
-	logger := log.FromContext(ctx)
-
 	key := client.ObjectKeyFromObject(set).String()
 	if needsSync := expectations.SatisfiedExpectations(key); !needsSync {
 		return status, nil
@@ -78,119 +77,162 @@ func reconcileEtcdNodes(
 
 	diff := len(filteredNodes) - int(*spec.Replicas)
 	if diff < 0 {
-		diff *= -1
-		if err := expectations.ExpectCreations(key, diff); err != nil {
-			return nil, fmt.Errorf("unable to increment creation expectations: %w", err)
-		}
-		logger.V(2).Info("Too few replicas", "need", *(spec.Replicas), "creating", diff)
-
-		templateSpec := &spec.Template.Spec
-
-		var (
-			wg     sync.WaitGroup
-			errCh  = make(chan error, diff)
-			nodeCh = make(chan *kubernetesimalv1alpha1.EtcdNode, diff)
-		)
-		wg.Add(diff)
-		for i := 0; i < diff; i++ {
-			go func() {
-				defer wg.Done()
-
-				if newNode, err := k8s_etcdnode.Create(
-					ctx,
-					c,
-					k8s_object.WithGeneratorName(set.GetName()+"-"),
-					k8s_object.WithNamespace(set.GetNamespace()),
-					k8s_object.WithOwner(set, scheme),
-					k8s_object.WithLabels(spec.Template.GetLabels()),
-					k8s_etcdnode.WithVersion(templateSpec.Version),
-					k8s_etcdnode.WithImagePersistentVolumeClaim(spec.Template.Spec.ImagePersistentVolumeClaimRef.Name),
-					k8s_etcdnode.WithLoginPasswordSecretKeySelector(spec.Template.Spec.LoginPasswordSecretKeySelector),
-					k8s_etcdnode.WithCACertificateRef(templateSpec.CACertificateRef),
-					k8s_etcdnode.WithCAPrivateKeyRef(templateSpec.CAPrivateKeyRef),
-					k8s_etcdnode.WithClientCertificateRef(templateSpec.ClientCertificateRef),
-					k8s_etcdnode.WithClientPrivateKeyRef(templateSpec.ClientPrivateKeyRef),
-					k8s_etcdnode.WithSSHPrivateKeyRef(templateSpec.SSHPrivateKeyRef),
-					k8s_etcdnode.WithSSHPublicKeyRef(templateSpec.SSHPublicKeyRef),
-					k8s_etcdnode.WithServiceRef(templateSpec.ServiceRef),
-					k8s_etcdnode.AsFirstNode(templateSpec.AsFirstNode),
-				); err != nil {
-					errCh <- err
-				} else {
-					logger.Info("EtcdNode was created.", "node", newNode)
-					nodeCh <- newNode
-				}
-			}()
-		}
-		wg.Wait()
-		close(errCh)
-		close(nodeCh)
-
-		for node := range nodeCh {
-			filteredNodes = append(filteredNodes, node)
-		}
-		var err error
-		for e := range errCh {
-			logger.Error(e, "Unable to create EtcdNode")
-			expectations.CreationObserved(key)
-			if err != nil {
-				err = e
-			}
+		if filteredNodes, err = createEtcdNodes(
+			ctx, c, scheme, set, spec, expectations, key, filteredNodes, -diff,
+		); err != nil {
+			return nil, err
 		}
 	} else if diff > 0 {
-		logger.V(2).Info("Too many replicas", "need", *(spec.Replicas), "deleting", diff)
-
-		nodesToDelete, err := getEtcdNodesToDelete(ctx, c, set, filteredNodes, filteredNodes, diff)
-		if err != nil {
-			return nil, fmt.Errorf("unable to get EtcdNodes to delete: %w", err)
-		}
-
-		if err := expectations.ExpectDeletions(key, getEtcdNodeKeys(nodesToDelete)); err != nil {
-			return nil, fmt.Errorf("unable to increment deletion expectations: %w", err)
-		}
-
-		var (
-			wg     sync.WaitGroup
-			errCh  = make(chan error, diff)
-			nodeCh = make(chan *kubernetesimalv1alpha1.EtcdNode, diff)
-		)
-		wg.Add(diff)
-		for _, node := range nodesToDelete {
-			go func(targetNode *kubernetesimalv1alpha1.EtcdNode) {
-				defer wg.Done()
-				if err := c.Delete(ctx, targetNode, &client.DeleteOptions{}); err != nil {
-					nodeKey := client.ObjectKeyFromObject(targetNode).String()
-					expectations.DeletionObserved(key, nodeKey)
-					if !apierrors.IsNotFound(err) {
-						logger.V(2).Info("Failed to delete", "etcdNode", nodeKey)
-						errCh <- err
-					}
-				} else {
-					nodeCh <- targetNode
-				}
-			}(node)
-		}
-		wg.Wait()
-		close(errCh)
-		close(nodeCh)
-
-		for deletedNode := range nodeCh {
-			for i, node := range filteredNodes {
-				if node.UID == deletedNode.UID {
-					filteredNodes = append(filteredNodes[:i], filteredNodes[i+1:]...)
-					break
-				}
-			}
-		}
-		select {
-		case err := <-errCh:
-			if err != nil {
-				return nil, err
-			}
-		default:
+		if filteredNodes, err = deleteEtcdNodes(
+			ctx, c, set, spec, expectations, key, filteredNodes, diff,
+		); err != nil {
+			return nil, err
 		}
 	}
-	return syncStatus(ctx, set, spec, status, filteredNodes), nil
+	return syncStatus(set, spec, filteredNodes), nil
+}
+
+// createEtcdNodes creates diff EtcdNodes for the set, and returns nodes with the created ones appended. A failure
+// to create a node is logged and observed in the expectations, and is not returned.
+func createEtcdNodes(
+	ctx context.Context,
+	c client.Client,
+	scheme *runtime.Scheme,
+	set client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSetSpec,
+	expectations *expectations.UIDTrackingControllerExpectations,
+	key string,
+	filteredNodes []*kubernetesimalv1alpha1.EtcdNode,
+	diff int,
+) ([]*kubernetesimalv1alpha1.EtcdNode, error) {
+	logger := log.FromContext(ctx)
+
+	if err := expectations.ExpectCreations(key, diff); err != nil {
+		return filteredNodes, fmt.Errorf("unable to increment creation expectations: %w", err)
+	}
+	logger.V(2).Info("Too few replicas", "need", *(spec.Replicas), "creating", diff)
+
+	templateSpec := &spec.Template.Spec
+
+	var (
+		wg     sync.WaitGroup
+		errCh  = make(chan error, diff)
+		nodeCh = make(chan *kubernetesimalv1alpha1.EtcdNode, diff)
+	)
+	wg.Add(diff)
+	for i := 0; i < diff; i++ {
+		go func() {
+			defer wg.Done()
+
+			if newNode, err := k8s_etcdnode.Create(
+				ctx,
+				c,
+				k8s_object.WithGeneratorName(set.GetName()+"-"),
+				k8s_object.WithNamespace(set.GetNamespace()),
+				k8s_object.WithOwner(set, scheme),
+				k8s_object.WithLabels(spec.Template.GetLabels()),
+				k8s_etcdnode.WithVersion(templateSpec.Version),
+				k8s_etcdnode.WithImagePersistentVolumeClaim(spec.Template.Spec.ImagePersistentVolumeClaimRef.Name),
+				k8s_etcdnode.WithLoginPasswordSecretKeySelector(spec.Template.Spec.LoginPasswordSecretKeySelector),
+				k8s_etcdnode.WithCACertificateRef(templateSpec.CACertificateRef),
+				k8s_etcdnode.WithCAPrivateKeyRef(templateSpec.CAPrivateKeyRef),
+				k8s_etcdnode.WithClientCertificateRef(templateSpec.ClientCertificateRef),
+				k8s_etcdnode.WithClientPrivateKeyRef(templateSpec.ClientPrivateKeyRef),
+				k8s_etcdnode.WithSSHPrivateKeyRef(templateSpec.SSHPrivateKeyRef),
+				k8s_etcdnode.WithSSHPublicKeyRef(templateSpec.SSHPublicKeyRef),
+				k8s_etcdnode.WithServiceRef(templateSpec.ServiceRef),
+				k8s_etcdnode.AsFirstNode(templateSpec.AsFirstNode),
+			); err != nil {
+				errCh <- err
+			} else {
+				logger.Info("EtcdNode was created.", "node", newNode)
+				nodeCh <- newNode
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	close(nodeCh)
+
+	for node := range nodeCh {
+		filteredNodes = append(filteredNodes, node)
+	}
+	var err error
+	for e := range errCh {
+		logger.Error(e, "Unable to create EtcdNode")
+		expectations.CreationObserved(key)
+		if err != nil {
+			err = e
+		}
+	}
+	return filteredNodes, nil
+}
+
+// deleteEtcdNodes deletes diff EtcdNodes of the set, and returns nodes without the deleted ones.
+func deleteEtcdNodes(
+	ctx context.Context,
+	c client.Client,
+	set client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSetSpec,
+	expectations *expectations.UIDTrackingControllerExpectations,
+	key string,
+	filteredNodes []*kubernetesimalv1alpha1.EtcdNode,
+	diff int,
+) ([]*kubernetesimalv1alpha1.EtcdNode, error) {
+	logger := log.FromContext(ctx)
+
+	logger.V(2).Info("Too many replicas", "need", *(spec.Replicas), "deleting", diff)
+
+	nodesToDelete, err := getEtcdNodesToDelete(ctx, c, set, filteredNodes, filteredNodes, diff)
+	if err != nil {
+		return nil, fmt.Errorf("unable to get EtcdNodes to delete: %w", err)
+	}
+
+	if err := expectations.ExpectDeletions(key, getEtcdNodeKeys(nodesToDelete)); err != nil {
+		return nil, fmt.Errorf("unable to increment deletion expectations: %w", err)
+	}
+
+	var (
+		wg     sync.WaitGroup
+		errCh  = make(chan error, diff)
+		nodeCh = make(chan *kubernetesimalv1alpha1.EtcdNode, diff)
+	)
+	wg.Add(diff)
+	for _, node := range nodesToDelete {
+		go func(targetNode *kubernetesimalv1alpha1.EtcdNode) {
+			defer wg.Done()
+			if err := c.Delete(ctx, targetNode, &client.DeleteOptions{}); err != nil {
+				nodeKey := client.ObjectKeyFromObject(targetNode).String()
+				expectations.DeletionObserved(key, nodeKey)
+				if !apierrors.IsNotFound(err) {
+					logger.V(2).Info("Failed to delete", "etcdNode", nodeKey)
+					errCh <- err
+				}
+			} else {
+				nodeCh <- targetNode
+			}
+		}(node)
+	}
+	wg.Wait()
+	close(errCh)
+	close(nodeCh)
+
+	for deletedNode := range nodeCh {
+		for i, node := range filteredNodes {
+			if node.UID == deletedNode.UID {
+				filteredNodes = append(filteredNodes[:i], filteredNodes[i+1:]...)
+				break
+			}
+		}
+	}
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return nil, err
+		}
+	default:
+	}
+	return filteredNodes, nil
 }
 
 func isActiveEtcdNode(node *kubernetesimalv1alpha1.EtcdNode) bool {

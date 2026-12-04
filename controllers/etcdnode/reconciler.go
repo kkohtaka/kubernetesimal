@@ -246,7 +246,7 @@ func (r *Reconciler) updateStatus(
 	logger := log.FromContext(ctx)
 
 	switch {
-	case !en.ObjectMeta.DeletionTimestamp.IsZero():
+	case !en.DeletionTimestamp.IsZero():
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseDeleting
 	case status.IsReady():
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseRunning

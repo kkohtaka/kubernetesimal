@@ -151,7 +151,7 @@ func GetValueFromSecretKeySelector(
 	var secret corev1.Secret
 	key := types.NamespacedName{
 		Namespace: namespace,
-		Name:      selector.LocalObjectReference.Name,
+		Name:      selector.Name,
 	}
 	if err := c.Get(ctx, key, &secret); err != nil {
 		return nil, fmt.Errorf("unable to get Secret %s: %w", key, err)
@@ -168,7 +168,7 @@ func GetCertificateFromSecretKeySelector(
 	var secret corev1.Secret
 	key := types.NamespacedName{
 		Namespace: namespace,
-		Name:      selector.LocalObjectReference.Name,
+		Name:      selector.Name,
 	}
 	if err := c.Get(ctx, key, &secret); err != nil {
 		return nil, fmt.Errorf("unable to get Secret for a certificate: %w", err)
@@ -195,7 +195,7 @@ func GetPrivateKeyFromSecretKeySelector(
 	var secret corev1.Secret
 	key := types.NamespacedName{
 		Namespace: namespace,
-		Name:      selector.LocalObjectReference.Name,
+		Name:      selector.Name,
 	}
 	if err := c.Get(ctx, key, &secret); err != nil {
 		return nil, fmt.Errorf("unable to get Secret for a private key: %w", err)

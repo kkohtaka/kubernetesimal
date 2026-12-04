@@ -259,7 +259,7 @@ func (r *Reconciler) reconcileExternalResources(
 		status.SSHPublicKeyRef = sshPublicKeyRef
 	}
 
-	if serviceRef, err := reconcileService(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
+	if serviceRef, err := reconcileService(ctx, r.Client, r.Scheme, obj); err != nil {
 		return status, fmt.Errorf("unable to prepare a service: %w", err)
 	} else {
 		status.ServiceRef = serviceRef
@@ -271,7 +271,7 @@ func (r *Reconciler) reconcileExternalResources(
 		status.EndpointSliceRef = endpointSliceRef
 	}
 
-	if deployment, err := reconcileEtcdNodeDeployment(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
+	if deployment, err := reconcileEtcdNodeDeployment(ctx, r.Client, obj, spec, status); err != nil {
 		return status, fmt.Errorf("unable to prepare EtcdNodeDeployment: %w", err)
 	} else {
 		status.ReadyReplicas = deployment.Status.ReadyReplicas
@@ -288,20 +288,19 @@ func (r *Reconciler) updateStatus(
 
 	status.Replicas = e.Spec.ReplicasOrDefault()
 
-	if !e.GetDeletionTimestamp().IsZero() {
+	switch {
+	case !e.GetDeletionTimestamp().IsZero():
 		status.Phase = kubernetesimalv1alpha1.EtcdPhaseDeleting
-	} else if status.ReadyReplicas != e.Spec.ReplicasOrDefault() {
+	case status.ReadyReplicas != e.Spec.ReplicasOrDefault():
 		if status.IsReadyOnce() && !status.IsReady() {
 			status.Phase = kubernetesimalv1alpha1.EtcdPhaseError
 		} else {
 			status.Phase = kubernetesimalv1alpha1.EtcdPhaseCreating
 		}
-	} else {
-		if status.IsReady() {
-			status.Phase = kubernetesimalv1alpha1.EtcdPhaseRunning
-		} else {
-			status.Phase = kubernetesimalv1alpha1.EtcdPhaseError
-		}
+	case status.IsReady():
+		status.Phase = kubernetesimalv1alpha1.EtcdPhaseRunning
+	default:
+		status.Phase = kubernetesimalv1alpha1.EtcdPhaseError
 	}
 
 	if !apiequality.Semantic.DeepEqual(status, &e.Status) {
