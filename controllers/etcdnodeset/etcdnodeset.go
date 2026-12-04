@@ -25,18 +25,14 @@ SOFTWARE.
 package etcdnodeset
 
 import (
-	"context"
-
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
 
 func syncStatus(
-	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSetSpec,
-	status *kubernetesimalv1alpha1.EtcdNodeSetStatus,
 	nodes []*kubernetesimalv1alpha1.EtcdNode,
 ) *kubernetesimalv1alpha1.EtcdNodeSetStatus {
 	var (

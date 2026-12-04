@@ -94,24 +94,24 @@ func WithCAPrivateKeyRef(caPrivateKeyRef corev1.SecretKeySelector) k8s_object.Ob
 	}
 }
 
-func WithClientCertificateRef(ClientCertificateRef corev1.SecretKeySelector) k8s_object.ObjectOption {
+func WithClientCertificateRef(ref corev1.SecretKeySelector) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		node, ok := o.(*kubernetesimalv1alpha1.EtcdNode)
 		if !ok {
 			return errors.New("not a instance of EtcdNode")
 		}
-		node.Spec.ClientCertificateRef = ClientCertificateRef
+		node.Spec.ClientCertificateRef = ref
 		return nil
 	}
 }
 
-func WithClientPrivateKeyRef(ClientPrivateKeyRef corev1.SecretKeySelector) k8s_object.ObjectOption {
+func WithClientPrivateKeyRef(ref corev1.SecretKeySelector) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		node, ok := o.(*kubernetesimalv1alpha1.EtcdNode)
 		if !ok {
 			return errors.New("not a instance of EtcdNode")
 		}
-		node.Spec.ClientPrivateKeyRef = ClientPrivateKeyRef
+		node.Spec.ClientPrivateKeyRef = ref
 		return nil
 	}
 }

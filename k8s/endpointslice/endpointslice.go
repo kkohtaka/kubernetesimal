@@ -32,7 +32,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	pointerutils "k8s.io/utils/pointer"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -60,13 +60,13 @@ func WithPort(name string, port int32) k8s_object.ObjectOption {
 		}
 		for i := range ep.Ports {
 			if ep.Ports[i].Name != nil && *ep.Ports[i].Name == name {
-				ep.Ports[i].Port = pointerutils.Int32(port)
+				ep.Ports[i].Port = ptr.To(port)
 				return nil
 			}
 		}
 		ep.Ports = append(ep.Ports, discoveryv1.EndpointPort{
-			Name: pointerutils.StringPtr(name),
-			Port: pointerutils.Int32(port),
+			Name: ptr.To(name),
+			Port: ptr.To(port),
 		})
 		return nil
 	}

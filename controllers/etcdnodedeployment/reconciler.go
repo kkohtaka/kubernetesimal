@@ -173,7 +173,7 @@ func (r *Reconciler) reconcileExternalResources(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileExternalResources")
 	defer span.End()
 
-	if newStatus, err := reconcileEtcdNodeSets(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
+	if newStatus, err := reconcileEtcdNodeSets(ctx, r.Client, obj, spec, status); err != nil {
 		return status, fmt.Errorf("unable to reconcile EtcdNodes: %w", err)
 	} else {
 		status = newStatus

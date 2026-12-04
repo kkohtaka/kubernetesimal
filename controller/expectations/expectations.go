@@ -111,13 +111,14 @@ func (r *ControllerExpectations) DeleteExpectations(controllerKey string) {
 // manager.
 func (r *ControllerExpectations) SatisfiedExpectations(controllerKey string) bool {
 	if exp, exists, err := r.GetExpectations(controllerKey); exists {
-		if exp.Fulfilled() {
+		switch {
+		case exp.Fulfilled():
 			klog.V(4).Infof("Controller expectations fulfilled %#v", exp)
 			return true
-		} else if exp.isExpired() {
+		case exp.isExpired():
 			klog.V(4).Infof("Controller expectations expired %#v", exp)
 			return true
-		} else {
+		default:
 			klog.V(4).Infof("Controller still waiting on expectations %#v", exp)
 			return false
 		}
@@ -230,7 +231,7 @@ var UIDSetKeyFunc = func(obj interface{}) (string, error) {
 // UIDTrackingControllerExpectations to remember which UID it has seen/still
 // waiting for.
 type UIDSet struct {
-	sets.String
+	sets.Set[string]
 	key string
 }
 
@@ -253,16 +254,16 @@ type UIDTrackingControllerExpectations struct {
 // GetUIDs is a convenience method to avoid exposing the set of expected uids.
 // The returned set is not thread safe, all modifications must be made holding
 // the uidStoreLock.
-func (u *UIDTrackingControllerExpectations) GetUIDs(controllerKey string) sets.String {
+func (u *UIDTrackingControllerExpectations) GetUIDs(controllerKey string) sets.Set[string] {
 	if uid, exists, err := u.uidStore.GetByKey(controllerKey); err == nil && exists {
-		return uid.(*UIDSet).String
+		return uid.(*UIDSet).Set
 	}
 	return nil
 }
 
 // ExpectDeletions records expectations for the given deleteKeys, against the given controller.
 func (u *UIDTrackingControllerExpectations) ExpectDeletions(rcKey string, deletedKeys []string) error {
-	expectedUIDs := sets.NewString()
+	expectedUIDs := sets.New[string]()
 	for _, k := range deletedKeys {
 		expectedUIDs.Insert(k)
 	}

@@ -33,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_service "github.com/kkohtaka/kubernetesimal/k8s/service"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -56,8 +55,6 @@ func reconcileService(
 	c client.Client,
 	scheme *runtime.Scheme,
 	obj client.Object,
-	_ *kubernetesimalv1alpha1.EtcdSpec,
-	status *kubernetesimalv1alpha1.EtcdStatus,
 ) (*corev1.LocalObjectReference, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileService")
