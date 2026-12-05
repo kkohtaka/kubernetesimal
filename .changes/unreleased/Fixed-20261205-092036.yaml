@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The status of an Etcd object now follows its members by itself: a member that becomes ready shows in status.readyReplicas, status.phase, and the conditions within 30 seconds, and one that stops being ready within five minutes. Before, the status changed only when something else touched the Etcd object. An Etcd object whose login password Secret does not exist yet now continues within a minute after the Secret is created, instead of waiting for a retry that could take much longer.'
+time: 2026-12-05T09:20:36.594034321Z

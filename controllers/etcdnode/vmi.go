@@ -311,6 +311,9 @@ func getUserDataSecrets(
 			obj.GetNamespace(),
 			spec.LoginPasswordSecretKeySelector,
 		); err != nil {
+			if apierrors.IsNotFound(err) {
+				return userDataSecrets{}, errors.NewRequeueError("waiting for a login password prepared").Wrap(err)
+			}
 			return userDataSecrets{}, fmt.Errorf("unable to get a login password: %w", err)
 		} else {
 			loginPassword = string(v)

@@ -88,6 +88,11 @@ func maxConcurrentReconciles(configured int) int {
 //+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 
+// waitDelay is how long the reconciler waits before it looks again for something that it waits for and that does not
+// say how long to wait. Some of what it waits for, such as a Secret that the user creates, is not watched, and without
+// a delay the reconciler would never look again.
+const waitDelay = 5 * time.Second
+
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -112,6 +117,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		if errors.ShouldRequeue(err) {
 			delay := errors.GetDelay(err)
+			if delay <= 0 {
+				delay = waitDelay
+			}
 			logger.V(2).Info(
 				"Reconciliation will be requeued.",
 				"reason", err,

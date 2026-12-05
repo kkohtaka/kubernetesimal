@@ -34,11 +34,14 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
@@ -65,6 +68,11 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes,verbs=get;list;watch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes/status,verbs=get
 //+kubebuilder:rbac:groups=kubevirt.io,resources=virtualmachineinstances,verbs=get;list;watch
+
+// waitDelay is how long the reconciler waits before it looks again for something that it waits for and that does not
+// say how long to wait. Some of what it waits for, such as a Secret that the user creates, is not watched, and without
+// a delay the reconciler would never look again.
+const waitDelay = 5 * time.Second
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -94,6 +102,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		if errors.ShouldRequeue(err) {
 			delay := errors.GetDelay(err)
+			if delay <= 0 {
+				delay = waitDelay
+			}
 			logger.V(2).Info(
 				"Reconciliation will be requeued.",
 				"reason", err,
@@ -272,7 +283,7 @@ func (r *Reconciler) reconcileExternalResources(
 		status.EndpointSliceRef = endpointSliceRef
 	}
 
-	if deployment, err := reconcileEtcdNodeDeployment(ctx, r.Client, obj, spec, status); err != nil {
+	if deployment, err := reconcileEtcdNodeDeployment(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
 		return status, fmt.Errorf("unable to prepare EtcdNodeDeployment: %w", err)
 	} else {
 		status.ReadyReplicas = deployment.Status.ReadyReplicas
@@ -338,9 +349,23 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&kubernetesimalv1alpha1.EtcdNodeDeployment{},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
-		Owns(
+		Watches(
 			&kubernetesimalv1alpha1.EtcdNode{},
+			handler.EnqueueRequestsFromMapFunc(etcdOfNode),
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
 		Complete(r)
+}
+
+// etcdOfNode maps an EtcdNode to the Etcd object that it is a member of. The EtcdNode is owned by an EtcdNodeSet, two
+// levels below the Etcd object, so the labels that the Etcd object gives its members say which one it is.
+func etcdOfNode(_ context.Context, node client.Object) []reconcile.Request {
+	labels := node.GetLabels()
+	name, ok := labels[partOfLabel]
+	if !ok || name == "" || labels[managedByLabel] != managedByValue {
+		return nil
+	}
+	return []reconcile.Request{
+		{NamespacedName: types.NamespacedName{Namespace: node.GetNamespace(), Name: name}},
+	}
 }
