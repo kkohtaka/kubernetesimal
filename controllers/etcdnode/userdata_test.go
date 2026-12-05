@@ -155,7 +155,9 @@ func TestGetUserDataSecrets(t *testing.T) {
 		{name: "the CA certificate fails", failing: "ca-cert", want: "unable to get a CA certificate"},
 		{name: "no CA private key", missing: "ca-key", want: "waiting for a CA private key prepared", wantRequeue: true},
 		{name: "the CA private key fails", failing: "ca-key", want: "unable to get a CA private key"},
-		{name: "no login password", missing: "password", want: "unable to get a login password"},
+		// ETCD-026: a password Secret that does not exist yet is waited for, like the other Secrets.
+		{name: "no login password", missing: "password", want: "waiting for a login password prepared", wantRequeue: true},
+		{name: "the login password fails", failing: "password", want: "unable to get a login password"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, spec, _ := testEtcdNode()
