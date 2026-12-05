@@ -25,10 +25,20 @@ SOFTWARE.
 package etcd
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	kubevirtv1 "kubevirt.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
 
 func TestGetIPv4Addresses(t *testing.T) {
@@ -73,5 +83,131 @@ func TestGetIPv4Addresses(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// testEndpoint is what the test reads back of one endpoint of the EndpointSlice.
+type testEndpoint struct {
+	Addresses   []string
+	Ready       bool
+	Terminating bool
+	Target      string
+}
+
+// TestReconcileEndpointSlice pins which members the EndpointSlice of the cluster Service lists, with which addresses
+// and conditions. The tests of the requirements reach the same code in envtest, but whether they pass through the
+// branches for a member without a machine or an address depends on timing there.
+func TestReconcileEndpointSlice(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		clientgoscheme.AddToScheme, kubernetesimalv1alpha1.AddToScheme, kubevirtv1.AddToScheme,
+	} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const namespace = "test"
+	e := &kubernetesimalv1alpha1.Etcd{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd", UID: "etcd-uid"}}
+	deleting := metav1.Now()
+
+	node := func(namespace, name, vmi string, ready bool, deleted bool) *kubernetesimalv1alpha1.EtcdNode {
+		n := &kubernetesimalv1alpha1.EtcdNode{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, Labels: newEtcdNodeTemplateSpecLabels(e)},
+		}
+		if vmi != "" {
+			n.Status.VirtualMachineInstanceRef = &corev1.LocalObjectReference{Name: vmi}
+		}
+		if ready {
+			n.Status.Conditions = []kubernetesimalv1alpha1.EtcdNodeCondition{
+				{Type: kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, Status: corev1.ConditionTrue},
+			}
+		}
+		if deleted {
+			n.DeletionTimestamp = &deleting
+			n.Finalizers = []string{"test"}
+		}
+		return n
+	}
+	machine := func(namespace, name string, deleted bool, addresses ...string) *kubevirtv1.VirtualMachineInstance {
+		vmi := &kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+		if len(addresses) > 0 {
+			vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{
+				{Name: "default", IP: addresses[0], IPs: addresses},
+			}
+		}
+		if deleted {
+			vmi.DeletionTimestamp = &deleting
+			vmi.Finalizers = []string{"test"}
+		}
+		return vmi
+	}
+
+	objects := []client.Object{
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd"}},
+		// Listed: ready, not ready, being removed, and with a machine that is being deleted.
+		node(namespace, "ready", "vmi-ready", true, false),
+		machine(namespace, "vmi-ready", false, "10.244.0.1", "fd00::1"),
+		node(namespace, "not-ready", "vmi-not-ready", false, false),
+		machine(namespace, "vmi-not-ready", false, "10.244.0.2"),
+		node(namespace, "removed", "vmi-removed", true, true),
+		machine(namespace, "vmi-removed", false, "10.244.0.3"),
+		node(namespace, "machine-deleted", "vmi-machine-deleted", true, false),
+		machine(namespace, "vmi-machine-deleted", true, "10.244.0.4"),
+		// Not listed: no machine yet, a machine that is gone, a machine without an IPv4 address.
+		node(namespace, "no-machine", "", true, false),
+		node(namespace, "machine-gone", "vmi-gone", true, false),
+		node(namespace, "no-address", "vmi-no-address", true, false),
+		machine(namespace, "vmi-no-address", false, "fd00::5"),
+		// Not listed: a member of an Etcd object with the same name in another namespace.
+		node("other", "elsewhere", "vmi-elsewhere", true, false),
+		machine("other", "vmi-elsewhere", false, "10.244.0.6"),
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+
+	ref, err := reconcileEndpointSlice(
+		context.Background(),
+		c,
+		scheme,
+		e,
+		&kubernetesimalv1alpha1.EtcdSpec{},
+		&kubernetesimalv1alpha1.EtcdStatus{ServiceRef: &corev1.LocalObjectReference{Name: "etcd"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var slice discoveryv1.EndpointSlice
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: namespace, Name: ref.Name}, &slice); err != nil {
+		t.Fatal(err)
+	}
+	if got := slice.Labels[discoveryv1.LabelServiceName]; got != "etcd" {
+		t.Errorf("got the Service name label %q, want %q", got, "etcd")
+	}
+	got := map[string]testEndpoint{}
+	for _, ep := range slice.Endpoints {
+		got[*ep.Hostname] = testEndpoint{
+			Addresses:   ep.Addresses,
+			Ready:       *ep.Conditions.Ready,
+			Terminating: *ep.Conditions.Terminating,
+			Target:      ep.TargetRef.Kind + "/" + ep.TargetRef.Name,
+		}
+	}
+	want := map[string]testEndpoint{
+		"ready": {
+			Addresses: []string{"10.244.0.1"}, Ready: true, Target: "VirtualMachineInstance/vmi-ready",
+		},
+		"not-ready": {
+			Addresses: []string{"10.244.0.2"}, Target: "VirtualMachineInstance/vmi-not-ready",
+		},
+		"removed": {
+			Addresses: []string{"10.244.0.3"}, Terminating: true, Target: "VirtualMachineInstance/vmi-removed",
+		},
+		"machine-deleted": {
+			Addresses: []string{"10.244.0.4"}, Terminating: true, Target: "VirtualMachineInstance/vmi-machine-deleted",
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got the endpoints\n%+v\nwant\n%+v", got, want)
 	}
 }
