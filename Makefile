@@ -69,9 +69,14 @@ COVERAGE_MIN ?= 80
 # Generated code and the wiring in main.go are not judged.
 COVERAGE_EXCLUDE ?= (^|/)zz_generated\.|^main\.go$$
 
+# Files that Git does not track yet count as changed too, as diffs against an empty file. git diff --no-index exits
+# with 1 when the files differ, which they always do here.
 .PHONY: cover-check
 cover-check: ## Check that the code changed since BASE is covered by tests. Needs cover.out from 'make test'.
-	git diff -U0 $(MERGE_BASE) -- '*.go' | go run ./hack/covercheck \
+	{ git diff -U0 $(MERGE_BASE) -- '*.go'; \
+	  git ls-files --others --exclude-standard -- '*.go' | while IFS= read -r file; do \
+	    git diff --no-index -U0 -- /dev/null "$$file" || [ $$? -eq 1 ]; \
+	  done; } | go run ./hack/covercheck \
 		-profile cover.out -module $(shell go list -m) -min $(COVERAGE_MIN) -exclude '$(COVERAGE_EXCLUDE)'
 
 .PHONY: api-check

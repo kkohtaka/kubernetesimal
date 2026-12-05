@@ -86,6 +86,23 @@ func TestCheckPassesWhenImplementedRequirementsAreClaimed(t *testing.T) {
 	assert.Empty(t, r.Claims["GAMMA-001"])
 }
 
+func TestRequirementsContinueOnIndentedLines(t *testing.T) {
+	r, err := check(copyFixture(t, "ok"), "docs/specs")
+	require.NoError(t, err)
+
+	require.Len(t, r.Specs, 3)
+	assert.Equal(t, []requirement{
+		{ID: "BETA-001", Text: "Not implemented yet.", Line: 6},
+		{ID: "BETA-002", Text: "Spans three lines.", Line: 7},
+		{ID: "BETA-003", Text: "Ends before a nested list:", Line: 12},
+		{ID: "BETA-004", Text: "Ends before a line that is not indented.", Line: 14},
+	}, r.Specs[1].Requirements)
+
+	var out bytes.Buffer
+	r.write(&out)
+	assert.Contains(t, out.String(), "| `docs/specs/beta/spec.md` | approved | **BETA-002** Spans three lines. | — |")
+}
+
 func TestCheckReportsEveryKindOfProblem(t *testing.T) {
 	r, err := check(copyFixture(t, "bad"), "docs/specs")
 	require.NoError(t, err)

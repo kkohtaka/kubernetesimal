@@ -91,6 +91,24 @@ func TestParseDiffCollectsAddedLinesOfGoSources(t *testing.T) {
 	}, changed)
 }
 
+func TestParseDiffCollectsTheLinesOfAnUntrackedFile(t *testing.T) {
+	// make cover-check passes untracked files as git diff --no-index -U0 -- /dev/null <file> prints them.
+	untracked := `diff --git a/pkg/new.go b/pkg/new.go
+new file mode 100644
+index 0000000..8b0078b
+--- /dev/null
++++ b/pkg/new.go
+@@ -0,0 +1,3 @@
++package pkg
++
++func F() {}
+`
+	changed, err := parseDiff(strings.NewReader(untracked), nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]map[int]bool{"pkg/new.go": {1: true, 2: true, 3: true}}, changed)
+}
+
 func TestEvaluateCountsOnlyBlocksThatOverlapChangedLines(t *testing.T) {
 	changed, err := parseDiff(strings.NewReader(diff), regexp.MustCompile(`zz_generated`))
 	require.NoError(t, err)

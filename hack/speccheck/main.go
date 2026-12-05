@@ -25,7 +25,8 @@ SOFTWARE.
 // Command speccheck verifies that the requirements in docs/specs are traceable to tests.
 //
 // A requirement is a list item in docs/specs/<name>/spec.md that starts with a bold identifier, such as
-// "- **ETCD-012**: ...". A test claims a requirement by putting the identifier in square brackets in its name, such as
+// "- **ETCD-012**: ...". Its text continues on the indented lines that follow, up to a blank line, a line that is not
+// indented, or the next list item. A test claims a requirement by putting the identifier in square brackets in its name, such as
 // It("[ETCD-012] adds members one at a time", ...).
 //
 // The check fails when an identifier is defined twice, when a test claims an identifier that no specification
@@ -54,6 +55,7 @@ const (
 
 var (
 	requirementPattern = regexp.MustCompile(`^\s*[-*]\s+\*\*([A-Z][A-Z0-9]*-[0-9]{3})\*\*:?\s*(.*)$`)
+	listItemPattern    = regexp.MustCompile(`^\s*([-*+]|[0-9]+[.)])\s`)
 	claimPattern       = regexp.MustCompile(`\[([A-Z][A-Z0-9]*-[0-9]{3})\]`)
 	skippedDirs        = map[string]bool{".git": true, "bin": true, "testbin": true, "testdata": true, "vendor": true}
 )
@@ -228,6 +230,8 @@ func parseSpec(path string) (spec, error) {
 
 	var s spec
 	inFrontMatter := false
+	// current is the requirement whose text the following indented lines continue, or nil.
+	var current *requirement
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for line := 1; scanner.Scan(); line++ {
@@ -244,9 +248,25 @@ func parseSpec(path string) (spec, error) {
 		}
 		if m := requirementPattern.FindStringSubmatch(text); m != nil {
 			s.Requirements = append(s.Requirements, requirement{ID: m[1], Text: m[2], Line: line})
+			current = &s.Requirements[len(s.Requirements)-1]
+			continue
 		}
+		if current != nil && isContinuation(text) {
+			current.Text = strings.TrimSpace(current.Text + " " + strings.TrimSpace(text))
+			continue
+		}
+		current = nil
 	}
 	return s, scanner.Err()
+}
+
+// isContinuation tells whether a line continues the list item above it: it is indented, not blank, and does not start a
+// list item of its own.
+func isContinuation(text string) bool {
+	if strings.TrimSpace(text) == "" || listItemPattern.MatchString(text) {
+		return false
+	}
+	return text[0] == ' ' || text[0] == '\t'
 }
 
 // loadClaims finds every requirement identifier in square brackets in the Go test files under root.
