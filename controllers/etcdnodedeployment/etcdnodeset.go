@@ -38,7 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	intstrutil "k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -93,22 +93,12 @@ func reconcileEtcdNodeSets(
 	// Clip oldSets so that appending newSet never writes into the backing array of oldSets.
 	allSets := append(slices.Clip(oldSets), newSet)
 
-	// Scale up, if we can.
-	scaledUp, err := reconcileNewEtcdNodeSet(ctx, c, spec, allSets, newSet)
+	counts, err := countEtcdNodes(ctx, c, deployment.GetNamespace(), allSets)
 	if err != nil {
 		return nil, err
 	}
-	if scaledUp {
-		return syncRolloutStatus(ctx, deployment, status, allSets, newSet), nil
-	}
-
-	// Scale down, if we can.
-	scaledDown, err := reconcileOldEtcdNodeSets(ctx, c, spec, allSets, filterActiveEtcdNodeSets(oldSets), newSet)
-	if err != nil {
+	if err := stepRollout(ctx, c, spec, newSet, oldSets, counts); err != nil {
 		return nil, err
-	}
-	if scaledDown {
-		return syncRolloutStatus(ctx, deployment, status, allSets, newSet), nil
 	}
 
 	if deploymentComplete(deployment, spec, status) {
@@ -117,6 +107,122 @@ func reconcileEtcdNodeSets(
 		}
 	}
 	return syncRolloutStatus(ctx, deployment, status, allSets, newSet), nil
+}
+
+// etcdNodeCounts counts the EtcdNodes of one EtcdNodeSet.
+type etcdNodeCounts struct {
+	// active is the number of EtcdNodes that are not being deleted.
+	active int
+	// ready is the number of active EtcdNodes that are ready.
+	ready int
+	// deleting is the number of EtcdNodes that are being deleted.
+	deleting int
+}
+
+// countEtcdNodes counts the EtcdNodes of each of the given EtcdNodeSets, by the UID of the set.
+func countEtcdNodes(
+	ctx context.Context,
+	c client.Client,
+	namespace string,
+	sets []*kubernetesimalv1alpha1.EtcdNodeSet,
+) (map[types.UID]*etcdNodeCounts, error) {
+	counts := make(map[types.UID]*etcdNodeCounts, len(sets))
+	for _, set := range sets {
+		counts[set.UID] = &etcdNodeCounts{}
+	}
+	var nodes kubernetesimalv1alpha1.EtcdNodeList
+	if err := c.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
+		return nil, fmt.Errorf("unable to list EtcdNodes: %w", err)
+	}
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		ref := metav1.GetControllerOf(node)
+		if ref == nil {
+			continue
+		}
+		count, ok := counts[ref.UID]
+		if !ok {
+			continue
+		}
+		switch {
+		case !node.DeletionTimestamp.IsZero():
+			count.deleting++
+		case node.Status.IsReady():
+			count.active++
+			count.ready++
+		default:
+			count.active++
+		}
+	}
+	return counts, nil
+}
+
+// stepRollout takes one step towards spec.replicas EtcdNodes of the new EtcdNodeSet and none of the old ones, by
+// changing the replicas of at most one EtcdNodeSet by one. Members join and leave the cluster one at a time:
+//
+//   - Nothing changes while an EtcdNode is being deleted.
+//   - Old EtcdNodeSets never grow.
+//   - An old EtcdNode that is not ready is removed first. That does not make the cluster less available.
+//   - An old EtcdNode that is ready is removed only while more than spec.replicas EtcdNodes are ready, so that a
+//     replacement never leaves fewer than spec.replicas ready members.
+//   - An EtcdNode is added only when every EtcdNode is ready, and only up to spec.replicas EtcdNodes, plus one while
+//     old ones are left.
+func stepRollout(
+	ctx context.Context,
+	c client.Client,
+	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
+	newSet *kubernetesimalv1alpha1.EtcdNodeSet,
+	oldSets []*kubernetesimalv1alpha1.EtcdNodeSet,
+	counts map[types.UID]*etcdNodeCounts,
+) error {
+	logger := log.FromContext(ctx)
+
+	total, ready := 0, 0
+	for _, count := range counts {
+		if count.deleting > 0 {
+			logger.V(4).Info("Waiting for an EtcdNode to be deleted.")
+			return nil
+		}
+		total += count.active
+		ready += count.ready
+	}
+
+	sort.Sort(etcdNodeSetsByCreationTimestamp(oldSets))
+	for _, set := range oldSets {
+		if count := counts[set.UID]; int(*set.Spec.Replicas) > count.active {
+			if err := scaleEtcdNodeSet(ctx, c, set, intconv.ClampToInt32(count.active)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, set := range oldSets {
+		if count := counts[set.UID]; count.ready < count.active {
+			return scaleEtcdNodeSet(ctx, c, set, intconv.ClampToInt32(count.active-1))
+		}
+	}
+
+	replicas := int(*spec.Replicas)
+	newCount := counts[newSet.UID]
+	oldTotal := total - newCount.active
+
+	if newCount.active > replicas {
+		return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active-1))
+	}
+	if oldTotal > 0 && ready > replicas {
+		for _, set := range oldSets {
+			if count := counts[set.UID]; count.active > 0 {
+				return scaleEtcdNodeSet(ctx, c, set, intconv.ClampToInt32(count.active-1))
+			}
+		}
+	}
+	limit := replicas
+	if oldTotal > 0 {
+		limit++
+	}
+	if newCount.active < replicas && ready == total && total < limit {
+		return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active+1))
+	}
+	return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active))
 }
 
 func getEtcdNodeSetsForEtcdNodeDeployment(
@@ -172,88 +278,6 @@ func getAllEtcdNodeSetsAndSyncRevision(
 	} else {
 		return newSet, allOldSets, newRevision, collision, nil
 	}
-}
-
-func reconcileNewEtcdNodeSet(
-	ctx context.Context,
-	c client.Client,
-	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
-	allSets []*kubernetesimalv1alpha1.EtcdNodeSet,
-	newSet *kubernetesimalv1alpha1.EtcdNodeSet,
-) (bool, error) {
-	ctx, span := tracing.FromContext(ctx).Start(ctx, "reconcileNewEtcdNodeSet")
-	defer span.End()
-
-	if *(newSet.Spec.Replicas) == *(spec.Replicas) {
-		return false, nil
-	}
-	if *(newSet.Spec.Replicas) > *(spec.Replicas) {
-		scaled, _, err := scaleEtcdNodeSet(ctx, c, spec, newSet, *(spec.Replicas))
-		return scaled, err
-	}
-	newReplicasCount, err := newEtcdNodeSetNewReplicas(spec, allSets, *newSet.Spec.Replicas)
-	if err != nil {
-		return false, err
-	}
-	scaled, _, err := scaleEtcdNodeSet(ctx, c, spec, newSet, newReplicasCount)
-	return scaled, err
-}
-
-func reconcileOldEtcdNodeSets(
-	ctx context.Context,
-	c client.Client,
-	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
-	allSets, oldSets []*kubernetesimalv1alpha1.EtcdNodeSet,
-	newSet *kubernetesimalv1alpha1.EtcdNodeSet,
-) (bool, error) {
-	logger := log.FromContext(ctx)
-
-	ctx, span := tracing.FromContext(ctx).Start(ctx, "reconcileOldEtcdNodeSets")
-	defer span.End()
-
-	oldNodesCount := getEtcdNodeCountForEtcdNodeSets(oldSets)
-	if oldNodesCount == 0 {
-		// Can't scale down further
-		return false, nil
-	}
-
-	allNodesCount := getEtcdNodeCountForEtcdNodeSets(allSets)
-	logger.V(4).Info(
-		"New EtcdNodeSet has available pods.",
-		"etcdNodeSet", client.ObjectKeyFromObject(newSet).String(),
-		"availableReplicas", newSet.Status.AvailableReplicas,
-	)
-	maxUnavailable := maxUnavailable(spec)
-
-	minAvailable := *(spec.Replicas) - maxUnavailable
-	newSetUnavailableNodesCount := *(newSet.Spec.Replicas) - newSet.Status.AvailableReplicas
-	maxScaledDown := allNodesCount - minAvailable - newSetUnavailableNodesCount
-	if maxScaledDown <= 0 {
-		return false, nil
-	}
-
-	oldSets, cleanupCount, err := cleanupUnhealthyReplicas(ctx, c, spec, oldSets, maxScaledDown)
-	if err != nil {
-		return false, nil
-	}
-	logger.V(4).Info(
-		"Unhealthy replicas are cleaned up.",
-		"cleanupCount", cleanupCount,
-	)
-
-	// Scale down old EtcdNodeSets, need check maxUnavailable to ensure we can scale down
-	allSets = append(slices.Clip(oldSets), newSet)
-	scaledDownCount, err := scaleDownOldReplicaSetsForRollingUpdate(ctx, c, spec, allSets, oldSets)
-	if err != nil {
-		return false, nil
-	}
-	logger.V(4).Info(
-		"Old EtcdNodeSets are scaled down.",
-		"scaleDownCount", scaledDownCount,
-	)
-
-	totalScaledDown := cleanupCount + scaledDownCount
-	return totalScaledDown > 0, nil
 }
 
 func findOldEtcdNodeSets(
@@ -340,10 +364,8 @@ func getNewEtcdNodeSet(
 			ctx,
 			deployment,
 			existingNewSet.Annotations,
-			spec,
 			newRevisionString,
 			oldRevisionString,
-			true,
 			maxRevHistoryLengthInChars,
 		)
 		op, updatedSet, err := k8s_etcdnodeset.Reconcile(
@@ -378,20 +400,13 @@ func getNewEtcdNodeSet(
 	// Add podTemplateHash label to selector.
 	newSetSelector := cloneSelectorAndAddLabel(spec.Selector, defaultDeploymentUniqueLabelKey, nodeTemplateSpecHash)
 
-	newSetReplicas, err := newEtcdNodeSetNewReplicas(spec, oldSets, 0)
-	if err != nil {
-		return nil, 0, false, fmt.Errorf("unable to calculate a number of replicas for a new EtcdNodeSet: %w", err)
-	}
-
 	newSetAnnotations := make(map[string]string)
 	newEtcdNodeSetAnnotations(
 		ctx,
 		deployment,
 		newSetAnnotations,
-		spec,
 		newRevisionString,
 		oldRevisionString,
-		false,
 		maxRevHistoryLengthInChars,
 	)
 
@@ -405,7 +420,8 @@ func getNewEtcdNodeSet(
 		k8s_object.WithAnnotations(newSetAnnotations),
 		k8s_object.WithLabels(newSetTemplate.GetLabels()),
 		k8s_object.WithOwner(deployment, c.Scheme()),
-		k8s_etcdnodeset.WithReplicas(newSetReplicas),
+		// The rollout adds its EtcdNodes one at a time.
+		k8s_etcdnodeset.WithReplicas(0),
 		k8s_etcdnodeset.WithTemplate(newSetTemplate),
 		k8s_etcdnodeset.WithSelector(newSetSelector),
 	)
@@ -541,14 +557,6 @@ const (
 	RevisionAnnotation = "etcdnodedeployment.kubernetesimal.kkohtaka.org/revision"
 	// RevisionHistoryAnnotation maintains the history of all old revisions that an EtcdNodeSet has served for a deployment.
 	RevisionHistoryAnnotation = "etcdnodedeployment.kubernetesimal.kkohtaka.org/revision-history"
-	// DesiredReplicasAnnotation is the desired replicas for a deployment recorded as an annotation
-	// in its EtcdNodeSets. Helps in separating scaling events from the rollout process and for
-	// determining if the new EtcdNodeSet for a deployment is really saturated.
-	DesiredReplicasAnnotation = "etcdnodedeployment.kubernetesimal.kkohtaka.org/desired-replicas"
-	// MaxReplicasAnnotation is the maximum replicas a deployment can have at a given point, which
-	// is deployment.spec.replicas + maxSurge. Used by the underlying EtcdNodeSets to estimate their
-	// proportions in case the deployment has surge replicas.
-	MaxReplicasAnnotation = "etcdnodedeployment.kubernetesimal.kkohtaka.org/max-replicas"
 )
 
 // revision returns the revision number of the input object.
@@ -570,10 +578,8 @@ func newEtcdNodeSetAnnotations(
 	ctx context.Context,
 	deployment client.Object,
 	annotations map[string]string,
-	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
 	newRevision string,
 	oldRevision string,
-	exists bool,
 	revHistoryLimitInChars int,
 ) map[string]string {
 	logger := log.FromContext(ctx)
@@ -635,10 +641,6 @@ func newEtcdNodeSetAnnotations(
 			}
 		}
 	}
-	// If the new EtcdNodeSet is about to be created, we need to add replica annotations to it.
-	if !exists {
-		annotations = setReplicasAnnotations(annotations, *(spec.Replicas), *(spec.Replicas)+maxSurge(spec))
-	}
 	return annotations
 }
 
@@ -663,118 +665,10 @@ func copyAnnotationsToEtcdNodeSet(
 var annotationsToSkip = map[string]bool{
 	RevisionAnnotation:        true,
 	RevisionHistoryAnnotation: true,
-	DesiredReplicasAnnotation: true,
-	MaxReplicasAnnotation:     true,
 }
 
 func skipCopyAnnotation(key string) bool {
 	return annotationsToSkip[key]
-}
-
-// setReplicasAnnotations sets the desiredReplicas and maxReplicas into the annotations
-func setReplicasAnnotations(
-	annotations map[string]string,
-	desiredReplicas, maxReplicas int32,
-) map[string]string {
-	if annotations == nil {
-		annotations = make(map[string]string)
-	}
-	desiredString := fmt.Sprintf("%d", desiredReplicas)
-	if hasString := annotations[DesiredReplicasAnnotation]; hasString != desiredString {
-		annotations[DesiredReplicasAnnotation] = desiredString
-	}
-	maxString := fmt.Sprintf("%d", maxReplicas)
-	if hasString := annotations[MaxReplicasAnnotation]; hasString != maxString {
-		annotations[MaxReplicasAnnotation] = maxString
-	}
-	return annotations
-}
-
-func withDesiredReplicasAnnotation(desiredReplicas int32) k8s_object.ObjectOption {
-	return k8s_object.WithAnnotation(DesiredReplicasAnnotation, fmt.Sprintf("%d", desiredReplicas))
-}
-
-func withMaxReplicasAnnotation(maxReplicas int32) k8s_object.ObjectOption {
-	return k8s_object.WithAnnotation(MaxReplicasAnnotation, fmt.Sprintf("%d", maxReplicas))
-}
-
-// maxSurge returns the maximum surge pods a rolling deployment can take.
-func maxSurge(spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec) int32 {
-	// Error caught by validation
-	maxSurge, _, _ := resolveFenceposts(
-		spec.RollingUpdate.MaxSurge,
-		spec.RollingUpdate.MaxUnavailable,
-		*(spec.Replicas),
-	)
-	return maxSurge
-}
-
-// resolveFenceposts resolves both maxSurge and maxUnavailable. This needs to happen in one step. For example:
-//
-// 2 desired, max unavailable 1%, surge 0% - should scale old(-1), then new(+1), then old(-1), then new(+1)
-// 1 desired, max unavailable 1%, surge 0% - should scale old(-1), then new(+1)
-// 2 desired, max unavailable 25%, surge 1% - should scale new(+1), then old(-1), then new(+1), then old(-1)
-// 1 desired, max unavailable 25%, surge 1% - should scale new(+1), then old(-1)
-// 2 desired, max unavailable 0%, surge 1% - should scale new(+1), then old(-1), then new(+1), then old(-1)
-// 1 desired, max unavailable 0%, surge 1% - should scale new(+1), then old(-1)
-func resolveFenceposts(maxSurge, maxUnavailable *intstrutil.IntOrString, desired int32) (int32, int32, error) {
-	surge, err := intstrutil.GetScaledValueFromIntOrPercent(
-		intstrutil.ValueOrDefault(maxSurge, intstrutil.FromInt(0)),
-		int(desired),
-		true,
-	)
-	if err != nil {
-		return 0, 0, err
-	}
-	unavailable, err := intstrutil.GetScaledValueFromIntOrPercent(
-		intstrutil.ValueOrDefault(maxUnavailable, intstrutil.FromInt(0)),
-		int(desired),
-		false,
-	)
-	if err != nil {
-		return 0, 0, err
-	}
-
-	if surge == 0 && unavailable == 0 {
-		// Validation should never allow the user to explicitly use zero values for both maxSurge
-		// maxUnavailable. Due to rounding down maxUnavailable though, it may resolve to zero.
-		// If both fenceposts resolve to zero, then we should set maxUnavailable to 1 on the
-		// theory that surge might not work due to quota.
-		unavailable = 1
-	}
-
-	return intconv.ClampToInt32(surge), intconv.ClampToInt32(unavailable), nil
-}
-
-func newEtcdNodeSetNewReplicas(
-	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
-	allSets []*kubernetesimalv1alpha1.EtcdNodeSet,
-	currentSpecReplicas int32,
-) (int32, error) {
-	// Check if we can scale up.
-	maxSurge, err := intstrutil.GetScaledValueFromIntOrPercent(
-		spec.RollingUpdate.MaxSurge,
-		int(*(spec.Replicas)),
-		true,
-	)
-	if err != nil {
-		return 0, err
-	}
-
-	// Find the total number of nodes
-	currentNodeCount := getReplicaCountForEtcdNodeSets(allSets)
-	maxTotalNodes := *(spec.Replicas) + intconv.ClampToInt32(maxSurge)
-	if currentNodeCount >= maxTotalNodes {
-		// Cannot scale up.
-		return currentSpecReplicas, nil
-	}
-
-	// Scale up.
-	scaleUpCount := maxTotalNodes - currentNodeCount
-
-	// Do not exceed the number of desired replicas.
-	scaleUpCount = min(scaleUpCount, *(spec.Replicas)-currentSpecReplicas)
-	return currentSpecReplicas + scaleUpCount, nil
 }
 
 // getReplicaCountForEtcdNodeSets returns the sum of Replicas of the given EtcdNodeSets.
@@ -831,129 +725,34 @@ func getReadyReplicaCountForEtcdNodeSets(replicaSets []*kubernetesimalv1alpha1.E
 	return totalReadyReplicas
 }
 
+// scaleEtcdNodeSet sets the replicas of an EtcdNodeSet.
 func scaleEtcdNodeSet(
 	ctx context.Context,
 	c client.Client,
-	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
 	set *kubernetesimalv1alpha1.EtcdNodeSet,
 	newReplicas int32,
-) (bool, *kubernetesimalv1alpha1.EtcdNodeSet, error) {
+) error {
 	if *(set.Spec.Replicas) == newReplicas {
-		return false, set, nil
+		return nil
 	}
-	op, newSet, err := k8s_etcdnodeset.Reconcile(
+	if _, _, err := k8s_etcdnodeset.Reconcile(
 		ctx,
 		c,
 		set.Name,
 		set.Namespace,
-		withDesiredReplicasAnnotation(*spec.Replicas),
-		withMaxReplicasAnnotation(*(spec.Replicas)+maxSurge(spec)),
 		k8s_etcdnodeset.WithReplicas(newReplicas),
 		k8s_etcdnodeset.WithSelector(set.Spec.Selector),
 		k8s_etcdnodeset.WithTemplate(set.Spec.Template),
+	); err != nil {
+		return fmt.Errorf("unable to scale EtcdNodeSet: %w", err)
+	}
+	log.FromContext(ctx).Info(
+		"EtcdNodeSet was scaled.",
+		"etcdNodeSet", client.ObjectKeyFromObject(set).String(),
+		"from", *(set.Spec.Replicas),
+		"to", newReplicas,
 	)
-	if err != nil {
-		return false, nil, fmt.Errorf("unable to scale EtcdNodeSet: %w", err)
-	}
-	return op != controllerutil.OperationResultNone, newSet, nil
-}
-
-// getEtcdNodeCountForEtcdNodeSets returns the sum of Replicas of the given EtcdNodeSets.
-func getEtcdNodeCountForEtcdNodeSets(
-	replicaSets []*kubernetesimalv1alpha1.EtcdNodeSet,
-) int32 {
-	totalReplicas := int32(0)
-	for _, set := range replicaSets {
-		if set != nil {
-			totalReplicas += *(set.Spec.Replicas)
-		}
-	}
-	return totalReplicas
-}
-
-// maxUnavailable returns the maximum unavailable pods a rolling deployment can take.
-func maxUnavailable(spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec) int32 {
-	if *(spec.Replicas) == 0 {
-		return int32(0)
-	}
-	// Error caught by validation
-	_, maxUnavailable, _ := resolveFenceposts(
-		spec.RollingUpdate.MaxSurge,
-		spec.RollingUpdate.MaxUnavailable,
-		*(spec.Replicas),
-	)
-	if maxUnavailable > *spec.Replicas {
-		return *spec.Replicas
-	}
-	return maxUnavailable
-}
-
-// cleanupUnhealthyReplicas will scale down old EtcdNodeSets with unhealthy replicas, so that all unhealthy replicas will be deleted.
-func cleanupUnhealthyReplicas(
-	ctx context.Context,
-	c client.Client,
-	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
-	oldSets []*kubernetesimalv1alpha1.EtcdNodeSet,
-	maxCleanupCount int32,
-) ([]*kubernetesimalv1alpha1.EtcdNodeSet, int32, error) {
-	logger := log.FromContext(ctx)
-
-	sort.Sort(etcdNodeSetsByCreationTimestamp(oldSets))
-	// Safely scale down all old EtcdNodeSets with unhealthy replicas. EtcdNodeSet will sort the pods in the order
-	// such that not-ready < ready, unscheduled < scheduled, and pending < running. This ensures that unhealthy replicas
-	// will been deleted first and won't increase unavailability.
-	totalScaledDown := int32(0)
-	for i, targetSet := range oldSets {
-		if totalScaledDown >= maxCleanupCount {
-			break
-		}
-		if *(targetSet.Spec.Replicas) == 0 {
-			// cannot scale down this EtcdNodeSet.
-			continue
-		}
-		logger.V(4).Info(
-			"Available EtcdNodes are found.",
-			"availableReplicas", targetSet.Status.AvailableReplicas,
-			"etcdNodeSet", client.ObjectKeyFromObject(targetSet).String(),
-		)
-		if *(targetSet.Spec.Replicas) == targetSet.Status.AvailableReplicas {
-			// no unhealthy replicas found, no scaling required.
-			continue
-		}
-
-		scaledDownCount := min(
-			maxCleanupCount-totalScaledDown,
-			*(targetSet.Spec.Replicas)-targetSet.Status.AvailableReplicas,
-		)
-		newReplicasCount := *(targetSet.Spec.Replicas) - scaledDownCount
-		if newReplicasCount > *(targetSet.Spec.Replicas) {
-			return nil, 0, fmt.Errorf(
-				"when cleaning up unhealthy replicas, got invalid request to scale down %s/%s %d -> %d",
-				targetSet.Namespace, targetSet.Name, *(targetSet.Spec.Replicas), newReplicasCount,
-			)
-		}
-		_, updatedOldSet, err := scaleEtcdNodeSet(ctx, c, spec, targetSet, newReplicasCount)
-		if err != nil {
-			return nil, totalScaledDown, err
-		}
-		totalScaledDown += scaledDownCount
-		oldSets[i] = updatedOldSet
-	}
-	return oldSets, totalScaledDown, nil
-}
-
-// filterActiveEtcdNodeSets returns EtcdNodeSets that have (or at least ought to have) EtcdNodes.
-func filterActiveEtcdNodeSets(sets []*kubernetesimalv1alpha1.EtcdNodeSet) []*kubernetesimalv1alpha1.EtcdNodeSet {
-	activeFilter := func(set *kubernetesimalv1alpha1.EtcdNodeSet) bool {
-		return set != nil && *(set.Spec.Replicas) > 0
-	}
-	var filtered []*kubernetesimalv1alpha1.EtcdNodeSet
-	for i := range sets {
-		if activeFilter(sets[i]) {
-			filtered = append(filtered, sets[i])
-		}
-	}
-	return filtered
+	return nil
 }
 
 func filterAliveEtcdNodeSets(sets []*kubernetesimalv1alpha1.EtcdNodeSet) []*kubernetesimalv1alpha1.EtcdNodeSet {
@@ -967,69 +766,6 @@ func filterAliveEtcdNodeSets(sets []*kubernetesimalv1alpha1.EtcdNodeSet) []*kube
 		}
 	}
 	return filtered
-}
-
-// scaleDownOldReplicaSetsForRollingUpdate scales down old EtcdNodeSets when deployment strategy is "RollingUpdate".
-// Need check maxUnavailable to ensure availability
-func scaleDownOldReplicaSetsForRollingUpdate(
-	ctx context.Context,
-	c client.Client,
-	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
-	allSets, oldSets []*kubernetesimalv1alpha1.EtcdNodeSet,
-) (int32, error) {
-	logger := log.FromContext(ctx)
-
-	maxUnavailable := maxUnavailable(spec)
-
-	// Check if we can scale down.
-	minAvailable := *(spec.Replicas) - maxUnavailable
-	// Find the number of available pods.
-	availableNodesCount := getAvailableReplicaCountForEtcdNodeSets(ctx, allSets)
-	if availableNodesCount <= minAvailable {
-		// Cannot scale down.
-		return 0, nil
-	}
-	logger.V(4).Info(
-		"Available EtcdNodes are found",
-		"count", availableNodesCount,
-	)
-
-	sort.Sort(etcdNodeSetsByCreationTimestamp(oldSets))
-
-	totalScaledDown := int32(0)
-	totalScaleDownCount := availableNodesCount - minAvailable
-	for _, targetSet := range oldSets {
-		if totalScaledDown >= totalScaleDownCount {
-			// No further scaling required.
-			break
-		}
-		if *(targetSet.Spec.Replicas) == 0 {
-			// cannot scale down this EtcdNodeSet.
-			continue
-		}
-		// Scale down.
-		scaleDownCount := min(
-			*(targetSet.Spec.Replicas),
-			totalScaleDownCount-totalScaledDown,
-		)
-		newReplicasCount := *(targetSet.Spec.Replicas) - scaleDownCount
-		if newReplicasCount > *(targetSet.Spec.Replicas) {
-			return 0, fmt.Errorf(
-				"when scaling down old EtcdNodeSet, got invalid request to scale down %s/%s %d -> %d",
-				targetSet.Namespace, targetSet.Name,
-				*(targetSet.Spec.Replicas),
-				newReplicasCount,
-			)
-		}
-		_, _, err := scaleEtcdNodeSet(ctx, c, spec, targetSet, newReplicasCount)
-		if err != nil {
-			return totalScaledDown, err
-		}
-
-		totalScaledDown += scaleDownCount
-	}
-
-	return totalScaledDown, nil
 }
 
 // ReplicaSetsByRevision sorts a list of EtcdNodeSet by revision, using their creation timestamp or name as a tie breaker.

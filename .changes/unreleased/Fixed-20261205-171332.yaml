@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The members of an etcd cluster are added and removed one at a time: the next member is added only after the previous one is ready, and removed only after the previous one has left the cluster. A replacement after a change of the version, the image, or the login password Secret adds a new member and waits until it is ready before it removes an old one, also for clusters of four or more members. A change of the Etcd object before the cluster has become ready for the first time no longer leaves it without members: the cluster is built from the changed object.'
+time: 2026-12-05T17:13:32.193568472Z

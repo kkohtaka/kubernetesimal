@@ -32,12 +32,15 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
@@ -58,6 +61,7 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodedeployments/finalizers,verbs=update
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodesets,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodesets/status,verbs=get
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes,verbs=get;list;watch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx).WithValues("etcdnodedeployment", req.NamespacedName)
@@ -219,5 +223,30 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&kubernetesimalv1alpha1.EtcdNodeSet{},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
+		// A rollout takes its next step when an EtcdNode becomes ready or is gone, which an EtcdNodeSet does not
+		// always show in its status.
+		Watches(
+			&kubernetesimalv1alpha1.EtcdNode{},
+			handler.EnqueueRequestsFromMapFunc(r.etcdNodeDeploymentOf),
+		).
 		Complete(r)
+}
+
+// etcdNodeDeploymentOf maps an EtcdNode to the EtcdNodeDeployment that controls its EtcdNodeSet.
+func (r *Reconciler) etcdNodeDeploymentOf(ctx context.Context, node client.Object) []reconcile.Request {
+	setRef := metav1.GetControllerOf(node)
+	if setRef == nil {
+		return nil
+	}
+	var set kubernetesimalv1alpha1.EtcdNodeSet
+	if err := r.Get(ctx, client.ObjectKey{Namespace: node.GetNamespace(), Name: setRef.Name}, &set); err != nil {
+		return nil
+	}
+	deploymentRef := metav1.GetControllerOf(&set)
+	if deploymentRef == nil {
+		return nil
+	}
+	return []reconcile.Request{{
+		NamespacedName: client.ObjectKey{Namespace: node.GetNamespace(), Name: deploymentRef.Name},
+	}}
 }
