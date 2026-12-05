@@ -137,6 +137,10 @@ objects are in the namespace of that object.
 - **ETCD-048**: When a member stops being ready, `status.readyReplicas`, `status.phase`, and the conditions show it
   within five minutes.
 
+By ETCD-044 to ETCD-046, the phase is `Creating`, not `Running`, when the condition `Ready` is `True` and
+`status.readyReplicas` differs from `spec.replicas`, as while a healthy cluster is resized. This is intended, for the
+reason given in decision 8 of the [plan](plan.md#decisions).
+
 ### Changing the size
 
 - **ETCD-050**: When `spec.replicas` is increased, the operator adds members as ETCD-025 says, until the cluster has
