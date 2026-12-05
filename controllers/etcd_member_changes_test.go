@@ -327,6 +327,42 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseError),
 				))
 			})
+		It("[ETCD-047] shows a member that becomes ready in the conditions within 30 seconds", func() {
+			e := newEtcd(ctx, namespace)
+			node, _ := waitForNode(ctx, namespace)
+			Eventually(nodeStatus(ctx, node), timeout, interval).
+				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
+
+			// The only member is not ready, so nothing answers through the cluster Service either, and the member
+			// that the cluster lists does not answer a status request.
+			members := &fakeMembers{
+				clusterAddress: getClusterAddress(ctx, e),
+				list:           listingNodes(ctx, namespace),
+				silent:         map[string]bool{memberURL(node.Name): true},
+			}
+			members.answer()
+			noMemberReady := SatisfyAll(
+				haveReady(corev1.ConditionFalse),
+				haveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", node.Name))),
+				HaveField("ReadyReplicas", int32(0)),
+				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseCreating),
+			)
+			Eventually(etcdStatus(ctx, e), timeout, interval).Should(noMemberReady)
+			Consistently(etcdStatus(ctx, e), 3*time.Second, interval).Should(noMemberReady)
+
+			By("having the member become ready, and the cluster with it")
+			members.set(func(m *fakeMembers) {
+				m.membersHealthy = true
+				m.clusterHealthy = true
+				m.silent = nil
+			})
+			Eventually(etcdStatus(ctx, e), memberReadyWithin, interval).Should(SatisfyAll(
+				haveReady(corev1.ConditionTrue),
+				haveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+				HaveField("ReadyReplicas", int32(1)),
+				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseRunning),
+			))
+		})
 	})
 
 	Describe("a missing Secret", func() {
