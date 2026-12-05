@@ -27,6 +27,7 @@ package etcd
 import (
 	"context"
 	"fmt"
+	"net"
 
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
@@ -35,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -86,61 +88,58 @@ func reconcileEndpointSlice(
 	for _, node := range nodes {
 		nodeKey := client.ObjectKeyFromObject(node)
 
-		if node.Status.PeerServiceRef == nil {
+		if node.Status.VirtualMachineInstanceRef == nil {
 			logger.
 				WithValues("etcd-node", nodeKey).
-				Info("Skip appending an endpoint since EtcdNode doesn't have a Service for peer communications.")
+				Info("Skip appending an endpoint since EtcdNode doesn't have a VirtualMachineInstance.")
 			continue
 		}
 		var (
-			peerService    corev1.Service
-			peerServiceKey = types.NamespacedName{
+			vmi    kubevirtv1.VirtualMachineInstance
+			vmiKey = types.NamespacedName{
 				Namespace: node.Namespace,
-				Name:      node.Status.PeerServiceRef.Name,
+				Name:      node.Status.VirtualMachineInstanceRef.Name,
 			}
 		)
-		if err := c.Get(
-			ctx,
-			peerServiceKey,
-			&peerService,
-		); err != nil {
+		if err := c.Get(ctx, vmiKey, &vmi); err != nil {
 			if apierrors.IsNotFound(err) {
 				logger.
 					WithValues("etcd-node", nodeKey).
-					WithValues("service", peerServiceKey).
-					Info("Skip appending an endpoint since Service is not found.")
+					WithValues("virtualmachineinstance", vmiKey).
+					Info("Skip appending an endpoint since VirtualMachineInstance is not found.")
 				continue
 			}
 			return nil, err
 		}
-		if len(peerService.Spec.ClusterIPs) == 0 {
+		addresses := getIPv4Addresses(&vmi)
+		if len(addresses) == 0 {
 			logger.
 				WithValues("etcd-node", nodeKey).
-				WithValues("service", peerServiceKey).
-				Info("Skip appending an endpoint since a Service doesn't have a cluster IP.")
+				WithValues("virtualmachineinstance", vmiKey).
+				Info("Skip appending an endpoint since VirtualMachineInstance doesn't have an IPv4 address.")
 			continue
 		}
 
 		var (
 			serving     = node.Status.IsReady()
-			terminating = !node.DeletionTimestamp.IsZero() || !peerService.DeletionTimestamp.IsZero()
+			terminating = !node.DeletionTimestamp.IsZero() || !vmi.DeletionTimestamp.IsZero()
 			ready       = serving && !terminating
 		)
 
 		endpoints = append(endpoints, discoveryv1.Endpoint{
-			Addresses: peerService.Spec.ClusterIPs,
-			Hostname:  ptr.To(peerService.Name),
+			Addresses: addresses,
+			Hostname:  ptr.To(node.Name),
 			Conditions: discoveryv1.EndpointConditions{
 				Ready:       &ready,
 				Serving:     &serving,
 				Terminating: &terminating,
 			},
 			TargetRef: &corev1.ObjectReference{
-				Kind:       peerService.Kind,
-				Namespace:  peerService.Namespace,
-				Name:       peerService.Name,
-				UID:        peerService.UID,
-				APIVersion: peerService.APIVersion,
+				Kind:       "VirtualMachineInstance",
+				Namespace:  vmi.Namespace,
+				Name:       vmi.Name,
+				UID:        vmi.UID,
+				APIVersion: kubevirtv1.SchemeGroupVersion.String(),
 			},
 		})
 	}
@@ -164,4 +163,26 @@ func reconcileEndpointSlice(
 			Name: ep.Name,
 		}, nil
 	}
+}
+
+// getIPv4Addresses returns the IPv4 addresses of the interfaces of a VirtualMachineInstance. With the bridge binding
+// they are the addresses of the virtual machine's Pod in the Pod network, which Kubernetes routes.
+func getIPv4Addresses(vmi *kubevirtv1.VirtualMachineInstance) []string {
+	var addresses []string
+	seen := map[string]bool{}
+	for _, iface := range vmi.Status.Interfaces {
+		candidates := iface.IPs
+		if len(candidates) == 0 && iface.IP != "" {
+			candidates = []string{iface.IP}
+		}
+		for _, candidate := range candidates {
+			ip := net.ParseIP(candidate)
+			if ip == nil || ip.To4() == nil || seen[candidate] {
+				continue
+			}
+			seen[candidate] = true
+			addresses = append(addresses, candidate)
+		}
+	}
+	return addresses
 }

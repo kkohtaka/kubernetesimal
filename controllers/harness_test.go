@@ -68,9 +68,8 @@ func newNamespace(ctx context.Context) string {
 
 // newEtcd creates an Etcd object of one member.
 //
-// The object is named after its namespace, so that no two tests use the same name. The operator looks for the
-// members of a cluster by the name of the Etcd object in all namespaces, so two objects with one name would count
-// each other's members. ETCD-034 requires otherwise, and its test is where a shared name belongs.
+// The object is named after its namespace, so that no two tests use the same name. Two objects with one name in
+// different namespaces must not affect each other, as ETCD-034 requires, and its test is where a shared name belongs.
 //
 // Each change is applied to the object before it is created.
 func newEtcd(

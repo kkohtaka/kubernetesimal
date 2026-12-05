@@ -40,6 +40,7 @@ func getComponentEtcdNodes(ctx context.Context, c client.Client, e client.Object
 		ctx,
 		&nodeList,
 		&client.ListOptions{
+			Namespace: e.GetNamespace(),
 			LabelSelector: labels.SelectorFromSet(
 				newEtcdNodeTemplateSpecLabels(e),
 			),
