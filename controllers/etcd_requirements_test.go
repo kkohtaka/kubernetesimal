@@ -175,6 +175,46 @@ func reconciledStatus(
 	}
 }
 
+// observedStatuses records every status that an Etcd object has from now on. It returns a function that returns them
+// in order, and one that stops recording.
+//
+// Deleting an object can take less time than a test needs to read it twice, so a test that polls can miss a status
+// that the object had. A watch sees every version of it.
+func observedStatuses(
+	ctx context.Context,
+	e *kubernetesimalv1alpha1.Etcd,
+) (func() []kubernetesimalv1alpha1.EtcdStatus, func()) {
+	c, err := client.NewWithWatch(testEnv.Config, client.Options{Scheme: k8sClient.Scheme()})
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	var list kubernetesimalv1alpha1.EtcdList
+	w, err := c.Watch(
+		ctx,
+		&list,
+		client.InNamespace(e.Namespace),
+		client.MatchingFields{"metadata.name": e.Name},
+	)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	var (
+		mu       sync.Mutex
+		statuses []kubernetesimalv1alpha1.EtcdStatus
+	)
+	go func() {
+		for event := range w.ResultChan() {
+			if current, ok := event.Object.(*kubernetesimalv1alpha1.Etcd); ok {
+				mu.Lock()
+				statuses = append(statuses, *current.Status.DeepCopy())
+				mu.Unlock()
+			}
+		}
+	}()
+	return func() []kubernetesimalv1alpha1.EtcdStatus {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]kubernetesimalv1alpha1.EtcdStatus(nil), statuses...)
+	}, w.Stop
+}
+
 // haveReady matches a status whose condition Ready has the given value.
 func haveReady(status corev1.ConditionStatus) OmegaMatcher {
 	return HaveField("Conditions", ContainElement(SatisfyAll(
@@ -544,10 +584,12 @@ var _ = Describe("An etcd cluster", func() {
 			e := newEtcd(ctx, namespace)
 			waitForNode(ctx, namespace)
 
+			statuses, stop := observedStatuses(ctx, e)
+			defer stop()
 			Expect(k8sClient.Delete(ctx, e)).To(Succeed())
 
-			Eventually(etcdStatus(ctx, e), timeout, interval).
-				Should(HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseDeleting))
+			Eventually(statuses, timeout, interval).
+				Should(ContainElement(HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseDeleting)))
 		})
 
 		It("[ETCD-043] [ETCD-044] reports Running when it is ready and all members are, and Deleting once deleted", func() {
@@ -566,12 +608,14 @@ var _ = Describe("An etcd cluster", func() {
 			))
 
 			By("requesting the deletion of an object whose phase would be Running")
+			statuses, stop := observedStatuses(ctx, e)
+			defer stop()
 			Expect(k8sClient.Delete(ctx, e)).To(Succeed())
 
-			Eventually(etcdStatus(ctx, e), timeout, interval).Should(SatisfyAll(
+			Eventually(statuses, timeout, interval).Should(ContainElement(SatisfyAll(
 				haveReady(corev1.ConditionTrue),
 				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseDeleting),
-			))
+			)))
 		})
 
 		It("[ETCD-043] [ETCD-045] reports Error when all members are ready and it is not, and Deleting once deleted", func() {
@@ -587,12 +631,14 @@ var _ = Describe("An etcd cluster", func() {
 			))
 
 			By("requesting the deletion of an object whose phase would be Error")
+			statuses, stop := observedStatuses(ctx, e)
+			defer stop()
 			Expect(k8sClient.Delete(ctx, e)).To(Succeed())
 
-			Eventually(etcdStatus(ctx, e), timeout, interval).Should(SatisfyAll(
+			Eventually(statuses, timeout, interval).Should(ContainElement(SatisfyAll(
 				haveReady(corev1.ConditionFalse),
 				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseDeleting),
-			))
+			)))
 		})
 
 		It("[ETCD-045] [ETCD-046] reports Creating while members are missing, and Error once it was ready and is not",
