@@ -20,6 +20,16 @@ This file is also the history of how the API broke, so entries are never removed
   because ... Existing objects that omit the field have to set it before upgrading.
 -->
 
+### 2026-12-05
+
+For the internal kind `EtcdNodeDeployment`:
+
+- `etcdnodedeployments.kubernetesimal.kkohtaka.org/v1alpha1: .spec.rollingUpdate: removed`: Members of an etcd
+  cluster are now added and removed one at a time, and a replacement always adds a member before it removes one
+  (ETCD-025, ETCD-051, ETCD-061 in the [specification of etcd clusters](specs/etcd/spec.md)). The surge and the
+  unavailability are fixed, so there is nothing left to configure. The operator never set the field, and the kind is
+  internal to the operator. Users have nothing to do.
+
 ### 2026-11-28
 
 For the internal kind `EtcdNodeDeployment`:

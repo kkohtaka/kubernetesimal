@@ -31,13 +31,11 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
@@ -80,7 +78,6 @@ func reconcileEtcdNodeDeployment(
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileEtcdNodeDeployment")
 	defer span.End()
-	logger := log.FromContext(ctx)
 
 	template := kubernetesimalv1alpha1.EtcdNodeTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{
@@ -102,68 +99,12 @@ func reconcileEtcdNodeDeployment(
 		},
 	}
 
+	replicas := spec.ReplicasOrDefault()
 	if !status.IsReadyOnce() {
-		// Create a single-node cluster before it becomes ready once.
+		// Create a single-node cluster before it becomes ready once. A change of the spec before then is applied like
+		// any other, and the first member is replaced by one that is built from the changed spec.
 		template.Spec.AsFirstNode = true
-
-		// If a corresponding deployment exists and the spec should be changed, scale its replicas to zero before
-		// changing the spec.
-		if _, deployment, err := k8s_etcdnodedeployment.Create(
-			ctx,
-			c,
-			newEtcdNodeDeploymentName(e),
-			e.GetNamespace(),
-			k8s_object.WithOwner(e, scheme),
-			k8s_etcdnodedeployment.WithReplicas(1),
-			k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
-			k8s_etcdnodedeployment.WithTemplate(&template),
-		); err != nil {
-			if apierrors.IsAlreadyExists(err) {
-				var deployment kubernetesimalv1alpha1.EtcdNodeDeployment
-				deployment.Name = newEtcdNodeDeploymentName(e)
-				deployment.Namespace = e.GetNamespace()
-				if err := c.Get(ctx, client.ObjectKeyFromObject(&deployment), &deployment); err != nil {
-					return nil, fmt.Errorf("unable to get EtcdNodeDeployment: %w", err)
-				}
-
-				if !apiequality.Semantic.DeepEqual(template, deployment.Spec.Template) {
-					logger.Info("The desired spec of Etcd was changed while building the first single-node cluster.")
-					if _, updatedDeployment, err := k8s_etcdnodedeployment.Reconcile(
-						ctx,
-						c,
-						newEtcdNodeDeploymentName(e),
-						e.GetNamespace(),
-						k8s_object.WithOwner(e, scheme),
-						k8s_etcdnodedeployment.WithReplicas(0),
-						k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
-						k8s_etcdnodedeployment.WithTemplate(&template),
-					); err != nil {
-						return nil, fmt.Errorf("unable to scale EtcdNodeDeployment to zero: %w", err)
-					} else {
-						updatedDeployment.DeepCopyInto(&deployment)
-					}
-					logger.Info("EtcdNodeDeployment was scaled to zero.")
-				} else {
-					// The owner lets the Etcd object be reconciled when its EtcdNodeDeployment changes. An
-					// EtcdNodeDeployment that an earlier version of the operator created has none yet.
-					_, updatedDeployment, err := k8s_etcdnodedeployment.Update(
-						ctx,
-						c,
-						newEtcdNodeDeploymentName(e),
-						e.GetNamespace(),
-						k8s_object.WithOwner(e, scheme),
-					)
-					if err != nil {
-						return nil, fmt.Errorf("unable to set the owner of EtcdNodeDeployment: %w", err)
-					}
-					updatedDeployment.DeepCopyInto(&deployment)
-				}
-				return &deployment, nil
-			}
-			return nil, fmt.Errorf("unable to create the first EtcdNodeDeployment: %w", err)
-		} else {
-			return deployment, nil
-		}
+		replicas = 1
 	}
 
 	if _, deployment, err := k8s_etcdnodedeployment.Reconcile(
@@ -172,7 +113,7 @@ func reconcileEtcdNodeDeployment(
 		newEtcdNodeDeploymentName(e),
 		e.GetNamespace(),
 		k8s_object.WithOwner(e, scheme),
-		k8s_etcdnodedeployment.WithReplicas(spec.ReplicasOrDefault()),
+		k8s_etcdnodedeployment.WithReplicas(replicas),
 		k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
 		k8s_etcdnodedeployment.WithTemplate(&template),
 	); err != nil {
