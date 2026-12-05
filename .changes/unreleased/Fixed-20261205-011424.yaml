@@ -1,0 +1,3 @@
+kind: Fixed
+body: The Service of an Etcd object now sends clients to the addresses of the members' virtual machines, which Kubernetes routes, instead of to the cluster addresses of other Services, which it does not. Before, nothing reached a member through that Service, so an Etcd object never became ready. Two Etcd objects with the same name in different namespaces no longer count each other's members.
+time: 2026-12-05T01:14:24.508521983Z
