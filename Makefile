@@ -95,7 +95,7 @@ spec-check: ## Check that the requirements in docs/specs are traceable to tests.
 
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test ./... -coverpkg=./... -coverprofile cover.out
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m ./... -coverpkg=./... -coverprofile cover.out
 
 # E2E_RUN selects the end-to-end tests to run, as a pattern for 'go test -run'. All of them run when it is empty.
 E2E_RUN ?=

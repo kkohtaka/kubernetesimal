@@ -34,6 +34,7 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -42,6 +43,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	k8s_etcdnodedeployment "github.com/kkohtaka/kubernetesimal/k8s/etcdnodedeployment"
+	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -53,16 +55,24 @@ func newEtcdNodeDeploymentSelector(e client.Object) *metav1.LabelSelector {
 	return metav1.SetAsLabelSelector(newEtcdNodeTemplateSpecLabels(e))
 }
 
+// The labels that the members of an Etcd object have.
+const (
+	partOfLabel    = "app.kubernetes.io/part-of"
+	managedByLabel = "app.kubernetes.io/managed-by"
+	managedByValue = "etcd.kubernetesimal.kkohtaka.org"
+)
+
 func newEtcdNodeTemplateSpecLabels(e client.Object) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/part-of":    e.GetName(),
-		"app.kubernetes.io/managed-by": "etcd.kubernetesimal.kkohtaka.org",
+		partOfLabel:    e.GetName(),
+		managedByLabel: managedByValue,
 	}
 }
 
 func reconcileEtcdNodeDeployment(
 	ctx context.Context,
 	c client.Client,
+	scheme *runtime.Scheme,
 	e client.Object,
 	spec *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
@@ -103,6 +113,7 @@ func reconcileEtcdNodeDeployment(
 			c,
 			newEtcdNodeDeploymentName(e),
 			e.GetNamespace(),
+			k8s_object.WithOwner(e, scheme),
 			k8s_etcdnodedeployment.WithReplicas(1),
 			k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
 			k8s_etcdnodedeployment.WithTemplate(&template),
@@ -122,6 +133,7 @@ func reconcileEtcdNodeDeployment(
 						c,
 						newEtcdNodeDeploymentName(e),
 						e.GetNamespace(),
+						k8s_object.WithOwner(e, scheme),
 						k8s_etcdnodedeployment.WithReplicas(0),
 						k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
 						k8s_etcdnodedeployment.WithTemplate(&template),
@@ -131,6 +143,20 @@ func reconcileEtcdNodeDeployment(
 						updatedDeployment.DeepCopyInto(&deployment)
 					}
 					logger.Info("EtcdNodeDeployment was scaled to zero.")
+				} else {
+					// The owner lets the Etcd object be reconciled when its EtcdNodeDeployment changes. An
+					// EtcdNodeDeployment that an earlier version of the operator created has none yet.
+					_, updatedDeployment, err := k8s_etcdnodedeployment.Update(
+						ctx,
+						c,
+						newEtcdNodeDeploymentName(e),
+						e.GetNamespace(),
+						k8s_object.WithOwner(e, scheme),
+					)
+					if err != nil {
+						return nil, fmt.Errorf("unable to set the owner of EtcdNodeDeployment: %w", err)
+					}
+					updatedDeployment.DeepCopyInto(&deployment)
 				}
 				return &deployment, nil
 			}
@@ -145,6 +171,7 @@ func reconcileEtcdNodeDeployment(
 		c,
 		newEtcdNodeDeploymentName(e),
 		e.GetNamespace(),
+		k8s_object.WithOwner(e, scheme),
 		k8s_etcdnodedeployment.WithReplicas(spec.ReplicasOrDefault()),
 		k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
 		k8s_etcdnodedeployment.WithTemplate(&template),
