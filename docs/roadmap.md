@@ -141,10 +141,11 @@ in virtual machines. The PKI design of M2 depends on it.
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| Bridge or masquerade binding for virtual machines | Specification of M1 | The specification |
 | Control plane as Pods or in virtual machines | End of M1 | An ADR |
 | What replaces etcdadm | Start of M2 | An ADR |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
-release is ([ADR 0002](adr/0002-releases.md)), and where end-to-end tests run
-([ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md)).
+release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
+([ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md)), and that virtual machines keep KubeVirt's bridge binding
+in M1, which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md), approved in
+[#300](https://github.com/kkohtaka/kubernetesimal/pull/300)).
