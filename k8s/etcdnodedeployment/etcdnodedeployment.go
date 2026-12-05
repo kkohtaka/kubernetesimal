@@ -76,17 +76,6 @@ func WithTemplate(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec) k8s_obj
 	}
 }
 
-func WithRollingUpdate(rollingUpdate *kubernetesimalv1alpha1.RollingUpdateEtcdNodeDeployment) k8s_object.ObjectOption {
-	return func(o runtime.Object) error {
-		deployment, ok := o.(*kubernetesimalv1alpha1.EtcdNodeDeployment)
-		if !ok {
-			return errors.New("not a instance of EtcdNodeDeployment")
-		}
-		rollingUpdate.DeepCopyInto(&deployment.Spec.RollingUpdate)
-		return nil
-	}
-}
-
 func WithRevisionHistoryLimit(limit *int32) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		deployment, ok := o.(*kubernetesimalv1alpha1.EtcdNodeDeployment)
