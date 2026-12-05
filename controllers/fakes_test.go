@@ -43,12 +43,37 @@ import (
 )
 
 // fakeKubeVirt plays the part of KubeVirt in envtest. It reports every VirtualMachineInstance as running, as soon as
-// it sees it, unless the namespace of the object is held.
+// it sees it, unless the namespace of the object is held. Like KubeVirt with the bridge binding, it reports the
+// address of the machine's Pod in the Pod network as the address of the machine's interface. Every machine gets an
+// address of its own, which is never the cluster address of a Service.
 type fakeKubeVirt struct {
 	client client.Client
 
-	mu   sync.Mutex
-	held map[string]bool
+	mu        sync.Mutex
+	held      map[string]bool
+	addresses int
+}
+
+// podNetwork is the range that the fake KubeVirt takes the addresses of the machines from. The API server of envtest gives Services
+// cluster addresses from 10.0.0.0/24, so the two never meet.
+const podNetwork = "10.244"
+
+// nextAddress returns an address in the Pod network that no machine has had before.
+func (k *fakeKubeVirt) nextAddress() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.addresses++
+	return fmt.Sprintf("%s.%d.%d", podNetwork, k.addresses/250, k.addresses%250+1)
+}
+
+// addressOf returns the address that the fake KubeVirt reported for a machine, or nothing before it did.
+func addressOf(vmi *kubevirtv1.VirtualMachineInstance) string {
+	for _, iface := range vmi.Status.Interfaces {
+		if iface.IP != "" {
+			return iface.IP
+		}
+	}
+	return ""
 }
 
 func newFakeKubeVirt(c client.Client) *fakeKubeVirt {
@@ -96,7 +121,11 @@ func (k *fakeKubeVirt) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
+	address := k.nextAddress()
 	vmi.Status.Phase = kubevirtv1.Running
+	vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{
+		{Name: "default", IP: address, IPs: []string{address}},
+	}
 	if err := k.client.Update(ctx, &vmi); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
