@@ -249,6 +249,8 @@ on them staying this way.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
   members do not have.
 - Nothing prevents changing `spec.version` to a lower version, which etcd does not support.
+- The virtual machines cannot be live-migrated, because they are attached to the Pod network with KubeVirt's bridge
+  binding.
 
 **Reporting**
 
