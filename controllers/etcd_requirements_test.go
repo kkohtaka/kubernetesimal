@@ -540,42 +540,56 @@ var _ = Describe("An etcd cluster", func() {
 			answer(fmt.Sprintf("%s:2379", address))
 			Eventually(reconciledStatus(ctx, e), timeout, time.Second).Should(haveReadyReplicas(1))
 
+			// notAnswered waits for a member that the operator added and that the fake etcd does not answer for yet,
+			// and returns its address. The operator adds the next member only after the previous one is ready
+			// (ETCD-025), so there is one such member at a time.
+			notAnswered := func() string {
+				var found string
+				EventuallyWithOffset(1, func() (string, error) {
+					var nodes kubernetesimalv1alpha1.EtcdNodeList
+					if err := k8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
+						return "", err
+					}
+					found = ""
+					for i := range nodes.Items {
+						node := &nodes.Items[i]
+						if node.Name == first.Name || node.Status.PeerServiceRef == nil {
+							continue
+						}
+						var service corev1.Service
+						if err := k8sClient.Get(
+							ctx,
+							types.NamespacedName{Namespace: namespace, Name: node.Status.PeerServiceRef.Name},
+							&service,
+						); err != nil {
+							return "", err
+						}
+						address := fmt.Sprintf("%s:2379", service.Spec.ClusterIP)
+						mu.Lock()
+						answered := healthy[address]
+						mu.Unlock()
+						if !answered {
+							found = address
+						}
+					}
+					return found, nil
+				}, timeout, interval).ShouldNot(BeEmpty())
+				return found
+			}
+
 			By("having more members, of which still one is ready")
 			// The operator starts the other members once the cluster has been ready.
 			answer(getClusterAddress(ctx, e))
-			var others []string
-			Eventually(func() ([]string, error) {
-				var nodes kubernetesimalv1alpha1.EtcdNodeList
-				if err := k8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
-					return nil, err
-				}
-				others = nil
-				for i := range nodes.Items {
-					node := &nodes.Items[i]
-					if node.Name == first.Name || node.Status.PeerServiceRef == nil {
-						continue
-					}
-					var service corev1.Service
-					if err := k8sClient.Get(
-						ctx,
-						types.NamespacedName{Namespace: namespace, Name: node.Status.PeerServiceRef.Name},
-						&service,
-					); err != nil {
-						return nil, err
-					}
-					others = append(others, fmt.Sprintf("%s:2379", service.Spec.ClusterIP))
-				}
-				return others, nil
-			}, timeout, interval).Should(WithTransform(func(addresses []string) int { return len(addresses) }, BeNumerically(">=", 2)))
+			second := notAnswered()
 			Consistently(reconciledStatus(ctx, e), 3*time.Second, time.Second).Should(haveReadyReplicas(1))
 
 			By("having two members that are ready")
-			answer(others[0])
+			answer(second)
 			Eventually(reconciledStatus(ctx, e), timeout, time.Second).Should(haveReadyReplicas(2))
 			Consistently(reconciledStatus(ctx, e), 3*time.Second, time.Second).Should(haveReadyReplicas(2))
 
 			By("having three members that are ready")
-			answer(others[1])
+			answer(notAnswered())
 			Eventually(reconciledStatus(ctx, e), timeout, time.Second).Should(haveReadyReplicas(3))
 			Consistently(reconciledStatus(ctx, e), 3*time.Second, time.Second).Should(haveReadyReplicas(3))
 		})
