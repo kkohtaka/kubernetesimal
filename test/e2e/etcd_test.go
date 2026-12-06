@@ -41,6 +41,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -65,8 +66,13 @@ const (
 	// cluster is replaced once, right after the cluster becomes ready for the first time: see the known limitations
 	// of the specification.
 	settleTime = 90 * time.Second
-	// deletionTimeout is how long deleting a cluster of one member may take.
+	// deletionTimeout is how long deleting a cluster may take.
 	deletionTimeout = 10 * time.Minute
+	// scaleUpTimeout is how long adding two members to a cluster of one may take. The experiments of ADR 0003
+	// measured less than a minute for a member on a hosted runner, and members are added one at a time.
+	scaleUpTimeout = 15 * time.Minute
+	// partOfLabel is the label of an EtcdNode object whose value is the name of its Etcd object.
+	partOfLabel = "app.kubernetes.io/part-of"
 )
 
 // etcdStatus is what the tests read from the status of an Etcd object.
@@ -122,6 +128,47 @@ func machines(t *testing.T) []machine {
 			m.Address = item.Status.Interfaces[0].IPAddress
 		}
 		result = append(result, m)
+	}
+	return result
+}
+
+// etcdNode is an EtcdNode object, which stands for one member.
+type etcdNode struct {
+	Name     string
+	Ready    bool
+	Deleting bool
+}
+
+// etcdNodes lists the EtcdNode objects of the Etcd object name.
+func etcdNodes(t *testing.T, name string) []etcdNode {
+	t.Helper()
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name              string `json:"name"`
+				DeletionTimestamp string `json:"deletionTimestamp"`
+			} `json:"metadata"`
+			Status struct {
+				Conditions []struct {
+					Type   string `json:"type"`
+					Status string `json:"status"`
+				} `json:"conditions"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "etcdnodes", "-l", partOfLabel+"="+name, "-o", "json"))
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		t.Fatal(err)
+	}
+	var result []etcdNode
+	for _, item := range list.Items {
+		n := etcdNode{Name: item.Metadata.Name, Deleting: item.Metadata.DeletionTimestamp != ""}
+		for _, c := range item.Status.Conditions {
+			if c.Type == "Ready" {
+				n.Ready = c.Status == "True"
+			}
+		}
+		result = append(result, n)
 	}
 	return result
 }
@@ -304,12 +351,20 @@ func createForeignClientSecret(t *testing.T, name string) {
 // The members' server certificates are not verified, because the operator does not verify them either: see the
 // known limitations of the specification. What is verified here is the client side.
 func curlCommand(label, url, clientSecret string) string {
-	credentials := ""
+	return curlPostCommand(label, url, clientSecret, "")
+}
+
+// curlPostCommand is a curlCommand that posts data, unless data is empty. data must not contain a single quote.
+func curlPostCommand(label, url, clientSecret, data string) string {
+	options := ""
 	if clientSecret != "" {
-		credentials = fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key ", clientSecret)
+		options = fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key ", clientSecret)
+	}
+	if data != "" {
+		options += fmt.Sprintf("--data '%s' ", data)
 	}
 	return fmt.Sprintf(`if response=$(curl -sS -k --max-time 10 %s%s 2>&1); then echo "%s OK ${response}"; `+
-		`else echo "%s FAILED ${response}"; fi`+"\n", credentials, url, label, label)
+		`else echo "%s FAILED ${response}"; fi`+"\n", options, url, label, label)
 }
 
 // responseOf finds the line that a curlCommand with the label printed, and returns whether the request succeeded and
@@ -405,6 +460,133 @@ func verifyClusterService(t *testing.T, name, clientSecret string) {
 	}
 }
 
+// verifySingleCluster checks ETCD-020: every member reports the same cluster identifier and the same member list, and
+// that list has one started entry for each of the members.
+func verifySingleCluster(t *testing.T, members []machine, clientSecret string) {
+	t.Helper()
+	var script strings.Builder
+	for _, m := range members {
+		script.WriteString(curlPostCommand("MEMBERS "+m.Name,
+			fmt.Sprintf("https://%s:2379/v3/cluster/member/list", m.Address), clientSecret, "{}"))
+	}
+	out := runClient(t, script.String(), clientSecret)
+
+	// The identifiers are 64-bit numbers, which etcd writes as strings in JSON. They are compared as they are written.
+	type memberList struct {
+		Header struct {
+			ClusterID json.RawMessage `json:"cluster_id"`
+		} `json:"header"`
+		Members []struct {
+			ID         json.RawMessage `json:"ID"`
+			Name       string          `json:"name"`
+			ClientURLs []string        `json:"clientURLs"`
+		} `json:"members"`
+	}
+	clusters := map[string][]string{}
+	lists := map[string][]string{}
+	for _, m := range members {
+		ok, response := responseOf(t, out, "MEMBERS "+m.Name)
+		if !ok {
+			t.Errorf("the member list cannot be read from the member %s: %s", m.Name, response)
+			continue
+		}
+		var list memberList
+		if err := json.Unmarshal([]byte(response), &list); err != nil {
+			t.Errorf("the member %s answered with something other than a member list: %v\n%s", m.Name, err, response)
+			continue
+		}
+		if len(list.Header.ClusterID) == 0 {
+			t.Errorf("the member %s reported no cluster identifier: %s", m.Name, response)
+			continue
+		}
+		clusters[string(list.Header.ClusterID)] = append(clusters[string(list.Header.ClusterID)], m.Name)
+
+		if len(list.Members) != len(members) {
+			t.Errorf("the member list of the member %s has %d entries, want %d: %s",
+				m.Name, len(list.Members), len(members), response)
+		}
+		var ids []string
+		for _, entry := range list.Members {
+			ids = append(ids, string(entry.ID))
+			// etcd lists a member that was added and has not started yet without a name and client URLs.
+			if entry.Name == "" || len(entry.ClientURLs) == 0 {
+				t.Errorf("the member list of the member %s has an entry that has not started: %s", m.Name, response)
+			}
+		}
+		sort.Strings(ids)
+		key := strings.Join(ids, ",")
+		lists[key] = append(lists[key], m.Name)
+	}
+	if len(clusters) > 1 {
+		t.Errorf("the members report different cluster identifiers: %v", clusters)
+	}
+	if len(lists) > 1 {
+		t.Errorf("the members report different member lists: %v", lists)
+	}
+}
+
+// watchScaleUp follows the EtcdNode objects of the Etcd object name until it has replicas of them and all of them are
+// ready. It returns what broke ETCD-025 or ETCD-050 on the way: more than one member that is not ready at a time, more
+// members than replicas, or a member of existing that was removed.
+func watchScaleUp(t *testing.T, name string, replicas int, existing []string) []string {
+	t.Helper()
+	var (
+		problems []string
+		report   time.Time
+	)
+	seen, noted := map[string]bool{}, map[string]bool{}
+	deadline := time.Now().Add(scaleUpTimeout)
+	for {
+		nodes := etcdNodes(t, name)
+		present := map[string]bool{}
+		var active, notReady []string
+		for _, n := range nodes {
+			seen[n.Name] = true
+			if n.Deleting {
+				continue
+			}
+			present[n.Name] = true
+			active = append(active, n.Name)
+			if !n.Ready {
+				notReady = append(notReady, n.Name)
+			}
+		}
+		state := fmt.Sprintf("members %v, of which not ready %v", active, notReady)
+		// Each kind of problem is recorded when it is first seen, with the state at that moment.
+		note := func(kind, problem string) {
+			if !noted[kind] {
+				noted[kind] = true
+				problems = append(problems, problem+": "+state)
+			}
+		}
+		if len(notReady) > 1 {
+			note("not ready", "more than one member is not ready at a time")
+		}
+		if len(active) > replicas {
+			note("too many", fmt.Sprintf("more than %d members exist", replicas))
+		}
+		for _, n := range existing {
+			if !present[n] {
+				note("removed "+n, fmt.Sprintf("the existing member %s was removed", n))
+			}
+		}
+		if len(active) == replicas && len(notReady) == 0 {
+			t.Logf("the Etcd object %s has %d ready members, after %d EtcdNode objects in all: %s",
+				name, replicas, len(seen), state)
+			return problems
+		}
+		if time.Since(report) >= time.Minute {
+			report = time.Now()
+			t.Logf("waiting for the Etcd object %s to have %d ready members: %s", name, replicas, state)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Etcd object %s did not get %d ready members within %v: %s\nwhat went wrong before: %v",
+				name, replicas, scaleUpTimeout, state, problems)
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
 // verifyDeletion checks that deleting the Etcd object name deletes its virtual machines. It does not claim
 // ETCD-070: the operator does not yet meet that requirement, because the Etcd object is gone before its virtual
 // machines are (step 10 of docs/specs/etcd/plan.md).
@@ -452,6 +634,64 @@ func TestEtcdOneMember(t *testing.T) {
 	})
 
 	t.Run("deleting the Etcd object deletes the virtual machine", func(t *testing.T) {
+		verifyDeletion(t, name)
+	})
+}
+
+// TestEtcdThreeMembers creates an etcd cluster of one member, scales it to three, connects to them, and deletes it.
+func TestEtcdThreeMembers(t *testing.T) {
+	const name = "three"
+	clientSecret := "api-client-" + name
+
+	createEtcd(t, name, 1)
+	// Settling first lets the operator replace the first member before the scaling starts: see settleTime.
+	before := waitUntilSettled(t, name, 1)
+	var existing []string
+	for _, n := range etcdNodes(t, name) {
+		existing = append(existing, n.Name)
+	}
+	if len(existing) != 1 {
+		t.Fatalf("the Etcd object %s has the EtcdNode objects %v, want one", name, existing)
+	}
+
+	mustOutput(t, kubectl("-n", etcdNamespace, "patch", "etcd", name, "--type=merge",
+		"-p", `{"spec": {"replicas": 3}}`))
+	problems := watchScaleUp(t, name, 3, existing)
+	members := waitUntilSettled(t, name, 3)
+
+	t.Run("[ETCD-025][ETCD-050] increasing the replicas adds members one at a time, each after the previous one is "+
+		"ready, and keeps the member that exists", func(t *testing.T) {
+		for _, problem := range problems {
+			t.Error(problem)
+		}
+		kept := false
+		for _, m := range members {
+			kept = kept || m.Name == before[0].Name
+		}
+		if !kept {
+			t.Errorf("the virtual machine %s of the existing member is gone: the members are %v", before[0].Name, members)
+		}
+	})
+
+	t.Run("[ETCD-020] the three members form a single cluster", func(t *testing.T) {
+		verifySingleCluster(t, members, clientSecret)
+	})
+
+	t.Run("[ETCD-015] every member accepts the client certificate, and refuses a connection without a certificate "+
+		"or with one of another authority", func(t *testing.T) {
+		verifyClientAuthentication(t, members, clientSecret)
+	})
+
+	t.Run("[ETCD-021] every member runs the etcd version of spec.version", func(t *testing.T) {
+		verifyVersions(t, members, clientSecret)
+	})
+
+	t.Run("[ETCD-031] a client that connects to the cluster Service with the client certificate reaches a ready "+
+		"member", func(t *testing.T) {
+		verifyClusterService(t, name, clientSecret)
+	})
+
+	t.Run("deleting the Etcd object deletes the virtual machines", func(t *testing.T) {
 		verifyDeletion(t, name)
 	})
 }
