@@ -352,8 +352,10 @@ func validateGaps(s State, r *Result) []string {
 	return problems
 }
 
-// validateThreads checks that every open thread is settled once, and that a reply comes where one is due: after an
-// answer of the author, and when the thread changes hands.
+// validateThreads checks that every open thread is settled once, and that a reply comes where one is due: when the
+// thread changes hands, and after an answer to a thread that stays with the author. A thread that waited for the
+// owner and still does needs no reply, even when someone answered it: the author's "For the owner:" leaves nothing
+// for the review to add, and the review must not fail while the owner has not decided.
 func validateThreads(s State, decisions []Decision) []string {
 	var problems []string
 	threads := map[string]Thread{}
@@ -375,7 +377,8 @@ func validateThreads(s State, decisions []Decision) []string {
 		switch d.Decision {
 		case decisionResolve:
 		case waitingAuthor, waitingOwner:
-			if strings.TrimSpace(d.Reply) == "" && (t.Answered || d.Decision != t.WaitingFor) {
+			changesHands := d.Decision != t.WaitingFor
+			if strings.TrimSpace(d.Reply) == "" && (changesHands || (t.Answered && d.Decision == waitingAuthor)) {
 				problems = append(problems, fmt.Sprintf("thread %q needs a reply", d.ID))
 			}
 		default:
