@@ -309,13 +309,19 @@ func validate(s State, r *Result) string {
 
 // validateGaps checks that every gap is held by something that can be settled: a claim that is not verified names
 // an open thread, a thread that the owner settled, or a new finding, and evidence with gaps but no such claim keeps a
-// finding open. A gap in the summary alone would pass unnoticed.
+// finding open. A gap in the summary alone would pass unnoticed. A claim that is verified names no finding, or the
+// thread of the owner that makes it verified: one that the owner settled by accepting the claim, or one that waits
+// for the owner. It never names a finding that the author still has to fix, or one that does not exist.
 func validateGaps(s State, r *Result) []string {
 	var problems []string
 	open := map[string]bool{}
+	forOwner := map[string]bool{}
 	for _, d := range r.Threads {
 		if d.Decision == waitingAuthor || d.Decision == waitingOwner {
 			open[d.ID] = true
+		}
+		if d.Decision == waitingOwner {
+			forOwner[d.ID] = true
 		}
 	}
 	settled := map[string]bool{}
@@ -325,9 +331,7 @@ func validateGaps(s State, r *Result) []string {
 	weak := false
 	for _, req := range r.Requirements {
 		if req.Verified == verifiedYes {
-			if req.Finding != "" {
-				problems = append(problems, fmt.Sprintf("requirement %q is verified, and names a finding", req.Requirement))
-			}
+			problems = append(problems, validateVerifiedClaim(req, settled, forOwner)...)
 			continue
 		}
 		weak = true
@@ -350,6 +354,17 @@ func validateGaps(s State, r *Result) []string {
 		problems = append(problems, "the evidence has gaps, but no finding stays open")
 	}
 	return problems
+}
+
+// validateVerifiedClaim checks that a claim that is verified names no finding, or a thread whose decision by the
+// owner makes it verified.
+func validateVerifiedClaim(req Requirement, settled, forOwner map[string]bool) []string {
+	if req.Finding == "" || settled[req.Finding] || forOwner[req.Finding] {
+		return nil
+	}
+	return []string{fmt.Sprintf(
+		"requirement %q is verified, and names %q, which is no settled thread or thread for the owner",
+		req.Requirement, req.Finding)}
 }
 
 // validateThreads checks that every open thread is settled once, and that a reply comes where one is due: when the
