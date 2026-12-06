@@ -46,3 +46,24 @@ kubectl create -f "${kubevirt}/kubevirt-operator.yaml"
 kubectl create -f "${kubevirt}/kubevirt-cr.yaml"
 
 kubectl -n kubevirt wait kubevirt kubevirt --for=condition=Available --timeout=15m
+
+# KubeVirt is installed without emulation, so it schedules a virtual machine only on a node that offers KVM through
+# its device plugin. Without this check a missing KVM shows up much later, as a virtual machine that stays pending.
+if [ "$(kubectl get kubevirt -n kubevirt kubevirt -o jsonpath='{.spec.configuration.developerConfiguration.useEmulation}')" = "true" ]; then
+  echo "KubeVirt is configured to emulate virtual machines. The end-to-end tests need hardware virtualization." >&2
+  exit 1
+fi
+for attempt in $(seq 1 60); do
+  kvm=$(kubectl get nodes -o jsonpath='{range .items[*]}{.status.allocatable.devices\.kubevirt\.io/kvm}{"\n"}{end}' \
+    | grep -c -v -e '^$' -e '^0$' || true)
+  if [ "${kvm}" -gt 0 ]; then
+    break
+  fi
+  if [ "${attempt}" -eq 60 ]; then
+    echo "No node of the cluster offers KVM to KubeVirt (devices.kubevirt.io/kvm), although /dev/kvm is usable on" \
+      "the host. The end-to-end tests need hardware virtualization." >&2
+    kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.status.allocatable}{"\n"}{end}' >&2
+    exit 1
+  fi
+  sleep 5
+done
