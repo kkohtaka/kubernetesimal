@@ -587,6 +587,39 @@ func watchScaleUp(t *testing.T, name string, replicas int, existing []string) []
 	}
 }
 
+// logResourceUsage logs how much memory and CPU each node of the cluster uses, as its kubelet reports them. The nodes
+// of the kind cluster share the runner, so this shows how close a test comes to the limits of the runner.
+func logResourceUsage(t *testing.T) {
+	t.Helper()
+	for _, node := range strings.Fields(mustOutput(t, kubectl("get", "nodes", "-o",
+		"jsonpath={.items[*].metadata.name}"))) {
+		var summary struct {
+			Node struct {
+				CPU struct {
+					UsageNanoCores uint64 `json:"usageNanoCores"`
+				} `json:"cpu"`
+				Memory struct {
+					WorkingSetBytes uint64 `json:"workingSetBytes"`
+					AvailableBytes  uint64 `json:"availableBytes"`
+				} `json:"memory"`
+			} `json:"node"`
+		}
+		raw, err := output(kubectl("get", "--raw", "/api/v1/nodes/"+node+"/proxy/stats/summary"))
+		if err == nil {
+			err = json.Unmarshal([]byte(raw), &summary)
+		}
+		if err != nil {
+			// The usage is for the record only, so failing to read it fails nothing.
+			t.Logf("the resource usage of the node %s cannot be read: %v", node, err)
+			continue
+		}
+		const mebibyte = 1 << 20
+		t.Logf("the node %s uses %d MiB of memory, with %d MiB available, and %.2f CPUs", node,
+			summary.Node.Memory.WorkingSetBytes/mebibyte, summary.Node.Memory.AvailableBytes/mebibyte,
+			float64(summary.Node.CPU.UsageNanoCores)/1e9)
+	}
+}
+
 // verifyDeletion checks that deleting the Etcd object name deletes its virtual machines. It does not claim
 // ETCD-070: the operator does not yet meet that requirement, because the Etcd object is gone before its virtual
 // machines are (step 10 of docs/specs/etcd/plan.md).
@@ -658,6 +691,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 		"-p", `{"spec": {"replicas": 3}}`))
 	problems := watchScaleUp(t, name, 3, existing)
 	members := waitUntilSettled(t, name, 3)
+	logResourceUsage(t)
 
 	t.Run("[ETCD-025][ETCD-050] increasing the replicas adds members one at a time, each after the previous one is "+
 		"ready, and keeps the member that exists", func(t *testing.T) {
