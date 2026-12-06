@@ -223,6 +223,25 @@ func haveReady(status corev1.ConditionStatus) OmegaMatcher {
 	)))
 }
 
+// haveBeenProbed matches a status that the prober has written since the status names the Service, if it names one.
+//
+// The prober runs on its own, every five seconds while the cluster is not ready, and writes the conditions Ready and
+// MembersHealthy. Until it sees the Service, it says that the Service is not prepared yet, and its first run after
+// that replaces those messages with the result of a probe. A test that compares the whole status of a cluster that
+// is not ready takes its snapshot only after that run, so that the snapshot does not depend on when the prober runs.
+// The prober writes both conditions in the same update, Ready first, so a MembersHealthy that was written after the
+// Service appeared means that Ready was as well.
+func haveBeenProbed() OmegaMatcher {
+	return Satisfy(func(status *kubernetesimalv1alpha1.EtcdStatus) bool {
+		for _, condition := range status.Conditions {
+			if condition.Type == kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy {
+				return status.ServiceRef == nil || condition.Message != "a Service is not prepared yet"
+			}
+		}
+		return false
+	})
+}
+
 var _ = Describe("An etcd cluster", func() {
 	var (
 		ctx       context.Context
@@ -745,7 +764,7 @@ var _ = Describe("An etcd cluster", func() {
 				By("failing to create the object, more than once")
 				Eventually(attemptsOf(kind), timeout, interval).Should(BeNumerically(">=", 2))
 				// What the operator did before the write that fails is in the status, and nothing after it.
-				Eventually(etcdStatus(ctx, e), timeout, interval).Should(status)
+				Eventually(etcdStatus(ctx, e), timeout, interval).Should(SatisfyAll(status, haveBeenProbed()))
 				before, err := etcdStatus(ctx, e)()
 				Expect(err).NotTo(HaveOccurred())
 
@@ -783,6 +802,7 @@ var _ = Describe("An etcd cluster", func() {
 				}
 				return readyEndpoints()
 			}, timeout, time.Second).Should(Equal([]bool{false}))
+			Eventually(etcdStatus(ctx, e), timeout, interval).Should(haveBeenProbed())
 			before, err := etcdStatus(ctx, e)()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(before.EndpointSliceRef).NotTo(BeNil())
@@ -807,6 +827,7 @@ var _ = Describe("An etcd cluster", func() {
 		It("[ETCD-080] tries again until it can update its members, and keeps its status meanwhile", func() {
 			e := newEtcd(ctx, namespace)
 			waitForNode(ctx, namespace)
+			Eventually(etcdStatus(ctx, e), timeout, interval).Should(haveBeenProbed())
 			before, err := etcdStatus(ctx, e)()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(before.ServiceRef).NotTo(BeNil())
