@@ -339,12 +339,50 @@ func TestDecideRefusesGapsThatNothingHolds(t *testing.T) {
 		"a weak claim with a new finding that does not exist": {&Result{Evidence: evidenceHasGaps, Headline: "x",
 			Requirements: weakClaim("new:2"), Threads: resolve,
 			Findings: []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingAuthor}}}, "ETCD-002"},
-		"a claim that is verified, with a finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
-			Requirements: []Requirement{{Requirement: "ETCD-003", Tests: "t", Verified: verifiedYes, Finding: "accepted"}},
+		"a claim that is verified, with a finding for the author": {&Result{Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: []Requirement{{Requirement: "ETCD-003", Tests: "t", Verified: verifiedYes, Finding: "open"}},
 			Threads:      []Decision{{ID: "open", Decision: waitingAuthor}}}, "ETCD-003"},
+		"a claim that is verified, with a finding that the review resolves": {&Result{Evidence: evidenceHolds,
+			Headline: "x", Requirements: verifiedClaim("open"), Threads: resolve}, "ETCD-003"},
+		"a claim that is verified, with a new finding": {&Result{Evidence: evidenceHasGaps, Headline: "x",
+			Requirements: verifiedClaim("new:1"), Threads: resolve,
+			Findings: []Finding{{Path: "x.go", Line: 1, Body: "A gap.", WaitingFor: waitingAuthor}}}, "ETCD-003"},
+		"a claim that is verified, with an unknown finding": {&Result{Evidence: evidenceHolds, Headline: "x",
+			Requirements: verifiedClaim("elsewhere"), Threads: resolve}, "ETCD-003"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Contains(t, decide(s, c.result).Invalid, c.want)
+		})
+	}
+}
+
+// verifiedClaim is a claim of ETCD-003 that is verified, and names a finding.
+func verifiedClaim(finding string) []Requirement {
+	return []Requirement{{Requirement: "ETCD-003", Tests: "t", Verified: verifiedYes, Finding: finding}}
+}
+
+// The owner settled a thread about a claim by accepting the claim as it is. A later run calls the claim verified,
+// and names the thread whose decision makes it so. That is no contradiction, and no reason to reject the result: a
+// settled decision of the owner must never fail the review, as it did on #336.
+func TestDecideAcceptsAVerifiedClaimThatTheOwnerHolds(t *testing.T) {
+	settled := stateWith()
+	settled.Settled = []Thread{thread("accepted", waitingOwner, false)}
+
+	for name, c := range map[string]struct {
+		state  State
+		result *Result
+	}{
+		"a verified claim with a thread that the owner settled": {settled, &Result{Evidence: evidenceHolds,
+			Headline: "x", Requirements: verifiedClaim("accepted"), Threads: []Decision{}}},
+		"a verified claim with a thread that waits for the owner": {stateWith(thread("open", waitingOwner, false)),
+			&Result{Evidence: evidenceHolds, Headline: "x", Requirements: verifiedClaim("open"),
+				Threads: []Decision{{ID: "open", Decision: waitingOwner}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := c.result
+			p := decide(c.state, r)
+			require.Empty(t, p.Invalid)
+			assert.Equal(t, statusSuccess, outcome(r, p.Open, p.Invalid, "").State)
 		})
 	}
 }
