@@ -211,6 +211,22 @@ func TestDecideResolvesWithoutAReply(t *testing.T) {
 	assert.Empty(t, p.Open)
 }
 
+// A thread that waited for the owner, and that the author answered with "For the owner:", still waits for the owner.
+// The review has nothing to add, so it leaves the reply empty, and that is no reason to reject its result.
+func TestDecideKeepsAnAnsweredThreadWithTheOwnerWithoutAReply(t *testing.T) {
+	r := validResult()
+	r.Threads = []Decision{{ID: "a", Decision: waitingOwner}}
+	s := stateWith(thread("a", waitingOwner, true))
+	p := decide(s, r)
+	require.Empty(t, p.Invalid)
+	assert.Empty(t, p.Replies)
+	assert.Empty(t, p.Resolves)
+	assert.Equal(t, []OpenItem{{URL: "https://example.com/a", Path: "a.go", Line: 1, WaitingFor: waitingOwner,
+		Title: "Finding a"}}, p.Open)
+	assert.Equal(t, Outcome{statusSuccess, "Nothing left for the author; 1 for the owner"},
+		outcome(r, p.Open, p.Invalid, ""))
+}
+
 func TestDecideRejectsInvalidResults(t *testing.T) {
 	for name, c := range map[string]struct {
 		state  State
@@ -234,6 +250,10 @@ func TestDecideRejectsInvalidResults(t *testing.T) {
 		"no reply to a change of hands": {stateWith(thread("a", waitingAuthor, false)), func(r *Result) {
 			r.Threads = []Decision{{ID: "a", Decision: waitingOwner}}
 		}, `thread "a"`},
+		"no reply to an answered change of hands to the author": {stateWith(thread("a", waitingOwner, true)),
+			func(r *Result) {
+				r.Threads = []Decision{{ID: "a", Decision: waitingAuthor}}
+			}, `thread "a"`},
 		"a finding without a path": {stateWith(), func(r *Result) {
 			r.Findings = []Finding{{Line: 1, Body: "x", WaitingFor: waitingAuthor}}
 		}, "finding 1"},
