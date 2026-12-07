@@ -211,15 +211,9 @@ controllers only read Secrets and Services, and lose the verbs that write them.
 
 ## Differences from the current behavior
 
-The requirements above describe the intended behavior. The code does not meet these today:
-
-| Requirement | Today |
-|---|---|
-| ETCD-053 | A member is removed only by a command that runs inside its own virtual machine. |
-
-ETCD-082 is not claimed by any test yet, so whether it holds today is not known.
-Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
-the code on 2026-12-07.
+The requirements above describe the intended behavior. ETCD-082 is not claimed by any test yet, so whether it holds
+today is not known. Every other requirement is claimed by a test that passes, and the code is not known to differ from
+any of them. This was last checked against the code on 2026-12-07.
 
 ## Known limitations
 
