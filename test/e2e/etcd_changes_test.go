@@ -219,8 +219,11 @@ type changeFollower struct {
 	replaced     map[string]bool
 	// removalStarted is the observation in which the removal of a member was first seen.
 	removalStarted map[string]int
-	seenNodes      map[string]bool
-	seenMachines   map[string]bool
+	// removalRequested is when the deletion of the EtcdNode object of a member was requested, to the second, if
+	// its object was seen while it was being deleted.
+	removalRequested map[string]time.Time
+	seenNodes        map[string]bool
+	seenMachines     map[string]bool
 }
 
 // observation is what one look at the members found.
@@ -232,32 +235,36 @@ type observation struct {
 	machineGone map[string]bool
 	listed      []string
 	listErr     error
-	state       string
+	// listAsked is when the member list was asked for. The members in listed were in the member list at some moment
+	// after that.
+	listAsked time.Time
+	state     string
 }
 
 // followChange follows the members of the Etcd object name while they change, until they are as c says. Each time,
 // it reads the EtcdNode objects and the virtual machines first, and the member list of the cluster after that, so that
 // a member in the member list was there after what the objects showed had happened. It records what broke:
 //
-//   - ETCD-051: the removal of a member started while a member whose removal started earlier was still in the member
-//     list, or two members whose removal had started were in the member list at the same time.
+//   - ETCD-051: the removal of a member started while a member whose removal started earlier, or at the same time,
+//     was still in the member list. See startedWhileListed.
 //   - ETCD-052: a member was in the member list while its virtual machine was being deleted or was gone.
 //   - ETCD-061, when c.checkReplacement is set: fewer than c.replicas members were ready, or more than c.replicas
 //     plus one were in the member list.
 func followChange(t *testing.T, name string, p clientPod, c change) changeRecord {
 	t.Helper()
 	f := &changeFollower{
-		t:              t,
-		name:           name,
-		clientSecret:   "api-client-" + name,
-		pod:            p,
-		change:         c,
-		record:         changeRecord{problems: map[string][]string{}},
-		noted:          map[string]bool{},
-		replaced:       map[string]bool{},
-		removalStarted: map[string]int{},
-		seenNodes:      map[string]bool{},
-		seenMachines:   map[string]bool{},
+		t:                t,
+		name:             name,
+		clientSecret:     "api-client-" + name,
+		pod:              p,
+		change:           c,
+		record:           changeRecord{problems: map[string][]string{}},
+		noted:            map[string]bool{},
+		replaced:         map[string]bool{},
+		removalStarted:   map[string]int{},
+		removalRequested: map[string]time.Time{},
+		seenNodes:        map[string]bool{},
+		seenMachines:     map[string]bool{},
 	}
 	for _, n := range c.replaced {
 		f.replaced[n] = true
@@ -304,6 +311,9 @@ func (f *changeFollower) observe(i int) observation {
 		}
 		if n.Deleting {
 			f.removalStarts(n.Name, i)
+			if _, ok := f.removalRequested[n.Name]; !ok {
+				f.removalRequested[n.Name] = n.DeletionTimestamp
+			}
 			continue
 		}
 		o.active = append(o.active, n.Name)
@@ -335,6 +345,7 @@ func (f *changeFollower) observe(i int) observation {
 		}
 	}
 
+	o.listAsked = time.Now()
 	o.listed, o.listErr = readMemberList(f.pod, f.name, f.clientSecret)
 	o.state = fmt.Sprintf("EtcdNode objects %v, of which not ready %v, removals in order %v, member list %q",
 		o.active, o.notReady, f.record.removed, o.listed)
@@ -373,7 +384,7 @@ func (f *changeFollower) check(o observation) {
 			continue
 		}
 		for _, later := range f.record.removed {
-			if later != earlier && (f.removalStarted[later] > f.removalStarted[earlier] || isListed[later]) {
+			if later != earlier && f.startedWhileListed(o, earlier, later, isListed[later]) {
 				f.note(o, "ETCD-051", "051 "+later, fmt.Sprintf(
 					"the removal of the member %s started while the member %s, whose removal started before or at "+
 						"the same time, was in the member list", later, earlier))
@@ -383,6 +394,29 @@ func (f *changeFollower) check(o observation) {
 	if f.change.checkReplacement {
 		f.checkReplacement(o)
 	}
+}
+
+// startedWhileListed reports whether an observation shows that the removal of the member later started while the
+// member earlier, whose removal had started as well, was in the member list. earlier is in the member list of the
+// observation, and so is later if laterListed is set. Any of these shows it:
+//
+//   - Both are in the member list. Whichever of them started last started while the other one was in it.
+//   - The removal of later was first seen in a later observation than that of earlier.
+//   - The deletion of the EtcdNode object of later was requested in the same second as that of earlier or after it,
+//     and earlier was in the member list at least a second after that. The deletion timestamps are rounded down to
+//     the second, and the clock of the API server is that of the runner, because the cluster runs in containers on
+//     it. This catches the removal of two members at once even when one of them left the member list before the two
+//     removals were first seen.
+func (f *changeFollower) startedWhileListed(o observation, earlier, later string, laterListed bool) bool {
+	if laterListed || f.removalStarted[later] > f.removalStarted[earlier] {
+		return true
+	}
+	earlierRequested, ok := f.removalRequested[earlier]
+	if !ok {
+		return false
+	}
+	laterRequested, ok := f.removalRequested[later]
+	return ok && !laterRequested.Before(earlierRequested) && !o.listAsked.Before(laterRequested.Add(time.Second))
 }
 
 // checkReplacement records what an observation with a readable member list shows to break ETCD-061.
