@@ -273,13 +273,15 @@ var _ = Describe("The operator in envtest", func() {
 			))))
 		})
 
-		It("runs the leave script on the machine of a member when the Etcd object is deleted", func() {
-			e := newEtcd(ctx, namespace)
+		// Deleting the Etcd object does not ask the members to leave, as ETCD-071 requires, so the member is
+		// removed on its own here.
+		It("runs the leave script on the machine of a member when its EtcdNode is deleted", func() {
+			newEtcd(ctx, namespace)
 			node, address := waitForNode(ctx, namespace)
 			Eventually(nodeStatus(ctx, node), timeout, interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
 
-			Expect(k8sClient.Delete(ctx, e)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, node)).To(Succeed())
 
 			Eventually(func() []string { return commands(machines.CallsTo(address)) }, timeout, interval).
 				Should(ContainElement(leaveScript))
