@@ -164,6 +164,7 @@ func main() {
 		Tracer: provider.Tracer("etcdnode-controller"),
 
 		CommandRunner: ssh.NewRunner(),
+		EtcdClient:    etcdclient.New(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EtcdNode")
 		os.Exit(1)
