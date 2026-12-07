@@ -1,0 +1,481 @@
+//go:build e2e
+
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// This file has what the tests need to follow a change of the members of a running cluster: a replacement or a
+// decrease of the replicas.
+package e2e
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	// etcdNewVersion is the version that a replacement changes spec.version to. etcd supports an upgrade to the next
+	// patch version while the cluster runs.
+	etcdNewVersion = "3.5.7"
+	// changeTimeout is how long replacing three members, or removing two, may take. Adding two members took about a
+	// minute on a hosted runner.
+	changeTimeout = 15 * time.Minute
+	// changeSettleTime is how long a cluster has to stay as it is after a change before the tests look at it. It is
+	// shorter than settleTime, because the replacement of the first member that settleTime waits for happens only
+	// once, when the cluster becomes ready for the first time.
+	changeSettleTime = 15 * time.Second
+)
+
+// clientPod is a Pod in etcdNamespace that keeps running, with Secrets mounted under /secrets/<name>, in which the
+// tests run curl many times in a row. Starting a Pod for each request, as runClient does, takes seconds, which is too
+// slow to follow a change of the members.
+type clientPod struct {
+	name string
+}
+
+// startClientPod starts a clientPod and waits until it runs.
+func startClientPod(t *testing.T, secrets ...string) clientPod {
+	t.Helper()
+	name := fmt.Sprintf("etcd-watcher-%d", time.Now().UnixNano())
+	var volumes, mounts []string
+	for _, secret := range secrets {
+		volumes = append(volumes, fmt.Sprintf(`{"name": %q, "secret": {"secretName": %q}}`, secret, secret))
+		mounts = append(mounts, fmt.Sprintf(`{"name": %q, "mountPath": "/secrets/%s", "readOnly": true}`,
+			secret, secret))
+	}
+	pod := fmt.Sprintf(`{"apiVersion": "v1", "kind": "Pod",
+		"metadata": {"name": %q, "namespace": %q},
+		"spec": {"restartPolicy": "Never", "terminationGracePeriodSeconds": 0,
+			"containers": [{"name": "client", "image": %q, "command": ["sleep", "7200"],
+				"volumeMounts": [%s]}],
+			"volumes": [%s]}}`,
+		name, etcdNamespace, etcdClientImage, strings.Join(mounts, ","), strings.Join(volumes, ","))
+	apply := kubectl("apply", "-f", "-")
+	apply.Stdin = strings.NewReader(pod)
+	mustOutput(t, apply)
+	t.Cleanup(func() {
+		_, _ = output(kubectl("-n", etcdNamespace, "delete", "pod", name, "--wait=false"))
+	})
+	mustOutput(t, kubectl("-n", etcdNamespace, "wait", "pod", name, "--for=condition=Ready", "--timeout=5m"))
+	return clientPod{name: name}
+}
+
+// run runs a shell script in the Pod and returns what it printed on stdout.
+func (p clientPod) run(script string) (string, error) {
+	cmd := kubectl("-n", etcdNamespace, "exec", p.name, "--", "sh", "-c", script)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.String(), fmt.Errorf("%w: %s", err, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+// mustRun runs a shell script in the Pod that the test cannot go on without.
+func (p clientPod) mustRun(t *testing.T, script string) string {
+	t.Helper()
+	out, err := p.run(script)
+	if err != nil {
+		t.Fatalf("the script failed in the Pod %s: %v\n%s\n%s", p.name, err, script, out)
+	}
+	return out
+}
+
+// findResponse finds the line that a curlCommand with the label printed, like responseOf, and reports whether the
+// line was there at all instead of failing the test.
+func findResponse(out, label string) (ok bool, response string, found bool) {
+	for _, line := range strings.Split(out, "\n") {
+		if response, cut := strings.CutPrefix(line, label+" OK "); cut {
+			return true, response, true
+		}
+		if response, cut := strings.CutPrefix(line, label+" FAILED "); cut {
+			return false, response, true
+		}
+	}
+	return false, "", false
+}
+
+// clusterServiceURL is the URL of path on the cluster Service of the Etcd object name.
+func clusterServiceURL(name, path string) string {
+	return fmt.Sprintf("https://%s.%s.svc:2379%s", name, etcdNamespace, path)
+}
+
+// readMemberList reads the names in the member list of the cluster of the Etcd object name through its cluster
+// Service. A member that was added and has not started yet has an empty name. The request is linearizable, so that
+// it does not return a list that the cluster has already changed.
+func readMemberList(p clientPod, name, clientSecret string) ([]string, error) {
+	out, err := p.run(curlPostCommand("MEMBERS", clusterServiceURL(name, "/v3/cluster/member/list"), clientSecret,
+		`{"linearizable": true}`))
+	if err != nil {
+		return nil, err
+	}
+	ok, response, found := findResponse(out, "MEMBERS")
+	if !found || !ok {
+		return nil, fmt.Errorf("the member list cannot be read: %s", out)
+	}
+	var list struct {
+		Members []struct {
+			Name string `json:"name"`
+		} `json:"members"`
+	}
+	if err := json.Unmarshal([]byte(response), &list); err != nil {
+		return nil, fmt.Errorf("the cluster Service answered with something other than a member list: %w\n%s",
+			err, response)
+	}
+	if len(list.Members) == 0 {
+		return nil, fmt.Errorf("the cluster Service answered with an empty member list: %s", response)
+	}
+	names := make([]string, 0, len(list.Members))
+	for _, m := range list.Members {
+		names = append(names, m.Name)
+	}
+	return names, nil
+}
+
+// countReady asks each of the members, at the addresses of their virtual machines, whether its own etcd is healthy,
+// and returns how many are.
+func countReady(p clientPod, members map[string]string, clientSecret string) (int, error) {
+	var script strings.Builder
+	for name, address := range members {
+		script.WriteString(curlCommand("HEALTH "+name, fmt.Sprintf("https://%s:2379/health", address), clientSecret))
+	}
+	out, err := p.run(script.String())
+	if err != nil {
+		return 0, err
+	}
+	ready := 0
+	for name := range members {
+		ok, response, _ := findResponse(out, "HEALTH "+name)
+		var health struct {
+			Health string `json:"health"`
+		}
+		if ok && json.Unmarshal([]byte(response), &health) == nil && health.Health == "true" {
+			ready++
+		}
+	}
+	return ready, nil
+}
+
+// change says what the members of a cluster are being changed to.
+type change struct {
+	// replicas is the number of members the cluster ends up with.
+	replicas int
+	// replaced holds the names of the members that the change replaces. The change is over only when none of them
+	// is left.
+	replaced []string
+	// checkReplacement turns on the rules of ETCD-061: at least replicas members are ready, and at most replicas plus
+	// one are in the member list.
+	checkReplacement bool
+}
+
+// changeRecord is what followChange saw.
+type changeRecord struct {
+	// problems holds what broke a requirement, by the requirement. Each kind of problem is recorded once, when it is
+	// first seen, with the state at that moment.
+	problems map[string][]string
+	// removed holds the names of the members that were removed, in the order in which their removal started.
+	removed []string
+	// observations is how many times the members were looked at, and unreadable how many of those times the member
+	// list could not be read.
+	observations, unreadable int
+}
+
+// changeFollower holds what followChange has seen so far.
+type changeFollower struct {
+	t            *testing.T
+	name         string
+	clientSecret string
+	pod          clientPod
+	change       change
+	record       changeRecord
+	noted        map[string]bool
+	replaced     map[string]bool
+	// removalStarted is the observation in which the removal of a member was first seen.
+	removalStarted map[string]int
+	seenNodes      map[string]bool
+	seenMachines   map[string]bool
+}
+
+// observation is what one look at the members found.
+type observation struct {
+	nodes, active, notReady, leftOver []string
+	// addresses holds the addresses of the virtual machines that run and are not being deleted, by name.
+	addresses map[string]string
+	// machineGone holds whether the virtual machine of a member is being deleted or gone, by name.
+	machineGone map[string]bool
+	listed      []string
+	listErr     error
+	state       string
+}
+
+// followChange follows the members of the Etcd object name while they change, until they are as c says. Each time,
+// it reads the EtcdNode objects and the virtual machines first, and the member list of the cluster after that, so that
+// a member in the member list was there after what the objects showed had happened. It records what broke:
+//
+//   - ETCD-051: the removal of a member started while a member whose removal started earlier was still in the member
+//     list, or two members whose removal had started were in the member list at the same time.
+//   - ETCD-052: a member was in the member list while its virtual machine was being deleted or was gone.
+//   - ETCD-061, when c.checkReplacement is set: fewer than c.replicas members were ready, or more than c.replicas
+//     plus one were in the member list.
+func followChange(t *testing.T, name string, p clientPod, c change) changeRecord {
+	t.Helper()
+	f := &changeFollower{
+		t:              t,
+		name:           name,
+		clientSecret:   "api-client-" + name,
+		pod:            p,
+		change:         c,
+		record:         changeRecord{problems: map[string][]string{}},
+		noted:          map[string]bool{},
+		replaced:       map[string]bool{},
+		removalStarted: map[string]int{},
+		seenNodes:      map[string]bool{},
+		seenMachines:   map[string]bool{},
+	}
+	for _, n := range c.replaced {
+		f.replaced[n] = true
+	}
+	var report time.Time
+	deadline := time.Now().Add(changeTimeout)
+	for i := 0; ; i++ {
+		o := f.observe(i)
+		if o.listErr != nil {
+			f.record.unreadable++
+			t.Logf("the member list of the Etcd object %s cannot be read: %v", name, o.listErr)
+		} else {
+			f.check(o)
+		}
+		if f.done(o) {
+			t.Logf("the Etcd object %s has changed to %d members after %d observations, of which %d could not "+
+				"read the member list: %s", name, c.replicas, f.record.observations, f.record.unreadable, o.state)
+			return f.record
+		}
+		if time.Since(report) >= time.Minute {
+			report = time.Now()
+			t.Logf("waiting for the Etcd object %s to change to %d members: %s", name, c.replicas, o.state)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Etcd object %s did not change to %d members within %v: %s\nwhat went wrong before: %v",
+				name, c.replicas, changeTimeout, o.state, f.record.problems)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// observe looks at the members once: at the EtcdNode objects and the virtual machines first, and then at the member
+// list.
+func (f *changeFollower) observe(i int) observation {
+	f.record.observations++
+	var o observation
+	present := map[string]bool{}
+	for _, n := range etcdNodes(f.t, f.name) {
+		f.seenNodes[n.Name] = true
+		present[n.Name] = true
+		o.nodes = append(o.nodes, n.Name)
+		if f.replaced[n.Name] {
+			o.leftOver = append(o.leftOver, n.Name)
+		}
+		if n.Deleting {
+			f.removalStarts(n.Name, i)
+			continue
+		}
+		o.active = append(o.active, n.Name)
+		if !n.Ready {
+			o.notReady = append(o.notReady, n.Name)
+		}
+	}
+	// A member whose EtcdNode object went away between two observations was removed as well.
+	var vanished []string
+	for n := range f.seenNodes {
+		if !present[n] {
+			vanished = append(vanished, n)
+		}
+	}
+	sort.Strings(vanished)
+	for _, n := range vanished {
+		f.removalStarts(n, i)
+	}
+
+	o.addresses, o.machineGone = map[string]string{}, map[string]bool{}
+	for n := range f.seenMachines {
+		o.machineGone[n] = true
+	}
+	for _, m := range machines(f.t) {
+		f.seenMachines[m.Name] = true
+		o.machineGone[m.Name] = m.Deleting
+		if !m.Deleting && m.Address != "" {
+			o.addresses[m.Name] = m.Address
+		}
+	}
+
+	o.listed, o.listErr = readMemberList(f.pod, f.name, f.clientSecret)
+	o.state = fmt.Sprintf("EtcdNode objects %v, of which not ready %v, removals in order %v, member list %q",
+		o.active, o.notReady, f.record.removed, o.listed)
+	return o
+}
+
+// removalStarts records that the removal of the member name was first seen in the observation i, unless it was seen
+// before.
+func (f *changeFollower) removalStarts(name string, i int) {
+	if _, ok := f.removalStarted[name]; !ok {
+		f.removalStarted[name] = i
+		f.record.removed = append(f.record.removed, name)
+	}
+}
+
+// note records a problem of a requirement, unless a problem of the same kind was recorded before.
+func (f *changeFollower) note(o observation, requirement, kind, problem string) {
+	if !f.noted[kind] {
+		f.noted[kind] = true
+		f.record.problems[requirement] = append(f.record.problems[requirement], problem+": "+o.state)
+	}
+}
+
+// check records what an observation with a readable member list shows to be broken.
+func (f *changeFollower) check(o observation) {
+	isListed := map[string]bool{}
+	for _, n := range o.listed {
+		isListed[n] = true
+		if o.machineGone[n] {
+			f.note(o, "ETCD-052", "052 "+n, fmt.Sprintf(
+				"the member %s is in the member list after the deletion of its virtual machine started", n))
+		}
+	}
+	for _, earlier := range f.record.removed {
+		if !isListed[earlier] {
+			continue
+		}
+		for _, later := range f.record.removed {
+			if later != earlier && (f.removalStarted[later] > f.removalStarted[earlier] || isListed[later]) {
+				f.note(o, "ETCD-051", "051 "+later, fmt.Sprintf(
+					"the removal of the member %s started while the member %s, whose removal started before or at "+
+						"the same time, was in the member list", later, earlier))
+			}
+		}
+	}
+	if f.change.checkReplacement {
+		f.checkReplacement(o)
+	}
+}
+
+// checkReplacement records what an observation with a readable member list shows to break ETCD-061.
+func (f *changeFollower) checkReplacement(o observation) {
+	replicas := f.change.replicas
+	if len(o.listed) > replicas+1 {
+		f.note(o, "ETCD-061", "061 too many", fmt.Sprintf("the member list has more than %d members", replicas+1))
+	}
+	listedAddresses := map[string]string{}
+	for _, n := range o.listed {
+		if address, ok := o.addresses[n]; ok {
+			listedAddresses[n] = address
+		}
+	}
+	ready, err := countReady(f.pod, listedAddresses, f.clientSecret)
+	switch {
+	case err != nil:
+		f.t.Logf("the health of the members of the Etcd object %s cannot be read: %v", f.name, err)
+	case ready < replicas:
+		f.note(o, "ETCD-061", "061 too few", fmt.Sprintf("only %d members are ready, fewer than %d", ready, replicas))
+	}
+}
+
+// done reports whether an observation shows the change to be over: no member that is replaced is left, the cluster
+// has as many EtcdNode objects as replicas, all ready and none being deleted, and its member list has as many members,
+// all started.
+func (f *changeFollower) done(o observation) bool {
+	replicas := f.change.replicas
+	if o.listErr != nil || len(o.leftOver) > 0 || len(o.nodes) != replicas || len(o.active) != replicas ||
+		len(o.notReady) > 0 || len(o.listed) != replicas {
+		return false
+	}
+	for _, n := range o.listed {
+		if n == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// putKey writes a key to the cluster of the Etcd object name through its cluster Service.
+func putKey(t *testing.T, p clientPod, name, key, value string) {
+	t.Helper()
+	data := fmt.Sprintf(`{"key": %q, "value": %q}`, base64.StdEncoding.EncodeToString([]byte(key)),
+		base64.StdEncoding.EncodeToString([]byte(value)))
+	out := p.mustRun(t, curlPostCommand("PUT", clusterServiceURL(name, "/v3/kv/put"), "api-client-"+name, data))
+	if ok, response, _ := findResponse(out, "PUT"); !ok || !strings.Contains(response, `"header"`) {
+		t.Fatalf("the key %s cannot be written to the cluster: %s", key, out)
+	}
+}
+
+// getKey reads a key from the cluster of the Etcd object name through its cluster Service, and returns its value and
+// whether it exists.
+func getKey(t *testing.T, p clientPod, name, key string) (string, bool) {
+	t.Helper()
+	data := fmt.Sprintf(`{"key": %q}`, base64.StdEncoding.EncodeToString([]byte(key)))
+	out := p.mustRun(t, curlPostCommand("GET", clusterServiceURL(name, "/v3/kv/range"), "api-client-"+name, data))
+	ok, response, _ := findResponse(out, "GET")
+	if !ok {
+		t.Fatalf("the key %s cannot be read from the cluster: %s", key, out)
+	}
+	var result struct {
+		Header json.RawMessage `json:"header"`
+		KVs    []struct {
+			Value string `json:"value"`
+		} `json:"kvs"`
+	}
+	if err := json.Unmarshal([]byte(response), &result); err != nil || len(result.Header) == 0 {
+		t.Fatalf("the cluster answered the read of the key %s with something other than a range: %v\n%s",
+			key, err, response)
+	}
+	if len(result.KVs) == 0 {
+		return "", false
+	}
+	value, err := base64.StdEncoding.DecodeString(result.KVs[0].Value)
+	if err != nil {
+		t.Fatalf("the value of the key %s is not base64: %v\n%s", key, err, response)
+	}
+	return string(value), true
+}
+
+// patchEtcd changes the spec of the Etcd object name with a merge patch.
+func patchEtcd(t *testing.T, name, spec string) {
+	t.Helper()
+	mustOutput(t, kubectl("-n", etcdNamespace, "patch", "etcd", name, "--type=merge", "-p", `{"spec": `+spec+`}`))
+}
+
+// reportProblems fails the test with each problem of the requirement in the records.
+func reportProblems(t *testing.T, requirement string, records ...changeRecord) {
+	t.Helper()
+	for _, r := range records {
+		for _, problem := range r.problems[requirement] {
+			t.Error(problem)
+		}
+	}
+}
