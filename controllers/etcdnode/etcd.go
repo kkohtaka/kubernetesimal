@@ -42,6 +42,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controllers/membership"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	k8s_service "github.com/kkohtaka/kubernetesimal/k8s/service"
@@ -162,84 +163,37 @@ func probeEtcdMember(
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "probeEtcdMember")
 	defer span.End()
-	logger := log.FromContext(ctx)
 
 	address, err := k8s_service.GetAddressFromServiceRef(ctx, c, obj.GetNamespace(), "etcd", status.PeerServiceRef)
 	if err != nil {
 		return false, fmt.Errorf("unable to get an etcd address from a peer Service: %w", err)
 	}
 
-	caCertificate, err := k8s_secret.GetValueFromSecretKeySelector(
-		ctx,
-		c,
-		obj.GetNamespace(),
-		&spec.CACertificateRef,
-	)
+	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			logger.Info("Skip probing an etcd since CA certificate isn't prepared yet.")
-			return false, errors.NewRequeueError("waiting for a CA certificate prepared").Wrap(err)
-		}
-		return false, fmt.Errorf("unable to get a CA certificate: %w", err)
+		return false, err
 	}
 
-	rootCAs, err := x509.SystemCertPool()
-	if err != nil {
-		return false, fmt.Errorf("unable to load a client CA certificates from the system: %w", err)
-	}
-	if ok := rootCAs.AppendCertsFromPEM(caCertificate); !ok {
-		return false, fmt.Errorf("unable to load a client CA certificate from Secret")
-	}
+	return etcd.Health(ctx, address, tlsConfig)
+}
 
-	clientCertificate, err := k8s_secret.GetValueFromSecretKeySelector(
-		ctx,
-		c,
-		obj.GetNamespace(),
-		&spec.ClientCertificateRef,
-	)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			logger.Info("Skip probing an etcd since a client certificate isn't prepared yet.")
-			return false, errors.NewRequeueError("waiting for a client certificate prepared").Wrap(err)
-		}
-		return false, fmt.Errorf("unable to get a client certificate: %w", err)
-	}
+// leaveTimeout is how long the operator lets the leave script run on the machine of a member that it removes. The
+// member has left the cluster by then, so the script only stops etcd there, and a machine that does not finish it
+// must not keep the member's virtual machine from being deleted.
+const leaveTimeout = time.Minute
 
-	clientPrivateKey, err := k8s_secret.GetValueFromSecretKeySelector(
-		ctx,
-		c,
-		obj.GetNamespace(),
-		&spec.ClientPrivateKeyRef,
-	)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			logger.Info("Skip probing an etcd since a client private key isn't prepared yet.")
-			return false, errors.NewRequeueError("waiting for a client private key prepared").Wrap(err)
-		}
-		return false, fmt.Errorf("unable to get a client private key: %w", err)
-	}
-
-	certificate, err := tls.X509KeyPair(clientCertificate, clientPrivateKey)
-	if err != nil {
-		return false, fmt.Errorf("unable to load a client certificate: %w", err)
-	}
-
-	return etcd.Health(
-		ctx,
-		address,
-		&tls.Config{
-			Certificates: []tls.Certificate{
-				certificate,
-			},
-			RootCAs:            rootCAs,
-			InsecureSkipVerify: true, //nolint:gosec // G402: member certificates are not verified yet, see https://github.com/kkohtaka/kubernetesimal/issues/327
-		},
-	)
+// newClusterUnreachableError turns a failure to remove a member through the cluster into an error that is tried
+// again.
+func newClusterUnreachableError(err error) *errors.RequeueError {
+	return errors.NewRequeueError("waiting for the etcd cluster to remove the member").
+		Wrap(err).
+		WithDelay(5 * time.Second)
 }
 
 func finalizeEtcdMember(
 	ctx context.Context,
 	c client.Client,
+	etcd etcdclient.Interface,
 	runner CommandRunner,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
@@ -260,50 +214,138 @@ func finalizeEtcdMember(
 		return status, nil
 	}
 
-	if status.VirtualMachineInstanceRef == nil {
-		logger.V(4).Info("Skip finalizing an etcd member since a VirtualMachineInstance doesn't exit")
-		return status, nil
+	// The member is removed through the members that remain, so that a member whose machine does not answer, or is
+	// gone, is removed as well. When no member remains, there is nothing to remove it through, and etcd does not
+	// remove its last member anyway: that happens to the first member of a new cluster, which is replaced before
+	// another member has joined.
+	remain, err := otherMembersExist(ctx, c, obj)
+	if err != nil {
+		return status, err
+	}
+	if !remain {
+		logger.Info("Skip removing an etcd member through its cluster since no other member remains.")
+	} else if err := removeEtcdMember(ctx, c, etcd, obj, spec); err != nil {
+		return status.WithMemberFinalized(false, err.Error()), err
 	}
 
+	runLeaveScript(ctx, c, runner, obj, spec, status)
+
+	logger.Info("An etcd member was finalized successfully.")
+	return status.WithMemberFinalized(true, ""), nil
+}
+
+// otherMembersExist reports whether another EtcdNode of the cluster of an EtcdNode has been provisioned, so that its
+// member has joined the cluster. An EtcdNode whose labels name no Etcd object is taken to have other members.
+func otherMembersExist(ctx context.Context, c client.Client, obj client.Object) (bool, error) {
+	name, ok := membership.EtcdName(obj)
+	if !ok {
+		return true, nil
+	}
+	var nodes kubernetesimalv1alpha1.EtcdNodeList
+	if err := c.List(
+		ctx,
+		&nodes,
+		client.InNamespace(obj.GetNamespace()),
+		client.MatchingLabels(membership.Labels(name)),
+	); err != nil {
+		return false, fmt.Errorf("unable to list the EtcdNodes of the Etcd object %s/%s: %w", obj.GetNamespace(), name, err)
+	}
+	for i := range nodes.Items {
+		if nodes.Items[i].UID != obj.GetUID() && nodes.Items[i].Status.IsProvisioned() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// removeEtcdMember removes the member of an EtcdNode from its cluster, through the cluster Service. A member that the
+// cluster does not list counts as removed. It returns a RequeueError while the cluster cannot be reached or does not
+// remove the member.
+func removeEtcdMember(
+	ctx context.Context,
+	c client.Client,
+	etcd etcdclient.Interface,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+) error {
+	var span trace.Span
+	ctx, span = tracing.FromContext(ctx).Start(ctx, "removeEtcdMember")
+	defer span.End()
+	logger := log.FromContext(ctx)
+
+	address, err := k8s_service.GetAddressFromServiceRef(ctx, c, obj.GetNamespace(), serviceNameEtcd, &spec.ServiceRef)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return errors.NewRequeueError("waiting for the etcd cluster Service prepared").Wrap(err)
+		}
+		return fmt.Errorf("unable to get an etcd address from the cluster Service: %w", err)
+	}
+
+	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec)
+	if err != nil {
+		return err
+	}
+
+	members, err := etcd.MemberList(ctx, address, tlsConfig)
+	if err != nil {
+		return newClusterUnreachableError(err)
+	}
+	// etcdadm names a member after its peer Service.
+	name := newPeerServiceName(obj)
+	for _, member := range members {
+		if member.Name != name {
+			continue
+		}
+		if err := etcd.MemberRemove(ctx, address, tlsConfig, member.ID); err != nil {
+			return newClusterUnreachableError(err)
+		}
+		logger.Info("An etcd member was removed from its cluster.", "member", name)
+		return nil
+	}
+	logger.Info("Skip removing an etcd member since its cluster does not list it.", "member", name)
+	return nil
+}
+
+// runLeaveScript runs the leave script on the machine of a member, which stops etcd there, when the machine is still
+// there. The member has already left the cluster, so the script is a best effort: a failure is logged and ignored.
+func runLeaveScript(
+	ctx context.Context,
+	c client.Client,
+	runner CommandRunner,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+) {
+	logger := log.FromContext(ctx)
+
+	if status.VirtualMachineInstanceRef == nil || status.PeerServiceRef == nil {
+		logger.V(4).Info("Skip running the leave script since an etcd member has no VirtualMachineInstance")
+		return
+	}
 	var vmi kubevirtv1.VirtualMachineInstance
 	if err := c.Get(
 		ctx,
-		types.NamespacedName{
-			Namespace: obj.GetNamespace(),
-			Name:      status.VirtualMachineInstanceRef.Name,
-		},
+		types.NamespacedName{Namespace: obj.GetNamespace(), Name: status.VirtualMachineInstanceRef.Name},
 		&vmi,
 	); err != nil {
-		if apierrors.IsNotFound(err) {
-			logger.V(4).Info("Skip finalizing an etcd member since a VirtualMachineInstance doesn't exit")
-			return status, nil
-		}
-		return status, fmt.Errorf(
-			"unable to get a VirtualMachineInstance %s/%s: %w", obj.GetNamespace(), status.VirtualMachineInstanceRef.Name, err)
+		logger.Info("Skip running the leave script since the VirtualMachineInstance cannot be read.", "reason", err)
+		return
 	}
 
-	privateKey, err := k8s_secret.GetValueFromSecretKeySelector(
-		ctx,
-		c,
-		obj.GetNamespace(),
-		&spec.SSHPrivateKeyRef,
-	)
+	privateKey, err := k8s_secret.GetValueFromSecretKeySelector(ctx, c, obj.GetNamespace(), &spec.SSHPrivateKeyRef)
 	if err != nil {
-		return status, fmt.Errorf(
-			"unable to get an SSH private key %s/%s: %w", obj.GetNamespace(), spec.SSHPrivateKeyRef.Name, err)
+		logger.Info("Skip running the leave script since the SSH private key cannot be read.", "reason", err)
+		return
 	}
 
 	var peerService corev1.Service
 	if err := c.Get(
 		ctx,
-		types.NamespacedName{
-			Namespace: obj.GetNamespace(),
-			Name:      status.PeerServiceRef.Name,
-		},
+		types.NamespacedName{Namespace: obj.GetNamespace(), Name: status.PeerServiceRef.Name},
 		&peerService,
 	); err != nil {
-		return status, fmt.Errorf(
-			"unable to get the etcd Service %s/%s: %w", obj.GetNamespace(), status.PeerServiceRef.Name, err)
+		logger.Info("Skip running the leave script since the peer Service cannot be read.", "reason", err)
+		return
 	}
 	var port int32
 	for i := range peerService.Spec.Ports {
@@ -313,13 +355,66 @@ func finalizeEtcdMember(
 		}
 	}
 
-	if err := runner.Run(ctx, privateKey, peerService.Spec.ClusterIP, int(port), leaveClusterCommand); err != nil {
-		var connectErr *ssh.ConnectError
-		if stderrors.As(err, &connectErr) {
-			err = newUnreachableError(err)
-		}
-		return status.WithMemberFinalized(false, err.Error()), err
+	leaveCtx, cancel := context.WithTimeout(ctx, leaveTimeout)
+	defer cancel()
+	if err := runner.Run(leaveCtx, privateKey, peerService.Spec.ClusterIP, int(port), leaveClusterCommand); err != nil {
+		logger.Info("Ignore a failure of the leave script, since the etcd member has left its cluster.", "reason", err)
 	}
-	logger.Info("An etcd member was finalized successfully.")
-	return status.WithMemberFinalized(true, ""), nil
+}
+
+// clientTLSConfig returns the TLS configuration with which the operator talks to the etcd of a member and to its
+// cluster: the client certificate, and the certificate authority of the cluster. It returns a RequeueError while one
+// of the Secrets is not there yet.
+func clientTLSConfig(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+) (*tls.Config, error) {
+	caCertificate, err := k8s_secret.GetValueFromSecretKeySelector(ctx, c, obj.GetNamespace(), &spec.CACertificateRef)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, errors.NewRequeueError("waiting for a CA certificate prepared").Wrap(err)
+		}
+		return nil, fmt.Errorf("unable to get a CA certificate: %w", err)
+	}
+
+	rootCAs, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("unable to load a client CA certificates from the system: %w", err)
+	}
+	if ok := rootCAs.AppendCertsFromPEM(caCertificate); !ok {
+		return nil, fmt.Errorf("unable to load a client CA certificate from Secret")
+	}
+
+	clientCertificate, err := k8s_secret.GetValueFromSecretKeySelector(
+		ctx, c, obj.GetNamespace(), &spec.ClientCertificateRef)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, errors.NewRequeueError("waiting for a client certificate prepared").Wrap(err)
+		}
+		return nil, fmt.Errorf("unable to get a client certificate: %w", err)
+	}
+
+	clientPrivateKey, err := k8s_secret.GetValueFromSecretKeySelector(
+		ctx, c, obj.GetNamespace(), &spec.ClientPrivateKeyRef)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, errors.NewRequeueError("waiting for a client private key prepared").Wrap(err)
+		}
+		return nil, fmt.Errorf("unable to get a client private key: %w", err)
+	}
+
+	certificate, err := tls.X509KeyPair(clientCertificate, clientPrivateKey)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load a client certificate: %w", err)
+	}
+
+	return &tls.Config{
+		Certificates: []tls.Certificate{
+			certificate,
+		},
+		RootCAs:            rootCAs,
+		InsecureSkipVerify: true, //nolint:gosec // G402: member certificates are not verified yet, see https://github.com/kkohtaka/kubernetesimal/issues/327
+	}, nil
 }

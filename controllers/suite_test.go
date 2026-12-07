@@ -156,6 +156,7 @@ var _ = BeforeSuite(func() {
 		Scheme:        mgr.GetScheme(),
 		Tracer:        tracer,
 		CommandRunner: machines,
+		EtcdClient:    etcdCluster,
 	}).SetupWithManager(mgr)).To(Succeed())
 	Expect((&etcdnode.Prober{
 		Client:     mgr.GetClient(),

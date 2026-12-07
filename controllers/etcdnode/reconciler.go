@@ -47,6 +47,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	"github.com/kkohtaka/kubernetesimal/controllers/membership"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -65,6 +66,9 @@ type Reconciler struct {
 
 	// CommandRunner is how the reconciler reaches the virtual machines of etcd members.
 	CommandRunner CommandRunner
+
+	// EtcdClient is how the reconciler talks to etcd clusters, to remove members from them.
+	EtcdClient etcdclient.Interface
 
 	// MaxConcurrentReconciles is how many etcd members are reconciled at the same time. Zero means the default.
 	MaxConcurrentReconciles int
@@ -201,7 +205,7 @@ func (r *Reconciler) finalizeExternalResources(
 		// The cluster goes away as a whole, so its member is not asked to leave it. That would depend on the
 		// machine and on the cluster, and neither may answer any more.
 		log.FromContext(ctx).Info("Skip removing an etcd member since its Etcd object is being deleted.")
-	} else if newStatus, err := finalizeEtcdMember(ctx, r.Client, r.CommandRunner, obj, spec, status); err != nil {
+	} else if newStatus, err := finalizeEtcdMember(ctx, r.Client, r.EtcdClient, r.CommandRunner, obj, spec, status); err != nil {
 		return newStatus, err
 	} else {
 		status = newStatus
