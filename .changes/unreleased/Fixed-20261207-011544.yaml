@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Deleting an Etcd object no longer hangs when its virtual machines do not answer, when etcd in them is not running, or when the cluster has lost its quorum: the members are no longer asked to leave the cluster, and their virtual machines are deleted. The Etcd object is now gone only after its virtual machines are, and its cluster Service is deleted with it. Before, the Etcd object and its Secrets could be gone while its virtual machines were still there.'
+time: 2026-12-07T01:15:44.171423085Z

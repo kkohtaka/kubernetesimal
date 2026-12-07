@@ -32,7 +32,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_service "github.com/kkohtaka/kubernetesimal/k8s/service"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -76,4 +79,24 @@ func reconcileService(
 			Name: service.Name,
 		}, nil
 	}
+}
+
+// finalizeService deletes the cluster Service of an Etcd object and waits until it is gone. Its EndpointSlice is owned
+// by the Etcd object, and the garbage collector deletes it with the object.
+func finalizeService(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	status *kubernetesimalv1alpha1.EtcdStatus,
+) (*kubernetesimalv1alpha1.EtcdStatus, error) {
+	var span trace.Span
+	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeService")
+	defer span.End()
+
+	if err := finalizer.FinalizeObject(ctx, c, obj.GetNamespace(), newServiceName(obj), &corev1.Service{}); err != nil {
+		return status, err
+	}
+	status.ServiceRef = nil
+	log.FromContext(ctx).Info("The cluster Service was finalized.")
+	return status, nil
 }

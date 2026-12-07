@@ -34,6 +34,7 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -45,6 +46,7 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
+	"github.com/kkohtaka/kubernetesimal/controllers/membership"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -80,6 +82,7 @@ func maxConcurrentReconciles(configured int) int {
 	return defaultMaxConcurrentReconciles
 }
 
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes/finalizers,verbs=update
@@ -190,7 +193,15 @@ func (r *Reconciler) finalizeExternalResources(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeExternalResources")
 	defer span.End()
 
-	if newStatus, err := finalizeEtcdMember(ctx, r.Client, r.CommandRunner, obj, spec, status); err != nil {
+	clusterDeleted, err := isClusterDeleted(ctx, r.Client, obj)
+	if err != nil {
+		return status, err
+	}
+	if clusterDeleted {
+		// The cluster goes away as a whole, so its member is not asked to leave it. That would depend on the
+		// machine and on the cluster, and neither may answer any more.
+		log.FromContext(ctx).Info("Skip removing an etcd member since its Etcd object is being deleted.")
+	} else if newStatus, err := finalizeEtcdMember(ctx, r.Client, r.CommandRunner, obj, spec, status); err != nil {
 		return newStatus, err
 	} else {
 		status = newStatus
@@ -203,6 +214,23 @@ func (r *Reconciler) finalizeExternalResources(
 	}
 
 	return status, nil
+}
+
+// isClusterDeleted reports whether the Etcd object that an EtcdNode is a member of is being deleted or is gone. An
+// EtcdNode whose labels name no Etcd object is not part of a cluster that is being deleted.
+func isClusterDeleted(ctx context.Context, c client.Client, obj client.Object) (bool, error) {
+	name, ok := membership.EtcdName(obj)
+	if !ok {
+		return false, nil
+	}
+	var e kubernetesimalv1alpha1.Etcd
+	if err := c.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: name}, &e); err != nil {
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("unable to get the Etcd object %s/%s: %w", obj.GetNamespace(), name, err)
+	}
+	return !e.DeletionTimestamp.IsZero(), nil
 }
 
 func (r *Reconciler) reconcileExternalResources(

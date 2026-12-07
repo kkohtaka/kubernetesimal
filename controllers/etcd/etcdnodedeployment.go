@@ -35,11 +35,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
+	"github.com/kkohtaka/kubernetesimal/controllers/membership"
 	k8s_etcdnodedeployment "github.com/kkohtaka/kubernetesimal/k8s/etcdnodedeployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -53,18 +53,8 @@ func newEtcdNodeDeploymentSelector(e client.Object) *metav1.LabelSelector {
 	return metav1.SetAsLabelSelector(newEtcdNodeTemplateSpecLabels(e))
 }
 
-// The labels that the members of an Etcd object have.
-const (
-	partOfLabel    = "app.kubernetes.io/part-of"
-	managedByLabel = "app.kubernetes.io/managed-by"
-	managedByValue = "etcd.kubernetesimal.kkohtaka.org"
-)
-
 func newEtcdNodeTemplateSpecLabels(e client.Object) map[string]string {
-	return map[string]string{
-		partOfLabel:    e.GetName(),
-		managedByLabel: managedByValue,
-	}
+	return membership.Labels(e.GetName())
 }
 
 func reconcileEtcdNodeDeployment(
@@ -123,6 +113,9 @@ func reconcileEtcdNodeDeployment(
 	}
 }
 
+// finalizeEtcdNodeDeployments scales the members of an Etcd object to zero, waits until no EtcdNode of the object is
+// left, and then deletes its EtcdNodeDeployment. An EtcdNode whose Etcd object is being deleted does not ask its member
+// to leave the cluster, and is gone once its virtual machine is.
 func finalizeEtcdNodeDeployments(
 	ctx context.Context,
 	c client.Client,
@@ -132,20 +125,29 @@ func finalizeEtcdNodeDeployments(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeEtcdNodeDeployments")
 	defer span.End()
 
-	if op, deployment, err := k8s_etcdnodedeployment.Update(
+	if _, _, err := k8s_etcdnodedeployment.Update(
 		ctx,
 		c,
 		newEtcdNodeDeploymentName(e),
 		e.GetNamespace(),
 		k8s_etcdnodedeployment.WithReplicas(0),
-	); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
+	); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("unable to scale EtcdNodeDeployment to zero: %w", err)
-	} else if op != controllerutil.OperationResultNone {
-		return errors.NewRequeueError("waiting for EtcdDeployments are finalized").WithDelay(30 * time.Second)
-	} else {
-		return finalizer.FinalizeObject(ctx, c, deployment.GetNamespace(), deployment.GetName(), deployment)
 	}
+
+	nodes, err := getComponentEtcdNodes(ctx, c, e)
+	if err != nil {
+		return err
+	}
+	if len(nodes) > 0 {
+		return errors.NewRequeueError("waiting for the EtcdNodes to be deleted").WithDelay(5 * time.Second)
+	}
+
+	return finalizer.FinalizeObject(
+		ctx,
+		c,
+		e.GetNamespace(),
+		newEtcdNodeDeploymentName(e),
+		&kubernetesimalv1alpha1.EtcdNodeDeployment{},
+	)
 }
