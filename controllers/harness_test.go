@@ -276,10 +276,20 @@ var _ = Describe("The operator in envtest", func() {
 		// Deleting the Etcd object does not ask the members to leave, as ETCD-071 requires, so the member is
 		// removed on its own here.
 		It("runs the leave script on the machine of a member when its EtcdNode is deleted", func() {
-			newEtcd(ctx, namespace)
+			e := newEtcd(ctx, namespace)
 			node, address := waitForNode(ctx, namespace)
 			Eventually(nodeStatus(ctx, node), timeout, interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
+
+			// The cluster lets the member leave, so that nothing but the machine decides what happens.
+			cluster := getClusterAddress(ctx, e)
+			etcdCluster.AnswerMemberList(func(address string) ([]etcdclient.Member, error) {
+				if address != cluster {
+					return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
+				}
+				return []etcdclient.Member{{ID: 1, Name: node.Name}}, nil
+			})
+			etcdCluster.AnswerMemberRemove(func(string, uint64) error { return nil })
 
 			Expect(k8sClient.Delete(ctx, node)).To(Succeed())
 
