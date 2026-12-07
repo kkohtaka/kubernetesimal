@@ -173,13 +173,8 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 		Eventually(reconciledEndpoints(ctx, e), timeout, time.Second).
 			Should(WithTransform(readyAddresses, ConsistOf(vmAddress)))
 
-		By("removing the member, which stays while the machine does not leave the cluster")
-		machines.Answer(func(call commandCall) error {
-			if call.Command == leaveScript {
-				return errors.New("unable to complete a command: Process exited with status 1")
-			}
-			return nil
-		})
+		By("removing the member, which stays while the machine does not finish leaving the cluster")
+		machines.Hang(func(call commandCall) bool { return call.Command == leaveScript })
 		Expect(k8sClient.Delete(ctx, node)).To(Succeed())
 		Eventually(func() ([]string, error) {
 			return commands(machines.CallsTo(peerAddress)), nil
