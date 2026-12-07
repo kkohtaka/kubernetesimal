@@ -29,6 +29,11 @@ the owner's to overrule before the specification is approved.
    incompatible change that is better made together with the move to standard conditions in M2.
 9. **Members only accept clients with a certificate (ETCD-015).** This is what etcdadm is believed to configure. It
    was not verified. If the end-to-end test shows otherwise, the requirement stays and the implementation is fixed.
+10. **No member is removed while no other member is ready (ETCD-065, ETCD-066).** Decided by the owner on
+    2026-12-08 for issue #350. The replacement of the first member used to remove it before its replacement had
+    joined when the first member looked not ready for a moment, and the cluster of one member then lost its only
+    member. Before the cluster has become ready for the first time this does not apply, so that ETCD-064 can replace
+    a first member that never becomes ready, and it does not apply to deleting a cluster, which ETCD-071 covers.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -105,6 +110,16 @@ of the cluster is left before it deletes the Secrets and removes its finalizer.
 The branch that scales the first member away when the specification changes before the first readiness is removed.
 A changed template is simply applied. The first member is then replaced like any other, which ETCD-061 covers.
 
+### Keeping a ready member (ETCD-065, ETCD-066)
+
+The `EtcdNodeDeployment` controller removes an `EtcdNode` only when another ready `EtcdNode` of the cluster remains,
+counted over the old and the new `EtcdNodeSet`. An `EtcdNodeSet` deletes a node that is not ready before one that is,
+so a removal from a set that has a node that is not ready needs one ready node, and a removal from a set whose nodes
+are all ready needs two. Two cases are exempt: a new `EtcdNodeSet` whose template is that of the first node, which
+means the `Etcd` object has not been ready yet (ETCD-064), and zero replicas, which means the `Etcd` object is being
+deleted (ETCD-070, ETCD-071). The automatic replacement of the first member then follows ETCD-061, which is
+ETCD-065.
+
 ### Not crashing and not stalling (ETCD-080 to ETCD-082)
 
 - The `Etcd` reconciler returns the status it had when creating or updating the members fails, instead of nil.
@@ -145,6 +160,7 @@ writing the status of the objects the operator creates.
 | ETCD-050 to ETCD-052 | envtest and end-to-end | envtest checks the order of calls. End-to-end checks the member list. |
 | ETCD-053 | envtest and end-to-end | End-to-end stops a virtual machine and scales down. |
 | ETCD-060, ETCD-061, ETCD-063, ETCD-064 | envtest | Counts members and ready members throughout. |
+| ETCD-065, ETCD-066 | envtest | Makes members look not ready at the moment a removal would leave no ready member. |
 | ETCD-060, ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. |
 | ETCD-070 | envtest and end-to-end | |
 | ETCD-071 | envtest and end-to-end | envtest makes the fakes fail. End-to-end stops the virtual machines first. |
