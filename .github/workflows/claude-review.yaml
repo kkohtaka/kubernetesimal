@@ -45,6 +45,10 @@ jobs:
     # them, because the same credentials approve.
     environment: claude-review
 
+    outputs:
+      available: ${{ steps.tool.outputs.available }}
+      skip: ${{ steps.skip.outputs.reason }}
+
     permissions:
       contents: read
       pull-requests: write
@@ -235,12 +239,71 @@ jobs:
 
             Write in English. Be specific and brief. If you are not sure about a finding, say so instead of leaving it
             out. Do not try to change files, push, comment, approve, or merge.
-      - name: Write the result to the pull request
+      # The job below writes the result, because it needs a permission that this job, which runs the agent, does
+      # not get. It takes the state that the agent read and the agent's result from here.
+      - name: Keep the result for the job that writes it
         # Also when the agent failed, so that the status says so. Not when the run was cancelled for a newer one.
         if: ${{ (success() || failure()) && steps.tool.outputs.available == 'true' }}
         env:
           RESULT: ${{ steps.review.outputs.structured_output }}
-          SKIP: ${{ steps.skip.outputs.reason }}
+        run: |
+          set -euo pipefail
+          mkdir -p .review
+          printf '%s' "${RESULT}" > .review/result.json
+      - uses: actions/upload-artifact@v7
+        if: ${{ (success() || failure()) && steps.tool.outputs.available == 'true' }}
+        with:
+          name: review
+          path: .review/
+          retention-days: 1
+
+  write:
+    name: Write the review to the pull request
+    needs: review
+
+    # Also when the review failed, so that the status says so. Not when the run was cancelled for a newer one.
+    if: ${{ (success() || failure()) && needs.review.outputs.available == 'true' }}
+
+    runs-on: ubuntu-24.04
+
+    # GitHub refuses resolveReviewThread and unresolveReviewThread ("Resource not accessible by integration") to a
+    # token without contents: write, though they change no file. This job gets that permission, and the job above,
+    # which runs the agent, does not. This job runs no agent and nothing from the pull request: only hack/review of
+    # the base branch, which reads the state and the result as data.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      statuses: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          path: review-tool
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: review-tool/go.mod
+          cache: false
+      - name: Build the tool of the base branch
+        run: |
+          set -euo pipefail
+          (cd review-tool && go build -o "${RUNNER_TEMP}/review" ./hack/review)
+          rm -rf review-tool
+      - uses: actions/download-artifact@v8
+        with:
+          name: review
+          path: .review
+      - name: Write the result to the pull request
+        env:
+          SKIP: ${{ needs.review.outputs.skip }}
         run: |
           set -euo pipefail
           mkdir -p .review
@@ -251,7 +314,6 @@ jobs:
               -f description="The review could not read the pull request" > /dev/null
             exit 1
           fi
-          printf '%s' "${RESULT}" > .review/result.json
           args=(apply -repo "${REPO}" -pr "${PR}" -head "${HEAD}" -state .review/state.json \
             -result .review/result.json)
           if [ -n "${SKIP}" ]; then
