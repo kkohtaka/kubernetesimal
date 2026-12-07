@@ -156,6 +156,7 @@ type fakeCommandRunner struct {
 	mu     sync.Mutex
 	calls  []commandCall
 	answer func(commandCall) error
+	hang   func(commandCall) bool
 }
 
 var _ etcdnode.CommandRunner = (*fakeCommandRunner)(nil)
@@ -164,7 +165,7 @@ func newFakeCommandRunner() *fakeCommandRunner {
 	return &fakeCommandRunner{}
 }
 
-func (r *fakeCommandRunner) Run(_ context.Context, privateKey []byte, address string, port int, command string) error {
+func (r *fakeCommandRunner) Run(ctx context.Context, privateKey []byte, address string, port int, command string) error {
 	call := commandCall{
 		PrivateKey: append([]byte(nil), privateKey...),
 		Address:    address,
@@ -174,9 +175,15 @@ func (r *fakeCommandRunner) Run(_ context.Context, privateKey []byte, address st
 
 	r.mu.Lock()
 	r.calls = append(r.calls, call)
-	answer := r.answer
+	answer, hang := r.answer, r.hang
 	r.mu.Unlock()
 
+	if hang != nil && hang(call) {
+		// Like a machine that accepted the connection and never finishes the command, it gives up only when the
+		// operator does.
+		<-ctx.Done()
+		return fmt.Errorf("unable to complete a command: %w", ctx.Err())
+	}
 	if answer != nil {
 		return answer(call)
 	}
@@ -188,6 +195,13 @@ func (r *fakeCommandRunner) Answer(answer func(commandCall) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.answer = answer
+}
+
+// Hang makes the commands that hang accepts never finish, from now on. A nil function lets every command finish.
+func (r *fakeCommandRunner) Hang(hang func(commandCall) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hang = hang
 }
 
 // CallsTo returns the commands that were run on the machine at an address, in order.
@@ -214,6 +228,7 @@ const (
 	etcdMethodHealth       = "Health"
 	etcdMethodMemberList   = "MemberList"
 	etcdMethodMemberStatus = "MemberStatus"
+	etcdMethodMemberRemove = "MemberRemove"
 )
 
 // fakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
@@ -224,6 +239,7 @@ type fakeEtcdClient struct {
 	health       func(address string) (bool, error)
 	memberList   func(address string) ([]etcdclient.Member, error)
 	memberStatus func(clientURL string) error
+	memberRemove func(address string, id uint64) error
 }
 
 var _ etcdclient.Interface = (*fakeEtcdClient)(nil)
@@ -278,6 +294,18 @@ func (c *fakeEtcdClient) MemberStatus(_ context.Context, clientURL string, tlsCo
 	return memberStatus(clientURL)
 }
 
+func (c *fakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConfig *tls.Config, id uint64) error {
+	c.record(etcdMethodMemberRemove, address, tlsConfig)
+
+	c.mu.Lock()
+	memberRemove := c.memberRemove
+	c.mu.Unlock()
+	if memberRemove == nil {
+		return fmt.Errorf("unable to remove the etcd member %x: the fake cluster does not answer", id)
+	}
+	return memberRemove(address, id)
+}
+
 // AnswerHealth decides which addresses are healthy from now on.
 func (c *fakeEtcdClient) AnswerHealth(health func(address string) (bool, error)) {
 	c.mu.Lock()
@@ -299,6 +327,14 @@ func (c *fakeEtcdClient) AnswerMemberStatus(memberStatus func(clientURL string) 
 	c.memberStatus = memberStatus
 }
 
+// AnswerMemberRemove decides what the cluster behind an address does when it is asked to remove a member, from now
+// on.
+func (c *fakeEtcdClient) AnswerMemberRemove(memberRemove func(address string, id uint64) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.memberRemove = memberRemove
+}
+
 // CallsTo returns the requests of one kind that were made to an address or a URL, in order.
 func (c *fakeEtcdClient) CallsTo(method, target string) []etcdCall {
 	c.mu.Lock()
@@ -317,9 +353,11 @@ func (c *fakeEtcdClient) CallsTo(method, target string) []etcdCall {
 func resetFakes() {
 	writes.Reset()
 	machines.Answer(nil)
+	machines.Hang(nil)
 	etcdCluster.AnswerHealth(nil)
 	etcdCluster.AnswerMemberList(nil)
 	etcdCluster.AnswerMemberStatus(nil)
+	etcdCluster.AnswerMemberRemove(nil)
 }
 
 // fakeWriteFailures makes the operator's writes to the API server fail, for the kinds and namespaces that a test
@@ -329,6 +367,8 @@ type fakeWriteFailures struct {
 	mu       sync.Mutex
 	failing  map[string]bool
 	attempts map[string]int
+	// beforeDelete is told about every object that the operator deletes, before the object is deleted.
+	beforeDelete func(client.Object)
 }
 
 func newFakeWriteFailures() *fakeWriteFailures {
@@ -354,11 +394,20 @@ func (w *fakeWriteFailures) Attempts(namespace, kind string) int {
 	return w.attempts[writeKey(namespace, kind)]
 }
 
-// Reset lets every write through again.
+// Reset lets every write through again, and stops telling anyone about deletions.
 func (w *fakeWriteFailures) Reset() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failing = map[string]bool{}
+	w.beforeDelete = nil
+}
+
+// BeforeDelete tells a function about every object that the operator deletes from now on, before the object is
+// deleted. The function sees the object as the operator passes it, which names the object but may hold no more.
+func (w *fakeWriteFailures) BeforeDelete(beforeDelete func(client.Object)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.beforeDelete = beforeDelete
 }
 
 func (w *fakeWriteFailures) check(obj client.Object) error {
@@ -400,6 +449,15 @@ func (w *fakeWriteFailures) Funcs() interceptor.Funcs {
 				return err
 			}
 			return c.Patch(ctx, obj, patch, opts...)
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			w.mu.Lock()
+			beforeDelete := w.beforeDelete
+			w.mu.Unlock()
+			if beforeDelete != nil {
+				beforeDelete(obj)
+			}
+			return c.Delete(ctx, obj, opts...)
 		},
 	}
 }
