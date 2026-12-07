@@ -210,7 +210,13 @@ func readEtcdStatus(t *testing.T, name string) etcdStatus {
 // settleTime with the same running virtual machines. It returns those virtual machines.
 func waitUntilSettled(t *testing.T, name string, replicas int) []machine {
 	t.Helper()
-	deadline := time.Now().Add(memberReadyTimeout + settleTime)
+	return waitUntilSettledFor(t, name, replicas, settleTime)
+}
+
+// waitUntilSettledFor is waitUntilSettled that waits for the time settle instead of settleTime.
+func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Duration) []machine {
+	t.Helper()
+	deadline := time.Now().Add(memberReadyTimeout + settle)
 	var (
 		since    time.Time
 		previous string
@@ -233,7 +239,7 @@ func waitUntilSettled(t *testing.T, name string, replicas int) []machine {
 			since = time.Time{}
 		case since.IsZero() || state != previous:
 			since = time.Now()
-		case time.Since(since) >= settleTime:
+		case time.Since(since) >= settle:
 			t.Logf("the Etcd object %s has settled: %s", name, state)
 			return current
 		}
@@ -244,7 +250,7 @@ func waitUntilSettled(t *testing.T, name string, replicas int) []machine {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("the Etcd object %s did not settle with %d ready replicas within %v: %s",
-				name, replicas, memberReadyTimeout+settleTime, state)
+				name, replicas, memberReadyTimeout+settle, state)
 		}
 		time.Sleep(5 * time.Second)
 	}
@@ -411,8 +417,8 @@ func verifyClientAuthentication(t *testing.T, members []machine, clientSecret st
 	}
 }
 
-// verifyVersions checks ETCD-021: every member answers with the version of spec.version.
-func verifyVersions(t *testing.T, members []machine, clientSecret string) {
+// verifyVersions checks ETCD-021: every member answers with the version of spec.version, which is want.
+func verifyVersions(t *testing.T, members []machine, clientSecret, want string) {
 	t.Helper()
 	var script strings.Builder
 	for _, m := range members {
@@ -433,8 +439,8 @@ func verifyVersions(t *testing.T, members []machine, clientSecret string) {
 			t.Errorf("the member %s answered with something other than a version: %v\n%s", m.Name, err, response)
 			continue
 		}
-		if version.Server != etcdVersion {
-			t.Errorf("the member %s runs etcd %q, want %q", m.Name, version.Server, etcdVersion)
+		if version.Server != want {
+			t.Errorf("the member %s runs etcd %q, want %q", m.Name, version.Server, want)
 		}
 	}
 }
@@ -658,7 +664,7 @@ func TestEtcdOneMember(t *testing.T) {
 	})
 
 	t.Run("[ETCD-021] every member runs the etcd version of spec.version", func(t *testing.T) {
-		verifyVersions(t, members, clientSecret)
+		verifyVersions(t, members, clientSecret, etcdVersion)
 	})
 
 	t.Run("[ETCD-031] a client that connects to the cluster Service with the client certificate reaches a ready "+
@@ -671,7 +677,8 @@ func TestEtcdOneMember(t *testing.T) {
 	})
 }
 
-// TestEtcdThreeMembers creates an etcd cluster of one member, scales it to three, connects to them, and deletes it.
+// TestEtcdThreeMembers creates an etcd cluster of one member, scales it to three, connects to them, replaces them by
+// changing the version, scales the cluster down to one member, and deletes it.
 func TestEtcdThreeMembers(t *testing.T) {
 	const name = "three"
 	clientSecret := "api-client-" + name
@@ -717,12 +724,91 @@ func TestEtcdThreeMembers(t *testing.T) {
 	})
 
 	t.Run("[ETCD-021] every member runs the etcd version of spec.version", func(t *testing.T) {
-		verifyVersions(t, members, clientSecret)
+		verifyVersions(t, members, clientSecret, etcdVersion)
 	})
 
 	t.Run("[ETCD-031] a client that connects to the cluster Service with the client certificate reaches a ready "+
 		"member", func(t *testing.T) {
 		verifyClusterService(t, name, clientSecret)
+	})
+
+	// The replacement and the decrease follow, on the same cluster, so that its three members are brought up once.
+	watcher := startClientPod(t, clientSecret)
+	const key, value = "e2e", "written before the replacement"
+	putKey(t, watcher, name, key, value)
+	var old []string
+	for _, n := range etcdNodes(t, name) {
+		old = append(old, n.Name)
+	}
+
+	patchEtcd(t, name, fmt.Sprintf(`{"version": %q}`, etcdNewVersion))
+	replacement := followChange(t, name, watcher, change{replicas: 3, replaced: old, checkReplacement: true})
+	members = waitUntilSettledFor(t, name, 3, changeSettleTime)
+	logResourceUsage(t)
+
+	t.Run("[ETCD-060][ETCD-061] changing spec.version replaces every member with a new one, adding each new member "+
+		"and waiting until it is ready before an old one is removed", func(t *testing.T) {
+		reportProblems(t, "ETCD-061", replacement)
+		if len(replacement.removed) < len(old) {
+			t.Errorf("only the members %v were removed, want at least the %d members %v", replacement.removed,
+				len(old), old)
+		}
+		var current []string
+		for _, n := range etcdNodes(t, name) {
+			current = append(current, n.Name)
+		}
+		for _, m := range members {
+			current = append(current, m.Name)
+		}
+		for _, n := range current {
+			for _, o := range old {
+				if n == o {
+					t.Errorf("the member %s is still there after the replacement: the members are %v", n, current)
+				}
+			}
+		}
+	})
+
+	t.Run("[ETCD-021] after the replacement, every member runs the changed version", func(t *testing.T) {
+		verifyVersions(t, members, clientSecret, etcdNewVersion)
+	})
+
+	t.Run("[ETCD-020] after the replacement, the three members form a single cluster", func(t *testing.T) {
+		verifySingleCluster(t, members, clientSecret)
+	})
+
+	t.Run("[ETCD-062] data written before the replacement can be read afterwards", func(t *testing.T) {
+		if got, ok := getKey(t, watcher, name, key); !ok || got != value {
+			t.Errorf("the key %s has the value %q (exists: %v) after the replacement, want %q", key, got, ok, value)
+		}
+	})
+
+	patchEtcd(t, name, `{"replicas": 1}`)
+	decrease := followChange(t, name, watcher, change{replicas: 1})
+	members = waitUntilSettledFor(t, name, 1, changeSettleTime)
+
+	t.Run("[ETCD-051] decreasing the replicas removes members one at a time, each after the previous one is gone "+
+		"from the member list, until the cluster has that many", func(t *testing.T) {
+		reportProblems(t, "ETCD-051", decrease)
+		if len(decrease.removed) != 2 {
+			t.Errorf("the members %v were removed, want two", decrease.removed)
+		}
+		verifySingleCluster(t, members, clientSecret)
+	})
+
+	t.Run("[ETCD-052] a member that is removed leaves the member list before its virtual machine is deleted",
+		func(t *testing.T) {
+			// Members are removed during the replacement as well as during the decrease.
+			if len(replacement.removed)+len(decrease.removed) == 0 {
+				t.Fatal("no member was removed, so the order of the removal shows nothing")
+			}
+			reportProblems(t, "ETCD-052", replacement, decrease)
+		})
+
+	t.Run("the remaining member still has the data", func(t *testing.T) {
+		if got, ok := getKey(t, watcher, name, key); !ok || got != value {
+			t.Errorf("the key %s has the value %q (exists: %v) after the decrease, want %q", key, got, ok, value)
+		}
 	})
 
 	t.Run("deleting the Etcd object deletes the virtual machines", func(t *testing.T) {
