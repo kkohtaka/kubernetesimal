@@ -152,6 +152,11 @@ reason given in decision 8 of the [plan](plan.md#decisions).
 - **ETCD-053**: A member whose virtual machine does not answer, or no longer exists, can still be removed. It is taken
   out of the member list through the members that remain.
 
+  Note: a member that is the only one to have joined the cluster cannot be taken out of the member list, because no
+  member remains to go through, and etcd does not remove its last member. ETCD-052 and ETCD-053 do not apply to it: its
+  virtual machine is deleted without taking it out of the member list. That happens to the first member of a new
+  cluster when it is replaced before another member has joined, as in ETCD-064.
+
 ### Changing the version or the image
 
 - **ETCD-060**: When `spec.version`, `spec.imagePersistentVolumeClaimRef`, or `spec.loginPasswordSecretKeySelector`
