@@ -46,6 +46,7 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
+	"github.com/kkohtaka/kubernetesimal/controllers/membership"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -176,6 +177,12 @@ func (r *Reconciler) finalizeExternalResources(
 
 	if err := finalizeEtcdNodeDeployments(ctx, r.Client, obj); err != nil {
 		return status, err
+	}
+
+	if newStatus, err := finalizeService(ctx, r.Client, obj, status); err != nil {
+		return newStatus, err
+	} else {
+		status = newStatus
 	}
 
 	if newStatus, err := finalizeCACertificateSecret(ctx, r.Client, obj, status); err != nil {
@@ -357,12 +364,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// etcdOfNode maps an EtcdNode to the Etcd object that it is a member of. The EtcdNode is owned by an EtcdNodeSet, two
-// levels below the Etcd object, so the labels that the Etcd object gives its members say which one it is.
+// etcdOfNode maps an EtcdNode to the Etcd object that it is a member of.
 func etcdOfNode(_ context.Context, node client.Object) []reconcile.Request {
-	labels := node.GetLabels()
-	name, ok := labels[partOfLabel]
-	if !ok || name == "" || labels[managedByLabel] != managedByValue {
+	name, ok := membership.EtcdName(node)
+	if !ok {
 		return nil
 	}
 	return []reconcile.Request{
