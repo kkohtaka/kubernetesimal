@@ -49,7 +49,8 @@ import (
 
 // These tests claim the requirements of docs/specs/etcd/spec.md that step 8 of its plan is about: members are added
 // and removed one at a time (ETCD-025, ETCD-050, ETCD-051), a replacement adds before it removes (ETCD-061), and the
-// cluster ends up built from the latest specification (ETCD-063, ETCD-064).
+// cluster ends up built from the latest specification (ETCD-063, ETCD-064). They also claim that the first member is
+// replaced in that order (ETCD-065), and that no member is removed while no other member is ready (ETCD-066).
 
 const (
 	joinScript = "sudo /opt/bin/join-cluster.sh"
@@ -450,6 +451,60 @@ func withVersion(version string) func(*kubernetesimalv1alpha1.Etcd) {
 	return func(e *kubernetesimalv1alpha1.Etcd) { e.Spec.Version = &version }
 }
 
+// makeNotReady makes a member stop answering a health check, and has the operator see that at once, by writing the
+// condition Ready of its EtcdNode as False. The operator would otherwise see it only at the next probe of the member,
+// which comes three minutes after the last one for a member that is ready.
+func makeNotReady(ctx context.Context, m *memberModel, name string) {
+	m.set(func(m *memberModel) { m.ready[name] = false })
+	EventuallyWithOffset(1, func() error {
+		var node kubernetesimalv1alpha1.EtcdNode
+		if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: m.namespace, Name: name}, &node); err != nil {
+			return err
+		}
+		node.Status.WithReady(false, "the test made the member stop answering").DeepCopyInto(&node.Status)
+		return k8sClient.Status().Update(ctx, &node)
+	}, timeout, interval).Should(Succeed())
+}
+
+// nodesKept returns an error once one of the EtcdNodes of the given names is gone or being deleted, or the member of
+// one of them has left the member list.
+func nodesKept(ctx context.Context, m *memberModel, names ...string) func() error {
+	return func() error {
+		for _, name := range names {
+			var node kubernetesimalv1alpha1.EtcdNode
+			if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: m.namespace, Name: name}, &node); err != nil {
+				return err
+			}
+			if !node.DeletionTimestamp.IsZero() {
+				return fmt.Errorf("%s is being deleted", name)
+			}
+		}
+		listed := m.members()
+		for _, name := range names {
+			found := false
+			for _, member := range listed {
+				found = found || member == name
+			}
+			if !found {
+				return fmt.Errorf("%s has left the member list %v", name, listed)
+			}
+		}
+		return nil
+	}
+}
+
+// hasLeft returns an error until the member of a name has left the member list, and then what done returns.
+func hasLeft(m *memberModel, name string, done func() error) func() error {
+	return func() error {
+		for _, left := range m.leftMembers() {
+			if left == name {
+				return done()
+			}
+		}
+		return fmt.Errorf("%s has not left the member list yet", name)
+	}
+}
+
 var _ = Describe("An etcd cluster that changes one member at a time", func() {
 	var (
 		ctx       context.Context
@@ -565,6 +620,77 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 		m.drive(ofVersion(ctx, namespace, "3.5.7"), settledAt(ctx, m, e, 3, "3.5.7"))
 
 		Expect(m.recordedViolations()).To(BeEmpty())
+	})
+
+	It("[ETCD-065] replaces the first member by adding the new member and waiting until it is ready before it "+
+		"removes the first one", func() {
+		e := newEtcd(ctx, namespace)
+		m := newMemberModel(ctx, e)
+		// When the first member leaves, the replacement is in the member list and ready, and it is the only other
+		// member. Health checks through the cluster Service are not checked.
+		m.set(func(m *memberModel) {
+			m.minReady = 1
+			m.maxMembers = 2
+		})
+		Eventually(m.members, timeout, interval).Should(HaveLen(1))
+		first := m.members()[0]
+
+		m.drive(anyMember, hasLeft(m, first, settledAt(ctx, m, e, 1, "3.5.1")))
+
+		Expect(m.recordedViolations()).To(BeEmpty())
+		Expect(m.leftMembers()).To(Equal([]string{first}))
+	})
+
+	It("[ETCD-066] keeps the first member while it is not ready and its replacement is not ready yet", func() {
+		e := newEtcd(ctx, namespace)
+		m := newMemberModel(ctx, e)
+		// No member leaves without leaving a ready member behind.
+		m.set(func(m *memberModel) { m.minReady = 1 })
+		Eventually(m.members, timeout, interval).Should(HaveLen(1))
+		first := m.members()[0]
+
+		// The first member becomes ready, the cluster with it, and the operator adds the replacement of the first
+		// member, which does not become ready yet.
+		m.drive(func(name string) bool { return name == first }, func() error {
+			if members := m.members(); len(members) != 2 {
+				return fmt.Errorf("the member list is %v", members)
+			}
+			return nil
+		})
+
+		// The first member stops being ready for a while. The replacement is not ready either, so removing the first
+		// member would leave the cluster without a ready member.
+		makeNotReady(ctx, m, first)
+		Consistently(nodesKept(ctx, m, first), 15*time.Second, interval).Should(Succeed())
+
+		// The first member becomes ready again, and the replacement goes on.
+		m.set(func(m *memberModel) { m.ready[first] = true })
+		m.drive(anyMember, hasLeft(m, first, settledAt(ctx, m, e, 1, "3.5.1")))
+
+		Expect(m.recordedViolations()).To(BeEmpty())
+	})
+
+	It("[ETCD-066] keeps the members while none of them is ready when the replicas are decreased", func() {
+		e := newEtcd(ctx, namespace, withReplicas(2))
+		m := newMemberModel(ctx, e)
+		m.drive(anyMember, settledAt(ctx, m, e, 2, "3.5.1"))
+		members := m.members()
+
+		m.set(func(m *memberModel) { m.minReady = 1 })
+		for _, name := range members {
+			makeNotReady(ctx, m, name)
+		}
+		changeEtcd(ctx, e, withReplicas(1))
+		Consistently(nodesKept(ctx, m, members...), 15*time.Second, interval).Should(Succeed())
+
+		// One member becomes ready again. The other one is not ready, and is removed now that a ready member
+		// remains.
+		kept := members[0]
+		m.set(func(m *memberModel) { m.ready[kept] = true })
+		m.drive(func(name string) bool { return name == kept }, settledAt(ctx, m, e, 1, "3.5.1"))
+
+		Expect(m.recordedViolations()).To(BeEmpty())
+		Expect(m.members()).To(Equal([]string{kept}))
 	})
 
 	It("[ETCD-064] builds the cluster from the latest specification when it changes before the first readiness",
