@@ -150,30 +150,28 @@ func (m *memberModel) set(change func(*memberModel)) {
 }
 
 // nameAt returns the name of the member of the cluster whose machine has an address, or nothing for a machine of
-// another cluster. The operator reaches the machine of a member through the cluster address of its peer Service.
+// another cluster. The operator reaches the machine of a member through the cluster address of its peer Service, which
+// its EtcdNode owns.
+//
+// The peer Service is found by its address and its owner, and not through the status of the EtcdNode: the operator can
+// run a script on a machine in the same pass in which it creates the peer Service, before the status names it.
 func (m *memberModel) nameAt(address string) string {
 	if host, _, err := net.SplitHostPort(address); err == nil {
 		address = host
 	}
-	var nodes kubernetesimalv1alpha1.EtcdNodeList
-	if err := k8sClient.List(m.ctx, &nodes, client.InNamespace(m.namespace)); err != nil {
+	var services corev1.ServiceList
+	if err := k8sClient.List(m.ctx, &services, client.InNamespace(m.namespace)); err != nil {
 		return ""
 	}
-	for i := range nodes.Items {
-		node := &nodes.Items[i]
-		if node.Status.PeerServiceRef == nil {
+	for i := range services.Items {
+		service := &services.Items[i]
+		if service.Spec.ClusterIP != address {
 			continue
 		}
-		var service corev1.Service
-		if err := k8sClient.Get(
-			m.ctx,
-			types.NamespacedName{Namespace: m.namespace, Name: node.Status.PeerServiceRef.Name},
-			&service,
-		); err != nil {
-			continue
-		}
-		if service.Spec.ClusterIP == address {
-			return node.Name
+		for _, owner := range service.OwnerReferences {
+			if owner.Kind == "EtcdNode" {
+				return owner.Name
+			}
 		}
 	}
 	return ""
