@@ -137,6 +137,8 @@ type etcdNode struct {
 	Name     string
 	Ready    bool
 	Deleting bool
+	// DeletionTimestamp is when the deletion was requested, to the second, if it was.
+	DeletionTimestamp time.Time
 }
 
 // etcdNodes lists the EtcdNode objects of the Etcd object name.
@@ -163,6 +165,13 @@ func etcdNodes(t *testing.T, name string) []etcdNode {
 	var result []etcdNode
 	for _, item := range list.Items {
 		n := etcdNode{Name: item.Metadata.Name, Deleting: item.Metadata.DeletionTimestamp != ""}
+		if n.Deleting {
+			deletion, err := time.Parse(time.RFC3339, item.Metadata.DeletionTimestamp)
+			if err != nil {
+				t.Fatalf("the deletion timestamp of the EtcdNode object %s cannot be read: %v", n.Name, err)
+			}
+			n.DeletionTimestamp = deletion
+		}
 		for _, c := range item.Status.Conditions {
 			if c.Type == "Ready" {
 				n.Ready = c.Status == "True"
