@@ -635,9 +635,8 @@ func logResourceUsage(t *testing.T) {
 	}
 }
 
-// verifyDeletion checks that deleting the Etcd object name deletes its virtual machines. It does not claim
-// ETCD-070: the operator does not yet meet that requirement, because the Etcd object is gone before its virtual
-// machines are (step 10 of docs/specs/etcd/plan.md).
+// verifyDeletion checks ETCD-070: deleting the Etcd object name deletes its virtual machines, its cluster Service, and
+// the Secrets of ETCD-010 to ETCD-012, and the Etcd object is gone only after its virtual machines are.
 func verifyDeletion(t *testing.T, name string) {
 	t.Helper()
 	if len(machines(t)) == 0 {
@@ -648,15 +647,44 @@ func verifyDeletion(t *testing.T, name string) {
 
 	deadline := time.Now().Add(deletionTimeout)
 	for {
+		// The Etcd object is looked at first: a machine that is still there afterwards shows that the object went
+		// first.
+		exists := present(t, "etcd", name)
 		remaining := machines(t)
-		if len(remaining) == 0 {
-			return
+		if !exists {
+			if len(remaining) > 0 {
+				t.Fatalf("the Etcd object %s was gone while virtual machines still existed: %v", name, remaining)
+			}
+			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("virtual machines still exist %v after the Etcd object was deleted: %v", deletionTimeout, remaining)
+			t.Fatalf("the Etcd object %s still exists %v after it was deleted, with the virtual machines %v",
+				name, deletionTimeout, remaining)
 		}
 		time.Sleep(5 * time.Second)
 	}
+
+	for _, object := range [][2]string{
+		{"service", name},
+		{"secret", "ca-" + name},
+		{"secret", "api-client-" + name},
+		{"secret", "peer-" + name},
+	} {
+		for present(t, object[0], object[1]) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the %s %s still exists %v after the Etcd object was deleted",
+					object[0], object[1], deletionTimeout)
+			}
+			time.Sleep(5 * time.Second)
+		}
+	}
+}
+
+// present reports whether an object of a kind and a name exists in the namespace of the tests.
+func present(t *testing.T, kind, name string) bool {
+	t.Helper()
+	out := mustOutput(t, kubectl("-n", etcdNamespace, "get", kind, name, "--ignore-not-found", "-o", "name"))
+	return strings.TrimSpace(out) != ""
 }
 
 // TestEtcdOneMember creates an etcd cluster of one member, connects to it, and deletes it.
@@ -681,7 +709,8 @@ func TestEtcdOneMember(t *testing.T) {
 		verifyClusterService(t, name, clientSecret)
 	})
 
-	t.Run("deleting the Etcd object deletes the virtual machine", func(t *testing.T) {
+	t.Run("[ETCD-070] deleting the Etcd object deletes the virtual machine, the cluster Service, and the Secrets, "+
+		"and the Etcd object goes last", func(t *testing.T) {
 		verifyDeletion(t, name)
 	})
 }
@@ -812,7 +841,9 @@ func TestEtcdThreeMembers(t *testing.T) {
 		}
 	})
 
-	t.Run("deleting the Etcd object deletes the virtual machines", func(t *testing.T) {
+	// The cluster has one member again here, after the decrease.
+	t.Run("[ETCD-070] deleting the Etcd object deletes the virtual machine, the cluster Service, and the Secrets, "+
+		"and the Etcd object goes last", func(t *testing.T) {
 		verifyDeletion(t, name)
 	})
 }
