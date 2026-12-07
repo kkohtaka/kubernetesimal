@@ -68,12 +68,18 @@ const (
 var etcdVersionPattern = regexp.MustCompile(`--version=([0-9]+\.[0-9]+\.[0-9]+)`)
 
 // memberModel plays the part of the etcd cluster of one Etcd object, as its members see it. A member joins the
-// member list when the operator runs the start or the join script on its machine, and leaves it when the operator
-// runs the leave script there. A member answers a health check once the test makes it ready. The cluster answers
-// through its Service while one of its members is ready.
+// member list when the operator runs the start or the join script on its machine. It leaves the member list when the
+// operator asks the cluster to remove it, or runs the leave script on its machine, which removes it as well. A member
+// answers a health check once the test makes it ready. The cluster answers health checks and member lists through its
+// Service while one of its members is ready, and removes a member through its Service while another member is ready,
+// since the Service no longer reaches a member that is being removed.
+//
+// The model lets a member join a cluster that has no members, which etcd does not. That matters only for the first
+// member of a new cluster, which the operator may remove before its replacement has joined: see
+// https://github.com/kkohtaka/kubernetesimal/issues/350.
 //
 // The model records every moment at which the cluster breaks a rule that a test turns on. The rules are checked when
-// a member joins or leaves, which is when they can break.
+// a member joins or leaves, and when the operator deletes a virtual machine, which is when they can break.
 type memberModel struct {
 	ctx            context.Context
 	namespace      string
@@ -88,6 +94,16 @@ type memberModel struct {
 	leaving map[string]bool
 	// left holds the names of the members that have left the member list, in order.
 	left []string
+	// ids holds the ID that the cluster gave each member that has joined, by name.
+	ids map[string]uint64
+	// lastID is the last ID that the cluster gave a member.
+	lastID uint64
+	// clusterDown makes the cluster not answer through its Service, whatever its members do.
+	clusterDown bool
+	// removals is the number of members that the operator removed through the cluster.
+	removals int
+	// machinesDeleted holds the names of the members whose virtual machines the operator deleted, in order.
+	machinesDeleted []string
 
 	// leaveTakes is how long the leave script runs.
 	leaveTakes time.Duration
@@ -101,6 +117,9 @@ type memberModel struct {
 	// maxMembers turns on the second rule of ETCD-061, when it is not zero: the cluster has at most this many
 	// members when one joins.
 	maxMembers int
+	// leaveBeforeMachineGoes turns on the rule of ETCD-052: the virtual machine of a member is deleted only after the
+	// member left the member list.
+	leaveBeforeMachineGoes bool
 
 	violations []string
 }
@@ -113,11 +132,14 @@ func newMemberModel(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) *member
 		listed:         map[string]bool{},
 		ready:          map[string]bool{},
 		leaving:        map[string]bool{},
+		ids:            map[string]uint64{},
 	}
 	machines.Answer(m.run)
 	etcdCluster.AnswerHealth(m.health)
 	etcdCluster.AnswerMemberList(m.memberList)
 	etcdCluster.AnswerMemberStatus(func(string) error { return nil })
+	etcdCluster.AnswerMemberRemove(m.memberRemove)
+	writes.BeforeDelete(m.beforeDelete)
 	return m
 }
 
@@ -191,13 +213,21 @@ func (m *memberModel) join(name string) {
 		}
 	}
 	m.listed[name] = true
+	m.lastID++
+	m.ids[name] = m.lastID
 	if m.maxMembers > 0 && len(m.listed) > m.maxMembers {
 		m.violate("%s joined and made %d members, more than %d", name, len(m.listed), m.maxMembers)
 	}
 }
 
+// leave takes a member out of the member list, which takes leaveTakes. A member that is not in the member list, or
+// that is leaving already, does not leave again.
 func (m *memberModel) leave(name string) {
 	m.mu.Lock()
+	if !m.listed[name] || m.leaving[name] {
+		m.mu.Unlock()
+		return
+	}
 	if m.leaveOneAtATime {
 		for other := range m.leaving {
 			m.violate("%s started leaving while %s was still in the member list", name, other)
@@ -240,7 +270,7 @@ func (m *memberModel) health(address string) (bool, error) {
 	if address == m.clusterAddress {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return m.readyCount() > 0, nil
+		return !m.clusterDown && m.readyCount() > 0, nil
 	}
 	name := m.nameAt(address)
 	m.mu.Lock()
@@ -249,14 +279,83 @@ func (m *memberModel) health(address string) (bool, error) {
 }
 
 func (m *memberModel) memberList(address string) ([]etcdclient.Member, error) {
-	if address != m.clusterAddress {
+	m.mu.Lock()
+	down := m.clusterDown
+	m.mu.Unlock()
+	if address != m.clusterAddress || down {
 		return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
 	}
 	var members []etcdclient.Member
 	for _, name := range m.members() {
-		members = append(members, etcdclient.Member{Name: name, ClientURLs: []string{memberURL(name)}})
+		m.mu.Lock()
+		id := m.ids[name]
+		m.mu.Unlock()
+		members = append(members, etcdclient.Member{ID: id, Name: name, ClientURLs: []string{memberURL(name)}})
 	}
 	return members, nil
+}
+
+// memberRemove is what the cluster does when the operator asks it through its Service to remove a member.
+func (m *memberModel) memberRemove(address string, id uint64) error {
+	m.mu.Lock()
+	name := ""
+	for n, i := range m.ids {
+		if i == id && m.listed[n] {
+			name = n
+		}
+	}
+	answers := false
+	for other := range m.listed {
+		answers = answers || (other != name && m.ready[other])
+	}
+	if address != m.clusterAddress || m.clusterDown || !answers {
+		m.mu.Unlock()
+		return fmt.Errorf("unable to remove the etcd member %x: the fake cluster does not answer", id)
+	}
+	if name == "" {
+		m.mu.Unlock()
+		return fmt.Errorf("unable to remove the etcd member %x: etcdserver: member not found", id)
+	}
+	m.removals++
+	m.mu.Unlock()
+
+	m.leave(name)
+	return nil
+}
+
+// beforeDelete is told about every object that the operator deletes. It checks the rule of ETCD-052 when the object
+// is the virtual machine of a member of the cluster.
+func (m *memberModel) beforeDelete(obj client.Object) {
+	vmi, ok := obj.(*kubevirtv1.VirtualMachineInstance)
+	if !ok || vmi.Namespace != m.namespace {
+		return
+	}
+	name := ""
+	for _, owner := range vmi.OwnerReferences {
+		if owner.Kind == "EtcdNode" {
+			name = owner.Name
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.machinesDeleted = append(m.machinesDeleted, name)
+	if m.leaveBeforeMachineGoes && m.listed[name] {
+		m.violate("the virtual machine of %s was deleted while %s was in the member list", name, name)
+	}
+}
+
+// removedThroughTheCluster returns the number of members that the operator removed through the cluster.
+func (m *memberModel) removedThroughTheCluster() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.removals
+}
+
+// deletedMachines returns the names of the members whose virtual machines the operator deleted, in order.
+func (m *memberModel) deletedMachines() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.machinesDeleted...)
 }
 
 // members returns the names of the members in the member list, sorted.
