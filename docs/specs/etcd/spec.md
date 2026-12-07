@@ -165,6 +165,12 @@ reason given in decision 8 of the [plan](plan.md#decisions).
   `spec.replicas` members that are all built from the latest specification.
 - **ETCD-064**: When the specification changes before the cluster has become ready for the first time, the cluster is
   built from the latest specification.
+- **ETCD-065**: When the operator replaces the first member after the cluster has become ready for the first time, it
+  follows the order of ETCD-061: it adds the new member and waits until it is ready before it removes the first member.
+- **ETCD-066**: Once the cluster has become ready for the first time, the operator does not remove a member while no
+  other member of the cluster is ready, whether it replaces members or `spec.replicas` has been decreased. A member
+  that is not ready is removed before its replacement is added only when a ready member remains. Deleting the `Etcd`
+  object is not affected, see ETCD-070 and ETCD-071.
 
 ### Deleting
 
@@ -238,7 +244,8 @@ on them staying this way.
 - The data of a member lives on a disk that is deleted with its virtual machine.
 - A member whose virtual machine is deleted or fails is not replaced. The virtual machine is created again, but etcd
   is not set up in it.
-- The first member is replaced once, right after the cluster becomes ready for the first time.
+- The first member is replaced once, right after the cluster becomes ready for the first time. ETCD-065 gives the
+  order of that replacement.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
   members do not have.
 - Nothing prevents changing `spec.version` to a lower version, which etcd does not support.
