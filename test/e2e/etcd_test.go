@@ -813,6 +813,11 @@ func TestEtcdThreeMembers(t *testing.T) {
 		}
 	})
 
+	// One member loses its virtual machine before the decrease, so that the decrease removes a member that does not
+	// answer.
+	stopped := etcdNodes(t, name)[0].Name
+	stopMember(t, name, stopped)
+
 	patchEtcd(t, name, `{"replicas": 1}`)
 	decrease := followChange(t, name, watcher, change{replicas: 1})
 	members = waitUntilSettledFor(t, name, 1, changeSettleTime)
@@ -835,6 +840,28 @@ func TestEtcdThreeMembers(t *testing.T) {
 			reportProblems(t, "ETCD-052", replacement, decrease)
 		})
 
+	t.Run("[ETCD-053] a member whose virtual machine does not answer is removed through the members that remain",
+		func(t *testing.T) {
+			removed := false
+			for _, n := range decrease.removed {
+				removed = removed || n == stopped
+			}
+			if !removed {
+				t.Errorf("the member %s whose virtual machine was deleted was not removed: the members %v were",
+					stopped, decrease.removed)
+			}
+			listed, err := readMemberList(watcher, name, clientSecret)
+			if err != nil {
+				t.Fatalf("the member list cannot be read: %v", err)
+			}
+			for _, n := range listed {
+				if n == stopped {
+					t.Errorf("the member %s whose virtual machine was deleted is still in the member list %q",
+						stopped, listed)
+				}
+			}
+		})
+
 	t.Run("the remaining member still has the data", func(t *testing.T) {
 		if got, ok := getKey(t, watcher, name, key); !ok || got != value {
 			t.Errorf("the key %s has the value %q (exists: %v) after the decrease, want %q", key, got, ok, value)
@@ -846,4 +873,32 @@ func TestEtcdThreeMembers(t *testing.T) {
 		"and the Etcd object goes last", func(t *testing.T) {
 		verifyDeletion(t, name)
 	})
+}
+
+// stopMember deletes the virtual machine of the member node of the Etcd object name, and waits until the operator has
+// created the machine again and reports the member as not ready. The operator does not set up etcd in a machine that
+// it creates again, which is a known limitation of the specification, so the member does not answer from then on.
+func stopMember(t *testing.T, name, node string) {
+	t.Helper()
+	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "virtualmachineinstance", node, "--wait=true"))
+	deadline := time.Now().Add(memberReadyTimeout)
+	for {
+		running := false
+		for _, m := range machines(t) {
+			running = running || (m.Name == node && !m.Deleting && m.Address != "")
+		}
+		notReady := false
+		for _, n := range etcdNodes(t, name) {
+			notReady = notReady || (n.Name == node && !n.Ready)
+		}
+		if running && notReady {
+			t.Logf("the member %s of the Etcd object %s runs in a new virtual machine and is not ready", node, name)
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the member %s of the Etcd object %s did not get a new virtual machine and become not ready "+
+				"within %v: running %v, not ready %v", node, name, memberReadyTimeout, running, notReady)
+		}
+		time.Sleep(5 * time.Second)
+	}
 }
