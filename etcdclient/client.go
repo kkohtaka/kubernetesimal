@@ -46,6 +46,8 @@ const (
 
 // Member is a member of an etcd cluster, as the cluster lists it.
 type Member struct {
+	// ID is what the cluster knows the member by, and what MemberRemove takes.
+	ID         uint64
 	Name       string
 	ClientURLs []string
 }
@@ -61,6 +63,9 @@ type Interface interface {
 
 	// MemberStatus asks the member at a client URL for its status, and returns an error when it does not answer.
 	MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error
+
+	// MemberRemove removes the member of an ID from the cluster that is reached at an address, given as host:port.
+	MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error
 }
 
 // Client talks to etcd over the network.
@@ -101,7 +106,7 @@ func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.
 
 	members := make([]Member, 0, len(resp.Members))
 	for _, member := range resp.Members {
-		members = append(members, Member{Name: member.Name, ClientURLs: member.GetClientURLs()})
+		members = append(members, Member{ID: member.ID, Name: member.Name, ClientURLs: member.GetClientURLs()})
 	}
 	return members, nil
 }
@@ -123,6 +128,26 @@ func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *
 	if _, err := client.Status(statusCtx, clientURL); err != nil {
 		logger.V(4).Error(err, "Checking a status of an etcd member was failed.")
 		return err
+	}
+	return nil
+}
+
+func (c *Client) MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {
+	client, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{
+			fmt.Sprintf("https://%s", address),
+		},
+		TLS: tlsConfig,
+	})
+	if err != nil {
+		return fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	removeCtx, removeCancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer removeCancel()
+	if _, err := client.MemberRemove(removeCtx, id); err != nil {
+		return fmt.Errorf("unable to remove the etcd member %x: %w", id, err)
 	}
 	return nil
 }

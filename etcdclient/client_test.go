@@ -38,7 +38,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 )
@@ -78,6 +80,21 @@ type cluster struct {
 	etcdserverpb.UnimplementedMaintenanceServer
 
 	members []*etcdserverpb.Member
+	removed []uint64
+}
+
+func (c *cluster) MemberRemove(
+	_ context.Context,
+	req *etcdserverpb.MemberRemoveRequest,
+) (*etcdserverpb.MemberRemoveResponse, error) {
+	for i, member := range c.members {
+		if member.ID == req.ID {
+			c.removed = append(c.removed, req.ID)
+			c.members = append(c.members[:i], c.members[i+1:]...)
+			return &etcdserverpb.MemberRemoveResponse{Header: &etcdserverpb.ResponseHeader{}, Members: c.members}, nil
+		}
+	}
+	return nil, status.Error(codes.NotFound, "etcdserver: member not found")
 }
 
 func (c *cluster) MemberList(context.Context, *etcdserverpb.MemberListRequest) (*etcdserverpb.MemberListResponse, error) {
@@ -146,8 +163,8 @@ func TestMemberListReturnsTheMembersOfTheCluster(t *testing.T) {
 	members, err := etcdclient.New().MemberList(context.Background(), address, tlsConfig)
 	require.NoError(t, err)
 	assert.Equal(t, []etcdclient.Member{
-		{Name: "member-a", ClientURLs: []string{"https://10.0.0.1:2379"}},
-		{Name: "member-b", ClientURLs: []string{"https://10.0.0.2:2379", "https://member-b:2379"}},
+		{ID: 1, Name: "member-a", ClientURLs: []string{"https://10.0.0.1:2379"}},
+		{ID: 2, Name: "member-b", ClientURLs: []string{"https://10.0.0.2:2379", "https://member-b:2379"}},
 	}, members)
 }
 
@@ -171,4 +188,24 @@ func TestMemberStatusReportsAMemberThatDoesNotAnswerTheCall(t *testing.T) {
 
 	err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
 	assert.Error(t, err)
+}
+
+func TestMemberRemoveRemovesTheMemberOfTheID(t *testing.T) {
+	c := &cluster{members: []*etcdserverpb.Member{
+		{ID: 1, Name: "member-a"},
+		{ID: 2, Name: "member-b"},
+	}}
+	address, tlsConfig := startCluster(t, c)
+
+	err := etcdclient.New().MemberRemove(context.Background(), address, tlsConfig, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{2}, c.removed)
+}
+
+func TestMemberRemoveReportsAMemberThatTheClusterDoesNotHave(t *testing.T) {
+	address, tlsConfig := startCluster(t, &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}}})
+
+	err := etcdclient.New().MemberRemove(context.Background(), address, tlsConfig, 2)
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "unable to remove the etcd member 2: "), "got %v", err)
 }
