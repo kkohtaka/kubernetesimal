@@ -209,22 +209,13 @@ The requirements above describe the intended behavior. The code does not meet th
 
 | Requirement | Today |
 |---|---|
-| ETCD-004 | The reference is checked on update but not on create. An object that is created with an empty reference can never be updated, not even by the operator. |
-| ETCD-005 | Zero replicas are accepted, and the object then reports the phase `Error`. |
-| ETCD-006 | Defaults and most checks come from a webhook inside the operator. An object that is created while it is not running is either refused or, if the webhook is not installed, makes the operator exit. |
-| ETCD-020, ETCD-031, ETCD-041 | The cluster Service is backed by the cluster addresses of other Services, which Kubernetes does not route. Nothing reaches a member through it, so the `Etcd` object never becomes ready, and no second member can join. |
-| ETCD-025, ETCD-050, ETCD-051 | Members are added and removed all at once. |
-| ETCD-026 | A missing Secret is waited for without retrying. |
-| ETCD-034 | Members are looked up in all namespaces by the name of the `Etcd` object. |
-| ETCD-047, ETCD-048 | The `Etcd` object is not reconciled when its members change, only when something else touches it. |
 | ETCD-053 | A member is removed only by a command that runs inside its own virtual machine. |
-| ETCD-064 | A change before the first readiness scales the cluster to zero members, and it stays there. |
-| ETCD-071 | Deletion waits for every member to remove itself, forever if one cannot. |
-| ETCD-080 | An error while creating or updating the members makes the operator exit. |
-| ETCD-081 | SSH connections have no timeout, and one that hangs blocks all clusters. |
+| ETCD-070 | The `Etcd` object is gone, and its Secrets are deleted, while the virtual machines of its members still exist. The operator does not wait for the members before it deletes the Secrets and lets the object go. |
+| ETCD-071 | The virtual machine of a member is deleted only after the member has removed itself with a command inside that machine. When the command fails, it is tried again without end. |
 
-Whether the remaining requirements hold today is not known. The code has never been tested, and it has not formed a
-cluster of more than one member on a current Kubernetes.
+ETCD-052, ETCD-060, ETCD-062, and ETCD-082 are not claimed by any test yet, so whether they hold today is not known.
+Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
+the code on 2026-12-07.
 
 ## Known limitations
 
