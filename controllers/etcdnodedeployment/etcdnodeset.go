@@ -162,6 +162,8 @@ func countEtcdNodes(
 //
 //   - Nothing changes while an EtcdNode is being deleted.
 //   - Old EtcdNodeSets never grow.
+//   - An EtcdNode is removed only when another EtcdNode that is ready remains, unless the cluster has not been ready
+//     yet or is being deleted. See mayRemoveFrom.
 //   - An old EtcdNode that is not ready is removed first. That does not make the cluster less available.
 //   - An old EtcdNode that is ready is removed only while more than spec.replicas EtcdNodes are ready, so that a
 //     replacement never leaves fewer than spec.replicas ready members.
@@ -195,17 +197,17 @@ func stepRollout(
 			}
 		}
 	}
+	replicas := int(*spec.Replicas)
 	for _, set := range oldSets {
-		if count := counts[set.UID]; count.ready < count.active {
+		if count := counts[set.UID]; count.ready < count.active && mayRemoveFrom(spec, newSet, count, ready) {
 			return scaleEtcdNodeSet(ctx, c, set, intconv.ClampToInt32(count.active-1))
 		}
 	}
 
-	replicas := int(*spec.Replicas)
 	newCount := counts[newSet.UID]
 	oldTotal := total - newCount.active
 
-	if newCount.active > replicas {
+	if newCount.active > replicas && mayRemoveFrom(spec, newSet, newCount, ready) {
 		return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active-1))
 	}
 	if oldTotal > 0 && ready > replicas {
@@ -223,6 +225,29 @@ func stepRollout(
 		return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active+1))
 	}
 	return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active))
+}
+
+// mayRemoveFrom reports whether an EtcdNode may be removed from an EtcdNodeSet with the given counts, while the
+// cluster has the given number of ready EtcdNodes. An EtcdNode is removed only when another EtcdNode that is ready
+// remains. An EtcdNodeSet removes an EtcdNode that is not ready before one that is, so a set with an EtcdNode that is
+// not ready needs one ready EtcdNode in the cluster, and a set whose EtcdNodes are all ready needs two.
+//
+// Two cases are exempt. A new EtcdNodeSet that builds the first node means that the cluster has not been ready yet,
+// and its first member is replaced even when it never becomes ready. Zero replicas mean that the cluster is being
+// deleted, which does not depend on its members.
+func mayRemoveFrom(
+	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
+	newSet *kubernetesimalv1alpha1.EtcdNodeSet,
+	count *etcdNodeCounts,
+	ready int,
+) bool {
+	if *spec.Replicas == 0 || newSet.Spec.Template.Spec.AsFirstNode {
+		return true
+	}
+	if count.ready < count.active {
+		return ready > 0
+	}
+	return ready > 1
 }
 
 func getEtcdNodeSetsForEtcdNodeDeployment(
