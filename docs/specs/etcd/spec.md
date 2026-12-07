@@ -210,10 +210,8 @@ The requirements above describe the intended behavior. The code does not meet th
 | Requirement | Today |
 |---|---|
 | ETCD-053 | A member is removed only by a command that runs inside its own virtual machine. |
-| ETCD-070 | The `Etcd` object is gone, and its Secrets are deleted, while the virtual machines of its members still exist. The operator does not wait for the members before it deletes the Secrets and lets the object go. |
-| ETCD-071 | The virtual machine of a member is deleted only after the member has removed itself with a command inside that machine. When the command fails, it is tried again without end. |
 
-ETCD-052, ETCD-060, ETCD-062, and ETCD-082 are not claimed by any test yet, so whether they hold today is not known.
+ETCD-082 is not claimed by any test yet, so whether it holds today is not known.
 Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
 the code on 2026-12-07.
 
