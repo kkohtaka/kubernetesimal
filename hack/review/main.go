@@ -191,7 +191,9 @@ func parseResult(raw []byte, s State) (*Result, Plan, string) {
 	return r, decide(s, r), ""
 }
 
-// settleThreads writes the replies and resolves the threads of a plan, thread by thread.
+// settleThreads writes the replies and resolves the threads of a plan, thread by thread. An error names the call and
+// the thread, because the calls need different permissions of the token: resolving and reopening a thread need
+// contents: write, which replying does not.
 func settleThreads(c *client, owner, name string, number int, s State, p Plan) error {
 	replies := map[string][]Reply{}
 	for _, rp := range p.Replies {
@@ -204,17 +206,17 @@ func settleThreads(c *client, owner, name string, number int, s State, p Plan) e
 	for _, t := range s.Threads {
 		if t.Reopen && !resolves[t.ID] {
 			if err := c.reopen(t.ID); err != nil {
-				return err
+				return fmt.Errorf("reopen thread %s: %w", t.ID, err)
 			}
 		}
 		for _, rp := range replies[t.ID] {
 			if err := c.reply(owner, name, number, rp.CommentID, rp.Body); err != nil {
-				return err
+				return fmt.Errorf("reply in thread %s: %w", t.ID, err)
 			}
 		}
 		if resolves[t.ID] {
 			if err := c.resolve(t.ID); err != nil {
-				return err
+				return fmt.Errorf("resolve thread %s: %w", t.ID, err)
 			}
 		}
 	}

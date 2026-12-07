@@ -45,13 +45,15 @@ import (
 type fakeGitHub struct {
 	t *testing.T
 
-	mu          sync.Mutex
-	failResolve bool
-	threads     []map[string]any
-	comments    []map[string]any // issue comments
-	writes      []string
-	statuses    []map[string]any
-	nextID      int64
+	mu sync.Mutex
+	// refuse names a call that GitHub refuses, as it does for a token without the permission: "reopen", "reply", or
+	// "resolve".
+	refuse   string
+	threads  []map[string]any
+	comments []map[string]any // issue comments
+	writes   []string
+	statuses []map[string]any
+	nextID   int64
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -121,9 +123,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/o/r/pulls/7/comments/") &&
 		strings.HasSuffix(r.URL.Path, "/replies"):
-		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/o/r/pulls/7/comments/"), "/replies")
-		f.record("reply %s: %s", id, body["body"])
-		reply(http.StatusCreated, map[string]any{"id": f.id(), "html_url": "https://example.com/reply"})
+		f.serveReply(r.URL.Path, body, reply)
 
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/pulls/7/comments":
 		f.serveReviewComment(body, reply)
@@ -138,12 +138,24 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (f *fakeGitHub) serveReply(path string, body map[string]any, reply func(int, any)) {
+	if f.refuse == "reply" {
+		reply(http.StatusForbidden, map[string]any{"message": "Resource not accessible by integration"})
+		return
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/o/r/pulls/7/comments/"), "/replies")
+	f.record("reply %s: %s", id, body["body"])
+	reply(http.StatusCreated, map[string]any{"id": f.id(), "html_url": "https://example.com/reply"})
+}
+
 func (f *fakeGitHub) serveGraphQL(body map[string]any, reply func(int, any)) {
 	query, _ := body["query"].(string)
 	vars, _ := body["variables"].(map[string]any)
+	refused := map[string]any{"errors": []any{map[string]any{"message": "Resource not accessible by integration"}}}
 	switch {
-	case strings.Contains(query, "resolveReviewThread") && f.failResolve:
-		reply(http.StatusOK, map[string]any{"errors": []any{map[string]any{"message": "Resource not accessible"}}})
+	case strings.Contains(query, "unresolveReviewThread") && f.refuse == "reopen",
+		strings.Contains(query, "mutation($threadId: ID!) { resolveReviewThread") && f.refuse == "resolve":
+		reply(http.StatusOK, refused)
 	case strings.Contains(query, "unresolveReviewThread"):
 		f.record("reopen %s", vars["threadId"])
 		reply(http.StatusOK, map[string]any{"data": map[string]any{"unresolveReviewThread": map[string]any{
@@ -481,16 +493,34 @@ func TestMissingToken(t *testing.T) {
 }
 
 func TestApplyMarksTheStatusWhenItCannotWrite(t *testing.T) {
-	f := newFakeGitHub(t)
-	f.failResolve = true
-	statePath := writeJSON(t, State{Head: headSHA, Threads: []Thread{thread("a", waitingAuthor, true)}})
-	result := &Result{Evidence: evidenceHolds, Headline: "x", Threads: []Decision{{ID: "a", Decision: decisionResolve}}}
+	for _, tc := range []struct {
+		refuse   string
+		decision Decision
+		reopen   bool
+		want     string
+	}{
+		{refuse: "resolve", decision: Decision{ID: "a", Decision: decisionResolve},
+			want: "review: resolve thread a: GraphQL: Resource not accessible by integration"},
+		{refuse: "reopen", decision: Decision{ID: "a", Decision: waitingAuthor}, reopen: true,
+			want: "review: reopen thread a: GraphQL: Resource not accessible by integration"},
+		{refuse: "reply", decision: Decision{ID: "a", Decision: decisionResolve, Reply: "Fixed."},
+			want: "review: reply in thread a: POST /repos/o/r/pulls/7/comments/1/replies: 403"},
+	} {
+		t.Run(tc.refuse, func(t *testing.T) {
+			f := newFakeGitHub(t)
+			f.refuse = tc.refuse
+			th := thread("a", waitingAuthor, true)
+			th.Reopen = tc.reopen
+			statePath := writeJSON(t, State{Head: headSHA, Threads: []Thread{th}})
+			result := &Result{Evidence: evidenceHolds, Headline: "x", Threads: []Decision{tc.decision}}
 
-	code, out := runTool(t, "apply", "-repo", "o/r", "-pr", "7", "-state", statePath, "-result", writeJSON(t, result))
+			code, out := runTool(t, "apply", "-repo", "o/r", "-pr", "7", "-state", statePath, "-result", writeJSON(t, result))
 
-	assert.Equal(t, 2, code)
-	assert.Contains(t, out, "Resource not accessible")
-	require.Len(t, f.statuses, 1, "the status does not stay pending")
-	assert.Equal(t, statusError, f.statuses[0]["state"])
-	assert.Equal(t, "The review could not write its result", f.statuses[0]["description"])
+			assert.Equal(t, 2, code)
+			assert.Contains(t, out, tc.want, "the error names the call and the thread")
+			require.Len(t, f.statuses, 1, "the status does not stay pending")
+			assert.Equal(t, statusError, f.statuses[0]["state"])
+			assert.Equal(t, "The review could not write its result", f.statuses[0]["description"])
+		})
+	}
 }
