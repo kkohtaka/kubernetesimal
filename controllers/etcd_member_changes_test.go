@@ -35,6 +35,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -109,8 +110,9 @@ type fakeMembers struct {
 	clusterAddress string
 	// clusterHealthy says whether the health check through the cluster Service succeeds.
 	clusterHealthy bool
-	// membersHealthy says whether the health check of each member's own address succeeds.
-	membersHealthy bool
+	// healthyMember is the address of the one member whose own health check succeeds, where the operator probes it
+	// through the member's Service. When it is empty, no member's health check succeeds.
+	healthyMember string
 	// list returns the member list of the cluster. Without it, the cluster does not list its members.
 	list func() ([]etcdclient.Member, error)
 	// silent holds the client URLs of members that do not answer a status request.
@@ -131,7 +133,7 @@ func (m *fakeMembers) answer() {
 		if address == m.clusterAddress {
 			return m.clusterHealthy, nil
 		}
-		return m.membersHealthy, nil
+		return m.healthyMember != "" && address == m.healthyMember, nil
 	})
 	etcdCluster.AnswerMemberList(func(address string) ([]etcdclient.Member, error) {
 		m.mu.Lock()
@@ -161,6 +163,36 @@ func listing(names ...string) func() ([]etcdclient.Member, error) {
 		}
 		return members, nil
 	}
+}
+
+// waitForReplacement waits for the operator to replace the first member of a cluster, which it builds as the first
+// node, with one built from the normal template, as it does once the cluster has been ready. The first member is not
+// ready, so the operator removes it before it adds the new one. waitForReplacement returns the new member, once it is
+// the only one, with the address where the operator probes it.
+func waitForReplacement(
+	ctx context.Context,
+	namespace string,
+	first *kubernetesimalv1alpha1.EtcdNode,
+) (*kubernetesimalv1alpha1.EtcdNode, string) {
+	var node *kubernetesimalv1alpha1.EtcdNode
+	EventuallyWithOffset(1, func() (string, error) {
+		var err error
+		node, err = getNode(ctx, namespace)
+		if err != nil {
+			return "", err
+		}
+		return node.Name, nil
+	}, timeout, interval).ShouldNot(Equal(first.Name))
+	ExpectWithOffset(1, node.Spec.AsFirstNode).To(BeFalse())
+
+	var service corev1.Service
+	ExpectWithOffset(1, k8sClient.Get(
+		ctx,
+		types.NamespacedName{Namespace: namespace, Name: node.Status.PeerServiceRef.Name},
+		&service,
+	)).To(Succeed())
+	ExpectWithOffset(1, service.Spec.ClusterIP).NotTo(BeEmpty())
+	return node, fmt.Sprintf("%s:2379", service.Spec.ClusterIP)
 }
 
 // listingNodes returns a member list that has exactly the members that the operator runs in a namespace, whatever
@@ -303,10 +335,17 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseCreating),
 				)
 				Eventually(etcdStatus(ctx, e), timeout, interval).Should(noMemberReady)
+
+				// The cluster has been ready, so the operator replaces the first member with one built from the
+				// normal template. The member that becomes ready in the next step is the new one, and only once the
+				// replacement is over, so that how long the replacement takes does not count against ETCD-047.
+				replacement, address := waitForReplacement(ctx, namespace, node)
+				Eventually(nodeStatus(ctx, replacement), timeout, interval).
+					Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
 				Consistently(etcdStatus(ctx, e), 5*time.Second, interval).Should(noMemberReady)
 
 				By("having the member become ready")
-				members.set(func(m *fakeMembers) { m.membersHealthy = true })
+				members.set(func(m *fakeMembers) { m.healthyMember = address })
 				Eventually(etcdStatus(ctx, e), memberReadyWithin, interval).Should(SatisfyAll(
 					haveReady(corev1.ConditionTrue),
 					haveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
@@ -317,7 +356,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				By("having the member stop being ready, and the cluster with it")
 				members.set(func(m *fakeMembers) {
 					m.clusterHealthy = false
-					m.membersHealthy = false
+					m.healthyMember = ""
 					m.list = nil
 				})
 				Eventually(etcdStatus(ctx, e), memberNotReadyWithin, time.Second).Should(SatisfyAll(
@@ -333,26 +372,37 @@ var _ = Describe("An etcd cluster whose members change", func() {
 			Eventually(nodeStatus(ctx, node), timeout, interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
 
-			// The only member is not ready, so nothing answers through the cluster Service either, and the member
-			// that the cluster lists does not answer a status request.
-			members := &fakeMembers{
-				clusterAddress: getClusterAddress(ctx, e),
-				list:           listingNodes(ctx, namespace),
-				silent:         map[string]bool{memberURL(node.Name): true},
-			}
+			// Once the cluster has been ready, the operator replaces the first member with one built from the normal
+			// template. That replacement is over before the member becomes ready in this test, so that how long it
+			// takes does not count against ETCD-047. To get it over with, the cluster answers through its Service,
+			// with no member ready and without listing its members, so that the operator keeps probing it often.
+			members := &fakeMembers{clusterAddress: getClusterAddress(ctx, e), clusterHealthy: true}
 			members.answer()
+			Eventually(etcdStatus(ctx, e), timeout, interval).Should(haveReady(corev1.ConditionTrue))
+			replacement, address := waitForReplacement(ctx, namespace, node)
+			Eventually(nodeStatus(ctx, replacement), timeout, interval).
+				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
+
+			// The only member is not ready, so nothing answers through the cluster Service either, and the member
+			// that the cluster lists does not answer a status request. The cluster has been ready, so its phase is
+			// Error.
+			members.set(func(m *fakeMembers) {
+				m.clusterHealthy = false
+				m.list = listingNodes(ctx, namespace)
+				m.silent = map[string]bool{memberURL(replacement.Name): true}
+			})
 			noMemberReady := SatisfyAll(
 				haveReady(corev1.ConditionFalse),
-				haveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", node.Name))),
+				haveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", replacement.Name))),
 				HaveField("ReadyReplicas", int32(0)),
-				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseCreating),
+				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseError),
 			)
 			Eventually(etcdStatus(ctx, e), timeout, interval).Should(noMemberReady)
 			Consistently(etcdStatus(ctx, e), 3*time.Second, interval).Should(noMemberReady)
 
 			By("having the member become ready, and the cluster with it")
 			members.set(func(m *fakeMembers) {
-				m.membersHealthy = true
+				m.healthyMember = address
 				m.clusterHealthy = true
 				m.silent = nil
 			})
