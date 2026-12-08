@@ -535,7 +535,12 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 		func() {
 			e := newEtcd(ctx, namespace)
 			m := newMemberModel(ctx, e)
-			m.drive(anyMember, settledAt(ctx, m, e, 1, "3.5.1"))
+			// The first member is replaced right after the cluster becomes ready for the first time (ETCD-065). The
+			// cluster has settled at one member only once that replacement is over, so the replicas are increased
+			// after it, and the members added from then on are the ones of the increase.
+			Eventually(m.members, timeout, interval).Should(HaveLen(1))
+			first := m.members()[0]
+			m.drive(anyMember, hasLeft(m, first, settledAt(ctx, m, e, 1, "3.5.1")))
 			existing := m.members()
 			leftBefore := m.leftMembers()
 
