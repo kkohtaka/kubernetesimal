@@ -104,6 +104,12 @@ spec-check: ## Check that the requirements in docs/specs are traceable to tests.
 ci-local: ## Optional: run the checks of CI on a pull request locally. See hack/ci-local.sh.
 	@hack/ci-local.sh
 
+# e2e-local is an optional helper that runs the end-to-end tests as the "main" workflow does, in a kind cluster that
+# is kept between runs and reset before each one, one run at a time.
+.PHONY: e2e-local
+e2e-local: ## Optional: run the end-to-end tests of CI locally, in a kind cluster that is reused. See hack/e2e/local.sh.
+	@hack/e2e/local.sh
+
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m ./... -coverpkg=./... -coverprofile cover.out
@@ -114,10 +120,6 @@ E2E_RUN ?=
 .PHONY: e2e
 e2e: ## Run the end-to-end tests. They install the operator into the cluster of the current kubeconfig: see hack/e2e/cluster.sh.
 	go test -tags e2e -count=1 -timeout 60m -v ./test/e2e/... $(if $(E2E_RUN),-run '$(E2E_RUN)')
-
-.PHONY: e2e-local
-e2e-local: ## Run the end-to-end tests as CI does, in a kind cluster that is reused and reset between runs, one run at a time: see hack/e2e/local.sh.
-	hack/e2e/local.sh
 
 ##@ Release
 
