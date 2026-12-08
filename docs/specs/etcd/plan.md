@@ -34,6 +34,16 @@ the owner's to overrule before the specification is approved.
     joined when the first member looked not ready for a moment, and the cluster of one member then lost its only
     member. Before the cluster has become ready for the first time this does not apply, so that ETCD-064 can replace
     a first member that never becomes ready, and it does not apply to deleting a cluster, which ETCD-071 covers.
+11. **The operator verifies a member by a fixed name, against the cluster's authority only (ETCD-016 to ETCD-019).**
+    Decided by the owner on 2026-12-08 for issue #327. The operator trusts only the certificate authority of
+    ETCD-010, not the authorities of its operating system, and checks the name `<name>.<namespace>.svc` through the
+    cluster Service and `<member>.<namespace>.svc` for a single member, whatever address it dials. The addresses
+    change when a Service or a virtual machine is created again, and a fixed name lets a single member be told apart
+    from the other members, which share the authority. The contract holds only these two names: not the names under
+    `svc.cluster.local`, which need the cluster domain, and not the addresses of the Services. They can be added when
+    the control plane needs them. Nothing is done for members whose certificates lack the names. There is no release
+    yet, and such a member is replaced through the rolling update of ETCD-060. The work starts with the certificates
+    that etcdadm issues, and does not wait for the operator to issue them itself (M2, together with #328).
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -120,6 +130,66 @@ means the `Etcd` object has not been ready yet (ETCD-064), and zero replicas, wh
 deleted (ETCD-070, ETCD-071). The automatic replacement of the first member then follows ETCD-061, which is
 ETCD-065.
 
+### Verifying the certificates of members (ETCD-016 to ETCD-019)
+
+The operator does not issue the certificates that members present. etcdadm issues them inside each virtual machine
+with the private key of the authority, which cloud-init gives it. The operator passes the extra names with
+`--server-cert-extra-sans`: the addresses of the member's Service and of the cluster Service,
+`<member>.<namespace>.svc`, `<member>.<namespace>`, `<name>.<namespace>.svc`, and `<name>.<namespace>`. The member's
+Service has the name that the operator passes to etcdadm as `--name`, which is the name of the member in the member
+list. So the names of ETCD-016 are in the certificates of every member created today. That is known from the source
+of etcdadm v0.1.5 only, and the end-to-end test of step 1 below confirms it first.
+
+The operator dials addresses today, never names: the address of the cluster Service for the health check and the
+member list, the address of a member's Service for the readiness of an `EtcdNode`, and the client URL that a member
+advertises, the address of its virtual machine, for the status of a member. It sets `InsecureSkipVerify` in two
+places, `controllers/etcd/etcd.go` and `controllers/etcdnode/etcd.go`, with a `//nolint:gosec` that names #327, and
+starts its pool of authorities from the pool of the operating system.
+
+The change keeps the addresses and the interface of the etcd client, which already takes a `tls.Config` for each
+call, and changes only the `tls.Config`:
+
+- `RootCAs` is a new pool that holds only the authority of the Secret `ca-<name>`. The system pool is not used.
+- `ServerName` is `<name>.<namespace>.svc` for the health check and the member list through the cluster Service.
+- `ServerName` is `<member>.<namespace>.svc` for the readiness of an `EtcdNode`, where `<member>` is the name of its
+  Service, and for the status of each member, where `<member>` is the name of that member in the member list. The
+  status of a member therefore gets a `tls.Config` of its own.
+- `InsecureSkipVerify` and the two `//nolint:gosec` comments are removed.
+
+Both the HTTP client and gRPC use `ServerName` when it is set, so no other code changes.
+
+A failed verification is a failed request. For the cluster Service that makes `Ready` `False` (ETCD-041); for a
+single member it makes the `EtcdNode` not ready (ETCD-040) or `MembersHealthy` `False` with a message that names the
+member (ETCD-042), as any other failure does today.
+
+What this protects against is a server on the path that is not a member. It does not protect against a member whose
+virtual machine has been taken over, because every virtual machine holds the private key of the authority, which is
+a known limitation of the specification until the operator issues the certificates itself.
+
+The envtest tests do not stop at the fields of the recorded `tls.Config`. The fake etcd client records the
+`tls.Config` of each call. A test starts a TLS server with a certificate issued for the case, and makes a real
+handshake with the recorded configuration: a certificate from the authority of `ca-<name>` with the expected name is
+accepted, and one with the name of another member, one from another authority, and one from an authority that the
+operating system trusts are refused. The suite makes the operating system trust that authority with `SSL_CERT_FILE`,
+set before anything reads the pool of the operating system. The test that makes a member present a wrong certificate
+then checks the status: `Ready`, the readiness of the member, and `MembersHealthy`.
+
+The order of this work, after the pull request that changes this plan:
+
+1. **End to end, without changing the operator.** The end-to-end tests replace `curl -k` with `--cacert` from the
+   Secret `ca-<name>`, and check `<name>.<namespace>.svc` and the name of each member, for one member and for
+   three. This confirms ETCD-016. If it fails, the names are missing from the certificates: the work stops and is
+   reported, because members then have to be given the names before the operator can check them. Label:
+   `skip-changelog`.
+2. **The readiness of an `EtcdNode`.** Only the authority and a `ServerName` in `controllers/etcdnode`.
+   ETCD-018 and ETCD-019 in envtest. The existing end-to-end tests show that members still become ready.
+3. **The probes of the `Etcd` controller.** The same for the health check, the member list, and the status of each
+   member, with a `ServerName` for each member. ETCD-017, ETCD-018, and ETCD-019 in envtest. The existing end-to-end
+   tests show that `Ready` and `MembersHealthy` are still `True`.
+
+Steps 2 and 3 do not depend on each other. Each of them comes with a change file of the kind `Security`. The API and
+the permissions do not change.
+
 ### Not crashing and not stalling (ETCD-080 to ETCD-082)
 
 - The `Etcd` reconciler returns the status it had when creating or updating the members fails, instead of nil.
@@ -148,6 +218,10 @@ writing the status of the objects the operator creates.
 | ETCD-001 to ETCD-006 | envtest | The API server applies the schema. ETCD-006 holds because no webhook is involved. |
 | ETCD-010 to ETCD-014 | envtest | The certificates are parsed and verified against the authority. |
 | ETCD-015 | end-to-end | Needs a real etcd. |
+| ETCD-016 | end-to-end | Verifies each member's certificate with the authority, under both names. One and three members. |
+| ETCD-017 | envtest | A real TLS handshake with the configuration the operator gave the fake etcd client. A server with a wrong certificate makes `Ready` `False`. |
+| ETCD-018 | envtest | As ETCD-017, for the readiness of an `EtcdNode` and the status of each member. The certificate of another member is refused. |
+| ETCD-019 | envtest | A certificate from an authority that the suite makes the operating system trust is refused, through the cluster Service and for a single member. |
 | ETCD-020, ETCD-021 | end-to-end | Reads the member list and the version from the cluster. |
 | ETCD-022 | envtest | Checks how the virtual machine references the claim. |
 | ETCD-023, ETCD-024 | envtest | Checks the cloud-init data that the virtual machine is given. For ETCD-023 that is the password of the default user, which the preconditions of the specification say is `fedora`. Logging in is not tested. |
