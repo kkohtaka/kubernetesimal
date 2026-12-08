@@ -124,15 +124,24 @@ type memberModel struct {
 	violations []string
 }
 
-func newMemberModel(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) *memberModel {
+// newEtcdWithModel creates an Etcd object, as newEtcd does, together with the model of its cluster.
+//
+// The model answers for the machines and the cluster before the object exists, so that it records every script that
+// the operator runs, the start script of the first member included. The cluster address is known only once the
+// operator has created the cluster Service, so the model learns it then. Until it does, the cluster does not answer
+// through its Service, which is what a cluster without a ready member does.
+func newEtcdWithModel(
+	ctx context.Context,
+	namespace string,
+	changes ...func(*kubernetesimalv1alpha1.Etcd),
+) (*kubernetesimalv1alpha1.Etcd, *memberModel) {
 	m := &memberModel{
-		ctx:            ctx,
-		namespace:      e.Namespace,
-		clusterAddress: getClusterAddress(ctx, e),
-		listed:         map[string]bool{},
-		ready:          map[string]bool{},
-		leaving:        map[string]bool{},
-		ids:            map[string]uint64{},
+		ctx:       ctx,
+		namespace: namespace,
+		listed:    map[string]bool{},
+		ready:     map[string]bool{},
+		leaving:   map[string]bool{},
+		ids:       map[string]uint64{},
 	}
 	machines.Answer(m.run)
 	etcdCluster.AnswerHealth(m.health)
@@ -140,7 +149,11 @@ func newMemberModel(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) *member
 	etcdCluster.AnswerMemberStatus(func(string) error { return nil })
 	etcdCluster.AnswerMemberRemove(m.memberRemove)
 	writes.BeforeDelete(m.beforeDelete)
-	return m
+
+	e := newEtcd(ctx, namespace, changes...)
+	address := getClusterAddress(ctx, e)
+	m.set(func(m *memberModel) { m.clusterAddress = address })
+	return e, m
 }
 
 func (m *memberModel) set(change func(*memberModel)) {
@@ -264,8 +277,16 @@ func (m *memberModel) readyCount() int {
 	return count
 }
 
+// isClusterAddress says whether the operator reaches the cluster through its Service at an address. No address is
+// the cluster address before the model has learned it.
+func (m *memberModel) isClusterAddress(address string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.clusterAddress != "" && address == m.clusterAddress
+}
+
 func (m *memberModel) health(address string) (bool, error) {
-	if address == m.clusterAddress {
+	if m.isClusterAddress(address) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		return !m.clusterDown && m.readyCount() > 0, nil
@@ -280,7 +301,7 @@ func (m *memberModel) memberList(address string) ([]etcdclient.Member, error) {
 	m.mu.Lock()
 	down := m.clusterDown
 	m.mu.Unlock()
-	if address != m.clusterAddress || down {
+	if !m.isClusterAddress(address) || down {
 		return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
 	}
 	var members []etcdclient.Member
@@ -306,7 +327,7 @@ func (m *memberModel) memberRemove(address string, id uint64) error {
 	for other := range m.listed {
 		answers = answers || (other != name && m.ready[other])
 	}
-	if address != m.clusterAddress || m.clusterDown || !answers {
+	if m.clusterAddress == "" || address != m.clusterAddress || m.clusterDown || !answers {
 		m.mu.Unlock()
 		return fmt.Errorf("unable to remove the etcd member %x: the fake cluster does not answer", id)
 	}
@@ -619,8 +640,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 	})
 
 	It("[ETCD-025] adds the members of a new cluster one at a time, each after the previous one is ready", func() {
-		e := newEtcd(ctx, namespace, withReplicas(3))
-		m := newMemberModel(ctx, e)
+		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
 		m.set(func(m *memberModel) { m.joinOnlyWhenReady = true })
 
 		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
@@ -630,8 +650,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 
 	It("[ETCD-050] adds members one at a time when the replicas are increased, and keeps the members that exist",
 		func() {
-			e := newEtcd(ctx, namespace)
-			m := newMemberModel(ctx, e)
+			e, m := newEtcdWithModel(ctx, namespace)
 			// The first member is replaced right after the cluster becomes ready for the first time (ETCD-065). The
 			// cluster has settled at one member only once that replacement is over, so the replicas are increased
 			// after it, and the members added from then on are the ones of the increase.
@@ -653,8 +672,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 
 	It("[ETCD-051] removes members one at a time when the replicas are decreased, each after the previous one left",
 		func() {
-			e := newEtcd(ctx, namespace, withReplicas(3))
-			m := newMemberModel(ctx, e)
+			e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
 			m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
 
 			// Leaving takes a while, so that the operator has the chance to remove a second member while the first
@@ -673,8 +691,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 	It("[ETCD-061] adds a member and waits until it is ready before it removes an old one, while it replaces them",
 		func() {
 			// With four members, the operator used to let one member be unavailable during a replacement.
-			e := newEtcd(ctx, namespace, withReplicas(4))
-			m := newMemberModel(ctx, e)
+			e, m := newEtcdWithModel(ctx, namespace, withReplicas(4))
 			m.drive(anyMember, settledAt(ctx, m, e, 4, "3.5.1"))
 			old := m.members()
 
@@ -693,8 +710,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 		})
 
 	It("[ETCD-063] ends up with members of the latest specification when it changes during a replacement", func() {
-		e := newEtcd(ctx, namespace, withReplicas(3))
-		m := newMemberModel(ctx, e)
+		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
 		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
 		old := m.members()
 
@@ -726,8 +742,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 
 	It("[ETCD-065] replaces the first member by adding the new member and waiting until it is ready before it "+
 		"removes the first one", func() {
-		e := newEtcd(ctx, namespace)
-		m := newMemberModel(ctx, e)
+		e, m := newEtcdWithModel(ctx, namespace)
 		// When the first member leaves, the replacement is in the member list and ready, and it is the only other
 		// member. Health checks through the cluster Service are not checked.
 		m.set(func(m *memberModel) {
@@ -744,8 +759,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 	})
 
 	It("[ETCD-066] keeps the first member while it is not ready and its replacement is not ready yet", func() {
-		e := newEtcd(ctx, namespace)
-		m := newMemberModel(ctx, e)
+		e, m := newEtcdWithModel(ctx, namespace)
 		// No member leaves without leaving a ready member behind.
 		m.set(func(m *memberModel) { m.minReady = 1 })
 		Eventually(m.members, timeout, interval).Should(HaveLen(1))
@@ -773,8 +787,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 	})
 
 	It("[ETCD-066] keeps the members while none of them is ready when the replicas are decreased", func() {
-		e := newEtcd(ctx, namespace, withReplicas(2))
-		m := newMemberModel(ctx, e)
+		e, m := newEtcdWithModel(ctx, namespace, withReplicas(2))
 		m.drive(anyMember, settledAt(ctx, m, e, 2, "3.5.1"))
 		members := m.members()
 
@@ -797,8 +810,7 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 
 	It("[ETCD-064] builds the cluster from the latest specification when it changes before the first readiness",
 		func() {
-			e := newEtcd(ctx, namespace, withReplicas(3))
-			m := newMemberModel(ctx, e)
+			e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
 
 			// The first member joins and never becomes ready.
 			Eventually(m.members, timeout, interval).Should(HaveLen(1))
