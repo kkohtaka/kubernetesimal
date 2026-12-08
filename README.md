@@ -62,15 +62,6 @@ Before you change anything, read [`docs/specs/README.md`](docs/specs/README.md),
 ### End-to-end tests
 
 The end-to-end tests run in a kind cluster with Calico and KubeVirt, and need hardware virtualization (`/dev/kvm`).
-CI creates a new cluster for every run with [`hack/e2e/cluster.sh`](hack/e2e/cluster.sh). On a development machine,
-run them with:
-
-```bash
-make e2e-local
-```
-
-It keeps the kind cluster `e2e` between runs: it reuses the cluster when it has the pinned versions, and creates it
-otherwise. Before each run it removes what earlier runs left in the cluster (the operator, its objects, the
-namespaces of the tests, and the operator image), and then runs the same steps as CI. Runs from different
-checkouts and worktrees of the same machine take turns: a run waits, and says so, while another one holds the
-lock. See [`hack/e2e/local.sh`](hack/e2e/local.sh) for the details.
+CI creates a new cluster for every run with [`hack/e2e/cluster.sh`](hack/e2e/cluster.sh). Optionally,
+`make e2e-local` runs the same steps on a machine that keeps the cluster between runs, resetting it before each run
+and letting one run at a time use it; see [`hack/e2e/local.sh`](hack/e2e/local.sh).
