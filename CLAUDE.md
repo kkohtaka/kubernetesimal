@@ -12,6 +12,7 @@ requests. This holds regardless of the language used in the conversation.
 
 | Command | Purpose |
 |---|---|
+| `make ci-local` | Run what CI runs on a pull request, except the end-to-end tests and the review. Run it before pushing. |
 | `make test` | Regenerate manifests and code, run `go fmt` and `go vet`, then run all tests with envtest. |
 | `make lint` | Run golangci-lint on all code and report every issue. |
 | `make spec-check` | Check that the requirements in `docs/specs` are traceable to tests, and print the table. |
@@ -97,4 +98,7 @@ the evidence that the specification is met. The rules below keep that workable.
 
 ## Before finishing
 
-Run `make test`, `make lint`, `make spec-check`, `make cover-check`, `make api-check`, and `make change-check`, and make sure `git status` shows no unexpected changes to generated files.
+Commit, then run `make ci-local` before pushing. It runs `make lint`, `make test`, the check that generated files
+are up to date, `make spec-check`, `make cover-check`, `make api-check`, `make change-check`, and `docker build`, in
+the order CI runs them, and prints which passed. It takes about 30 minutes, mostly the envtest suite. Rebase onto
+`origin/main` first: CI checks the merge with it. The end-to-end tests and the review still run only in CI.
