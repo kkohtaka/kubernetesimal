@@ -131,8 +131,7 @@ func goneAfterTheMachines(ctx context.Context, e *kubernetesimalv1alpha1.Etcd, w
 
 // buildThreeMembers creates an Etcd object of three members and waits until they are all ready.
 func buildThreeMembers(ctx context.Context, namespace string) *kubernetesimalv1alpha1.Etcd {
-	e := newEtcd(ctx, namespace, withReplicas(3))
-	m := newMemberModel(ctx, e)
+	e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
 	m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
 	return e
 }

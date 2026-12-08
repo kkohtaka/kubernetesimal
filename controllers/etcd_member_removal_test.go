@@ -68,8 +68,7 @@ var _ = Describe("Removing a member of an etcd cluster", func() {
 	// buildModel creates an Etcd object of three members, waits until they are all ready, and turns on the rule of
 	// ETCD-052.
 	buildModel := func() (*kubernetesimalv1alpha1.Etcd, *memberModel) {
-		e := newEtcd(ctx, namespace, withReplicas(3))
-		m := newMemberModel(ctx, e)
+		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
 		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
 		// The operator replaces the first member of a new cluster once, which is a known limitation. The record
 		// starts after that, so that it holds only what the test makes the operator do.
