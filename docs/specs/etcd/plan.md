@@ -141,8 +141,9 @@ list. So the names of ETCD-016 are in the certificates of every member created t
 of etcdadm v0.1.5 only, and the end-to-end test of step 1 below confirms it first.
 
 The operator dials addresses today, never names: the address of the cluster Service for the health check and the
-member list, the address of a member's Service for the readiness of an `EtcdNode`, and the client URL that a member
-advertises, the address of its virtual machine, for the status of a member. It sets `InsecureSkipVerify` in two
+member list, and for the removal of a member (ETCD-053), the address of a member's Service for the readiness of an
+`EtcdNode`, and the client URL that a member advertises, the address of its virtual machine, for the status of a
+member. It sets `InsecureSkipVerify` in two
 places, `controllers/etcd/etcd.go` and `controllers/etcdnode/etcd.go`, with a `//nolint:gosec` that names #327, and
 starts its pool of authorities from the pool of the operating system.
 
@@ -150,7 +151,9 @@ The change keeps the addresses and the interface of the etcd client, which alrea
 call, and changes only the `tls.Config`:
 
 - `RootCAs` is a new pool that holds only the authority of the Secret `ca-<name>`. The system pool is not used.
-- `ServerName` is `<name>.<namespace>.svc` for the health check and the member list through the cluster Service.
+- `ServerName` is `<name>.<namespace>.svc` for the health check and the member list through the cluster Service,
+  and for the member list and the removal of a member that the `EtcdNode` controller sends through it. That
+  controller uses one `tls.Config` for its member and for the cluster today, so it gets one for each.
 - `ServerName` is `<member>.<namespace>.svc` for the readiness of an `EtcdNode`, where `<member>` is the name of its
   Service, and for the status of each member, where `<member>` is the name of that member in the member list. The
   status of a member therefore gets a `tls.Config` of its own.
@@ -160,7 +163,8 @@ Both the HTTP client and gRPC use `ServerName` when it is set, so no other code 
 
 A failed verification is a failed request. For the cluster Service that makes `Ready` `False` (ETCD-041); for a
 single member it makes the `EtcdNode` not ready (ETCD-040) or `MembersHealthy` `False` with a message that names the
-member (ETCD-042), as any other failure does today.
+member (ETCD-042), as any other failure does today. For the removal of a member it means that the cluster cannot be
+reached, and the removal is tried again, as ETCD-053 says.
 
 What this protects against is a server on the path that is not a member. It does not protect against a member whose
 virtual machine has been taken over, because every virtual machine holds the private key of the authority, which is
@@ -181,8 +185,9 @@ The order of this work, after the pull request that changes this plan:
    three. This confirms ETCD-016. If it fails, the names are missing from the certificates: the work stops and is
    reported, because members then have to be given the names before the operator can check them. Label:
    `skip-changelog`.
-2. **The readiness of an `EtcdNode`.** Only the authority and a `ServerName` in `controllers/etcdnode`.
-   ETCD-018 and ETCD-019 in envtest. The existing end-to-end tests show that members still become ready.
+2. **The readiness of an `EtcdNode` and the removal of its member.** Only the authority and a `ServerName` in
+   `controllers/etcdnode`. ETCD-018 and ETCD-019 in envtest, and ETCD-017 for the removal through the cluster
+   Service. The existing end-to-end tests show that members still become ready and are still removed.
 3. **The probes of the `Etcd` controller.** The same for the health check, the member list, and the status of each
    member, with a `ServerName` for each member. ETCD-017, ETCD-018, and ETCD-019 in envtest. The existing end-to-end
    tests show that `Ready` and `MembersHealthy` are still `True`.
@@ -219,7 +224,7 @@ writing the status of the objects the operator creates.
 | ETCD-010 to ETCD-014 | envtest | The certificates are parsed and verified against the authority. |
 | ETCD-015 | end-to-end | Needs a real etcd. |
 | ETCD-016 | end-to-end | Verifies each member's certificate with the authority, under both names. One and three members. |
-| ETCD-017 | envtest | A real TLS handshake with the configuration the operator gave the fake etcd client. A server with a wrong certificate makes `Ready` `False`. |
+| ETCD-017 | envtest | A real TLS handshake with the configuration the operator gave the fake etcd client. A server with a wrong certificate makes `Ready` `False`, and does not remove a member. |
 | ETCD-018 | envtest | As ETCD-017, for the readiness of an `EtcdNode` and the status of each member. The certificate of another member is refused. |
 | ETCD-019 | envtest | A certificate from an authority that the suite makes the operating system trust is refused, through the cluster Service and for a single member. |
 | ETCD-020, ETCD-021 | end-to-end | Reads the member list and the version from the cluster. |
