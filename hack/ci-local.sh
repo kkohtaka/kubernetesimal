@@ -16,7 +16,8 @@
 #   build     docker build, when a Docker daemon is reachable
 #
 # What it does not run:
-#   e2e       The end-to-end tests need a kind cluster with KubeVirt and take up to an hour. See hack/e2e/cluster.sh.
+#   e2e       The end-to-end tests need a kind cluster with KubeVirt and take up to an hour. See
+#             'make e2e-local'.
 #   vulnerabilities  The job only warns and never fails a pull request. Run 'make vuln-check' to see its report.
 #   claude-review    The review runs in CI only, with a token that is not available here.
 #
@@ -102,7 +103,7 @@ elif [ "${#docker_cmd[@]}" -gt 1 ]; then
 else
   skip "build: docker build" "no Docker daemon is reachable"
 fi
-skip "e2e" "needs a kind cluster with KubeVirt; see hack/e2e/cluster.sh"
+skip "e2e" "needs a kind cluster with KubeVirt; see make e2e-local"
 skip "vulnerabilities" "only warns in CI; run 'make vuln-check'"
 skip "claude-review" "runs in CI only"
 
