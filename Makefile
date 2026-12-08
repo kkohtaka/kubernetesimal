@@ -98,9 +98,10 @@ change-check: ## Check that a change to what users get comes with a change file.
 spec-check: ## Check that the requirements in docs/specs are traceable to tests.
 	go run ./hack/speccheck
 
-# ci-local runs what the "main" workflow runs on a pull request, except the end-to-end tests.
+# ci-local is an optional helper that runs what the "main" workflow runs on a pull request, except the end-to-end
+# tests.
 .PHONY: ci-local
-ci-local: ## Run the checks of CI on a pull request, before pushing. See hack/ci-local.sh.
+ci-local: ## Optional: run the checks of CI on a pull request locally. See hack/ci-local.sh.
 	@hack/ci-local.sh
 
 .PHONY: test

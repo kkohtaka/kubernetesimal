@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the checks that the "main" workflow runs on a pull request, so that they can pass before the branch is pushed.
+# An optional helper. Runs the checks that the "main" workflow runs on a pull request, so that they can pass before the branch is pushed.
 # It runs every check, even after one fails, and prints a summary at the end. It exits with 1 when a check failed.
 #
 # Usage: ci-local.sh        (or: make ci-local)
