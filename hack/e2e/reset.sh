@@ -27,14 +27,23 @@ cd "$(dirname "$0")/../.."
 # virtual machines and the other objects of an Etcd object are gone. Whatever is left after that is forced.
 if kubectl get customresourcedefinition "etcds.${group}" >/dev/null 2>&1; then
   echo "Deleting the objects of the operator's kinds."
-  kubectl delete "etcds.${group}" --all-namespaces --all --timeout=5m || true
+  # Without a running operator, nothing would remove the finalizers, so there is nothing to wait for.
+  wait=10s
+  if [ "$(kubectl -n "${operator_namespace}" get deployment kubernetesimal-controller-manager \
+    -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)" -gt 0 ] 2>/dev/null; then
+    wait=5m
+  fi
+  kubectl delete "etcds.${group}" --all-namespaces --all --timeout="${wait}" || true
   for resource in $(kubectl api-resources --api-group="${group}" -o name); do
-    kubectl get "${resource}" --all-namespaces \
-      -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
-      | while read -r namespace name; do
-          kubectl -n "${namespace}" patch "${resource}" "${name}" --type=merge \
-            -p '{"metadata":{"finalizers":null}}' >/dev/null || true
-        done
+    objects=$(kubectl get "${resource}" --all-namespaces \
+      -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}')
+    if [ -z "${objects}" ]; then
+      continue
+    fi
+    while read -r namespace name; do
+      kubectl -n "${namespace}" patch "${resource}" "${name}" --type=merge \
+        -p '{"metadata":{"finalizers":null}}' >/dev/null || true
+    done <<<"${objects}"
     kubectl delete "${resource}" --all-namespaces --all --ignore-not-found --wait=false
   done
 fi
