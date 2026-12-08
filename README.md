@@ -58,3 +58,19 @@ to permissions, and the evidence that the specification is met. Behavior therefo
 
 Before you change anything, read [`docs/specs/README.md`](docs/specs/README.md), which describes the workflow, and
 [`CLAUDE.md`](CLAUDE.md), which holds the rules every change follows and the commands that check them.
+
+### End-to-end tests
+
+The end-to-end tests run in a kind cluster with Calico and KubeVirt, and need hardware virtualization (`/dev/kvm`).
+CI creates a new cluster for every run with [`hack/e2e/cluster.sh`](hack/e2e/cluster.sh). On a development machine,
+run them with:
+
+```bash
+make e2e-local
+```
+
+It keeps the kind cluster `e2e` between runs: it reuses the cluster when it has the pinned versions, and creates it
+otherwise. Before each run it removes what earlier runs left in the cluster (the operator, its objects, the
+namespaces of the tests, and the operator image), and then runs the same steps as CI. Runs from different
+checkouts and worktrees of the same machine take turns: a run waits, and says so, while another one holds the
+lock. See [`hack/e2e/local.sh`](hack/e2e/local.sh) for the details.

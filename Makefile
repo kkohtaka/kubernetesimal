@@ -115,6 +115,10 @@ E2E_RUN ?=
 e2e: ## Run the end-to-end tests. They install the operator into the cluster of the current kubeconfig: see hack/e2e/cluster.sh.
 	go test -tags e2e -count=1 -timeout 60m -v ./test/e2e/... $(if $(E2E_RUN),-run '$(E2E_RUN)')
 
+.PHONY: e2e-local
+e2e-local: ## Run the end-to-end tests as CI does, in a kind cluster that is reused and reset between runs, one run at a time: see hack/e2e/local.sh.
+	hack/e2e/local.sh
+
 ##@ Release
 
 # VERSION is the version that 'make release-prepare' creates: a version such as v0.2.0, or "auto" to derive it from
