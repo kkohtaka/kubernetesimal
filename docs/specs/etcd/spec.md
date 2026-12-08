@@ -50,6 +50,7 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - A member is **ready** when its own etcd answers a health check.
 - The **cluster Service** is the Service that has the name of the `Etcd` object.
 - The **client certificate** is the certificate in the Secret `api-client-<name>`.
+- The **name of a member** is the name under which it appears in the member list of the cluster.
 
 ## Requirements
 
@@ -86,6 +87,18 @@ objects are in the namespace of that object.
 - **ETCD-015**: A member accepts client connections only from clients that present a certificate signed by the
   certificate authority of ETCD-010. A connection with the client certificate of ETCD-011 is accepted, and one
   without a certificate is refused.
+- **ETCD-016**: The certificate that a member presents on port 2379 is signed by the certificate authority of
+  ETCD-010 and is valid for server authentication under the names `<name>.<namespace>.svc` and
+  `<member>.<namespace>.svc`, where `<member>` is the name of the member.
+- **ETCD-017**: The operator accepts an answer through the cluster Service only from a server whose certificate is
+  signed by the certificate authority of ETCD-010 and valid for the name `<name>.<namespace>.svc`. When the server
+  presents any other certificate, the condition `Ready` is `False`.
+- **ETCD-018**: The operator accepts an answer from a single member only when its certificate is signed by the
+  certificate authority of ETCD-010 and valid for the name `<member>.<namespace>.svc` of that member. A member that
+  presents any other certificate, including the certificate of another member, is not ready, and the condition
+  `MembersHealthy` is `False` with a message that names it.
+- **ETCD-019**: A certificate that is signed by an authority other than the one of ETCD-010 is not accepted by the
+  operator, even when the operating system of the operator trusts that authority.
 
 ### Forming a cluster
 
@@ -220,9 +233,18 @@ controllers only read Secrets and Services, and lose the verbs that write them.
 
 ## Differences from the current behavior
 
-The requirements above describe the intended behavior. ETCD-082 is not claimed by any test yet, so whether it holds
-today is not known. Every other requirement is claimed by a test that passes, and the code is not known to differ from
-any of them. This was last checked against the code on 2026-12-07.
+The requirements above describe the intended behavior. The code does not meet these today:
+
+| Requirement | Today |
+|---|---|
+| ETCD-017 | The operator accepts any certificate from the server behind the cluster Service. |
+| ETCD-018 | The operator accepts any certificate from a single member, including the certificate of another member. |
+| ETCD-019 | The operator verifies no certificate. The authorities it would verify against include those that its operating system trusts. |
+
+ETCD-016 and ETCD-082 are not claimed by any test yet, so whether they hold today is not known. The code that sets
+up a member asks for the names of ETCD-016, which has not been confirmed on a running member.
+Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
+the code on 2026-12-07.
 
 ## Known limitations
 
@@ -231,8 +253,7 @@ on them staying this way.
 
 **Security**
 
-- The operator does not verify the certificates of the members it talks to, and does not verify the SSH host keys of
-  the virtual machines.
+- The operator does not verify the SSH host keys of the virtual machines.
 - The private key of the certificate authority is copied into every virtual machine, and is readable in the Secret
   that holds the cloud-init data of each one.
 - Certificates are valid for ten years and are never renewed. All certificates of a cluster have the same serial
