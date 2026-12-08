@@ -63,6 +63,11 @@ Development is specification first. `docs/specs/README.md` describes the workflo
   no specification.
 - Code that predates the specifications has none. Before changing its behavior, write down the current behavior as
   a specification.
+- Bring a branch up to date by rebasing it on `origin/main` and pushing with `--force-with-lease`. Never merge `main`
+  into it: the repository allows only rebase merges, and a branch with a merge commit cannot be merged.
+- The author of a pull request turns on auto-merge (`gh pr merge <n> --auto --rebase`) once it is ready: checks running
+  or green, the review against the specification passed, no unresolved review thread, and nothing waiting on the
+  owner. Do not turn it on while a thread asks the owner to decide or confirm something.
 
 ## Rules
 
