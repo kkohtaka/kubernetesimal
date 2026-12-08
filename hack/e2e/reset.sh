@@ -50,13 +50,14 @@ fi
 
 echo "Uninstalling the operator."
 kubectl delete namespace "${operator_namespace}" "${install_namespace}" --ignore-not-found --timeout=5m
-kubectl get customresourcedefinitions,clusterroles,clusterrolebindings,mutatingwebhookconfigurations,validatingwebhookconfigurations \
-  -o name | { grep -e "\.${group}$" -e '/kubernetesimal-' || true; } | xargs -r kubectl delete --ignore-not-found --timeout=5m
+kubectl get customresourcedefinitions,clusterroles,clusterrolebindings \
+  -o name | { grep -e "\.${group}$" -e '/kubernetesimal-' || true; } \
+  | xargs -r kubectl delete --ignore-not-found --timeout=5m
 
 # The boot image takes minutes to import again, so the namespace of the etcd tests is emptied instead of deleted,
 # unless the image was never imported.
-if [ "$(kubectl -n "${etcd_namespace}" get datavolume "${boot_image}" -o jsonpath='{.status.phase}' 2>/dev/null || true)" \
-  = Succeeded ]; then
+phase=$(kubectl -n "${etcd_namespace}" get datavolume "${boot_image}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+if [ "${phase}" = Succeeded ]; then
   echo "Deleting everything in the namespace ${etcd_namespace} but the boot image."
   resources=$(kubectl api-resources --namespaced --verbs=list,delete -o name \
     | grep -v -x -e events -e events.events.k8s.io | paste -sd, -)

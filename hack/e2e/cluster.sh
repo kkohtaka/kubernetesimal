@@ -43,7 +43,8 @@ mismatch() {
     echo "its Calico is '${calico}', not ${CALICO_VERSION}"
     return
   fi
-  kubevirt=$(kubectl -n kubevirt get kubevirt kubevirt -o jsonpath='{.status.observedKubeVirtVersion}' 2>/dev/null || true)
+  kubevirt=$(kubectl -n kubevirt get kubevirt kubevirt \
+    -o jsonpath='{.status.observedKubeVirtVersion}' 2>/dev/null || true)
   if [ "${kubevirt}" != "${KUBEVIRT_VERSION}" ]; then
     echo "its KubeVirt is '${kubevirt}', not ${KUBEVIRT_VERSION}"
     return
