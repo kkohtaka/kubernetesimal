@@ -6,6 +6,8 @@
 # It runs after the operator is installed: the operator does not need the importer, see INST-002, only the Etcd
 # objects that the tests create need an image.
 #
+# It can run again on a cluster that has the importer and the image already.
+#
 # Usage: image.sh
 #
 # Needs kubectl.
@@ -17,9 +19,20 @@ CDI_VERSION=v1.66.1
 cd "$(dirname "$0")/../.."
 
 cdi="https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}"
-kubectl create -f "${cdi}/cdi-operator.yaml"
-kubectl create -f "${cdi}/cdi-cr.yaml"
+# A cluster that is reused, see hack/e2e/cluster.sh, may have the importer already.
+if kubectl get cdi cdi >/dev/null 2>&1; then
+  echo "Reusing the Containerized Data Importer of the cluster."
+else
+  kubectl create -f "${cdi}/cdi-operator.yaml"
+  kubectl create -f "${cdi}/cdi-cr.yaml"
+fi
 kubectl -n cdi wait cdi cdi --for=condition=Available --timeout=15m
+installed=$(kubectl get cdi cdi -o jsonpath='{.status.observedVersion}')
+if [ "${installed}" != "${CDI_VERSION}" ]; then
+  echo "The cluster has the Containerized Data Importer ${installed}, not ${CDI_VERSION}. Delete the cluster to" \
+    "create it again: kind delete cluster --name ${CLUSTER_NAME:-e2e}" >&2
+  exit 1
+fi
 
 # The webhook of the importer can refuse requests for a moment after it reports that it is available.
 for attempt in $(seq 1 12); do
