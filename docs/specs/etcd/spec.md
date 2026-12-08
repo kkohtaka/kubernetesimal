@@ -172,6 +172,10 @@ reason given in decision 8 of the [plan](plan.md#decisions).
   that is not ready is removed before its replacement is added only when a ready member remains. Deleting the `Etcd`
   object is not affected, see ETCD-070 and ETCD-071.
 
+ETCD-066 does not apply before the cluster has become ready for the first time, because a cluster that has never been
+ready holds no data. Without this exception, a first member that cannot become ready under the original
+specification could not be replaced, not even after the user fixes the specification, and ETCD-064 could not hold.
+
 ### Deleting
 
 - **ETCD-070**: When an `Etcd` object is deleted, the operator deletes the virtual machines of all members, the
