@@ -102,7 +102,11 @@ proportional scaling leftovers, and the annotations that nothing reads.
 
 Finalizing an `EtcdNode` first removes the member through the cluster: the operator connects to the cluster Service
 with the client certificate, finds the member by its name, and calls the member API to remove it. Not finding it
-counts as done. Then it tries the leave script inside the virtual machine, with a timeout, and ignores its failure.
+counts as done. Before it removes a member that is the leader, it asks that member to hand the leadership to another
+member that has started (ETCD-061), because etcd has no leader for about an election timeout after its leader leaves,
+and no member answers a health check as ready in the meantime. A member that does not answer is removed without
+being asked, and so is a member that has no other started member to hand the leadership to. While the leader does
+not hand over the leadership, the removal is retried. Then it tries the leave script inside the virtual machine, with a timeout, and ignores its failure.
 Then it deletes the virtual machine.
 
 When the cluster cannot be reached at all, removal is retried. That can only last while the `Etcd` object exists,
@@ -240,7 +244,7 @@ writing the status of the objects the operator creates.
 | ETCD-053 | envtest and end-to-end | End-to-end stops a virtual machine and scales down. |
 | ETCD-060, ETCD-061, ETCD-063, ETCD-064 | envtest | Counts members and ready members throughout. |
 | ETCD-065, ETCD-066 | envtest | Makes members look not ready at the moment a removal would leave no ready member. |
-| ETCD-060, ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. |
+| ETCD-060 to ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. Counts the members that answer a health check as ready throughout. |
 | ETCD-070 | envtest and end-to-end | |
 | ETCD-071 | envtest and end-to-end | envtest makes the fakes fail. End-to-end stops the virtual machines first. |
 | ETCD-080 | envtest | Makes a create fail by putting an object with the same name and another owner in the way. |
