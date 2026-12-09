@@ -1,0 +1,3 @@
+kind: Security
+body: A member of an etcd cluster counts as ready only when the certificate it presents on port 2379 is signed by the certificate authority of the cluster, in the Secret ca-<name>, and is valid for <member>.<namespace>.svc. A member is removed through the cluster Service only when the server there presents a certificate of that authority that is valid for <name>.<namespace>.svc. Authorities that the operating system of the operator trusts are no longer accepted for either. Before, the operator accepted any certificate for these. The health check and the status of the Etcd object do not verify certificates yet.
+time: 2026-12-09T09:12:32.121196297Z

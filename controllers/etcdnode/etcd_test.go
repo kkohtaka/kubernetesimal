@@ -268,10 +268,11 @@ func TestClientTLSConfig(t *testing.T) {
 			}
 			c := removalClient(t, objects, tc.missing, tc.failing, false)
 
-			config, err := clientTLSConfig(context.Background(), c, node, spec)
+			config, err := clientTLSConfig(context.Background(), c, node, spec, "member.namespace.svc")
 			checkError(t, err, tc.want, tc.wantRequeue)
-			if tc.want == "" && (config == nil || len(config.Certificates) != 1) {
-				t.Errorf("got the TLS configuration %v, want one with the client certificate", config)
+			if tc.want == "" && (config == nil || len(config.Certificates) != 1 ||
+				config.ServerName != "member.namespace.svc") {
+				t.Errorf("got the TLS configuration %v, want one with the client certificate and the server name", config)
 			}
 		})
 	}

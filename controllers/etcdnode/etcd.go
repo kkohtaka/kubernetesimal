@@ -169,7 +169,8 @@ func probeEtcdMember(
 		return false, fmt.Errorf("unable to get an etcd address from a peer Service: %w", err)
 	}
 
-	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec)
+	// The member's Service has the name of the member.
+	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec, serviceServerName(obj, status.PeerServiceRef.Name))
 	if err != nil {
 		return false, err
 	}
@@ -281,7 +282,7 @@ func removeEtcdMember(
 		return fmt.Errorf("unable to get an etcd address from the cluster Service: %w", err)
 	}
 
-	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec)
+	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec, serviceServerName(obj, spec.ServiceRef.Name))
 	if err != nil {
 		return err
 	}
@@ -419,14 +420,22 @@ func runLeaveScript(
 	}
 }
 
-// clientTLSConfig returns the TLS configuration with which the operator talks to the etcd of a member and to its
-// cluster: the client certificate, and the certificate authority of the cluster. It returns a RequeueError while one
-// of the Secrets is not there yet.
+// serviceServerName returns the name under which the certificate of a server behind a Service of the namespace of an
+// object is verified.
+func serviceServerName(obj client.Object, service string) string {
+	return fmt.Sprintf("%s.%s.svc", service, obj.GetNamespace())
+}
+
+// clientTLSConfig returns the TLS configuration with which the operator talks to the etcd of a member or to its
+// cluster: the client certificate, and the verification of the server's certificate against the certificate
+// authority of the cluster alone, under a server name. It returns a RequeueError while one of the Secrets is not there
+// yet.
 func clientTLSConfig(
 	ctx context.Context,
 	c client.Client,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	serverName string,
 ) (*tls.Config, error) {
 	caCertificate, err := k8s_secret.GetValueFromSecretKeySelector(ctx, c, obj.GetNamespace(), &spec.CACertificateRef)
 	if err != nil {
@@ -436,10 +445,8 @@ func clientTLSConfig(
 		return nil, fmt.Errorf("unable to get a CA certificate: %w", err)
 	}
 
-	rootCAs, err := x509.SystemCertPool()
-	if err != nil {
-		return nil, fmt.Errorf("unable to load a client CA certificates from the system: %w", err)
-	}
+	// The authorities that the operating system trusts do not sign the certificates of members.
+	rootCAs := x509.NewCertPool()
 	if ok := rootCAs.AppendCertsFromPEM(caCertificate); !ok {
 		return nil, fmt.Errorf("unable to load a client CA certificate from Secret")
 	}
@@ -471,7 +478,8 @@ func clientTLSConfig(
 		Certificates: []tls.Certificate{
 			certificate,
 		},
-		RootCAs:            rootCAs,
-		InsecureSkipVerify: true, //nolint:gosec // G402: member certificates are not verified yet, see https://github.com/kkohtaka/kubernetesimal/issues/327
+		RootCAs:    rootCAs,
+		ServerName: serverName,
+		MinVersion: tls.VersionTLS12,
 	}, nil
 }
