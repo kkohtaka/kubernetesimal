@@ -296,6 +296,9 @@ func removeEtcdMember(
 		if member.Name != name {
 			continue
 		}
+		if err := handOverLeadership(ctx, etcd, members, member, tlsConfig); err != nil {
+			return err
+		}
 		if err := etcd.MemberRemove(ctx, address, tlsConfig, member.ID); err != nil {
 			return newClusterUnreachableError(err)
 		}
@@ -304,6 +307,60 @@ func removeEtcdMember(
 	}
 	logger.Info("Skip removing an etcd member since its cluster does not list it.", "member", name)
 	return nil
+}
+
+// handOverLeadership asks a member that is about to be removed, when it is the leader of its cluster, to hand the
+// leadership to another member that has started. Removing the leader would leave the cluster without a leader until
+// it elects another one, and no member answers a health check as ready in the meantime (ETCD-061).
+//
+// A member that does not answer is not asked, so that it can still be removed (ETCD-053): its cluster elects another
+// leader without it. Nor is a member asked that has no other started member to hand the leadership to. It returns a
+// RequeueError while the leader does not hand over the leadership, so that the member is kept and the removal is
+// tried again.
+func handOverLeadership(
+	ctx context.Context,
+	etcd etcdclient.Interface,
+	members []etcdclient.Member,
+	leaving etcdclient.Member,
+	tlsConfig *tls.Config,
+) error {
+	logger := log.FromContext(ctx)
+
+	if len(leaving.ClientURLs) == 0 {
+		logger.Info("Skip handing over the leadership since the etcd member has not started.", "member", leaving.Name)
+		return nil
+	}
+	clientURL := leaving.ClientURLs[0]
+	leader, err := etcd.Leader(ctx, clientURL, tlsConfig)
+	if err != nil {
+		logger.Info("Skip handing over the leadership since the etcd member does not answer.",
+			"member", leaving.Name, "reason", err.Error())
+		return nil
+	}
+	if leader != leaving.ID {
+		return nil
+	}
+
+	var errs []error
+	for _, transferee := range members {
+		if transferee.ID == leaving.ID || transferee.Name == "" {
+			continue
+		}
+		if err := etcd.MoveLeader(ctx, clientURL, tlsConfig, transferee.ID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		logger.Info("An etcd member handed the leadership to another member.",
+			"member", leaving.Name, "leader", transferee.Name)
+		return nil
+	}
+	if len(errs) == 0 {
+		logger.Info("Skip handing over the leadership since no other etcd member has started.", "member", leaving.Name)
+		return nil
+	}
+	return errors.NewRequeueError("waiting for the etcd member to hand over the leadership").
+		Wrap(stderrors.Join(errs...)).
+		WithDelay(5 * time.Second)
 }
 
 // runLeaveScript runs the leave script on the machine of a member, which stops etcd there, when the machine is still

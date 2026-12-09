@@ -1,0 +1,3 @@
+kind: Fixed
+body: When an etcd member that is the leader of its cluster is removed, during a replacement or a decrease of the replicas, the operator first has it hand the leadership to another member. The cluster no longer goes without a leader for about an election timeout, during which no member reported itself healthy.
+time: 2026-12-09T12:26:02.454655186Z
