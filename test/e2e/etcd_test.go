@@ -362,24 +362,67 @@ func createForeignClientSecret(t *testing.T, name string) {
 		"--cert", certFile, "--key", keyFile))
 }
 
+// target is a URL of etcd on port 2379, together with what curl verifies the certificate of the server with.
+type target struct {
+	// host is the name in the URL. The certificate of the server has to be valid for it.
+	host string
+	// address is the address that curl connects to instead of resolving host, unless it is empty.
+	address string
+	// path is the path in the URL.
+	path string
+	// caSecret is the Secret ca-<name> of ETCD-010, whose certificate authority alone is trusted to have signed the
+	// certificate of the server. It has to be mounted where the request runs.
+	caSecret string
+}
+
+// caSecretOf is the Secret of the certificate authority of the Etcd object name.
+func caSecretOf(name string) string {
+	return "ca-" + name
+}
+
+// clusterTarget is path on the cluster Service of the Etcd object name, under the name <name>.<namespace>.svc.
+func clusterTarget(name, path string) target {
+	return target{host: fmt.Sprintf("%s.%s.svc", name, etcdNamespace), path: path, caSecret: caSecretOf(name)}
+}
+
+// memberTarget is path on the member of the Etcd object name, at the address of its virtual machine, under the name
+// <member>.<namespace>.svc. The name of a member is the name of its EtcdNode object, of its Service, and of its
+// virtual machine.
+func memberTarget(name, member, address, path string) target {
+	return target{
+		host:     fmt.Sprintf("%s.%s.svc", member, etcdNamespace),
+		address:  address,
+		path:     path,
+		caSecret: caSecretOf(name),
+	}
+}
+
 // curlCommand is a request with curl that prints one line: the label and the response, or the label and FAILED.
-// The members' server certificates are not verified, because the operator does not verify them either: see the
-// known limitations of the specification. What is verified here is the client side.
-func curlCommand(label, url, clientSecret string) string {
-	return curlPostCommand(label, url, clientSecret, "")
+// curl verifies the certificate of the server with the certificate authority of the target only, and for the name of
+// the target.
+func curlCommand(label string, to target, clientSecret string) string {
+	return curlPostCommand(label, to, clientSecret, "")
 }
 
 // curlPostCommand is a curlCommand that posts data, unless data is empty. data must not contain a single quote.
-func curlPostCommand(label, url, clientSecret, data string) string {
-	options := ""
+func curlPostCommand(label string, to target, clientSecret, data string) string {
+	options := fmt.Sprintf("--cacert /secrets/%s/tls.crt ", to.caSecret)
+	if to.address != "" {
+		address := to.address
+		if strings.Contains(address, ":") {
+			address = "[" + address + "]"
+		}
+		options += fmt.Sprintf("--resolve %s:2379:%s ", to.host, address)
+	}
 	if clientSecret != "" {
-		options = fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key ", clientSecret)
+		options += fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key ", clientSecret)
 	}
 	if data != "" {
 		options += fmt.Sprintf("--data '%s' ", data)
 	}
-	return fmt.Sprintf(`if response=$(curl -sS -k --max-time 10 %s%s 2>&1); then echo "%s OK ${response}"; `+
-		`else echo "%s FAILED ${response}"; fi`+"\n", options, url, label, label)
+	return fmt.Sprintf(`if response=$(curl -sS --max-time 10 %shttps://%s:2379%s 2>&1); then `+
+		`echo "%s OK ${response}"; else echo "%s FAILED ${response}"; fi`+"\n",
+		options, to.host, to.path, label, label)
 }
 
 // responseOf finds the line that a curlCommand with the label printed, and returns whether the request succeeded and
@@ -400,18 +443,18 @@ func responseOf(t *testing.T, out, label string) (bool, string) {
 
 // verifyClientAuthentication checks ETCD-015 on every member: it accepts the client certificate of the Etcd object
 // and refuses a connection without a certificate or with one of another authority.
-func verifyClientAuthentication(t *testing.T, members []machine, clientSecret string) {
+func verifyClientAuthentication(t *testing.T, name string, members []machine, clientSecret string) {
 	t.Helper()
 	const foreignSecret = "foreign-client"
 	createForeignClientSecret(t, foreignSecret)
 	var script strings.Builder
 	for _, m := range members {
-		url := fmt.Sprintf("https://%s:2379/health", m.Address)
-		script.WriteString(curlCommand("CLIENT "+m.Name, url, clientSecret))
-		script.WriteString(curlCommand("NONE "+m.Name, url, ""))
-		script.WriteString(curlCommand("FOREIGN "+m.Name, url, foreignSecret))
+		to := memberTarget(name, m.Name, m.Address, "/health")
+		script.WriteString(curlCommand("CLIENT "+m.Name, to, clientSecret))
+		script.WriteString(curlCommand("NONE "+m.Name, to, ""))
+		script.WriteString(curlCommand("FOREIGN "+m.Name, to, foreignSecret))
 	}
-	out := runClient(t, script.String(), clientSecret, foreignSecret)
+	out := runClient(t, script.String(), caSecretOf(name), clientSecret, foreignSecret)
 	for _, m := range members {
 		// Without this, a refused connection could also mean that nothing listens.
 		if ok, response := responseOf(t, out, "CLIENT "+m.Name); !ok {
@@ -426,15 +469,55 @@ func verifyClientAuthentication(t *testing.T, members []machine, clientSecret st
 	}
 }
 
+// verifyServerCertificates checks ETCD-016 on every member, at the address of its virtual machine: curl verifies the
+// certificate that the member presents with the certificate authority of ETCD-010 only, and accepts it under the name
+// of the cluster Service, <name>.<namespace>.svc, and under the name of the member, <member>.<namespace>.svc. curl
+// checks with OpenSSL that the certificate is valid for server authentication. A name that is in no certificate is
+// refused, which shows that the names are verified at all.
+func verifyServerCertificates(t *testing.T, name string, members []machine, clientSecret string) {
+	t.Helper()
+	const unknownMember = "not-a-member"
+	var script strings.Builder
+	for _, m := range members {
+		cluster := clusterTarget(name, "/health")
+		cluster.address = m.Address
+		script.WriteString(curlCommand("CLUSTER "+m.Name, cluster, clientSecret))
+		script.WriteString(curlCommand("MEMBER "+m.Name, memberTarget(name, m.Name, m.Address, "/health"),
+			clientSecret))
+		script.WriteString(curlCommand("UNKNOWN "+m.Name, memberTarget(name, unknownMember, m.Address, "/health"),
+			clientSecret))
+	}
+	out := runClient(t, script.String(), caSecretOf(name), clientSecret)
+	for _, m := range members {
+		if ok, response := responseOf(t, out, "CLUSTER "+m.Name); !ok {
+			t.Errorf("the certificate of the member %s is not accepted for the name %s.%s.svc: %s",
+				m.Name, name, etcdNamespace, response)
+		}
+		if ok, response := responseOf(t, out, "MEMBER "+m.Name); !ok {
+			t.Errorf("the certificate of the member %s is not accepted for the name %s.%s.svc: %s",
+				m.Name, m.Name, etcdNamespace, response)
+		}
+		// curl exits with 60 when it cannot verify the certificate of the server.
+		ok, response := responseOf(t, out, "UNKNOWN "+m.Name)
+		if ok {
+			t.Errorf("the certificate of the member %s is accepted for the name %s.%s.svc, which is in no "+
+				"certificate: %s", m.Name, unknownMember, etcdNamespace, response)
+		} else if !strings.Contains(response, "(60)") {
+			t.Errorf("the request to the member %s under the name %s.%s.svc failed, but not because the "+
+				"certificate was refused: %s", m.Name, unknownMember, etcdNamespace, response)
+		}
+	}
+}
+
 // verifyVersions checks ETCD-021: every member answers with the version of spec.version, which is want.
-func verifyVersions(t *testing.T, members []machine, clientSecret, want string) {
+func verifyVersions(t *testing.T, name string, members []machine, clientSecret, want string) {
 	t.Helper()
 	var script strings.Builder
 	for _, m := range members {
-		script.WriteString(curlCommand("VERSION "+m.Name, fmt.Sprintf("https://%s:2379/version", m.Address),
+		script.WriteString(curlCommand("VERSION "+m.Name, memberTarget(name, m.Name, m.Address, "/version"),
 			clientSecret))
 	}
-	out := runClient(t, script.String(), clientSecret)
+	out := runClient(t, script.String(), caSecretOf(name), clientSecret)
 	for _, m := range members {
 		ok, response := responseOf(t, out, "VERSION "+m.Name)
 		if !ok {
@@ -457,8 +540,8 @@ func verifyVersions(t *testing.T, members []machine, clientSecret, want string) 
 // verifyClusterService checks ETCD-031: the cluster Service of the Etcd object name reaches a healthy member.
 func verifyClusterService(t *testing.T, name, clientSecret string) {
 	t.Helper()
-	url := fmt.Sprintf("https://%s.%s.svc:2379/health", name, etcdNamespace)
-	out := runClient(t, curlCommand("SERVICE", url, clientSecret), clientSecret)
+	out := runClient(t, curlCommand("SERVICE", clusterTarget(name, "/health"), clientSecret), caSecretOf(name),
+		clientSecret)
 	ok, response := responseOf(t, out, "SERVICE")
 	if !ok {
 		t.Fatalf("the cluster Service did not answer: %s", response)
@@ -477,14 +560,14 @@ func verifyClusterService(t *testing.T, name, clientSecret string) {
 
 // verifySingleCluster checks ETCD-020: every member reports the same cluster identifier and the same member list, and
 // that list has one started entry for each of the members.
-func verifySingleCluster(t *testing.T, members []machine, clientSecret string) {
+func verifySingleCluster(t *testing.T, name string, members []machine, clientSecret string) {
 	t.Helper()
 	var script strings.Builder
 	for _, m := range members {
 		script.WriteString(curlPostCommand("MEMBERS "+m.Name,
-			fmt.Sprintf("https://%s:2379/v3/cluster/member/list", m.Address), clientSecret, "{}"))
+			memberTarget(name, m.Name, m.Address, "/v3/cluster/member/list"), clientSecret, "{}"))
 	}
-	out := runClient(t, script.String(), clientSecret)
+	out := runClient(t, script.String(), caSecretOf(name), clientSecret)
 
 	// The identifiers are 64-bit numbers, which etcd writes as strings in JSON. They are compared as they are written.
 	type memberList struct {
@@ -697,11 +780,16 @@ func TestEtcdOneMember(t *testing.T) {
 
 	t.Run("[ETCD-015] a member accepts the client certificate, and refuses a connection without a certificate or "+
 		"with one of another authority", func(t *testing.T) {
-		verifyClientAuthentication(t, members, clientSecret)
+		verifyClientAuthentication(t, name, members, clientSecret)
+	})
+
+	t.Run("[ETCD-016] every member presents a certificate of the certificate authority that is valid for the name "+
+		"of the cluster Service and for its own name", func(t *testing.T) {
+		verifyServerCertificates(t, name, members, clientSecret)
 	})
 
 	t.Run("[ETCD-021] every member runs the etcd version of spec.version", func(t *testing.T) {
-		verifyVersions(t, members, clientSecret, etcdVersion)
+		verifyVersions(t, name, members, clientSecret, etcdVersion)
 	})
 
 	t.Run("[ETCD-031] a client that connects to the cluster Service with the client certificate reaches a ready "+
@@ -753,16 +841,21 @@ func TestEtcdThreeMembers(t *testing.T) {
 	})
 
 	t.Run("[ETCD-020] the three members form a single cluster", func(t *testing.T) {
-		verifySingleCluster(t, members, clientSecret)
+		verifySingleCluster(t, name, members, clientSecret)
 	})
 
 	t.Run("[ETCD-015] every member accepts the client certificate, and refuses a connection without a certificate "+
 		"or with one of another authority", func(t *testing.T) {
-		verifyClientAuthentication(t, members, clientSecret)
+		verifyClientAuthentication(t, name, members, clientSecret)
+	})
+
+	t.Run("[ETCD-016] every member presents a certificate of the certificate authority that is valid for the name "+
+		"of the cluster Service and for its own name", func(t *testing.T) {
+		verifyServerCertificates(t, name, members, clientSecret)
 	})
 
 	t.Run("[ETCD-021] every member runs the etcd version of spec.version", func(t *testing.T) {
-		verifyVersions(t, members, clientSecret, etcdVersion)
+		verifyVersions(t, name, members, clientSecret, etcdVersion)
 	})
 
 	t.Run("[ETCD-031] a client that connects to the cluster Service with the client certificate reaches a ready "+
@@ -771,7 +864,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 	})
 
 	// The replacement and the decrease follow, on the same cluster, so that its three members are brought up once.
-	watcher := startClientPod(t, clientSecret)
+	watcher := startClientPod(t, caSecretOf(name), clientSecret)
 	const key, value = "e2e", "written before the replacement"
 	putKey(t, watcher, name, key, value)
 	var old []string
@@ -800,11 +893,11 @@ func TestEtcdThreeMembers(t *testing.T) {
 		})
 
 	t.Run("[ETCD-021] after the replacement, every member runs the changed version", func(t *testing.T) {
-		verifyVersions(t, members, clientSecret, etcdNewVersion)
+		verifyVersions(t, name, members, clientSecret, etcdNewVersion)
 	})
 
 	t.Run("[ETCD-020] after the replacement, the three members form a single cluster", func(t *testing.T) {
-		verifySingleCluster(t, members, clientSecret)
+		verifySingleCluster(t, name, members, clientSecret)
 	})
 
 	t.Run("[ETCD-062] data written before the replacement can be read afterwards", func(t *testing.T) {
@@ -828,7 +921,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 		if len(decrease.removed) != 2 {
 			t.Errorf("the members %v were removed, want two", decrease.removed)
 		}
-		verifySingleCluster(t, members, clientSecret)
+		verifySingleCluster(t, name, members, clientSecret)
 	})
 
 	t.Run("[ETCD-052] a member that is removed leaves the member list before its virtual machine is deleted",

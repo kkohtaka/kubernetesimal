@@ -241,8 +241,7 @@ The requirements above describe the intended behavior. The code does not meet th
 | ETCD-018 | The operator accepts any certificate from a single member, including the certificate of another member. |
 | ETCD-019 | The operator verifies no certificate. The authorities it would verify against include those that its operating system trusts. |
 
-ETCD-016 and ETCD-082 are not claimed by any test yet, so whether they hold today is not known. The code that sets
-up a member asks for the names of ETCD-016, which has not been confirmed on a running member.
+ETCD-082 is not claimed by any test yet, so whether it holds today is not known.
 Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
 the code on 2026-12-07.
 

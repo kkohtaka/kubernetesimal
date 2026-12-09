@@ -122,16 +122,11 @@ func findResponse(out, label string) (ok bool, response string, found bool) {
 	return false, "", false
 }
 
-// clusterServiceURL is the URL of path on the cluster Service of the Etcd object name.
-func clusterServiceURL(name, path string) string {
-	return fmt.Sprintf("https://%s.%s.svc:2379%s", name, etcdNamespace, path)
-}
-
 // readMemberList reads the names in the member list of the cluster of the Etcd object name through its cluster
 // Service. A member that was added and has not started yet has an empty name. The request is linearizable, so that
 // it does not return a list that the cluster has already changed.
 func readMemberList(p clientPod, name, clientSecret string) ([]string, error) {
-	out, err := p.run(curlPostCommand("MEMBERS", clusterServiceURL(name, "/v3/cluster/member/list"), clientSecret,
+	out, err := p.run(curlPostCommand("MEMBERS", clusterTarget(name, "/v3/cluster/member/list"), clientSecret,
 		`{"linearizable": true}`))
 	if err != nil {
 		return nil, err
@@ -159,12 +154,12 @@ func readMemberList(p clientPod, name, clientSecret string) ([]string, error) {
 	return names, nil
 }
 
-// countReady asks each of the members, at the addresses of their virtual machines, whether its own etcd is healthy,
-// and returns how many are, and what each of the others answered.
-func countReady(p clientPod, members map[string]string, clientSecret string) (int, []string, error) {
+// countReady asks each of the members of the Etcd object etcd, at the addresses of their virtual machines, whether its
+// own etcd is healthy, and returns how many are, and what each of the others answered.
+func countReady(p clientPod, etcd string, members map[string]string, clientSecret string) (int, []string, error) {
 	var script strings.Builder
 	for name, address := range members {
-		script.WriteString(curlCommand("HEALTH "+name, fmt.Sprintf("https://%s:2379/health", address), clientSecret))
+		script.WriteString(curlCommand("HEALTH "+name, memberTarget(etcd, name, address, "/health"), clientSecret))
 	}
 	out, err := p.run(script.String())
 	if err != nil {
@@ -441,7 +436,7 @@ func (f *changeFollower) checkReplacement(o observation) {
 			listedAddresses[n] = address
 		}
 	}
-	ready, others, err := countReady(f.pod, listedAddresses, f.clientSecret)
+	ready, others, err := countReady(f.pod, f.name, listedAddresses, f.clientSecret)
 	switch {
 	case err != nil:
 		f.t.Logf("the health of the members of the Etcd object %s cannot be read: %v", f.name, err)
@@ -475,7 +470,7 @@ func putKey(t *testing.T, p clientPod, name, key, value string) {
 	t.Helper()
 	data := fmt.Sprintf(`{"key": %q, "value": %q}`, base64.StdEncoding.EncodeToString([]byte(key)),
 		base64.StdEncoding.EncodeToString([]byte(value)))
-	out := p.mustRun(t, curlPostCommand("PUT", clusterServiceURL(name, "/v3/kv/put"), "api-client-"+name, data))
+	out := p.mustRun(t, curlPostCommand("PUT", clusterTarget(name, "/v3/kv/put"), "api-client-"+name, data))
 	if ok, response, _ := findResponse(out, "PUT"); !ok || !strings.Contains(response, `"header"`) {
 		t.Fatalf("the key %s cannot be written to the cluster: %s", key, out)
 	}
@@ -486,7 +481,7 @@ func putKey(t *testing.T, p clientPod, name, key, value string) {
 func getKey(t *testing.T, p clientPod, name, key string) (string, bool) {
 	t.Helper()
 	data := fmt.Sprintf(`{"key": %q}`, base64.StdEncoding.EncodeToString([]byte(key)))
-	out := p.mustRun(t, curlPostCommand("GET", clusterServiceURL(name, "/v3/kv/range"), "api-client-"+name, data))
+	out := p.mustRun(t, curlPostCommand("GET", clusterTarget(name, "/v3/kv/range"), "api-client-"+name, data))
 	ok, response, _ := findResponse(out, "GET")
 	if !ok {
 		t.Fatalf("the key %s cannot be read from the cluster: %s", key, out)
