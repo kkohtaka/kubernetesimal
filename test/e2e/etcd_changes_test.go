@@ -276,8 +276,8 @@ type change struct {
 	// replaced holds the names of the members that the change replaces. The change is over only when none of them
 	// is left.
 	replaced []string
-	// checkReplacement turns on what is checked of ETCD-061: at most replicas plus one members are in the member list.
-	// It also turns on counting the ready members, which is recorded and not checked: see changeRecord.readinessDips.
+	// checkReplacement turns on what is checked of ETCD-061: at most replicas plus one members are in the member list,
+	// and at least replicas of them are ready. See changeRecord.readinessDips.
 	checkReplacement bool
 }
 
@@ -289,9 +289,7 @@ type changeRecord struct {
 	// removed holds the names of the members that were removed, in the order in which their removal started.
 	removed []string
 	// readinessDips holds the observations of a replacement in which fewer than replicas members were ready, with
-	// what each member answered. ETCD-061 does not allow that, and the operator does not meet it yet: see
-	// https://github.com/kkohtaka/kubernetesimal/issues/367. Until it does, the dips are reported, and not claimed to
-	// be absent.
+	// what each member answered. ETCD-061 does not allow that.
 	readinessDips []string
 	// observations is how many times the members were looked at, and unreadable how many of those times the member
 	// list could not be read.
@@ -340,8 +338,8 @@ type observation struct {
 //   - ETCD-051: the removal of a member started while a member whose removal started earlier, or at the same time,
 //     was still in the member list. See startedWhileListed.
 //   - ETCD-052: a member was in the member list while its virtual machine was being deleted or was gone.
-//   - ETCD-061, when c.checkReplacement is set: more than c.replicas plus one members were in the member list. Fewer
-//     than c.replicas ready members are recorded in readinessDips instead.
+//   - ETCD-061, when c.checkReplacement is set: more than c.replicas plus one members were in the member list.
+//     Fewer than c.replicas ready members are recorded in readinessDips.
 func followChange(t *testing.T, name string, p clientPod, c change) changeRecord {
 	t.Helper()
 	f := &changeFollower{
