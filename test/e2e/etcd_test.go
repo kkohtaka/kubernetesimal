@@ -980,12 +980,12 @@ func TestEtcdThreeMembers(t *testing.T) {
 
 	// This checks a part of ETCD-061 and does not claim it. The operator adds a member before it removes an old one,
 	// but removing a member can leave the cluster without a leader for a moment, and then no member answers a health
-	// check as ready: see https://github.com/kkohtaka/kubernetesimal/issues/292.
+	// check as ready: see https://github.com/kkohtaka/kubernetesimal/issues/367.
 	t.Run("during the replacement, the member list never has more than one member more than spec.replicas",
 		func(t *testing.T) {
 			reportProblems(t, "ETCD-061", replacement)
 			for _, dip := range replacement.readinessDips {
-				t.Logf("not checked, see issue 292: %s", dip)
+				t.Logf("not checked, see issue 367: %s", dip)
 			}
 		})
 
@@ -1040,10 +1040,11 @@ func TestEtcdThreeMembers(t *testing.T) {
 				t.Errorf("the member %s whose virtual machine was deleted was not removed: the members %v were",
 					stopped, decrease.removed)
 			}
-			listed, err := readMemberList(watcher, name, clientSecret)
+			members, err := readMemberList(watcher, name, clientSecret)
 			if err != nil {
 				t.Fatalf("the member list cannot be read: %v", err)
 			}
+			listed := memberNames(members)
 			for _, n := range listed {
 				if n == stopped {
 					t.Errorf("the member %s whose virtual machine was deleted is still in the member list %q",

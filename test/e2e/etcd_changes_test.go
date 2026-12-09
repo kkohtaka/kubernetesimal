@@ -33,6 +33,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"testing"
@@ -122,12 +123,56 @@ func findResponse(out, label string) (ok bool, response string, found bool) {
 	return false, "", false
 }
 
-// readMemberList reads the names in the member list of the cluster of the Etcd object name through its cluster
-// Service. A member that was added and has not started yet has an empty name. The request is linearizable, so that
-// it does not return a list that the cluster has already changed.
-func readMemberList(p clientPod, name, clientSecret string) ([]string, error) {
-	out, err := p.run(curlPostCommand("MEMBERS", clusterTarget(name, "/v3/cluster/member/list"), clientSecret,
-		`{"linearizable": true}`))
+// listedMember is one entry of the member list of a cluster.
+type listedMember struct {
+	// Name is empty for a member that was added and has not started yet.
+	Name string
+	// ID is what the cluster knows the member by, in decimal, as the member list and the status of a member give it.
+	ID string
+	// ClientURL is the first client URL that the member advertises. It is empty for a member that has not started.
+	ClientURL string
+}
+
+// memberNames returns the names of members, in their order.
+func memberNames(members []listedMember) []string {
+	names := make([]string, 0, len(members))
+	for _, m := range members {
+		names = append(names, m.Name)
+	}
+	return names
+}
+
+// readMemberList reads the member list of the cluster of the Etcd object name through its cluster Service. The
+// request is linearizable, so that it does not return a list that the cluster has already changed.
+func readMemberList(p clientPod, name, clientSecret string) ([]listedMember, error) {
+	return readMemberListAt(p, clusterTarget(name, "/v3/cluster/member/list"), clientSecret)
+}
+
+// readMemberListThroughMembers reads the member list of the cluster of the Etcd object name from the first of the
+// members that answers, at the client URL that it advertises. The request is linearizable, as in readMemberList, so
+// that no member answers while the cluster has no leader.
+func readMemberListThroughMembers(p clientPod, name string, members []listedMember, clientSecret string) (
+	[]listedMember, error,
+) {
+	var errs []string
+	for _, m := range members {
+		u, err := url.Parse(m.ClientURL)
+		if m.Name == "" || m.ClientURL == "" || err != nil || u.Hostname() == "" {
+			continue
+		}
+		list, err := readMemberListAt(p, memberTarget(name, m.Name, u.Hostname(), "/v3/cluster/member/list"),
+			clientSecret)
+		if err == nil {
+			return list, nil
+		}
+		errs = append(errs, fmt.Sprintf("%s: %v", m.Name, err))
+	}
+	return nil, fmt.Errorf("no member answers with the member list: %s", strings.Join(errs, "; "))
+}
+
+// readMemberListAt reads a member list, linearizable, from a target.
+func readMemberListAt(p clientPod, to target, clientSecret string) ([]listedMember, error) {
+	out, err := p.run(curlPostCommand("MEMBERS", to, clientSecret, `{"linearizable": true}`))
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +182,9 @@ func readMemberList(p clientPod, name, clientSecret string) ([]string, error) {
 	}
 	var list struct {
 		Members []struct {
-			Name string `json:"name"`
+			ID         string   `json:"ID"`
+			Name       string   `json:"name"`
+			ClientURLs []string `json:"clientURLs"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal([]byte(response), &list); err != nil {
@@ -147,39 +194,79 @@ func readMemberList(p clientPod, name, clientSecret string) ([]string, error) {
 	if len(list.Members) == 0 {
 		return nil, fmt.Errorf("the cluster Service answered with an empty member list: %s", response)
 	}
-	names := make([]string, 0, len(list.Members))
+	members := make([]listedMember, 0, len(list.Members))
 	for _, m := range list.Members {
-		names = append(names, m.Name)
+		member := listedMember{Name: m.Name, ID: m.ID}
+		if len(m.ClientURLs) > 0 {
+			member.ClientURL = m.ClientURLs[0]
+		}
+		members = append(members, member)
 	}
-	return names, nil
+	return members, nil
 }
 
-// countReady asks each of the members of the Etcd object etcd, at the addresses of their virtual machines, whether its
-// own etcd is healthy, and returns how many are, and what each of the others answered.
-func countReady(p clientPod, etcd string, members map[string]string, clientSecret string) (int, []string, error) {
+// readiness is what the members of a member list answered when they were asked whether they are ready.
+type readiness struct {
+	// ready is the number of members whose own etcd answered that it is healthy.
+	ready int
+	// answers holds, for each member, what it answered to the health check, and which member it takes to be the
+	// leader, by ID.
+	answers []string
+}
+
+// countReady asks each member of a member list of the Etcd object etcd, at the client URL that the member
+// advertises, whether its own etcd is healthy, and which member it takes to be the leader. A member that cannot be
+// asked, because it has not started or advertises no client URL that can be read, counts as not ready.
+func countReady(p clientPod, etcd string, members []listedMember, clientSecret string) (readiness, error) {
 	var script strings.Builder
-	for name, address := range members {
-		script.WriteString(curlCommand("HEALTH "+name, memberTarget(etcd, name, address, "/health"), clientSecret))
+	hosts := make([]string, len(members))
+	for i, m := range members {
+		u, err := url.Parse(m.ClientURL)
+		if m.Name == "" || m.ClientURL == "" || err != nil || u.Hostname() == "" {
+			continue
+		}
+		hosts[i] = u.Hostname()
+		script.WriteString(curlCommand(fmt.Sprintf("HEALTH %d", i),
+			memberTarget(etcd, m.Name, hosts[i], "/health"), clientSecret))
+		script.WriteString(curlPostCommand(fmt.Sprintf("STATUS %d", i),
+			memberTarget(etcd, m.Name, hosts[i], "/v3/maintenance/status"), clientSecret, "{}"))
 	}
-	out, err := p.run(script.String())
-	if err != nil {
-		return 0, nil, err
+	out := ""
+	if script.Len() > 0 {
+		var err error
+		if out, err = p.run(script.String()); err != nil {
+			return readiness{}, err
+		}
 	}
-	ready := 0
-	var others []string
-	for name := range members {
-		ok, response, _ := findResponse(out, "HEALTH "+name)
+	var r readiness
+	for i, m := range members {
+		member := fmt.Sprintf("%s (ID %s)", m.Name, m.ID)
+		if hosts[i] == "" {
+			r.answers = append(r.answers, fmt.Sprintf("%s cannot be asked, because it advertises the client URL %q",
+				member, m.ClientURL))
+			continue
+		}
+		ok, response, _ := findResponse(out, fmt.Sprintf("HEALTH %d", i))
 		var health struct {
 			Health string `json:"health"`
 		}
-		if ok && json.Unmarshal([]byte(response), &health) == nil && health.Health == "true" {
-			ready++
-			continue
+		healthy := ok && json.Unmarshal([]byte(response), &health) == nil && health.Health == "true"
+		if healthy {
+			r.ready++
 		}
-		others = append(others, fmt.Sprintf("%s answered %q", name, response))
+		leader := "unknown"
+		if ok, status, _ := findResponse(out, fmt.Sprintf("STATUS %d", i)); ok {
+			var s struct {
+				Leader string `json:"leader"`
+			}
+			if json.Unmarshal([]byte(status), &s) == nil && s.Leader != "" {
+				leader = s.Leader
+			}
+		}
+		r.answers = append(r.answers, fmt.Sprintf("%s answered %q and takes %s to be the leader", member, response,
+			leader))
 	}
-	sort.Strings(others)
-	return ready, others, nil
+	return r, nil
 }
 
 // change says what the members of a cluster are being changed to.
@@ -202,9 +289,9 @@ type changeRecord struct {
 	// removed holds the names of the members that were removed, in the order in which their removal started.
 	removed []string
 	// readinessDips holds the observations of a replacement in which fewer than replicas members were ready, with
-	// what the members that were not ready answered. ETCD-061 does not allow that, and the operator does not meet it
-	// yet: see https://github.com/kkohtaka/kubernetesimal/issues/292. Until it does, the dips are reported, and not
-	// claimed to be absent.
+	// what each member answered. ETCD-061 does not allow that, and the operator does not meet it yet: see
+	// https://github.com/kkohtaka/kubernetesimal/issues/367. Until it does, the dips are reported, and not claimed to
+	// be absent.
 	readinessDips []string
 	// observations is how many times the members were looked at, and unreadable how many of those times the member
 	// list could not be read.
@@ -228,16 +315,17 @@ type changeFollower struct {
 	removalRequested map[string]time.Time
 	seenNodes        map[string]bool
 	seenMachines     map[string]bool
+	// lastListed is the last member list that could be read.
+	lastListed []listedMember
 }
 
 // observation is what one look at the members found.
 type observation struct {
 	nodes, active, notReady, leftOver []string
-	// addresses holds the addresses of the virtual machines that run and are not being deleted, by name.
-	addresses map[string]string
 	// machineGone holds whether the virtual machine of a member is being deleted or gone, by name.
 	machineGone map[string]bool
 	listed      []string
+	members     []listedMember
 	listErr     error
 	// listAsked is when the member list was asked for. The members in listed were in the member list at some moment
 	// after that.
@@ -280,8 +368,16 @@ func followChange(t *testing.T, name string, p clientPod, c change) changeRecord
 		if o.listErr != nil {
 			f.record.unreadable++
 			t.Logf("the member list of the Etcd object %s cannot be read: %v", name, o.listErr)
+			if c.checkReplacement && f.lastListed != nil {
+				// Neither the cluster Service nor any member answers a linearizable member list, which is what a
+				// cluster without a leader does. The members of the last member list are asked whether they are
+				// ready, so that such a moment is counted and not skipped.
+				f.checkReadiness(o, f.lastListed, "no member answered with the member list, and the members of the "+
+					"last member list that could be read were asked")
+			}
 		} else {
 			f.check(o)
+			f.lastListed = o.members
 		}
 		if f.done(o) {
 			t.Logf("the Etcd object %s has changed to %d members after %d observations, of which %d could not "+
@@ -337,20 +433,30 @@ func (f *changeFollower) observe(i int) observation {
 		f.removalStarts(n, i)
 	}
 
-	o.addresses, o.machineGone = map[string]string{}, map[string]bool{}
+	o.machineGone = map[string]bool{}
 	for n := range f.seenMachines {
 		o.machineGone[n] = true
 	}
 	for _, m := range machines(f.t) {
 		f.seenMachines[m.Name] = true
 		o.machineGone[m.Name] = m.Deleting
-		if !m.Deleting && m.Address != "" {
-			o.addresses[m.Name] = m.Address
-		}
 	}
 
 	o.listAsked = time.Now()
-	o.listed, o.listErr = readMemberList(f.pod, f.name, f.clientSecret)
+	o.members, o.listErr = readMemberList(f.pod, f.name, f.clientSecret)
+	if o.listErr != nil && f.lastListed != nil {
+		// The cluster Service does not answer at times while its endpoints change. The members of the last member
+		// list are asked instead.
+		members, err := readMemberListThroughMembers(f.pod, f.name, f.lastListed, f.clientSecret)
+		if err == nil {
+			f.t.Logf("the member list of the Etcd object %s cannot be read through its cluster Service, and was "+
+				"read from a member: %v", f.name, o.listErr)
+			o.members, o.listErr = members, nil
+		} else {
+			o.listErr = fmt.Errorf("%w; %v", o.listErr, err)
+		}
+	}
+	o.listed = memberNames(o.members)
 	o.state = fmt.Sprintf("EtcdNode objects %v, of which not ready %v, removals in order %v, member list %q",
 		o.active, o.notReady, f.record.removed, o.listed)
 	return o
@@ -424,25 +530,27 @@ func (f *changeFollower) startedWhileListed(o observation, earlier, later string
 }
 
 // checkReplacement records what an observation with a readable member list shows to break ETCD-061, and whether fewer
-// than replicas members were ready.
+// than replicas of its members were ready.
 func (f *changeFollower) checkReplacement(o observation) {
 	replicas := f.change.replicas
 	if len(o.listed) > replicas+1 {
 		f.note(o, "ETCD-061", "061 too many", fmt.Sprintf("the member list has more than %d members", replicas+1))
 	}
-	listedAddresses := map[string]string{}
-	for _, n := range o.listed {
-		if address, ok := o.addresses[n]; ok {
-			listedAddresses[n] = address
-		}
-	}
-	ready, others, err := countReady(f.pod, f.name, listedAddresses, f.clientSecret)
+	f.checkReadiness(o, o.members, "the members of the member list were asked")
+}
+
+// checkReadiness asks the members of a member list whether they are ready, and records whether fewer than replicas
+// were. Every member of the list counts, the member that is being removed included, as long as it is in the list:
+// a member that cannot be asked, or does not answer, is not ready.
+func (f *changeFollower) checkReadiness(o observation, members []listedMember, asked string) {
+	replicas := f.change.replicas
+	r, err := countReady(f.pod, f.name, members, f.clientSecret)
 	switch {
 	case err != nil:
 		f.t.Logf("the health of the members of the Etcd object %s cannot be read: %v", f.name, err)
-	case ready < replicas:
-		dip := fmt.Sprintf("only %d members were ready, fewer than %d, and %s: %s", ready, replicas,
-			strings.Join(others, ", "), o.state)
+	case r.ready < replicas:
+		dip := fmt.Sprintf("only %d members were ready, fewer than %d; %s: %s; %s", r.ready, replicas, asked,
+			strings.Join(r.answers, ", "), o.state)
 		f.t.Log(dip)
 		f.record.readinessDips = append(f.record.readinessDips, dip)
 	}
