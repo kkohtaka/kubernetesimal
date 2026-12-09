@@ -297,7 +297,11 @@ func removeEtcdMember(
 		if member.Name != name {
 			continue
 		}
-		if err := handOverLeadership(ctx, etcd, members, member, tlsConfig); err != nil {
+		// The member is asked about the leadership at its own client URL, so its certificate is verified under its
+		// own name, which is the name of its Service.
+		memberTLSConfig := tlsConfig.Clone()
+		memberTLSConfig.ServerName = serviceServerName(obj, member.Name)
+		if err := handOverLeadership(ctx, etcd, members, member, memberTLSConfig); err != nil {
 			return err
 		}
 		if err := etcd.MemberRemove(ctx, address, tlsConfig, member.ID); err != nil {
