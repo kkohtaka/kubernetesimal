@@ -32,6 +32,7 @@ import (
 	"net"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,6 +79,13 @@ var etcdVersionPattern = regexp.MustCompile(`--version=([0-9]+\.[0-9]+\.[0-9]+)`
 // member of a new cluster, which the operator may remove before its replacement has joined: see
 // https://github.com/kkohtaka/kubernetesimal/issues/350.
 //
+// One ready member is the leader. A member that is not ready does not stay the leader, and the cluster elects the ready
+// member that joined first when it needs a leader. So the leader is an old member while a replacement goes on, until
+// it hands the leadership to another member. A member answers which member it takes to be the leader while it is ready, and the
+// leader hands the leadership to another ready member when the operator asks it to. When the leader leaves the member
+// list, the cluster has no leader until it elects a new one, and in the meantime no member answers a health check
+// as ready, which is what etcd does.
+//
 // The model records every moment at which the cluster breaks a rule that a test turns on. The rules are checked when
 // a member joins or leaves, and when the operator deletes a virtual machine, which is when they can break.
 type memberModel struct {
@@ -104,6 +112,12 @@ type memberModel struct {
 	removals int
 	// machinesDeleted holds the names of the members whose virtual machines the operator deleted, in order.
 	machinesDeleted []string
+	// leader is the name of the member that was the leader when the cluster last looked. Use currentLeader.
+	leader string
+	// transfers holds the names of the members that handed the leadership to another member, in order.
+	transfers []string
+	// refuseLeaderMove makes the leader refuse to hand the leadership to another member.
+	refuseLeaderMove bool
 
 	// leaveTakes is how long the leave script runs.
 	leaveTakes time.Duration
@@ -148,6 +162,8 @@ func newEtcdWithModel(
 	etcdCluster.AnswerMemberList(m.memberList)
 	etcdCluster.AnswerMemberStatus(func(string) error { return nil })
 	etcdCluster.AnswerMemberRemove(m.memberRemove)
+	etcdCluster.AnswerLeader(m.leaderAt)
+	etcdCluster.AnswerMoveLeader(m.moveLeader)
 	writes.BeforeDelete(m.beforeDelete)
 
 	e := newEtcd(ctx, namespace, changes...)
@@ -256,14 +272,91 @@ func (m *memberModel) leave(name string) {
 	if !m.listed[name] {
 		return
 	}
+	wasLeader := m.currentLeader() == name
 	delete(m.listed, name)
 	delete(m.ready, name)
 	m.left = append(m.left, name)
+	if wasLeader {
+		m.leader = ""
+	}
 	if m.minReady > 0 {
-		if ready := m.readyCount(); ready < m.minReady {
+		if wasLeader {
+			m.violate("%s left while it was the leader, and no member was ready until the cluster elected another "+
+				"leader", name)
+		} else if ready := m.readyCount(); ready < m.minReady {
 			m.violate("%s left and left %d ready members, fewer than %d", name, ready, m.minReady)
 		}
 	}
+}
+
+// currentLeader returns the name of the leader, or nothing while the cluster has no ready member. A leader that is not
+// ready or not in the member list is replaced by the ready member that joined first. The caller holds the lock.
+func (m *memberModel) currentLeader() string {
+	if m.leader != "" && m.listed[m.leader] && m.ready[m.leader] {
+		return m.leader
+	}
+	m.leader = ""
+	for name := range m.listed {
+		if m.ready[name] && (m.leader == "" || m.ids[name] < m.ids[m.leader]) {
+			m.leader = name
+		}
+	}
+	return m.leader
+}
+
+// nameOfURL returns the name of the member that advertises a client URL. See memberURL.
+func nameOfURL(clientURL string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(clientURL, "https://"), ":2379")
+}
+
+// leaderAt is what the member at a client URL answers when it is asked which member is the leader.
+func (m *memberModel) leaderAt(clientURL string) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	name := nameOfURL(clientURL)
+	if !m.listed[name] || !m.ready[name] {
+		return 0, fmt.Errorf("unable to get the status of the etcd member at %s: the fake member does not answer",
+			clientURL)
+	}
+	return m.ids[m.currentLeader()], nil
+}
+
+// moveLeader is what the member at a client URL does when it is asked to hand the leadership to another member.
+func (m *memberModel) moveLeader(clientURL string, transfereeID uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	name := nameOfURL(clientURL)
+	if !m.listed[name] || !m.ready[name] {
+		return fmt.Errorf("unable to move the leadership: the fake member at %s does not answer", clientURL)
+	}
+	if m.refuseLeaderMove {
+		return errors.New("unable to move the leadership: etcdserver: request timed out, leader transfer took too long")
+	}
+	if m.currentLeader() != name {
+		return errors.New("unable to move the leadership: etcdserver: not leader")
+	}
+	for transferee, id := range m.ids {
+		if id == transfereeID && transferee != name && m.listed[transferee] && m.ready[transferee] {
+			m.leader = transferee
+			m.transfers = append(m.transfers, name)
+			return nil
+		}
+	}
+	return errors.New("unable to move the leadership: etcdserver: bad leader transferee")
+}
+
+// leaderNow returns the name of the leader, or nothing while the cluster has none.
+func (m *memberModel) leaderNow() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.currentLeader()
+}
+
+// handedOver returns the names of the members that handed the leadership to another member, in order.
+func (m *memberModel) handedOver() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.transfers...)
 }
 
 // readyCount is the number of ready members in the member list. The caller holds the lock.
@@ -694,6 +787,8 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 			e, m := newEtcdWithModel(ctx, namespace, withReplicas(4))
 			m.drive(anyMember, settledAt(ctx, m, e, 4, "3.5.1"))
 			old := m.members()
+			leader := m.leaderNow()
+			Expect(old).To(ContainElement(leader))
 
 			m.set(func(m *memberModel) {
 				m.minReady = 4
@@ -707,6 +802,8 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 			for _, name := range old {
 				Expect(m.members()).NotTo(ContainElement(name))
 			}
+			// The leader was an old member, and handed the leadership to another member before it was removed.
+			Expect(m.handedOver()).To(ContainElement(leader))
 		})
 
 	It("[ETCD-063] ends up with members of the latest specification when it changes during a replacement", func() {
@@ -825,5 +922,18 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 
 			Expect(m.members()).NotTo(ContainElement(first))
 			Expect(m.recordedViolations()).To(BeEmpty())
+			// No other member had joined, so the first member was not asked about the leadership.
+			Expect(etcdCluster.CallsTo(etcdMethodLeader, memberURL(first))).To(BeEmpty())
+			Expect(etcdCluster.CallsTo(etcdMethodMoveLeader, memberURL(first))).To(BeEmpty())
 		})
 })
+
+// memberOf returns an error unless the member of a name is in the member list.
+func (m *memberModel) memberOf(name string) error {
+	for _, member := range m.members() {
+		if member == name {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s has left the member list %v", name, m.members())
+}

@@ -978,16 +978,13 @@ func TestEtcdThreeMembers(t *testing.T) {
 		verifyReplaced(t, name, old, replacement, members)
 	})
 
-	// This checks a part of ETCD-061 and does not claim it. The operator adds a member before it removes an old one,
-	// but removing a member can leave the cluster without a leader for a moment, and then no member answers a health
-	// check as ready: see https://github.com/kkohtaka/kubernetesimal/issues/367.
-	t.Run("during the replacement, the member list never has more than one member more than spec.replicas",
-		func(t *testing.T) {
-			reportProblems(t, "ETCD-061", replacement)
-			for _, dip := range replacement.readinessDips {
-				t.Logf("not checked, see issue 367: %s", dip)
-			}
-		})
+	t.Run("[ETCD-061] during the replacement, the cluster never has fewer than spec.replicas ready members, and "+
+		"its member list never has more than one member more than spec.replicas", func(t *testing.T) {
+		reportProblems(t, "ETCD-061", replacement)
+		for _, dip := range replacement.readinessDips {
+			t.Error(dip)
+		}
+	})
 
 	t.Run("[ETCD-021] after the replacement, every member runs the changed version", func(t *testing.T) {
 		verifyVersions(t, name, members, clientSecret, etcdNewVersion)

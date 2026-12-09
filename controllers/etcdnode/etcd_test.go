@@ -34,6 +34,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	stderrors "errors"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -172,13 +173,19 @@ func removalClient(t *testing.T, objects []client.Object, missing, failing strin
 		Build()
 }
 
-// fakeCluster answers the member list with members, and records the IDs that it is asked to remove.
+// fakeCluster answers the member list with members, and records the IDs that it is asked to remove. Every member
+// takes the member of the ID leader to be the leader, and the leader hands the leadership to the members whose IDs
+// it is asked to, which it records, unless moveErr is set.
 type fakeCluster struct {
 	etcdclient.Interface
 	members   []etcdclient.Member
 	listErr   error
 	removeErr error
 	removed   []uint64
+	leader    uint64
+	leaderErr error
+	moveErr   error
+	moved     []uint64
 }
 
 func (c *fakeCluster) MemberList(context.Context, string, *tls.Config) ([]etcdclient.Member, error) {
@@ -190,9 +197,17 @@ func (c *fakeCluster) MemberRemove(_ context.Context, _ string, _ *tls.Config, i
 	return c.removeErr
 }
 
-// Leader answers that the member knows of no leader.
 func (c *fakeCluster) Leader(context.Context, string, *tls.Config) (uint64, error) {
-	return 0, nil
+	return c.leader, c.leaderErr
+}
+
+func (c *fakeCluster) MoveLeader(_ context.Context, _ string, _ *tls.Config, transfereeID uint64) error {
+	if c.moveErr != nil {
+		return c.moveErr
+	}
+	c.moved = append(c.moved, transfereeID)
+	c.leader = transfereeID
+	return nil
 }
 
 // recordingRunner records the commands that it is asked to run.
@@ -281,10 +296,67 @@ func TestRemoveEtcdMember(t *testing.T) {
 		want             string
 		wantRequeue      bool
 		wantRemoved      []uint64
+		wantMoved        []uint64
 	}{
 		{
 			name:        "the member is listed",
 			cluster:     &fakeCluster{members: []etcdclient.Member{{ID: 7, Name: "other"}, {ID: 9, Name: "node"}}},
+			wantRemoved: []uint64{9},
+		},
+		{
+			name: "the member is the leader",
+			cluster: &fakeCluster{
+				members: []etcdclient.Member{
+					{ID: 7, Name: "other", ClientURLs: []string{"https://other:2379"}},
+					{ID: 9, Name: "node", ClientURLs: []string{"https://node:2379"}},
+				},
+				leader: 9,
+			},
+			wantMoved:   []uint64{7},
+			wantRemoved: []uint64{9},
+		},
+		{
+			name: "the member is the leader and does not hand over the leadership",
+			cluster: &fakeCluster{
+				members: []etcdclient.Member{
+					{ID: 7, Name: "other", ClientURLs: []string{"https://other:2379"}},
+					{ID: 9, Name: "node", ClientURLs: []string{"https://node:2379"}},
+				},
+				leader:  9,
+				moveErr: stderrors.New("unable to move the leadership to the etcd member 7: timeout"),
+			},
+			want: "waiting for the etcd member to hand over the leadership: " +
+				"unable to move the leadership to the etcd member 7: timeout",
+			wantRequeue: true,
+		},
+		{
+			name: "the member is the leader and no other member has started",
+			cluster: &fakeCluster{
+				members: []etcdclient.Member{
+					{ID: 7},
+					{ID: 9, Name: "node", ClientURLs: []string{"https://node:2379"}},
+				},
+				leader: 9,
+			},
+			wantRemoved: []uint64{9},
+		},
+		{
+			name: "the member does not answer which member is the leader",
+			cluster: &fakeCluster{
+				members: []etcdclient.Member{
+					{ID: 7, Name: "other", ClientURLs: []string{"https://other:2379"}},
+					{ID: 9, Name: "node", ClientURLs: []string{"https://node:2379"}},
+				},
+				leaderErr: stderrors.New("unable to get the status of the etcd member: timeout"),
+			},
+			wantRemoved: []uint64{9},
+		},
+		{
+			name: "the member advertises no client URL",
+			cluster: &fakeCluster{
+				members: []etcdclient.Member{{ID: 7, Name: "other"}, {ID: 9, Name: "node"}},
+				leader:  9,
+			},
 			wantRemoved: []uint64{9},
 		},
 		{
@@ -341,6 +413,9 @@ func TestRemoveEtcdMember(t *testing.T) {
 				if tc.cluster.removed[i] != tc.wantRemoved[i] {
 					t.Errorf("removed %v, want %v", tc.cluster.removed, tc.wantRemoved)
 				}
+			}
+			if fmt.Sprint(tc.cluster.moved) != fmt.Sprint(tc.wantMoved) {
+				t.Errorf("moved the leadership to %v, want %v", tc.cluster.moved, tc.wantMoved)
 			}
 		})
 	}
