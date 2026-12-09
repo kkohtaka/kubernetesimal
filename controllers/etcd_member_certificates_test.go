@@ -379,17 +379,14 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
 	})
 	// notReadyThroughTheCluster checks that the condition Ready of an Etcd object is False because the certificate
-	// of the server behind the cluster Service was refused, and that the member list was not read from that server
-	// either.
+	// of the server behind the cluster Service was refused.
 	notReadyThroughTheCluster := func(e *kubernetesimalv1alpha1.Etcd) {
-		EventuallyWithOffset(1, etcdStatus(ctx, e), timeout, interval).Should(SatisfyAll(
-			HaveField("Conditions", ContainElement(SatisfyAll(
+		EventuallyWithOffset(1, etcdStatus(ctx, e), timeout, interval).Should(HaveField("Conditions",
+			ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeReady),
 				HaveField("Status", corev1.ConditionFalse),
 				HaveField("Message", ContainSubstring("x509: certificate")),
-			))),
-			haveMembersHealthy(corev1.ConditionFalse, ContainSubstring("x509: certificate")),
-		))
+			))))
 	}
 
 	It("[ETCD-017] [ETCD-019] makes the cluster ready only when the server behind the cluster Service presents a "+
@@ -410,7 +407,6 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 
 		By("refusing a certificate with the name of a member only")
 		refusedTwice(etcdMethodHealth, cluster, authority.issue(svc(node.Name)))
-		refusedTwice(etcdMethodMemberList, cluster, authority.issue(svc(node.Name)))
 		notReadyThroughTheCluster(e)
 
 		By("refusing a certificate with the cluster's name from another authority")
@@ -431,6 +427,17 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 			calls := etcdCluster.CallsTo(method, cluster)
 			Expect(calls[len(calls)-1].Refused).NotTo(HaveOccurred())
 		}
+
+		// The prober reads the member list only after the health check has succeeded, so the server above never
+		// refused a member list. The configuration with which the operator read it is tried against the same
+		// certificates instead.
+		By("reading the member list only from a server with the cluster's name from the cluster's authority")
+		calls := etcdCluster.CallsTo(etcdMethodMemberList, cluster)
+		memberList := calls[len(calls)-1].TLSConfig
+		Expect(handshake(memberList, authority.issue(svc(node.Name)))).To(MatchError(ContainSubstring("x509")))
+		Expect(handshake(memberList, newOtherAuthority().issue(svc(e.Name)))).To(MatchError(ContainSubstring("x509")))
+		Expect(handshake(memberList, trusted)).To(MatchError(ContainSubstring("x509")))
+		Expect(handshake(memberList, authority.issue(svc(e.Name)))).To(Succeed())
 	})
 
 	// membersHealthyOfOneMember creates an Etcd object of one member, which its cluster lists and which answers a
