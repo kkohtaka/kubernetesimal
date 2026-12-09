@@ -35,6 +35,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -406,6 +407,18 @@ func curlCommand(label string, to target, clientSecret string) string {
 
 // curlPostCommand is a curlCommand that posts data, unless data is empty. data must not contain a single quote.
 func curlPostCommand(label string, to target, clientSecret, data string) string {
+	options := curlOptions(to, clientSecret)
+	if data != "" {
+		options += fmt.Sprintf("--data '%s' ", data)
+	}
+	return fmt.Sprintf(`if response=$(curl -sS --max-time 10 %shttps://%s:2379%s 2>&1); then `+
+		`echo "%s OK ${response}"; else echo "%s FAILED ${response}"; fi`+"\n",
+		options, to.host, to.path, label, label)
+}
+
+// curlOptions are the options of curl that make a request to the target with the client certificate of clientSecret,
+// unless it is empty.
+func curlOptions(to target, clientSecret string) string {
 	options := fmt.Sprintf("--cacert /secrets/%s/tls.crt ", to.caSecret)
 	if to.address != "" {
 		address := to.address
@@ -417,12 +430,68 @@ func curlPostCommand(label string, to target, clientSecret, data string) string 
 	if clientSecret != "" {
 		options += fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key ", clientSecret)
 	}
-	if data != "" {
-		options += fmt.Sprintf("--data '%s' ", data)
+	return options
+}
+
+// curlCertificatesCommand is a request with curl to the target that prints, between the lines "<label> BEGIN" and
+// "<label> END", what curl reports of the certificates that the server presented, the server's own first.
+func curlCertificatesCommand(label string, to target, clientSecret string) string {
+	return fmt.Sprintf(`echo "%s BEGIN"; curl -sS --max-time 10 -o /dev/null -w '%%{certs}' %shttps://%s:2379%s 2>&1; `+
+		`echo; echo "%s END"`+"\n", label, curlOptions(to, clientSecret), to.host, to.path, label)
+}
+
+// presentedCertificate finds what a curlCertificatesCommand with the label printed, and returns the first certificate
+// in it, which is the one of the server.
+func presentedCertificate(out, label string) (*x509.Certificate, error) {
+	_, rest, found := strings.Cut(out, label+" BEGIN\n")
+	if !found {
+		return nil, fmt.Errorf("the client printed nothing for %s", label)
 	}
-	return fmt.Sprintf(`if response=$(curl -sS --max-time 10 %shttps://%s:2379%s 2>&1); then `+
-		`echo "%s OK ${response}"; else echo "%s FAILED ${response}"; fi`+"\n",
-		options, to.host, to.path, label, label)
+	report, _, found := strings.Cut(rest, label+" END")
+	if !found {
+		return nil, fmt.Errorf("the client printed no end for %s", label)
+	}
+	// curl writes each certificate after "Cert:" on the same line, where pem.Decode does not look for it.
+	start := strings.Index(report, "-----BEGIN CERTIFICATE-----")
+	if start < 0 {
+		return nil, fmt.Errorf("curl reported no certificate for %s: %s", label, report)
+	}
+	block, _ := pem.Decode([]byte(report[start:]))
+	if block == nil {
+		return nil, fmt.Errorf("the certificate that curl reported for %s cannot be decoded: %s", label, report)
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
+// readCACertificate reads the certificate of the certificate authority of ETCD-010 from the Secret ca-<name>.
+func readCACertificate(t *testing.T, name string) *x509.Certificate {
+	t.Helper()
+	encoded := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", caSecretOf(name),
+		"-o", `jsonpath={.data.tls\.crt}`))
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil {
+		t.Fatalf("the Secret %s cannot be read: %v", caSecretOf(name), err)
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		t.Fatalf("the Secret %s holds no certificate in PEM", caSecretOf(name))
+	}
+	ca, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("the certificate of the Secret %s cannot be parsed: %v", caSecretOf(name), err)
+	}
+	return ca
+}
+
+// hasServerAuth reports whether a certificate names server authentication, or any purpose, in its extended key usage.
+// A certificate without that extension is not counted, although OpenSSL and Go accept it for any purpose.
+func hasServerAuth(cert *x509.Certificate) bool {
+	for _, usage := range cert.ExtKeyUsage {
+		if usage == x509.ExtKeyUsageServerAuth || usage == x509.ExtKeyUsageAny {
+			return true
+		}
+	}
+	return false
 }
 
 // responseOf finds the line that a curlCommand with the label printed, and returns whether the request succeeded and
@@ -471,9 +540,10 @@ func verifyClientAuthentication(t *testing.T, name string, members []machine, cl
 
 // verifyServerCertificates checks ETCD-016 on every member, at the address of its virtual machine: curl verifies the
 // certificate that the member presents with the certificate authority of ETCD-010 only, and accepts it under the name
-// of the cluster Service, <name>.<namespace>.svc, and under the name of the member, <member>.<namespace>.svc. curl
-// checks with OpenSSL that the certificate is valid for server authentication. A name that is in no certificate is
-// refused, which shows that the names are verified at all.
+// of the cluster Service, <name>.<namespace>.svc, and under the name of the member, <member>.<namespace>.svc. A name
+// that is in no certificate is refused, which shows that curl verifies the names at all. The certificate that curl
+// reports is then verified again in Go for both names and for server authentication, which it has to name in its
+// extended key usage.
 func verifyServerCertificates(t *testing.T, name string, members []machine, clientSecret string) {
 	t.Helper()
 	const unknownMember = "not-a-member"
@@ -486,8 +556,12 @@ func verifyServerCertificates(t *testing.T, name string, members []machine, clie
 			clientSecret))
 		script.WriteString(curlCommand("UNKNOWN "+m.Name, memberTarget(name, unknownMember, m.Address, "/health"),
 			clientSecret))
+		script.WriteString(curlCertificatesCommand("CERTIFICATE "+m.Name,
+			memberTarget(name, m.Name, m.Address, "/health"), clientSecret))
 	}
 	out := runClient(t, script.String(), caSecretOf(name), clientSecret)
+	roots := x509.NewCertPool()
+	roots.AddCert(readCACertificate(t, name))
 	for _, m := range members {
 		if ok, response := responseOf(t, out, "CLUSTER "+m.Name); !ok {
 			t.Errorf("the certificate of the member %s is not accepted for the name %s.%s.svc: %s",
@@ -505,6 +579,29 @@ func verifyServerCertificates(t *testing.T, name string, members []machine, clie
 		} else if !strings.Contains(response, "(60)") {
 			t.Errorf("the request to the member %s under the name %s.%s.svc failed, but not because the "+
 				"certificate was refused: %s", m.Name, unknownMember, etcdNamespace, response)
+		}
+
+		cert, err := presentedCertificate(out, "CERTIFICATE "+m.Name)
+		if err != nil {
+			t.Errorf("the certificate of the member %s cannot be read: %v", m.Name, err)
+			continue
+		}
+		if !hasServerAuth(cert) {
+			t.Errorf("the certificate of the member %s does not name server authentication in its extended key "+
+				"usage: %v", m.Name, cert.ExtKeyUsage)
+		}
+		for _, host := range []string{
+			fmt.Sprintf("%s.%s.svc", name, etcdNamespace),
+			fmt.Sprintf("%s.%s.svc", m.Name, etcdNamespace),
+		} {
+			if _, err := cert.Verify(x509.VerifyOptions{
+				DNSName:   host,
+				Roots:     roots,
+				KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			}); err != nil {
+				t.Errorf("the certificate of the member %s is not valid for server authentication under the name "+
+					"%s with the certificate authority of the Secret %s: %v", m.Name, host, caSecretOf(name), err)
+			}
 		}
 	}
 }
