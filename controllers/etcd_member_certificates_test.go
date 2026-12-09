@@ -46,13 +46,20 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
 
-// These tests claim the requirements of docs/specs/etcd/spec.md about the certificates that members present, for what
-// the EtcdNode controller does, which step 2 of the plan's section on them is about: a member is ready only when it
-// presents a certificate of the cluster's authority with its own name (ETCD-018), and a member is removed through the
-// cluster Service only when the server behind it presents a certificate of that authority with the cluster's name
-// (ETCD-017). A member that is the leader is asked to hand over the leadership before it is removed only when it
-// presents a certificate of that authority with its own name (ETCD-018). An authority that the operating system trusts
-// is no exception (ETCD-019).
+// These tests claim the requirements of docs/specs/etcd/spec.md about the certificates that members present.
+//
+// For what the EtcdNode controller does, which step 2 of the plan's section on them is about: a member is ready only
+// when it presents a certificate of the cluster's authority with its own name (ETCD-018), and a member is removed
+// through the cluster Service only when the server behind it presents a certificate of that authority with the
+// cluster's name (ETCD-017). A member that is the leader is asked to hand over the leadership before it is removed
+// only when it presents a certificate of that authority with its own name (ETCD-018).
+//
+// For the probes of the Etcd controller, which step 3 is about: the condition Ready is True only when the server
+// behind the cluster Service presents a certificate of the cluster's authority with the cluster's name, and the
+// member list is read only from such a server (ETCD-017). The condition MembersHealthy is True only when each member
+// presents a certificate of that authority with its own name, and names a member that does not (ETCD-018).
+//
+// An authority that the operating system trusts is no exception (ETCD-019).
 //
 // The servers are the fake etcd client's: it makes a real TLS handshake with the configuration that the operator gave
 // it, and a server that presents the certificate that the test chooses.
@@ -370,5 +377,122 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		Expect(accepted(moved)).NotTo(BeEmpty())
 		Expect(m.handedOver()).To(ContainElement(leader))
 		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
+	})
+	// notReadyThroughTheCluster checks that the condition Ready of an Etcd object is False because the certificate
+	// of the server behind the cluster Service was refused, and that the member list was not read from that server
+	// either.
+	notReadyThroughTheCluster := func(e *kubernetesimalv1alpha1.Etcd) {
+		EventuallyWithOffset(1, etcdStatus(ctx, e), timeout, interval).Should(SatisfyAll(
+			HaveField("Conditions", ContainElement(SatisfyAll(
+				HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeReady),
+				HaveField("Status", corev1.ConditionFalse),
+				HaveField("Message", ContainSubstring("x509: certificate")),
+			))),
+			haveMembersHealthy(corev1.ConditionFalse, ContainSubstring("x509: certificate")),
+		))
+	}
+
+	It("[ETCD-017] [ETCD-019] makes the cluster ready only when the server behind the cluster Service presents a "+
+		"certificate of the cluster's authority with the cluster's name", func() {
+		e := newEtcd(ctx, namespace)
+		node, _ := waitForNode(ctx, namespace)
+		authority := authorityOf(ctx, e)
+		cluster := getClusterAddress(ctx, e)
+		trusted := systemAuthority.issue(svc(e.Name))
+		expectTrustedBySystem(trusted, svc(e.Name))
+
+		// The first certificate is presented before the fake cluster answers, so that no request to the cluster is
+		// accepted until the test presents the right certificate. The cluster answers as healthy, and lists the
+		// one member, which answers.
+		etcdCluster.Present(cluster, authority.issue(svc(node.Name)))
+		members := &fakeMembers{clusterAddress: cluster, clusterHealthy: true, list: listing(node.Name)}
+		members.answer()
+
+		By("refusing a certificate with the name of a member only")
+		refusedTwice(etcdMethodHealth, cluster, authority.issue(svc(node.Name)))
+		refusedTwice(etcdMethodMemberList, cluster, authority.issue(svc(node.Name)))
+		notReadyThroughTheCluster(e)
+
+		By("refusing a certificate with the cluster's name from another authority")
+		refusedTwice(etcdMethodHealth, cluster, newOtherAuthority().issue(svc(e.Name)))
+		notReadyThroughTheCluster(e)
+
+		By("refusing a certificate with the cluster's name from an authority the operating system trusts")
+		refusedTwice(etcdMethodHealth, cluster, trusted)
+		notReadyThroughTheCluster(e)
+
+		By("accepting the cluster's name from the cluster's authority")
+		etcdCluster.Present(cluster, authority.issue(svc(e.Name)))
+		Eventually(etcdStatus(ctx, e), timeout, interval).Should(SatisfyAll(
+			haveReady(corev1.ConditionTrue),
+			haveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+		))
+		for _, method := range []string{etcdMethodHealth, etcdMethodMemberList} {
+			calls := etcdCluster.CallsTo(method, cluster)
+			Expect(calls[len(calls)-1].Refused).NotTo(HaveOccurred())
+		}
+	})
+
+	// membersHealthyOfOneMember creates an Etcd object of one member, which its cluster lists and which answers a
+	// status request once the operator accepts its certificate. The cluster is never healthy as a whole, so that it
+	// is never ready and the operator runs this one member throughout. It returns the Etcd object, the name of the
+	// member, and the client URL at which the operator asks the member for its status.
+	membersHealthyOfOneMember := func() (*kubernetesimalv1alpha1.Etcd, string, string) {
+		e := newEtcd(ctx, namespace)
+		node, _ := waitForNode(ctx, namespace)
+		members := &fakeMembers{clusterAddress: getClusterAddress(ctx, e), list: listing(node.Name)}
+		members.answer()
+		return e, node.Name, memberURL(node.Name)
+	}
+
+	// healthyWith makes a member present a certificate, and checks that the condition MembersHealthy becomes True.
+	healthyWith := func(e *kubernetesimalv1alpha1.Etcd, url string, certificate tls.Certificate) {
+		etcdCluster.Present(url, certificate)
+		EventuallyWithOffset(1, etcdStatus(ctx, e), timeout, interval).
+			Should(haveMembersHealthy(corev1.ConditionTrue, BeEmpty()))
+		calls := etcdCluster.CallsTo(etcdMethodMemberStatus, url)
+		ExpectWithOffset(1, calls[len(calls)-1].Refused).NotTo(HaveOccurred())
+	}
+
+	// unhealthyWith makes a member present a certificate, and checks that the operator refuses it and that the
+	// condition MembersHealthy becomes False with a message that names the member.
+	unhealthyWith := func(e *kubernetesimalv1alpha1.Etcd, member, url string, certificate tls.Certificate) {
+		refusedTwice(etcdMethodMemberStatus, url, certificate)
+		EventuallyWithOffset(1, etcdStatus(ctx, e), timeout, interval).
+			Should(haveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", member))))
+	}
+
+	It("[ETCD-018] makes the members healthy only when each presents a certificate of the cluster's authority with "+
+		"its own name", func() {
+		e, member, url := membersHealthyOfOneMember()
+		authority := authorityOf(ctx, e)
+		own := authority.issue(svc(e.Name), svc(member))
+
+		By("accepting its own certificate from the cluster's authority")
+		healthyWith(e, url, own)
+
+		By("refusing the certificate of another member")
+		unhealthyWith(e, member, url, authority.issue(svc(e.Name), svc(e.Name+"-other")))
+		healthyWith(e, url, own)
+
+		By("refusing a certificate with the name of the cluster only")
+		unhealthyWith(e, member, url, authority.issue(svc(e.Name)))
+		healthyWith(e, url, own)
+
+		By("refusing a certificate with its name from another authority")
+		unhealthyWith(e, member, url, newOtherAuthority().issue(svc(e.Name), svc(member)))
+		healthyWith(e, url, own)
+	})
+
+	It("[ETCD-018] [ETCD-019] does not make the members healthy when a member's certificate is of an authority the "+
+		"operating system trusts", func() {
+		e, member, url := membersHealthyOfOneMember()
+		trusted := systemAuthority.issue(svc(e.Name), svc(member))
+		expectTrustedBySystem(trusted, svc(member))
+
+		unhealthyWith(e, member, url, trusted)
+
+		By("accepting the same names from the cluster's authority")
+		healthyWith(e, url, authorityOf(ctx, e).issue(svc(e.Name), svc(member)))
 	})
 })
