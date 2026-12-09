@@ -216,8 +216,9 @@ func readEtcdStatus(t *testing.T, name string) etcdStatus {
 	return status
 }
 
-// waitUntilSettled waits until an Etcd object reports that all its replicas are ready, and has stayed so for
-// settleTime with the same running virtual machines. It returns those virtual machines.
+// waitUntilSettled waits until an Etcd object reports that all its replicas are ready, with the conditions Ready and
+// MembersHealthy True, and has stayed so for settleTime with the same running virtual machines. It returns those
+// virtual machines.
 func waitUntilSettled(t *testing.T, name string, replicas int) []machine {
 	t.Helper()
 	return waitUntilSettledFor(t, name, replicas, settleTime)
@@ -237,13 +238,15 @@ func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Du
 		current := machines(t)
 		var names []string
 		settled := status.Phase == "Running" && status.ReadyReplicas == replicas &&
-			status.condition("Ready") == "True" && len(current) == replicas
+			status.condition("Ready") == "True" && status.condition("MembersHealthy") == "True" &&
+			len(current) == replicas
 		for _, m := range current {
 			names = append(names, m.Name)
 			settled = settled && !m.Deleting && m.Address != ""
 		}
-		state := fmt.Sprintf("phase %q, %d ready replicas, condition Ready %q, virtual machines %v",
-			status.Phase, status.ReadyReplicas, status.condition("Ready"), names)
+		state := fmt.Sprintf("phase %q, %d ready replicas, condition Ready %q, condition MembersHealthy %q, "+
+			"virtual machines %v",
+			status.Phase, status.ReadyReplicas, status.condition("Ready"), status.condition("MembersHealthy"), names)
 		switch {
 		case !settled:
 			since = time.Time{}
