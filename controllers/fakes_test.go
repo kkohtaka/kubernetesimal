@@ -229,6 +229,8 @@ const (
 	etcdMethodMemberList   = "MemberList"
 	etcdMethodMemberStatus = "MemberStatus"
 	etcdMethodMemberRemove = "MemberRemove"
+	etcdMethodLeader       = "Leader"
+	etcdMethodMoveLeader   = "MoveLeader"
 )
 
 // fakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
@@ -240,6 +242,8 @@ type fakeEtcdClient struct {
 	memberList   func(address string) ([]etcdclient.Member, error)
 	memberStatus func(clientURL string) error
 	memberRemove func(address string, id uint64) error
+	leader       func(clientURL string) (uint64, error)
+	moveLeader   func(clientURL string, transfereeID uint64) error
 }
 
 var _ etcdclient.Interface = (*fakeEtcdClient)(nil)
@@ -306,6 +310,36 @@ func (c *fakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConf
 	return memberRemove(address, id)
 }
 
+func (c *fakeEtcdClient) Leader(_ context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
+	c.record(etcdMethodLeader, clientURL, tlsConfig)
+
+	c.mu.Lock()
+	leader := c.leader
+	c.mu.Unlock()
+	if leader == nil {
+		return 0, errors.New("unable to get the status of the etcd member: the fake member does not answer")
+	}
+	return leader(clientURL)
+}
+
+func (c *fakeEtcdClient) MoveLeader(
+	_ context.Context,
+	clientURL string,
+	tlsConfig *tls.Config,
+	transfereeID uint64,
+) error {
+	c.record(etcdMethodMoveLeader, clientURL, tlsConfig)
+
+	c.mu.Lock()
+	moveLeader := c.moveLeader
+	c.mu.Unlock()
+	if moveLeader == nil {
+		return fmt.Errorf("unable to move the leadership to the etcd member %x: the fake member does not answer",
+			transfereeID)
+	}
+	return moveLeader(clientURL, transfereeID)
+}
+
 // AnswerHealth decides which addresses are healthy from now on.
 func (c *fakeEtcdClient) AnswerHealth(health func(address string) (bool, error)) {
 	c.mu.Lock()
@@ -335,6 +369,21 @@ func (c *fakeEtcdClient) AnswerMemberRemove(memberRemove func(address string, id
 	c.memberRemove = memberRemove
 }
 
+// AnswerLeader decides which member the member at a client URL takes to be the leader, from now on.
+func (c *fakeEtcdClient) AnswerLeader(leader func(clientURL string) (uint64, error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.leader = leader
+}
+
+// AnswerMoveLeader decides what the member at a client URL does when it is asked to hand the leadership to another
+// member, from now on.
+func (c *fakeEtcdClient) AnswerMoveLeader(moveLeader func(clientURL string, transfereeID uint64) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.moveLeader = moveLeader
+}
+
 // CallsTo returns the requests of one kind that were made to an address or a URL, in order.
 func (c *fakeEtcdClient) CallsTo(method, target string) []etcdCall {
 	c.mu.Lock()
@@ -358,6 +407,8 @@ func resetFakes() {
 	etcdCluster.AnswerMemberList(nil)
 	etcdCluster.AnswerMemberStatus(nil)
 	etcdCluster.AnswerMemberRemove(nil)
+	etcdCluster.AnswerLeader(nil)
+	etcdCluster.AnswerMoveLeader(nil)
 }
 
 // fakeWriteFailures makes the operator's writes to the API server fail, for the kinds and namespaces that a test

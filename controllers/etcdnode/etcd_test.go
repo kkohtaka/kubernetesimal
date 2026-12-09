@@ -190,6 +190,11 @@ func (c *fakeCluster) MemberRemove(_ context.Context, _ string, _ *tls.Config, i
 	return c.removeErr
 }
 
+// Leader answers that the member knows of no leader.
+func (c *fakeCluster) Leader(context.Context, string, *tls.Config) (uint64, error) {
+	return 0, nil
+}
+
 // recordingRunner records the commands that it is asked to run.
 type recordingRunner struct {
 	commands []string

@@ -66,6 +66,14 @@ type Interface interface {
 
 	// MemberRemove removes the member of an ID from the cluster that is reached at an address, given as host:port.
 	MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error
+
+	// Leader asks the member at a client URL which member it takes to be the leader of its cluster, and returns the
+	// ID of that member, or 0 when it knows of no leader. It returns an error when the member does not answer.
+	Leader(ctx context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error)
+
+	// MoveLeader asks the member at a client URL, which has to be the leader of its cluster, to hand the leadership
+	// to the member of an ID.
+	MoveLeader(ctx context.Context, clientURL string, tlsConfig *tls.Config, transfereeID uint64) error
 }
 
 // Client talks to etcd over the network.
@@ -148,6 +156,43 @@ func (c *Client) MemberRemove(ctx context.Context, address string, tlsConfig *tl
 	defer removeCancel()
 	if _, err := client.MemberRemove(removeCtx, id); err != nil {
 		return fmt.Errorf("unable to remove the etcd member %x: %w", id, err)
+	}
+	return nil
+}
+
+func (c *Client) Leader(ctx context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
+	client, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{clientURL},
+		TLS:       tlsConfig,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	statusCtx, statusCancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer statusCancel()
+	resp, err := client.Status(statusCtx, clientURL)
+	if err != nil {
+		return 0, fmt.Errorf("unable to get the status of the etcd member at %s: %w", clientURL, err)
+	}
+	return resp.Leader, nil
+}
+
+func (c *Client) MoveLeader(ctx context.Context, clientURL string, tlsConfig *tls.Config, transfereeID uint64) error {
+	client, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{clientURL},
+		TLS:       tlsConfig,
+	})
+	if err != nil {
+		return fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	moveCtx, moveCancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer moveCancel()
+	if _, err := client.MoveLeader(moveCtx, transfereeID); err != nil {
+		return fmt.Errorf("unable to move the leadership to the etcd member %x: %w", transfereeID, err)
 	}
 	return nil
 }

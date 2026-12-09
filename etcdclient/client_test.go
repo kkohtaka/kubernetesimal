@@ -81,6 +81,8 @@ type cluster struct {
 
 	members []*etcdserverpb.Member
 	removed []uint64
+	// leader is what Status answers as the leader, and what MoveLeader changes.
+	leader uint64
 }
 
 func (c *cluster) MemberRemove(
@@ -102,7 +104,20 @@ func (c *cluster) MemberList(context.Context, *etcdserverpb.MemberListRequest) (
 }
 
 func (c *cluster) Status(context.Context, *etcdserverpb.StatusRequest) (*etcdserverpb.StatusResponse, error) {
-	return &etcdserverpb.StatusResponse{Header: &etcdserverpb.ResponseHeader{}, Version: "3.5.1"}, nil
+	return &etcdserverpb.StatusResponse{Header: &etcdserverpb.ResponseHeader{}, Version: "3.5.1", Leader: c.leader}, nil
+}
+
+func (c *cluster) MoveLeader(
+	_ context.Context,
+	req *etcdserverpb.MoveLeaderRequest,
+) (*etcdserverpb.MoveLeaderResponse, error) {
+	for _, member := range c.members {
+		if member.ID == req.TargetID {
+			c.leader = req.TargetID
+			return &etcdserverpb.MoveLeaderResponse{Header: &etcdserverpb.ResponseHeader{}}, nil
+		}
+	}
+	return nil, status.Error(codes.FailedPrecondition, "etcdserver: bad leader transferee")
 }
 
 // startCluster serves the etcd API over TLS. With a nil cluster, every call is answered as not implemented.
@@ -208,4 +223,38 @@ func TestMemberRemoveReportsAMemberThatTheClusterDoesNotHave(t *testing.T) {
 	err := etcdclient.New().MemberRemove(context.Background(), address, tlsConfig, 2)
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "unable to remove the etcd member 2: "), "got %v", err)
+}
+
+func TestLeaderReturnsTheLeaderThatTheMemberKnows(t *testing.T) {
+	address, tlsConfig := startCluster(t, &cluster{leader: 7})
+
+	leader, err := etcdclient.New().Leader(context.Background(), "https://"+address, tlsConfig)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(7), leader)
+}
+
+func TestLeaderReportsAMemberThatDoesNotAnswerTheCall(t *testing.T) {
+	address, tlsConfig := startCluster(t, nil)
+
+	_, err := etcdclient.New().Leader(context.Background(), "https://"+address, tlsConfig)
+	assert.Error(t, err)
+}
+
+func TestMoveLeaderMovesTheLeadershipToTheMemberOfTheID(t *testing.T) {
+	c := &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}, {ID: 2, Name: "member-b"}}, leader: 1}
+	address, tlsConfig := startCluster(t, c)
+
+	err := etcdclient.New().MoveLeader(context.Background(), "https://"+address, tlsConfig, 2)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(2), c.leader)
+}
+
+func TestMoveLeaderReportsAMoveThatTheMemberRefuses(t *testing.T) {
+	c := &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}}, leader: 1}
+	address, tlsConfig := startCluster(t, c)
+
+	err := etcdclient.New().MoveLeader(context.Background(), "https://"+address, tlsConfig, 3)
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "unable to move the leadership to the etcd member 3: "), "got %v", err)
+	assert.Equal(t, uint64(1), c.leader)
 }
