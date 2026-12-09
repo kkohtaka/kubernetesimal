@@ -50,7 +50,9 @@ import (
 // the EtcdNode controller does, which step 2 of the plan's section on them is about: a member is ready only when it
 // presents a certificate of the cluster's authority with its own name (ETCD-018), and a member is removed through the
 // cluster Service only when the server behind it presents a certificate of that authority with the cluster's name
-// (ETCD-017). An authority that the operating system trusts is no exception (ETCD-019).
+// (ETCD-017). A member that is the leader is asked to hand over the leadership before it is removed only when it
+// presents a certificate of that authority with its own name (ETCD-018). An authority that the operating system trusts
+// is no exception (ETCD-019).
 //
 // The servers are the fake etcd client's: it makes a real TLS handshake with the configuration that the operator gave
 // it, and a server that presents the certificate that the test chooses.
@@ -291,5 +293,68 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		removals := etcdCluster.CallsTo(etcdMethodMemberRemove, cluster)
 		Expect(removals).NotTo(BeEmpty())
 		Expect(removals[len(removals)-1].Refused).NotTo(HaveOccurred())
+	})
+
+	It("[ETCD-018] [ETCD-019] asks a leader that is removed about the leadership only when it presents a certificate "+
+		"of the cluster's authority with its own name", func() {
+		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
+		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
+		authority := authorityOf(ctx, e)
+
+		// removeLeader makes the leader present a certificate, deletes its EtcdNode, and waits until the member has
+		// left. It returns the name of the member, and the requests about the leadership that were made to it.
+		removeLeader := func(certificate func(leader string) tls.Certificate) (string, []etcdCall, []etcdCall) {
+			leader := m.leaderNow()
+			ExpectWithOffset(1, leader).NotTo(BeEmpty())
+			etcdCluster.Present(memberURL(leader), certificate(leader))
+			node, err := getNodeOf(ctx, namespace, leader)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			ExpectWithOffset(1, k8sClient.Delete(ctx, node)).To(Succeed())
+			EventuallyWithOffset(1, m.members, timeout, interval).ShouldNot(ContainElement(leader))
+			return leader,
+				etcdCluster.CallsTo(etcdMethodLeader, memberURL(leader)),
+				etcdCluster.CallsTo(etcdMethodMoveLeader, memberURL(leader))
+		}
+		// accepted returns the requests that the operator did not refuse.
+		accepted := func(calls []etcdCall) []etcdCall {
+			var result []etcdCall
+			for _, call := range calls {
+				if call.Refused == nil {
+					result = append(result, call)
+				}
+			}
+			return result
+		}
+
+		By("refusing the certificate of another member, which also names the cluster")
+		leader, asked, moved := removeLeader(func(string) tls.Certificate {
+			return authority.issue(svc(e.Name), svc(e.Name+"-other"))
+		})
+		Expect(asked).NotTo(BeEmpty())
+		Expect(accepted(asked)).To(BeEmpty())
+		Expect(moved).To(BeEmpty())
+		Expect(m.handedOver()).NotTo(ContainElement(leader))
+		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
+
+		By("refusing its own names from an authority that the operating system trusts")
+		leader, asked, moved = removeLeader(func(leader string) tls.Certificate {
+			trusted := systemAuthority.issue(svc(e.Name), svc(leader))
+			expectTrustedBySystem(trusted, svc(leader))
+			return trusted
+		})
+		Expect(asked).NotTo(BeEmpty())
+		Expect(accepted(asked)).To(BeEmpty())
+		Expect(moved).To(BeEmpty())
+		Expect(m.handedOver()).NotTo(ContainElement(leader))
+		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
+
+		By("accepting its own certificate from the cluster's authority")
+		leader, asked, moved = removeLeader(func(leader string) tls.Certificate {
+			return authority.issue(svc(e.Name), svc(leader))
+		})
+		Expect(accepted(asked)).NotTo(BeEmpty())
+		Expect(accepted(moved)).NotTo(BeEmpty())
+		Expect(m.handedOver()).To(ContainElement(leader))
+		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
 	})
 })
