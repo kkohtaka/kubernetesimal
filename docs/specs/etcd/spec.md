@@ -42,6 +42,8 @@ These are preconditions, not requirements. When one does not hold, the behavior 
   a bootable disk image for the `amd64` architecture. The image runs cloud-init and an SSH server, and has systemd
   and `curl`. Its default user, the one that cloud-init sets up and whose password and SSH keys a cloud-config sets
   when it names no user, is `fedora`, and that user may use `sudo` without a password.
+- The SSH server of the image supports Ed25519 host keys, and it starts accepting connections only after cloud-init
+  has installed the host keys that the cloud-config gives it.
 - The virtual machines can download from `github.com`.
 
 ### Terms
@@ -51,6 +53,8 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - The **cluster Service** is the Service that has the name of the `Etcd` object.
 - The **client certificate** is the certificate in the Secret `api-client-<name>`.
 - The **name of a member** is the name under which it appears in the member list of the cluster.
+- The **host key** of an SSH server is the key with which it proves its identity to a client during the key
+  exchange, before the client authenticates.
 
 ## Requirements
 
@@ -211,6 +215,24 @@ specification could not be replaced, not even after the user fixes the specifica
 - **ETCD-082**: When the operator restarts, the clusters keep running, and no member is replaced or removed because of
   the restart.
 
+### The SSH server of a member
+
+- **ETCD-090**: The SSH server of a member's virtual machine presents an Ed25519 host key that the operator generated
+  for that member before it created the virtual machine. No two members, of the same cluster or of different ones,
+  have the same host key.
+- **ETCD-091**: For each member the operator creates the Secret `ssh-host-keypair-<member>`, where `<member>` is the
+  name of the member. Its `ssh-publickey` is the host key of ETCD-090 in the format of an `authorized_keys` line. The
+  operator does not change the Secret for as long as the member exists, and deletes it with the member.
+- **ETCD-092**: The operator runs a command on the virtual machine of a member only when the SSH server it reached has
+  proven that it holds the host key of ETCD-090 of that member. To a server that presents any other host key,
+  including the host key of another member, the operator does not authenticate and sends no command.
+- **ETCD-093**: A member whose SSH server presents another host key is not set up and does not become ready. The
+  operator tries again, and sets the member up once its SSH server presents the right key. When the Secret of
+  ETCD-091 does not exist for a member that has a virtual machine, the operator does not log in to that member and
+  does not create a new key.
+- **ETCD-094**: A failed check of ETCD-092 does not keep a member from being removed (ETCD-052, ETCD-053) or an `Etcd`
+  object from being deleted (ETCD-071).
+
 ## API changes
 
 - `spec.replicas` gets the minimum 1 in the schema. It was 0. An object with zero replicas is no longer accepted.
@@ -224,12 +246,14 @@ specification could not be replaced, not even after the user fixes the specifica
   plan describes. Those changes are recorded as incompatible API changes, although no user is meant to depend on
   them.
 
-No field is added to or removed from the `Etcd` kind.
+No field is added to or removed from the `Etcd` kind. ETCD-090 to ETCD-094 change no API: the Secret of ETCD-091
+has a name that is derived from the name of the member, and no status field names it.
 
 ## Permission changes
 
 The operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
-controllers only read Secrets and Services, and lose the verbs that write them.
+controllers only read Secrets and Services, and lose the verbs that write them. ETCD-090 to ETCD-094 need no
+new permission, because the controller that creates the Secret of ETCD-091 already writes Secrets.
 
 ## Differences from the current behavior
 
@@ -240,10 +264,15 @@ The requirements above describe the intended behavior. The code does not meet th
 | ETCD-017 | The operator accepts any certificate from the server behind the cluster Service. |
 | ETCD-018 | The operator accepts any certificate from a single member, including the certificate of another member. |
 | ETCD-019 | The operator verifies no certificate. The authorities it would verify against include those that its operating system trusts. |
+| ETCD-090 | The operator generates no host key. The image or cloud-init generates the host keys of each virtual machine when it first boots. |
+| ETCD-091 | No Secret `ssh-host-keypair-<member>` is created. |
+| ETCD-092 | The operator accepts any host key, and authenticates and runs its commands on any server that answers at the address of the member. |
+| ETCD-093 | A member is set up on whatever server answers, and the operator has no key that it could miss. |
 
 ETCD-082 is not claimed by any test yet, so whether it holds today is not known.
+ETCD-094 holds today, because no host key is checked, but it is not claimed by any test yet.
 Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
-the code on 2026-12-07.
+the code on 2026-12-07, and the rows of ETCD-090 to ETCD-093 on 2026-12-09.
 
 ## Known limitations
 
@@ -252,9 +281,8 @@ on them staying this way.
 
 **Security**
 
-- The operator does not verify the SSH host keys of the virtual machines.
 - The private key of the certificate authority is copied into every virtual machine, and is readable in the Secret
-  that holds the cloud-init data of each one.
+  that holds the cloud-init data of each one. So is the private host key of each member (ETCD-090).
 - Certificates are valid for ten years and are never renewed. All certificates of a cluster have the same serial
   number.
 - The cluster Service and a Service per member are of the type `NodePort`, so the etcd and SSH ports of every member

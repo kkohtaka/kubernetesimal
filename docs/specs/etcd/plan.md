@@ -44,6 +44,27 @@ the owner's to overrule before the specification is approved.
     the control plane needs them. Nothing is done for members whose certificates lack the names. There is no release
     yet, and such a member is replaced through the rolling update of ETCD-060. The work starts with the certificates
     that etcdadm issues, and does not wait for the operator to issue them itself (M2, together with #328).
+12. **The operator pins one host key per member, which it generates itself (ETCD-090 to ETCD-094).** Decided by the
+    owner on 2026-12-09 for issue #328, which accepted all eight recommendations of the design report there:
+    - The operator generates the host key and hands it to the virtual machine through cloud-init, and the client
+      accepts only that key. Reading a key that the virtual machine generated from its serial console needs new
+      permissions and the parsing of free text, and trusting the key of the first connection protects nothing here,
+      because the operator connects to a member essentially once, to set it up.
+    - One key per member, not one per cluster, so that a member cannot pose as another one. ETCD-018 removed the same
+      weakness for TLS.
+    - The name of the Secret and its public key are part of the contract (ETCD-091), so that a user who logs in with
+      the key of ETCD-012 can verify the machine, and so that the end-to-end test of ETCD-090 compares against a
+      specified object. Its private key is not.
+    - Ed25519 only, which adds a precondition on the image.
+    - A mismatch keeps the member not ready, is logged as an error, and is tried again. Nothing is added to the status
+      of the `Etcd` object. A condition or an Event for it belongs with the move to standard conditions in M2. A user
+      then sees a cluster that stays `Creating` and has to read the log of the operator to learn why.
+    - No fallback to an unverified connection and no migration for members without a host key. There is no release
+      yet, the members that exist are already set up, and they are still removed through the cluster (ETCD-052).
+      This matches decision 11.
+    - This comes before the operator issues certificates itself in M2, on its own. It does not depend on replacing
+      etcdadm, and once certificates travel over SSH the host key check is what protects them.
+    - No SSH host certificates now. They can be added on top of this later without breaking it.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -195,6 +216,78 @@ The order of this work, after the pull request that changes this plan:
 Steps 2 and 3 do not depend on each other. Each of them comes with a change file of the kind `Security`. The API and
 the permissions do not change.
 
+### Verifying the host keys of members (ETCD-090 to ETCD-094)
+
+`ssh.StartSSHConnection` is the only place that opens an SSH connection, and it sets `InsecureIgnoreHostKey` with a
+`//nolint:gosec`. The `EtcdNode` controller calls it through the command runner in two places: to run
+`start-cluster.sh` or `join-cluster.sh` once when a member is set up, and to run `leave-cluster.sh` as a best effort
+when a member is removed. Both dial the address of the member's Service. The user data of a member is the Secret
+`userdata-<member>`, which is created once and never updated, and the virtual machine is always created from it.
+
+**The key.** Ed25519, generated with `crypto/ed25519` and written in the OpenSSH format with
+`ssh.MarshalPrivateKey` of `golang.org/x/crypto`, which the version in `go.mod` has.
+
+**The Secret.** `ssh-host-keypair-<member>`, of the type `kubernetes.io/ssh-auth` like the Secret of ETCD-012, with
+`ssh-privatekey` (the OpenSSH PEM block) and `ssh-publickey` (an `authorized_keys` line), and a controller owner
+reference to the `EtcdNode`, so that it goes away with it like the user data. The `EtcdNode` controller creates it
+before it renders the user data, and only while the member has no user data yet. Both Secrets are create-only, and
+the host key Secret is written first, so a crash between the two ends with the same pair on the next pass. When the
+host key Secret is missing and the user data exists, the controller does not create a new one, because a new key
+could never match the virtual machine. It then has no key for that member and does not log in (ETCD-093).
+
+**Handing it to the virtual machine.** The cloud-config template gets:
+
+```yaml
+ssh_deletekeys: true
+ssh_keys:
+  ed25519_private: |
+    -----BEGIN OPENSSH PRIVATE KEY-----
+    ...
+  ed25519_public: ssh-ed25519 AAAA...
+```
+
+When `ssh_keys` is present, cloud-init generates no keys itself. The image may still generate keys of other types
+when its SSH server starts, as the `sshd-keygen` units of Fedora do. That is harmless: the client offers only
+Ed25519 as a host key algorithm and accepts only the pinned key, so no other key of the server is considered.
+
+**The client.** The `ssh.ClientConfig` gets `HostKeyCallback: ssh.FixedHostKey(key)` and
+`HostKeyAlgorithms: []string{ssh.KeyAlgoED25519}`. `InsecureIgnoreHostKey` and its `//nolint:gosec` go. The
+command runner takes the host public key next to the login key, and the controller reads it from the Secret each
+time it connects. A missing or unparsable host key is an error before anything is dialed. A mismatch is a new error
+type, `HostKeyError`, that the controller tells apart from a failure to connect: the first is logged as an error,
+the second is the quiet wait for a machine that is still booting. Both are tried again. The host key is checked
+during the key exchange, before the client authenticates, so a wrong server receives neither a signature nor a
+command.
+
+**Removal and deletion (ETCD-094).** The leave script stays a best effort, and a `HostKeyError` from it is ignored
+like any other failure of it. A member is taken out of the member list through the cluster, which does not use SSH.
+
+**Rotation.** There is none, and none is needed. The key lives exactly as long as the member. Every change that
+ETCD-060 covers replaces all members, and each new member gets a new key. When the virtual machine of a member is
+created again under the same `EtcdNode`, it boots from the same user data and has the same host key. When M2 puts
+the data of etcd on persistent disks, the key still belongs to the member, not to the disk or the machine.
+
+**Members that exist when the operator is updated.** They have no host key Secret and no key in their user data, so
+the operator does not log in to them any more. The only thing lost is the best-effort leave script.
+
+The envtest tests do not stop at what the fake command runner recorded. The fake records the host key of each call.
+A test takes the private key out of the member's cloud-config, starts an SSH server in the test process with it, and
+connects with the real runner and the recorded key: it is accepted. A server with the key of another member and one
+with a fresh key are refused, and the server sees no authentication attempt and no command. The `ssh` package tests
+the same against its existing test server, and that a missing host key is refused before dialing.
+
+The order of this work, after the pull request that changes this plan:
+
+1. **Hand out the host keys, without checking them.** Generate the key, create the Secret, and add it to the
+   cloud-config. ETCD-090 and ETCD-091 in envtest, and ETCD-090 end to end. This confirms on a real virtual machine
+   that the image uses the key. If the end-to-end test fails, the work stops and is reported, because the client must
+   not pin a key that the machines do not present. A change file of the kind `Security`.
+2. **Pin the host key.** The client, the new error, the command runner, and the removal of `InsecureIgnoreHostKey`
+   and its `//nolint`. ETCD-092 to ETCD-094 in envtest and in the tests of the `ssh` package. The existing end-to-end
+   tests show that members are still set up and removed. A change file of the kind `Security`. Closes #328.
+
+Step 2 depends on step 1. Neither changes the API or the permissions.
+
 ### Not crashing and not stalling (ETCD-080 to ETCD-082)
 
 - The `Etcd` reconciler returns the status it had when creating or updating the members fails, instead of nil.
@@ -246,6 +339,11 @@ writing the status of the objects the operator creates.
 | ETCD-080 | envtest | Makes a create fail by putting an object with the same name and another owner in the way. |
 | ETCD-081 | envtest | A command runner that blocks for one cluster. |
 | ETCD-082 | envtest | Stops and starts the manager within the test. |
+| ETCD-090 | envtest and end-to-end | envtest parses the cloud-config that the virtual machine is given, checks that the private key in it is Ed25519 and matches the public key of the Secret, and compares the keys of three members and of two clusters. End to end runs `ssh-keyscan -t ed25519` against each member from a Pod and compares the answer with the Secret, for one member and for three. |
+| ETCD-091 | envtest | Reads the Secret, reconciles again and restarts the manager, reads it again, deletes the member, and waits for the Secret to go. |
+| ETCD-092 | envtest and unit test | A real SSH handshake with the host key that the operator gave the fake command runner, against a server with the member's key, another member's key, and a fresh key. The `ssh` package tests the same against its test server. |
+| ETCD-093 | envtest | The fake command runner answers with `HostKeyError`: the member does not become ready and `status.readyReplicas` does not count it. Then it answers normally, and the member is set up. A second case deletes the Secret of a member and checks that no command is run and no new Secret appears. |
+| ETCD-094 | envtest | With the fake command runner answering `HostKeyError`, scales down and deletes the `Etcd` object, and checks that both complete. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
 login and the preconditions under "Background" are not verified automatically.
@@ -282,5 +380,10 @@ Steps 3 and 4 do not depend on each other, and neither do 9 and 10.
 - **The address of a virtual machine.** The design assumes that `status.interfaces` of a VirtualMachineInstance
   holds an address that Pods can reach, and that etcd listens on it. The experiments reached SSH this way with
   Calico. etcd on port 2379 was not tried.
+- **cloud-init and the image.** That `ssh_keys` with `ssh_deletekeys` installs the host key before the SSH server
+  of the Fedora image accepts connections is known from documentation only. Step 1 of the work on host keys confirms
+  it before anything depends on it. If an image starts its SSH server before cloud-init has written the key, the
+  first connections see another key, and the operator tries again: this costs time and error log lines, not
+  correctness. The precondition in the specification says that the image does not do this.
 - **The size of step 8.** It rewrites the core of two controllers. It is also where most of the code that was
   copied from upstream and never exercised goes away.
