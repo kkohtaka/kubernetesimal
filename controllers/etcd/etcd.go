@@ -44,11 +44,21 @@ import (
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
+// serviceServerName is the name under which a Service of the namespace of an object is reached, and under which the
+// certificate of the server behind it is verified.
+func serviceServerName(obj client.Object, service string) string {
+	return fmt.Sprintf("%s.%s.svc", service, obj.GetNamespace())
+}
+
+// getEtcdTLSConfig returns the TLS configuration with which the operator talks to the etcd cluster of an Etcd object
+// or to one of its members: the client certificate, and the verification of the server's certificate against the
+// certificate authority of the cluster alone, under a server name. It returns nil while a Secret is not prepared yet.
 func getEtcdTLSConfig(
 	ctx context.Context,
 	c client.Client,
 	obj client.Object,
 	status *kubernetesimalv1alpha1.EtcdStatus,
+	serverName string,
 ) (*tls.Config, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "getEtcdTLSConfig")
@@ -73,10 +83,8 @@ func getEtcdTLSConfig(
 		return nil, fmt.Errorf("unable to get a CA certificate: %w", err)
 	}
 
-	rootCAs, err := x509.SystemCertPool()
-	if err != nil {
-		return nil, fmt.Errorf("unable to load a client CA certificates from the system: %w", err)
-	}
+	// The authorities that the operating system trusts do not sign the certificates of members.
+	rootCAs := x509.NewCertPool()
 	if ok := rootCAs.AppendCertsFromPEM(caCertificate); !ok {
 		return nil, fmt.Errorf("unable to load a client CA certificate from Secret")
 	}
@@ -124,8 +132,9 @@ func getEtcdTLSConfig(
 		Certificates: []tls.Certificate{
 			certificate,
 		},
-		RootCAs:            rootCAs,
-		InsecureSkipVerify: true, //nolint:gosec // G402: member certificates are not verified yet, see https://github.com/kkohtaka/kubernetesimal/issues/327
+		RootCAs:    rootCAs,
+		ServerName: serverName,
+		MinVersion: tls.VersionTLS12,
 	}, nil
 }
 
@@ -155,7 +164,7 @@ func probeEtcd(
 		return false, "", fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
 	}
 
-	tlsConfig, err := getEtcdTLSConfig(ctx, c, obj, status)
+	tlsConfig, err := getEtcdTLSConfig(ctx, c, obj, status, serviceServerName(obj, status.ServiceRef.Name))
 	if err != nil {
 		return false, "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
 	}
@@ -193,7 +202,7 @@ func probeEtcdMembers(
 		return false, "", fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
 	}
 
-	tlsConfig, err := getEtcdTLSConfig(ctx, c, obj, status)
+	tlsConfig, err := getEtcdTLSConfig(ctx, c, obj, status, serviceServerName(obj, status.ServiceRef.Name))
 	if err != nil {
 		return false, "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
 	}
@@ -220,8 +229,14 @@ members:
 			return false, fmt.Sprintf("a member %q is not listed", member.Name), nil
 		}
 
+		// A member is asked at its own client URLs, so its certificate is verified under its own name, which is
+		// the name of its Service.
+		memberTLSConfig := tlsConfig.Clone()
+		if memberTLSConfig != nil {
+			memberTLSConfig.ServerName = serviceServerName(obj, member.Name)
+		}
 		for _, url := range member.ClientURLs {
-			if err := etcd.MemberStatus(ctx, url, tlsConfig); err == nil {
+			if err := etcd.MemberStatus(ctx, url, memberTLSConfig); err == nil {
 				logger.V(4).Info("Succeeded in probing an URL", "url", url)
 				probed[member.Name] = true
 				continue members
