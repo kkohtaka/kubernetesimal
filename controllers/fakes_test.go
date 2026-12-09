@@ -29,8 +29,10 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"sync"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kubevirtv1 "kubevirt.io/api/core/v1"
@@ -218,10 +220,13 @@ func (r *fakeCommandRunner) CallsTo(address string) []commandCall {
 }
 
 // etcdCall is one request that the operator made to etcd. Target is the address or the URL that it was made to.
+// Refused is the error with which the operator refused the certificate that the server at the target presented, or
+// nil when no certificate was presented or the operator accepted it.
 type etcdCall struct {
 	Method    string
 	Target    string
 	TLSConfig *tls.Config
+	Refused   error
 }
 
 const (
@@ -235,9 +240,15 @@ const (
 
 // fakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
 // test decides otherwise, nothing answers: no address is healthy, and no cluster lists its members.
+//
+// A test can make the server at a target present a certificate. Every request to that target then starts with a real
+// TLS handshake, made with the TLS configuration that the operator passed and a server that presents the certificate.
+// When the handshake fails, the request fails with its error, as it would with a real etcd, and the test's answer is
+// not asked.
 type fakeEtcdClient struct {
 	mu           sync.Mutex
 	calls        []etcdCall
+	presented    map[string]tls.Certificate
 	health       func(address string) (bool, error)
 	memberList   func(address string) ([]etcdclient.Member, error)
 	memberStatus func(clientURL string) error
@@ -249,17 +260,75 @@ type fakeEtcdClient struct {
 var _ etcdclient.Interface = (*fakeEtcdClient)(nil)
 
 func newFakeEtcdClient() *fakeEtcdClient {
-	return &fakeEtcdClient{}
+	return &fakeEtcdClient{presented: map[string]tls.Certificate{}}
 }
 
-func (c *fakeEtcdClient) record(method, target string, tlsConfig *tls.Config) {
+// record records a request, after making the TLS handshake with the server at its target when the server presents a
+// certificate. It returns the error of a handshake that failed.
+func (c *fakeEtcdClient) record(method, target string, tlsConfig *tls.Config) error {
+	c.mu.Lock()
+	certificate, presents := c.presented[target]
+	c.mu.Unlock()
+
+	var refused error
+	if presents {
+		refused = handshake(tlsConfig, certificate)
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.calls = append(c.calls, etcdCall{Method: method, Target: target, TLSConfig: tlsConfig})
+	c.calls = append(c.calls, etcdCall{Method: method, Target: target, TLSConfig: tlsConfig, Refused: refused})
+	return refused
+}
+
+// handshake makes a TLS handshake between a client with a configuration and a server that presents a certificate,
+// over a connection on the loopback interface. It returns the error of the client.
+func handshake(clientConfig *tls.Config, certificate tls.Certificate) error {
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS12,
+	})
+	if err != nil {
+		return fmt.Errorf("the fake server cannot listen: %w", err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		_ = conn.(*tls.Conn).Handshake()
+	}()
+	defer func() { <-served }()
+
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if clientConfig != nil {
+		config = clientConfig.Clone()
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	conn, err := tls.DialWithDialer(dialer, "tcp", listener.Addr().String(), config)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+// Present makes the server at a target present a certificate from now on.
+func (c *fakeEtcdClient) Present(target string, certificate tls.Certificate) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.presented[target] = certificate
 }
 
 func (c *fakeEtcdClient) Health(_ context.Context, address string, tlsConfig *tls.Config) (bool, error) {
-	c.record(etcdMethodHealth, address, tlsConfig)
+	if err := c.record(etcdMethodHealth, address, tlsConfig); err != nil {
+		return false, err
+	}
 
 	c.mu.Lock()
 	health := c.health
@@ -275,7 +344,9 @@ func (c *fakeEtcdClient) MemberList(
 	address string,
 	tlsConfig *tls.Config,
 ) ([]etcdclient.Member, error) {
-	c.record(etcdMethodMemberList, address, tlsConfig)
+	if err := c.record(etcdMethodMemberList, address, tlsConfig); err != nil {
+		return nil, err
+	}
 
 	c.mu.Lock()
 	memberList := c.memberList
@@ -287,7 +358,9 @@ func (c *fakeEtcdClient) MemberList(
 }
 
 func (c *fakeEtcdClient) MemberStatus(_ context.Context, clientURL string, tlsConfig *tls.Config) error {
-	c.record(etcdMethodMemberStatus, clientURL, tlsConfig)
+	if err := c.record(etcdMethodMemberStatus, clientURL, tlsConfig); err != nil {
+		return err
+	}
 
 	c.mu.Lock()
 	memberStatus := c.memberStatus
@@ -299,7 +372,9 @@ func (c *fakeEtcdClient) MemberStatus(_ context.Context, clientURL string, tlsCo
 }
 
 func (c *fakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConfig *tls.Config, id uint64) error {
-	c.record(etcdMethodMemberRemove, address, tlsConfig)
+	if err := c.record(etcdMethodMemberRemove, address, tlsConfig); err != nil {
+		return err
+	}
 
 	c.mu.Lock()
 	memberRemove := c.memberRemove
@@ -311,7 +386,9 @@ func (c *fakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConf
 }
 
 func (c *fakeEtcdClient) Leader(_ context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
-	c.record(etcdMethodLeader, clientURL, tlsConfig)
+	if err := c.record(etcdMethodLeader, clientURL, tlsConfig); err != nil {
+		return 0, err
+	}
 
 	c.mu.Lock()
 	leader := c.leader
@@ -328,7 +405,9 @@ func (c *fakeEtcdClient) MoveLeader(
 	tlsConfig *tls.Config,
 	transfereeID uint64,
 ) error {
-	c.record(etcdMethodMoveLeader, clientURL, tlsConfig)
+	if err := c.record(etcdMethodMoveLeader, clientURL, tlsConfig); err != nil {
+		return err
+	}
 
 	c.mu.Lock()
 	moveLeader := c.moveLeader
@@ -397,6 +476,20 @@ func (c *fakeEtcdClient) CallsTo(method, target string) []etcdCall {
 	return calls
 }
 
+// RefusedCalls returns how many requests of a kind to a target failed because the operator refused the certificate
+// that the server presented.
+func (c *fakeEtcdClient) RefusedCalls(method, target string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	refused := 0
+	for _, call := range c.calls {
+		if call.Method == method && call.Target == target && call.Refused != nil {
+			refused++
+		}
+	}
+	return refused
+}
+
 // resetFakes makes the fakes answer as they do when the suite starts. It keeps what they recorded, because objects of
 // earlier tests stay in the API server and their addresses do not repeat.
 func resetFakes() {
@@ -409,6 +502,14 @@ func resetFakes() {
 	etcdCluster.AnswerMemberRemove(nil)
 	etcdCluster.AnswerLeader(nil)
 	etcdCluster.AnswerMoveLeader(nil)
+	etcdCluster.StopPresenting()
+}
+
+// StopPresenting makes no server present a certificate from now on.
+func (c *fakeEtcdClient) StopPresenting() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.presented = map[string]tls.Certificate{}
 }
 
 // fakeWriteFailures makes the operator's writes to the API server fail, for the kinds and namespaces that a test

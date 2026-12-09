@@ -26,6 +26,7 @@ package controllers
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -79,10 +80,26 @@ var (
 	machines    *fakeCommandRunner
 	etcdCluster *fakeEtcdClient
 	writes      *fakeWriteFailures
+
+	// systemAuthority is a certificate authority that the operating system of the operator trusts in this suite.
+	systemAuthority *certificateAuthority
 )
 
 func TestAPIs(t *testing.T) {
 	RegisterFailHandler(Fail)
+
+	// The operating system's pool of authorities is read once, the first time anything asks for it, so the authority
+	// is made trusted before anything runs.
+	var err error
+	systemAuthority, err = newCertificateAuthority("system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "system-authorities.pem")
+	if err := os.WriteFile(bundle, systemAuthority.certificatePEM(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", bundle)
 
 	RunSpecs(t, "Controller Suite")
 }
