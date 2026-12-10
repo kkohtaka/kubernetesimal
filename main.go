@@ -25,7 +25,10 @@ SOFTWARE.
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
+	"io"
 	"os"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -72,72 +75,85 @@ func init() {
 }
 
 func main() {
-	var (
-		metricsAddr            string
-		enableLeaderElection   bool
-		probeAddr              string
-		otlpAddr, otlpGRPCAddr string
-		configFile             string
-	)
-	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
-	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
-	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
+	os.Exit(run(ctrl.SetupSignalHandler(), os.Args[1:], os.Stderr))
+}
+
+// settings are what the flags of the operator say.
+type settings struct {
+	metricsAddr            string
+	probeAddr              string
+	enableLeaderElection   bool
+	otlpAddr, otlpGRPCAddr string
+	zap                    zap.Options
+}
+
+// newFlagSet returns the flags of the operator, and the settings that parsing them fills in. The flag set writes its
+// usage and its errors to output.
+func newFlagSet(output io.Writer) (*flag.FlagSet, *settings) {
+	s := &settings{
+		zap: zap.Options{
+			Development: true,
+		},
+	}
+	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	fs.SetOutput(output)
+	fs.StringVar(&s.metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
+	fs.StringVar(&s.probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
+	fs.BoolVar(&s.enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
-	flag.StringVar(&otlpAddr, "otel-collector-address", "", "The address to send traces to over HTTP.")
-	flag.StringVar(&otlpGRPCAddr, "otel-collector-grpc-address", "", "The address to send traces to over gRPC.")
-	flag.StringVar(&configFile, "config", "",
-		"The controller will load its initial configuration from this file. "+
-			"Omit this flag to use the default configuration values. "+
-			"Command-line flags override configuration from this file.")
-	opts := zap.Options{
-		Development: true,
+	fs.StringVar(&s.otlpAddr, "otel-collector-address", "", "The address to send traces to over HTTP.")
+	fs.StringVar(&s.otlpGRPCAddr, "otel-collector-grpc-address", "", "The address to send traces to over gRPC.")
+	s.zap.BindFlags(fs)
+	// controller-runtime registers --kubeconfig on the command line of the process and reads it from there.
+	if kubeconfig := flag.CommandLine.Lookup("kubeconfig"); kubeconfig != nil {
+		fs.Var(kubeconfig.Value, kubeconfig.Name, kubeconfig.Usage)
+		fs.Lookup(kubeconfig.Name).DefValue = kubeconfig.DefValue
 	}
-	opts.BindFlags(flag.CommandLine)
-	flag.Parse()
+	return fs, s
+}
 
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+// run parses args, the arguments of the operator without the name of the program, and runs the operator until ctx is
+// done. It returns the status that the process exits with. The usage, errors of parsing, and logs go to stderr.
+func run(ctx context.Context, args []string, stderr io.Writer) int {
+	fs, s := newFlagSet(stderr)
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		// The flag set has printed the error and the usage.
+		return 2
+	}
 
-	var err error
-	ctrlConfig := kubernetesimalv1alpha1.KubernetesimalConfig{}
+	s.zap.DestWriter = stderr
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&s.zap)))
+
 	ctrlOpts := ctrl.Options{
 		Scheme:                 scheme,
-		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
-		HealthProbeBindAddress: probeAddr,
-		LeaderElection:         enableLeaderElection,
+		Metrics:                metricsserver.Options{BindAddress: s.metricsAddr},
+		HealthProbeBindAddress: s.probeAddr,
+		LeaderElection:         s.enableLeaderElection,
 		LeaderElectionID:       "b197ccb6.kkohtaka.org",
 		// A panic in a reconciler is logged and the object is tried again, instead of ending the operator for
 		// every object.
 		Controller: config.Controller{RecoverPanic: ptr.To(true)},
 	}
-	if configFile != "" {
-		//nolint:staticcheck // SA1019: replacing it changes the config format, see https://github.com/kkohtaka/kubernetesimal/issues/329
-		ctrlOpts, err = ctrlOpts.AndFrom(ctrl.ConfigFile().AtPath(configFile).OfKind(&ctrlConfig))
-		if err != nil {
-			setupLog.Error(err, "unable to load the config file")
-			os.Exit(1)
-		}
-	}
 
-	ctx := ctrl.SetupSignalHandler()
-
-	if otlpAddr == "" && ctrlConfig.Tracing.OTELCollectorAddress != "" {
-		otlpAddr = ctrlConfig.Tracing.OTELCollectorAddress
-	}
-	if otlpGRPCAddr == "" && ctrlConfig.Tracing.OTELCollectorGRPCAddress != "" {
-		otlpGRPCAddr = ctrlConfig.Tracing.OTELCollectorGRPCAddress
-	}
-
-	provider, err := tracing.NewTracerProvider(ctx, otlpAddr, otlpGRPCAddr)
+	provider, err := tracing.NewTracerProvider(ctx, s.otlpAddr, s.otlpGRPCAddr)
 	if err != nil {
 		setupLog.Error(err, "unable to start trace provider")
-		os.Exit(1)
+		return 1
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrlOpts)
+	restConfig, err := ctrl.GetConfig()
+	if err != nil {
+		setupLog.Error(err, "unable to get the configuration for the API server")
+		return 1
+	}
+
+	mgr, err := ctrl.NewManager(restConfig, ctrlOpts)
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
-		os.Exit(1)
+		return 1
 	}
 
 	if err = (&etcd.Reconciler{
@@ -146,7 +162,7 @@ func main() {
 		Tracer: provider.Tracer("etcd-controller"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Etcd")
-		os.Exit(1)
+		return 1
 	}
 	if err = (&etcd.Prober{
 		Client: mgr.GetClient(),
@@ -156,7 +172,7 @@ func main() {
 		EtcdClient: etcdclient.New(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create prober", "prober", "Etcd")
-		os.Exit(1)
+		return 1
 	}
 	if err = (&etcdnode.Reconciler{
 		Client: mgr.GetClient(),
@@ -167,7 +183,7 @@ func main() {
 		EtcdClient:    etcdclient.New(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EtcdNode")
-		os.Exit(1)
+		return 1
 	}
 	if err = (&etcdnode.Prober{
 		Client: mgr.GetClient(),
@@ -177,7 +193,7 @@ func main() {
 		EtcdClient: etcdclient.New(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create prober", "prober", "EtcdNode")
-		os.Exit(1)
+		return 1
 	}
 	if err = (&etcdnodeset.Reconciler{
 		Client: mgr.GetClient(),
@@ -188,7 +204,7 @@ func main() {
 		),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EtcdNodeSet")
-		os.Exit(1)
+		return 1
 	}
 	if err = (&etcdnodedeployment.Reconciler{
 		Client: mgr.GetClient(),
@@ -196,22 +212,23 @@ func main() {
 		Tracer: provider.Tracer("etcdnodedeployment-reconciler"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EtcdNodeDeployment")
-		os.Exit(1)
+		return 1
 	}
 	//+kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up health check")
-		os.Exit(1)
+		return 1
 	}
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
-		os.Exit(1)
+		return 1
 	}
 
 	setupLog.Info("starting manager")
 	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "problem running manager")
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
