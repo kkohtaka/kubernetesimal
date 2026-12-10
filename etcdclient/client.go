@@ -103,6 +103,7 @@ func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.
 	if err != nil {
 		return nil, fmt.Errorf("unable to create an etcd client: %w", err)
 	}
+	defer func() { _ = client.Close() }()
 
 	listMemberCtx, listMemberCancel := context.WithTimeout(ctx, defaultRequestTimeout)
 	resp, err := client.MemberList(listMemberCtx)
@@ -130,6 +131,7 @@ func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *
 		logger.Error(err, "Creating an etcd client to check member's health was failed.")
 		return err
 	}
+	defer func() { _ = client.Close() }()
 
 	statusCtx, statusCancel := context.WithTimeout(ctx, defaultMemberStatusTimeout)
 	defer statusCancel()

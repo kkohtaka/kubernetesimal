@@ -106,8 +106,8 @@ func getEtcdTLSConfig(
 		return nil, fmt.Errorf("unable to get a client certificate: %w", err)
 	}
 
-	if status.ClientCertificateRef == nil {
-		return nil, fmt.Errorf("a client certificate for an etcd Service is not prepared yet")
+	if status.ClientPrivateKeyRef == nil {
+		return nil, fmt.Errorf("a client private key for an etcd Service is not prepared yet")
 	}
 	clientPrivateKey, err := k8s_secret.GetValueFromSecretKeySelector(
 		ctx,
