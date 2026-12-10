@@ -53,8 +53,9 @@ relates to this project.
 
 ## API changes
 
-None to the kinds. The `KubernetesimalConfig` kind, through which the operator reads its configuration file, loses
-its dependency on a controller-runtime package that is deprecated, and keeps its fields.
+None. The `KubernetesimalConfig` kind, through which the operator read a configuration file, depended on a
+controller-runtime package that is deprecated. The [configuration specification](../configuration/spec.md) removes the
+kind and the file, and the operator is configured by command-line flags only.
 
 ## Permission changes
 

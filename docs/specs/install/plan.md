@@ -27,7 +27,7 @@ All of the work is in `config/`:
 - `config/default` drops the patch that adds the `kube-rbac-proxy` container, and the manifests under `config/rbac`
   that only served it: the proxy's role, role binding, client role, and Service.
 - `config/manager/controller_manager_config.yaml` drops the tracing section, and binds metrics to
-  `127.0.0.1:8080`, which the command line already says.
+  `127.0.0.1:8080`, which the command line already says. The configuration specification removes the file later.
 - `config/manager/manager.yaml` gets requests and limits from the measurement.
 - `config/manager/kustomization.yaml` names the image on `ghcr.io`.
 - The kustomization files replace the deprecated `bases`, `patchesStrategicMerge`, and `vars`.
@@ -38,7 +38,8 @@ All of the work is in `config/`:
 Two things are outside `config/`:
 
 - `main.go` reads the configuration file through a package that controller-runtime has deprecated and is going to
-  remove. Reading it directly, with the same fields, is small and unblocks the dependency update.
+  remove. The [configuration specification](../configuration/spec.md) removes the file and `--config`, so that the
+  operator is configured by flags only, which unblocks the dependency update.
 - `hack/release/manifest.sh` replaces the image by matching a pattern. With the image named on `ghcr.io` it only has
   to set the tag.
 
@@ -69,7 +70,8 @@ workflow can call at the right moment.
 1. **Make the manifests deployable**: remove the proxy, the tracing default, and the deprecated kustomize fields,
    set the image and a provisional memory limit. INST-001, INST-003, INST-004, INST-005, INST-007, INST-009. This
    can be done before anything in the etcd plan, and the end-to-end tests of that plan need it.
-2. **Read the configuration file without the deprecated package.** INST-006.
+2. **Configure the operator by flags only**, as the [configuration plan](../configuration/plan.md) describes. Its
+   pull request adds the test of INST-006, which passes the address of the collector as a flag. INST-006.
 3. **Set the memory limit from the measurement**, once three members can be created. INST-008.
 4. **Remove what the webhook needed**, together with step 3 of the etcd plan. INST-002.
 5. **Check the permissions** at the end of the complete end-to-end suite. INST-010.
