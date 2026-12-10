@@ -78,8 +78,21 @@ func addressOf(vmi *kubevirtv1.VirtualMachineInstance) string {
 	return ""
 }
 
-func newFakeKubeVirt(c client.Client) *fakeKubeVirt {
-	return &fakeKubeVirt{client: c, held: map[string]bool{}}
+func newFakeKubeVirt() *fakeKubeVirt {
+	return &fakeKubeVirt{held: map[string]bool{}}
+}
+
+// SetClient makes the fake KubeVirt use a client of the manager that runs it, from now on.
+func (k *fakeKubeVirt) SetClient(c client.Client) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.client = c
+}
+
+func (k *fakeKubeVirt) getClient() client.Client {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.client
 }
 
 // Hold keeps the virtual machines of a namespace from starting, until Release is called.
@@ -96,7 +109,7 @@ func (k *fakeKubeVirt) Release(ctx context.Context, namespace string) error {
 	k.mu.Unlock()
 
 	var vmis kubevirtv1.VirtualMachineInstanceList
-	if err := k.client.List(ctx, &vmis, client.InNamespace(namespace)); err != nil {
+	if err := k.getClient().List(ctx, &vmis, client.InNamespace(namespace)); err != nil {
 		return err
 	}
 	for i := range vmis.Items {
@@ -116,7 +129,7 @@ func (k *fakeKubeVirt) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 	}
 
 	var vmi kubevirtv1.VirtualMachineInstance
-	if err := k.client.Get(ctx, req.NamespacedName, &vmi); err != nil {
+	if err := k.getClient().Get(ctx, req.NamespacedName, &vmi); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !vmi.DeletionTimestamp.IsZero() || vmi.Status.Phase == kubevirtv1.Running {
@@ -128,7 +141,7 @@ func (k *fakeKubeVirt) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 	vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{
 		{Name: "default", IP: address, IPs: []string{address}},
 	}
-	if err := k.client.Update(ctx, &vmi); err != nil {
+	if err := k.getClient().Update(ctx, &vmi); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
 		}

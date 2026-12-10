@@ -30,6 +30,7 @@ SOFTWARE.
 package e2e
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -46,6 +47,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -59,6 +62,8 @@ const (
 	etcdVersion = "3.5.6"
 	// etcdClientImage is the image of the Pods that connect to etcd.
 	etcdClientImage = "curlimages/curl:8.11.1"
+	// sshClientImage is the image of the Pods that connect to the SSH servers of members. It has ssh-keyscan.
+	sshClientImage = "alpine/git:v2.47.2"
 
 	// memberReadyTimeout is how long a cluster of one member may take to become ready. The experiments of ADR 0003
 	// measured less than a minute on a hosted runner.
@@ -269,9 +274,16 @@ func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Du
 	}
 }
 
-// runClient runs a shell script in a Pod in etcdNamespace, with the given Secrets mounted under /secrets/<name>, and
-// returns what it printed.
+// runClient runs a shell script in a Pod of the image etcdClientImage in etcdNamespace, with the given Secrets mounted
+// under /secrets/<name>, and returns what it printed.
 func runClient(t *testing.T, script string, secrets ...string) string {
+	t.Helper()
+	return runPod(t, etcdClientImage, script, secrets...)
+}
+
+// runPod runs a shell script in a Pod of an image in etcdNamespace, with the given Secrets mounted under
+// /secrets/<name>, and returns what it printed.
+func runPod(t *testing.T, image, script string, secrets ...string) string {
 	t.Helper()
 	name := fmt.Sprintf("etcd-client-%d", time.Now().UnixNano())
 	var volumes, mounts []string
@@ -290,7 +302,7 @@ func runClient(t *testing.T, script string, secrets ...string) string {
 			"containers": [{"name": "client", "image": %q, "command": ["sh", "-c", %s],
 				"volumeMounts": [%s]}],
 			"volumes": [%s]}}`,
-		name, etcdNamespace, etcdClientImage, encodedScript, strings.Join(mounts, ","), strings.Join(volumes, ","))
+		name, etcdNamespace, image, encodedScript, strings.Join(mounts, ","), strings.Join(volumes, ","))
 	apply := kubectl("apply", "-f", "-")
 	apply.Stdin = strings.NewReader(pod)
 	mustOutput(t, apply)
@@ -818,6 +830,70 @@ func logResourceUsage(t *testing.T) {
 	}
 }
 
+// verifyHostKeys checks ETCD-090: the SSH server of every member presents an Ed25519 host key, which is the public key
+// in the Secret ssh-host-keypair-<member> that the operator generated, and no two members present the same key.
+func verifyHostKeys(t *testing.T, members []machine) {
+	t.Helper()
+	if len(members) == 0 {
+		t.Fatal("no member exists, so the host keys show nothing")
+	}
+
+	// ssh-keyscan prints a line "<address> <type> <key>" for every key that the server presents. A label in front of
+	// each line tells the members apart.
+	var script strings.Builder
+	for _, m := range members {
+		fmt.Fprintf(&script, "ssh-keyscan -t ed25519 -T 30 %s 2>/dev/null | sed 's/^/%s /'\n", m.Address, m.Name)
+	}
+	out := runPod(t, sshClientImage, script.String())
+
+	presented := map[string][]ssh.PublicKey{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			continue
+		}
+		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(fields[2] + " " + fields[3]))
+		if err != nil {
+			t.Errorf("the member %s presented a host key that cannot be read: %q: %v", fields[0], line, err)
+			continue
+		}
+		presented[fields[0]] = append(presented[fields[0]], key)
+	}
+
+	owners := map[string]string{}
+	for _, m := range members {
+		raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", "ssh-host-keypair-"+m.Name,
+			"-o", "jsonpath={.data.ssh-publickey}"))
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+		if err != nil {
+			t.Fatalf("the Secret ssh-host-keypair-%s cannot be read: %v", m.Name, err)
+		}
+		want, _, _, _, err := ssh.ParseAuthorizedKey(decoded)
+		if err != nil {
+			t.Fatalf("ssh-publickey of the Secret ssh-host-keypair-%s is not an authorized_keys line: %v", m.Name, err)
+		}
+		if want.Type() != ssh.KeyAlgoED25519 {
+			t.Errorf("the Secret ssh-host-keypair-%s holds a key of the type %s, want %s",
+				m.Name, want.Type(), ssh.KeyAlgoED25519)
+		}
+
+		keys := presented[m.Name]
+		if len(keys) != 1 {
+			t.Errorf("the member %s at %s presented %d Ed25519 host keys, want one", m.Name, m.Address, len(keys))
+			continue
+		}
+		if !bytes.Equal(keys[0].Marshal(), want.Marshal()) {
+			t.Errorf("the member %s presents the host key %s, want %s of its Secret",
+				m.Name, ssh.FingerprintSHA256(keys[0]), ssh.FingerprintSHA256(want))
+		}
+		fingerprint := ssh.FingerprintSHA256(keys[0])
+		if other, ok := owners[fingerprint]; ok {
+			t.Errorf("the members %s and %s present the same host key %s", other, m.Name, fingerprint)
+		}
+		owners[fingerprint] = m.Name
+	}
+}
+
 // verifyDeletion checks ETCD-070: deleting the Etcd object name deletes its virtual machines, its cluster Service, and
 // the Secrets of ETCD-010 to ETCD-012, and the Etcd object is gone only after its virtual machines are.
 func verifyDeletion(t *testing.T, name string) {
@@ -897,6 +973,11 @@ func TestEtcdOneMember(t *testing.T) {
 		verifyClusterService(t, name, clientSecret)
 	})
 
+	t.Run("[ETCD-090] the SSH server of the member presents the Ed25519 host key that the operator generated for "+
+		"it", func(t *testing.T) {
+		verifyHostKeys(t, members)
+	})
+
 	t.Run("[ETCD-070] deleting the Etcd object deletes the virtual machine, the cluster Service, and the Secrets, "+
 		"and the Etcd object goes last", func(t *testing.T) {
 		verifyDeletion(t, name)
@@ -961,6 +1042,11 @@ func TestEtcdThreeMembers(t *testing.T) {
 	t.Run("[ETCD-031] a client that connects to the cluster Service with the client certificate reaches a ready "+
 		"member", func(t *testing.T) {
 		verifyClusterService(t, name, clientSecret)
+	})
+
+	t.Run("[ETCD-090] the SSH server of every member presents the Ed25519 host key that the operator generated for "+
+		"it, and no two members present the same key", func(t *testing.T) {
+		verifyHostKeys(t, members)
 	})
 
 	// The replacement and the decrease follow, on the same cluster, so that its three members are brought up once.
