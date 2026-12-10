@@ -15,8 +15,3 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
-
-patches:
-# Mount the controller config file for loading manager configurations
-# through a ComponentConfig type
-- path: manager_config_patch.yaml

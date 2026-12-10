@@ -29,6 +29,8 @@ spec:
         - /manager
         args:
         - --leader-elect
+        # Metrics are not exposed: nothing outside the Pod reaches the loopback address.
+        - --metrics-bind-address=127.0.0.1:8080
         image: controller:latest
         name: manager
         securityContext:

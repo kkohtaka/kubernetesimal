@@ -20,6 +20,19 @@ This file is also the history of how the API broke, so entries are never removed
   because ... Existing objects that omit the field have to set it before upgrading.
 -->
 
+### 2026-12-10
+
+For the `KubernetesimalConfig` kind:
+
+- `kubernetesimalconfigs.kubernetesimal.kkohtaka.org: removed`: The operator is configured by command-line flags only
+  (CONF-001 in the [specification of configuring the operator](specs/configuration/spec.md)), and `--config` is
+  gone. The kind only described the format of the configuration file, which depended on the component config that
+  controller-runtime deprecated. The operator never read objects of the kind from the API server. Users have nothing
+  to do. An installation from earlier manifests keeps the CustomResourceDefinition and the ConfigMap of the operator,
+  which nothing uses any more. They can be deleted with
+  `kubectl delete crd kubernetesimalconfigs.kubernetesimal.kkohtaka.org` and
+  `kubectl delete configmap -n kubernetesimal kubernetesimal-manager-config`.
+
 ### 2026-12-05
 
 For the internal kind `EtcdNodeDeployment`:
