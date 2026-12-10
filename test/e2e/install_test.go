@@ -158,6 +158,27 @@ func TestInstall(t *testing.T) {
 			}
 		})
 
+	t.Run("[CONF-004] [CONF-005] as installed, the operator holds the Lease of leader election", func(t *testing.T) {
+		const lease = "b197ccb6.kkohtaka.org"
+		// The operator takes the Lease a moment after it starts, which may be after its Deployment became
+		// available.
+		var holder, pods string
+		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(5 * time.Second) {
+			holder, _ = output(kubectl("-n", operatorNamespace, "get", "lease", lease,
+				"-o", "jsonpath={.spec.holderIdentity}"))
+			pods = mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
+				"-o", "jsonpath={.items[*].metadata.name}"))
+			if heldByPod(holder, pods) {
+				return
+			}
+			if time.Now().After(deadline) {
+				break
+			}
+		}
+		t.Errorf("the Lease %s/%s is held by %q, want a holder identity that begins with the name of one of the "+
+			"operator's Pods %q", operatorNamespace, lease, holder, pods)
+	})
+
 	t.Run("[INST-002] the operator is available in a cluster that has no cert-manager", func(t *testing.T) {
 		// Whatever the manifests needed of cert-manager, they would need its kinds.
 		groups := mustOutput(t, kubectl("get", "customresourcedefinitions", "-o",
@@ -213,6 +234,17 @@ func TestInstall(t *testing.T) {
 			t.Errorf("applying the manifests a second time changed objects.\nBefore:\n%s\nAfter:\n%s", before, after)
 		}
 	})
+}
+
+// heldByPod tells whether holder, the holder identity of a Lease, begins with the name of one of pods, a list of
+// names separated by spaces.
+func heldByPod(holder, pods string) bool {
+	for _, pod := range strings.Fields(pods) {
+		if strings.HasPrefix(holder, pod) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestMetricsAreNotExposed asks for the metrics from a Pod in another namespace, on every address and port that the
