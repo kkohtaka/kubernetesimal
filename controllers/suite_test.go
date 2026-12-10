@@ -81,6 +81,9 @@ var (
 	etcdCluster *fakeEtcdClient
 	writes      *fakeWriteFailures
 
+	// stopManager stops the manager that runs the operator, and returns once it has stopped.
+	stopManager func()
+
 	// systemAuthority is a certificate authority that the operating system of the operator trusts in this suite.
 	systemAuthority *certificateAuthority
 )
@@ -133,11 +136,22 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(k8sClient).NotTo(BeNil())
 
+	writes = newFakeWriteFailures()
+	machines = newFakeCommandRunner()
+	etcdCluster = newFakeEtcdClient()
+	kubeVirt = newFakeKubeVirt()
+
+	startManager()
+}, 60)
+
+// startManager starts a manager with every controller of the operator, wired as main.go wires them, and the fake
+// KubeVirt. The fakes are kept from one manager to the next, so that a test can restart the operator without losing
+// what the fakes recorded.
+func startManager() {
 	// The suite does not turn on the recovery of panics that main.go turns on, so that a panic in a reconciler
 	// ends the suite, and every test shows that the operator does not panic.
-	writes = newFakeWriteFailures()
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-		Scheme:         scheme,
+	mgr, err := ctrl.NewManager(testEnv.Config, ctrl.Options{
+		Scheme:         k8sClient.Scheme(),
 		LeaderElection: false,
 		Metrics:        metricsserver.Options{BindAddress: "0"},
 		NewClient: func(config *rest.Config, options client.Options) (client.Client, error) {
@@ -148,43 +162,41 @@ var _ = BeforeSuite(func() {
 			return interceptor.NewClient(c, writes.Funcs()), nil
 		},
 	})
-	Expect(err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
-	machines = newFakeCommandRunner()
-	etcdCluster = newFakeEtcdClient()
-	kubeVirt = newFakeKubeVirt(mgr.GetClient())
-	Expect(kubeVirt.SetupWithManager(mgr)).To(Succeed())
+	kubeVirt.SetClient(mgr.GetClient())
+	ExpectWithOffset(1, kubeVirt.SetupWithManager(mgr)).To(Succeed())
 
 	tracer := trace.NewNoopTracerProvider().Tracer("test")
 
 	// The operator creates RSA keys of 4096 bits for every Etcd object, which takes seconds each. The suite creates
 	// so many Etcd objects that it uses keys of 2048 bits, which no test depends on.
-	Expect((&etcd.Reconciler{
+	ExpectWithOffset(1, (&etcd.Reconciler{
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Tracer:  tracer,
 		KeySize: 2048,
 	}).SetupWithManager(mgr)).To(Succeed())
-	Expect((&etcd.Prober{
+	ExpectWithOffset(1, (&etcd.Prober{
 		Client:     mgr.GetClient(),
 		Scheme:     mgr.GetScheme(),
 		Tracer:     tracer,
 		EtcdClient: etcdCluster,
 	}).SetupWithManager(mgr)).To(Succeed())
-	Expect((&etcdnode.Reconciler{
+	ExpectWithOffset(1, (&etcdnode.Reconciler{
 		Client:        mgr.GetClient(),
 		Scheme:        mgr.GetScheme(),
 		Tracer:        tracer,
 		CommandRunner: machines,
 		EtcdClient:    etcdCluster,
 	}).SetupWithManager(mgr)).To(Succeed())
-	Expect((&etcdnode.Prober{
+	ExpectWithOffset(1, (&etcdnode.Prober{
 		Client:     mgr.GetClient(),
 		Scheme:     mgr.GetScheme(),
 		Tracer:     tracer,
 		EtcdClient: etcdCluster,
 	}).SetupWithManager(mgr)).To(Succeed())
-	Expect((&etcdnodeset.Reconciler{
+	ExpectWithOffset(1, (&etcdnodeset.Reconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 		Tracer: tracer,
@@ -192,20 +204,35 @@ var _ = BeforeSuite(func() {
 			expectations.NewControllerExpectations(),
 		),
 	}).SetupWithManager(mgr)).To(Succeed())
-	Expect((&etcdnodedeployment.Reconciler{
+	ExpectWithOffset(1, (&etcdnodedeployment.Reconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 		Tracer: tracer,
 	}).SetupWithManager(mgr)).To(Succeed())
 
+	ctx, cancel := context.WithCancel(suiteCtx)
+	done := make(chan struct{})
+	stopManager = func() {
+		cancel()
+		<-done
+	}
 	go func() {
 		defer GinkgoRecover()
-		Expect(mgr.Start(suiteCtx)).To(Succeed())
+		defer close(done)
+		Expect(mgr.Start(ctx)).To(Succeed())
 	}()
-}, 60)
+}
+
+// restartManager stops the operator and starts it again, as a restart of its process does: nothing that it holds in
+// memory is kept.
+func restartManager() {
+	stopManager()
+	startManager()
+}
 
 var _ = AfterSuite(func() {
 	By("stopping the controllers")
+	stopManager()
 	suiteCancel()
 
 	By("tearing down the test environment")
