@@ -3,7 +3,6 @@
 # It should be run by config/default
 resources:
 - bases/kubernetesimal.kkohtaka.org_etcds.yaml
-- bases/kubernetesimal.kkohtaka.org_kubernetesimalconfigs.yaml
 - bases/kubernetesimal.kkohtaka.org_etcdnodes.yaml
 - bases/kubernetesimal.kkohtaka.org_etcdnodesets.yaml
 - bases/kubernetesimal.kkohtaka.org_etcdnodedeployments.yaml
