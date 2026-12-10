@@ -157,10 +157,13 @@ var _ = BeforeSuite(func() {
 
 	tracer := trace.NewNoopTracerProvider().Tracer("test")
 
+	// The operator creates RSA keys of 4096 bits for every Etcd object, which takes seconds each. The suite creates
+	// so many Etcd objects that it uses keys of 2048 bits, which no test depends on.
 	Expect((&etcd.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: tracer,
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Tracer:  tracer,
+		KeySize: 2048,
 	}).SetupWithManager(mgr)).To(Succeed())
 	Expect((&etcd.Prober{
 		Client:     mgr.GetClient(),

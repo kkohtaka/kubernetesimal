@@ -56,6 +56,10 @@ type Reconciler struct {
 	Scheme *runtime.Scheme
 
 	Tracer trace.Tracer
+
+	// KeySize is the size in bits of the RSA private keys of the certificates and of the SSH key pair that the
+	// reconciler creates. Zero means 4096. The tests use a smaller size, which takes far less time to create.
+	KeySize int
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch;create;update;patch;delete
@@ -229,6 +233,7 @@ func (r *Reconciler) reconcileExternalResources(
 		obj,
 		spec,
 		status,
+		r.KeySize,
 	); err != nil {
 		return status, fmt.Errorf("unable to prepare a CA certificate: %w", err)
 	} else {
@@ -243,6 +248,7 @@ func (r *Reconciler) reconcileExternalResources(
 		obj,
 		spec,
 		status,
+		r.KeySize,
 	); err != nil {
 		return status, fmt.Errorf("unable to prepare a client certificate: %w", err)
 	} else {
@@ -257,6 +263,7 @@ func (r *Reconciler) reconcileExternalResources(
 		obj,
 		spec,
 		status,
+		r.KeySize,
 	); err != nil {
 		return status, fmt.Errorf("unable to prepare a certificate for peer communication: %w", err)
 	} else {
@@ -271,6 +278,7 @@ func (r *Reconciler) reconcileExternalResources(
 		obj,
 		spec,
 		status,
+		r.KeySize,
 	); err != nil {
 		return status, fmt.Errorf("unable to prepare an SSH key-pair: %w", err)
 	} else {

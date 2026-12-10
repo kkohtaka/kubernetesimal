@@ -60,6 +60,7 @@ func reconcileCACertificate(
 	obj client.Object,
 	_ *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
+	keySize int,
 ) (*corev1.SecretKeySelector, *corev1.SecretKeySelector, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileCACertificate")
@@ -95,7 +96,7 @@ func reconcileCACertificate(
 		}
 	}
 
-	certificate, privateKey, err := pki.CreateCACertificateAndPrivateKey(newCACertificateIssuerName(obj))
+	certificate, privateKey, err := pki.CreateCACertificateAndPrivateKey(newCACertificateIssuerName(obj), pki.WithKeySize(keySize))
 	if err != nil {
 		return nil, nil, fmt.Errorf("unable to create a CA certificate for etcd: %w", err)
 	}
@@ -164,6 +165,7 @@ func reconcileClientCertificate(
 	obj client.Object,
 	_ *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
+	keySize int,
 ) (*corev1.SecretKeySelector, *corev1.SecretKeySelector, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileClientCertificate")
@@ -229,6 +231,7 @@ func reconcileClientCertificate(
 		newClientCertificateName(obj),
 		caCert,
 		caPrivateKey,
+		pki.WithKeySize(keySize),
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("unable to create a client certificate for etcd: %w", err)
@@ -269,6 +272,7 @@ func reconcilePeerCertificate(
 	obj client.Object,
 	_ *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
+	keySize int,
 ) (*corev1.SecretKeySelector, *corev1.SecretKeySelector, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcilePeerCertificate")
@@ -334,6 +338,7 @@ func reconcilePeerCertificate(
 		newPeerCertificateName(obj),
 		caCert,
 		caPrivateKey,
+		pki.WithKeySize(keySize),
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("unable to create a certificate for etcd peer communication: %w", err)
