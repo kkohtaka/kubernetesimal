@@ -35,9 +35,36 @@ import (
 	"time"
 )
 
+// DefaultKeySize is the size in bits of the RSA private keys that this package creates, unless it is told otherwise.
+const DefaultKeySize = 4096
+
+// Option changes how a certificate and its private key are created.
+type Option func(*options)
+
+type options struct {
+	keySize int
+}
+
+// WithKeySize makes the RSA private key have a size in bits. A size of zero means DefaultKeySize.
+func WithKeySize(bits int) Option {
+	return func(o *options) {
+		if bits != 0 {
+			o.keySize = bits
+		}
+	}
+}
+
+func newOptions(opts []Option) *options {
+	o := &options{keySize: DefaultKeySize}
+	for _, opt := range opts {
+		opt(o)
+	}
+	return o
+}
+
 // CreateCACertificateAndPrivateKey creates a pair of self-signed certificate and private key for certificate authority
 // with the specified common name.
-func CreateCACertificateAndPrivateKey(name string) ([]byte, []byte, error) {
+func CreateCACertificateAndPrivateKey(name string, opts ...Option) ([]byte, []byte, error) {
 	ca := &x509.Certificate{
 		SerialNumber: big.NewInt(2019),
 		Subject: pkix.Name{
@@ -54,7 +81,7 @@ func CreateCACertificateAndPrivateKey(name string) ([]byte, []byte, error) {
 		BasicConstraintsValid: true,
 	}
 
-	caPrivKey, err := rsa.GenerateKey(rand.Reader, 4096)
+	caPrivKey, err := rsa.GenerateKey(rand.Reader, newOptions(opts).keySize)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -88,6 +115,7 @@ func CreateClientCertificateAndPrivateKey(
 	name string,
 	caCert *x509.Certificate,
 	caPrivKey *rsa.PrivateKey,
+	opts ...Option,
 ) ([]byte, []byte, error) {
 	cert := &x509.Certificate{
 		SerialNumber: big.NewInt(2019),
@@ -105,7 +133,7 @@ func CreateClientCertificateAndPrivateKey(
 		BasicConstraintsValid: true,
 	}
 
-	certPrivKey, err := rsa.GenerateKey(rand.Reader, 4096)
+	certPrivKey, err := rsa.GenerateKey(rand.Reader, newOptions(opts).keySize)
 	if err != nil {
 		return nil, nil, err
 	}

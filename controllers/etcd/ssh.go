@@ -59,6 +59,7 @@ func reconcileSSHKeyPair(
 	obj client.Object,
 	_ *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
+	keySize int,
 ) (*corev1.SecretKeySelector, *corev1.SecretKeySelector, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileSSHKeyPair")
@@ -94,7 +95,11 @@ func reconcileSSHKeyPair(
 		}
 	}
 
-	privateKey, publicKey, err := ssh.GenerateKeyPair()
+	privateKey, publicKey, err := ssh.GenerateKeyPair(func(o *ssh.KeyPairOption) {
+		if keySize != 0 {
+			o.BitSize = keySize
+		}
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("unable to create an SSH key-pair: %w", err)
 	}
