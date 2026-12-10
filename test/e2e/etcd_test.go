@@ -848,8 +848,9 @@ func verifyHostKeys(t *testing.T, members []machine) {
 
 	presented := map[string][]ssh.PublicKey{}
 	for _, line := range strings.Split(out, "\n") {
+		// ssh-keyscan also prints a comment "# <address>:22 <banner>" for every server it reaches.
 		fields := strings.Fields(line)
-		if len(fields) != 4 {
+		if len(fields) != 4 || strings.HasPrefix(fields[1], "#") {
 			continue
 		}
 		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(fields[2] + " " + fields[3]))
