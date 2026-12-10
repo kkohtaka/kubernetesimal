@@ -41,7 +41,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
-	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -173,24 +172,6 @@ func manager(t *testing.T, objects []unstructured.Unstructured) corev1.Container
 	return found[0]
 }
 
-// configuration returns the configuration file that the operator is started with, as the manifests hold it.
-func configuration(t *testing.T, objects []unstructured.Unstructured) map[string]interface{} {
-	t.Helper()
-	for _, object := range ofKind(objects, "ConfigMap") {
-		file, found, err := unstructured.NestedString(object.Object, "data", "controller_manager_config.yaml")
-		if err != nil || !found {
-			continue
-		}
-		var config map[string]interface{}
-		if err := yaml.Unmarshal([]byte(file), &config); err != nil {
-			t.Fatalf("the configuration file does not parse: %v", err)
-		}
-		return config
-	}
-	t.Fatal("the manifests hold no configuration file for the operator")
-	return nil
-}
-
 func TestImage(t *testing.T) {
 	t.Run("[INST-004] the manifests in the repository name the operator image on ghcr.io", func(t *testing.T) {
 		objects, _ := repositoryManifests(t)
@@ -231,9 +212,6 @@ func TestRenderedManifests(t *testing.T) {
 	})
 
 	t.Run("the operator is given no address of a trace collector", func(t *testing.T) {
-		if tracing, found := configuration(t, objects)["tracing"]; found {
-			t.Errorf("the configuration file configures tracing: %v", tracing)
-		}
 		for _, arg := range manager(t, objects).Args {
 			if strings.HasPrefix(strings.TrimLeft(arg, "-"), "otel-collector") {
 				t.Errorf("the operator is started with %q", arg)
@@ -243,8 +221,7 @@ func TestRenderedManifests(t *testing.T) {
 
 	t.Run("the metrics endpoint listens on the loopback address only", func(t *testing.T) {
 		const want = "--metrics-bind-address=127.0.0.1:8080"
-		// The flag has to be on the command line: its default listens on every address, and the default wins
-		// over the configuration file.
+		// The flag has to be on the command line: its default listens on every address.
 		var found bool
 		for _, arg := range manager(t, objects).Args {
 			found = found || arg == want
@@ -321,5 +298,59 @@ func assertNeedsNoCertManager(t *testing.T, name string, rendered []unstructured
 			strategy != "None" {
 			t.Errorf("%s: %q is converted by a %s", name, crd.GetName(), strategy)
 		}
+	}
+}
+
+// TestConfiguration verifies what the specification in docs/specs/configuration says about the manifests, for
+// config/default and for the install.yaml of a release.
+func TestConfiguration(t *testing.T) {
+	repository, _ := repositoryManifests(t)
+	for name, objects := range map[string][]unstructured.Unstructured{
+		"config/default": repository,
+		"the release":    releaseManifests(t),
+	} {
+		t.Run("[CONF-006] "+name+" contains no CustomResourceDefinition of KubernetesimalConfig and no ConfigMap",
+			func(t *testing.T) {
+				for _, crd := range ofKind(objects, "CustomResourceDefinition") {
+					if kind, _, _ := unstructured.NestedString(crd.Object, "spec", "names", "kind"); kind ==
+						"KubernetesimalConfig" {
+						t.Errorf("%s contains the CustomResourceDefinition %q of the kind %s", name, crd.GetName(), kind)
+					}
+				}
+				for _, configMap := range ofKind(objects, "ConfigMap") {
+					t.Errorf("%s contains the ConfigMap %q", name, configMap.GetName())
+				}
+			})
+
+		t.Run("[CONF-001] [CONF-006] in "+name+", the Deployment of the operator mounts no ConfigMap and passes no --config",
+			func(t *testing.T) {
+				for _, deployment := range deployments(t, objects) {
+					for _, volume := range deployment.Spec.Template.Spec.Volumes {
+						if volume.ConfigMap != nil {
+							t.Errorf("the Deployment %q mounts the ConfigMap %q", deployment.Name, volume.ConfigMap.Name)
+						}
+						if volume.Projected != nil {
+							for _, source := range volume.Projected.Sources {
+								if source.ConfigMap != nil {
+									t.Errorf("the Deployment %q projects the ConfigMap %q", deployment.Name,
+										source.ConfigMap.Name)
+								}
+							}
+						}
+					}
+				}
+				container := manager(t, objects)
+				for _, arg := range append(append([]string{}, container.Command...), container.Args...) {
+					if name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); strings.HasPrefix(arg, "-") &&
+						name == "config" {
+						t.Errorf("the operator is started with %q", arg)
+					}
+				}
+				for _, env := range container.EnvFrom {
+					if env.ConfigMapRef != nil {
+						t.Errorf("the operator takes its environment from the ConfigMap %q", env.ConfigMapRef.Name)
+					}
+				}
+			})
 	}
 }
