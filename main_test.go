@@ -92,8 +92,9 @@ func TestSettings(t *testing.T) {
 			if name == "kubeconfig" {
 				continue
 			}
-			text := strings.ToLower(name + " " + usage)
-			if strings.Contains(text, "file") || strings.Contains(text, "config") {
+			// The usage of --zap-log-level says "configure", so only the name is checked for "config".
+			if strings.Contains(name, "config") || strings.Contains(name, "file") ||
+				strings.Contains(strings.ToLower(usage), "file") {
 				t.Errorf("the flag --%s reads like it names a file of settings: %s", name, usage)
 			}
 		}
