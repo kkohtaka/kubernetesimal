@@ -177,16 +177,22 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 	}
 
 	// readinessOfOneMember creates an Etcd object of one member, whose etcd answers health checks once the operator
-	// accepts its certificate. It returns the EtcdNode, the address at which the operator reaches the member, and
-	// the name of the member.
-	readinessOfOneMember := func() (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode, string, string) {
+	// accepts its certificate. The member presents the certificate that first returns, given the Etcd object and the
+	// name of the member, before its etcd answers at all, so that the member cannot become ready with no
+	// certificate checked. It returns the EtcdNode, the address at which the operator reaches the member, and the
+	// name of the member.
+	readinessOfOneMember := func(
+		first func(e *kubernetesimalv1alpha1.Etcd, member string) tls.Certificate,
+	) (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode, string, string) {
 		e := newEtcd(ctx, namespace)
 		node, address := waitForNode(ctx, namespace)
 		memberAddress := fmt.Sprintf("%s:2379", address)
+		member := node.Status.PeerServiceRef.Name
+		etcdCluster.Present(memberAddress, first(e, member))
 		etcdCluster.AnswerHealth(func(address string) (bool, error) {
 			return address == memberAddress, nil
 		})
-		return e, node, memberAddress, node.Status.PeerServiceRef.Name
+		return e, node, memberAddress, member
 	}
 
 	// notReadyFor checks that a member is not ready and that its status says that its certificate was refused.
@@ -204,7 +210,11 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 
 	It("[ETCD-018] makes a member ready only when it presents a certificate of the cluster's authority with its name",
 		func() {
-			e, node, memberAddress, member := readinessOfOneMember()
+			// The first certificate is that of another member, which the first step below presents again.
+			e, node, memberAddress, member := readinessOfOneMember(
+				func(e *kubernetesimalv1alpha1.Etcd, _ string) tls.Certificate {
+					return authorityOf(ctx, e).issue(svc(e.Name), svc(e.Name+"-other"))
+				})
 			authority := authorityOf(ctx, e)
 
 			By("refusing the certificate of another member")
@@ -229,8 +239,12 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 
 	It("[ETCD-019] does not make a member ready when its certificate is of an authority the operating system trusts",
 		func() {
-			e, node, memberAddress, member := readinessOfOneMember()
-			trusted := systemAuthority.issue(svc(e.Name), svc(member))
+			var trusted tls.Certificate
+			e, node, memberAddress, member := readinessOfOneMember(
+				func(e *kubernetesimalv1alpha1.Etcd, member string) tls.Certificate {
+					trusted = systemAuthority.issue(svc(e.Name), svc(member))
+					return trusted
+				})
 			expectTrustedBySystem(trusted, svc(member))
 
 			refusedTwice(etcdMethodHealth, memberAddress, trusted)
