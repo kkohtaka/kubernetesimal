@@ -32,7 +32,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,20 +61,76 @@ func certificate(t *testing.T) (tls.Certificate, *tls.Config) {
 	return server.TLS.Certificates[0], &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 }
 
+// connections counts the connections that a server holds open.
+type connections struct {
+	open atomic.Int64
+}
+
+// expectAllClosed checks that the server soon holds no connection open, that is, that the client has closed every
+// connection that it opened.
+func (c *connections) expectAllClosed(t *testing.T) {
+	t.Helper()
+	assert.Eventually(t, func() bool { return c.open.Load() == 0 }, 5*time.Second, 10*time.Millisecond,
+		"the client left %d connections open", c.open.Load())
+}
+
+// trackingListener counts the connections that it accepts and that are not closed yet.
+type trackingListener struct {
+	net.Listener
+	connections *connections
+}
+
+func (l *trackingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.connections.open.Add(1)
+	return &trackedConn{Conn: conn, connections: l.connections}, nil
+}
+
+type trackedConn struct {
+	net.Conn
+	connections *connections
+	once        sync.Once
+}
+
+func (c *trackedConn) Close() error {
+	c.once.Do(func() { c.connections.open.Add(-1) })
+	return c.Conn.Close()
+}
+
 func startHealthServer(t *testing.T, status int) (string, *tls.Config) {
 	t.Helper()
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	address, tlsConfig, _ := startTrackedHealthServer(t, status)
+	return address, tlsConfig
+}
+
+// startTrackedHealthServer is startHealthServer, and also counts the connections that the server holds open.
+func startTrackedHealthServer(t *testing.T, status int) (string, *tls.Config, *connections) {
+	t.Helper()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/health" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		w.WriteHeader(status)
 	}))
+	tracked := &connections{}
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			tracked.open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			tracked.open.Add(-1)
+		}
+	}
+	server.StartTLS()
 	t.Cleanup(server.Close)
 
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
-	return strings.TrimPrefix(server.URL, "https://"), &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return strings.TrimPrefix(server.URL, "https://"), &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, tracked
 }
 
 // cluster answers the two calls of the etcd API that the operator makes besides the health check.
@@ -123,10 +182,19 @@ func (c *cluster) MoveLeader(
 // startCluster serves the etcd API over TLS. With a nil cluster, every call is answered as not implemented.
 func startCluster(t *testing.T, c *cluster) (string, *tls.Config) {
 	t.Helper()
+	address, tlsConfig, _ := startTrackedCluster(t, c)
+	return address, tlsConfig
+}
+
+// startTrackedCluster is startCluster, and also counts the connections that the server holds open.
+func startTrackedCluster(t *testing.T, c *cluster) (string, *tls.Config, *connections) {
+	t.Helper()
 	serving, clientConfig := certificate(t)
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	tracked := &connections{}
+	listener := &trackingListener{Listener: inner, connections: tracked}
 
 	server := grpc.NewServer(grpc.Creds(credentials.NewServerTLSFromCert(&serving)))
 	if c != nil {
@@ -139,7 +207,7 @@ func startCluster(t *testing.T, c *cluster) (string, *tls.Config) {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
-	return listener.Addr().String(), clientConfig
+	return listener.Addr().String(), clientConfig, tracked
 }
 
 func TestHealthIsTrueWhenTheEndpointAnswersOK(t *testing.T) {
@@ -167,6 +235,47 @@ func TestHealthIsFalseWhenNothingAnswers(t *testing.T) {
 	healthy, err := etcdclient.New().Health(context.Background(), address, nil)
 	require.NoError(t, err)
 	assert.False(t, healthy)
+}
+
+func TestHealthClosesItsConnection(t *testing.T) {
+	address, tlsConfig, tracked := startTrackedHealthServer(t, http.StatusOK)
+
+	healthy, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
+	require.NoError(t, err)
+	require.True(t, healthy)
+	tracked.expectAllClosed(t)
+}
+
+func TestMemberListClosesItsConnection(t *testing.T) {
+	address, tlsConfig, tracked := startTrackedCluster(t, &cluster{members: []*etcdserverpb.Member{{ID: 1}}})
+
+	_, err := etcdclient.New().MemberList(context.Background(), address, tlsConfig)
+	require.NoError(t, err)
+	tracked.expectAllClosed(t)
+}
+
+func TestMemberListClosesItsConnectionWhenTheCallFails(t *testing.T) {
+	address, tlsConfig, tracked := startTrackedCluster(t, nil)
+
+	_, err := etcdclient.New().MemberList(context.Background(), address, tlsConfig)
+	require.Error(t, err)
+	tracked.expectAllClosed(t)
+}
+
+func TestMemberStatusClosesItsConnection(t *testing.T) {
+	address, tlsConfig, tracked := startTrackedCluster(t, &cluster{})
+
+	err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	require.NoError(t, err)
+	tracked.expectAllClosed(t)
+}
+
+func TestMemberStatusClosesItsConnectionWhenTheCallFails(t *testing.T) {
+	address, tlsConfig, tracked := startTrackedCluster(t, nil)
+
+	err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	require.Error(t, err)
+	tracked.expectAllClosed(t)
 }
 
 func TestMemberListReturnsTheMembersOfTheCluster(t *testing.T) {
