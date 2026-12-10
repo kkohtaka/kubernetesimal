@@ -892,6 +892,10 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 		for _, name := range members {
 			makeNotReady(ctx, m, name)
 		}
+		// The operator decides from its cache, which may not hold the new status of both EtcdNodes yet. While it
+		// sees one member as ready, it may remove the other one, as ETCD-066 allows. The ready replicas of the Etcd
+		// object come from that cache, so they drop to zero only once the operator sees both members as not ready.
+		Eventually(etcdStatus(ctx, e), timeout, interval).Should(HaveField("ReadyReplicas", BeZero()))
 		changeEtcd(ctx, e, withReplicas(1))
 		Consistently(nodesKept(ctx, m, members...), 15*time.Second, interval).Should(Succeed())
 
