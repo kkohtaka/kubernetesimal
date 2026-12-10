@@ -155,7 +155,7 @@ func TestSettings(t *testing.T) {
 func buildOperator(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "manager")
-	cmd := exec.Command("go", "build", "-o", binary, ".")
+	cmd := exec.Command("go", "build", "-o", binary, ".") //nolint:gosec // G204: the output is a temporary path of the test.
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the operator failed: %v\n%s", err, out)
 	}
@@ -219,6 +219,7 @@ func TestUndefinedFlags(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			var stderr bytes.Buffer
+			//nolint:gosec // G204: the binary is the one this test built, and the arguments are the test's own.
 			cmd := exec.CommandContext(ctx, binary,
 				"--kubeconfig="+writeKubeconfig(t, server.URL),
 				"--metrics-bind-address=127.0.0.1:0",
@@ -281,7 +282,7 @@ func (b *syncBuffer) String() string {
 
 // startOperator runs the operator with args, and free addresses for its metrics and health endpoints, until
 // /readyz answers. The operator stops when the test ends.
-func startOperator(t *testing.T, kubeconfig string, args ...string) *operator {
+func startOperator(t *testing.T, kubeconfig string, args ...string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	o := &operator{
@@ -309,7 +310,7 @@ func startOperator(t *testing.T, kubeconfig string, args ...string) *operator {
 		if response, err := http.Get("http://" + o.healthAddr + "/readyz"); err == nil {
 			_ = response.Body.Close()
 			if response.StatusCode == http.StatusOK {
-				return o
+				return
 			}
 		}
 		if time.Now().After(deadline) {
