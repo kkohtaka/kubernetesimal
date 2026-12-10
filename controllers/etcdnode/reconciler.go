@@ -217,6 +217,10 @@ func (r *Reconciler) finalizeExternalResources(
 		status = newStatus
 	}
 
+	if err := finalizeHostKey(ctx, r.Client, obj); err != nil {
+		return status, err
+	}
+
 	return status, nil
 }
 
