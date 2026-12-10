@@ -595,6 +595,36 @@ func countVirtualMachines(ctx context.Context, namespace string) (int, error) {
 	return len(vmis.Items), nil
 }
 
+// settledWithoutFirstMember is settledAt, and also returns an error while a member is the first member of the cluster.
+//
+// The operator replaces the first member of a new cluster once, which is a known limitation. It can do that after the
+// cluster has reached its size, so a cluster that settledAt accepts can still be about to add a member and remove the
+// first one. A test that records what the operator does from then on waits with this instead.
+func settledWithoutFirstMember(
+	ctx context.Context,
+	m *memberModel,
+	e *kubernetesimalv1alpha1.Etcd,
+	replicas int,
+	version string,
+) func() error {
+	settled := settledAt(ctx, m, e, replicas, version)
+	return func() error {
+		if err := settled(); err != nil {
+			return err
+		}
+		for _, name := range m.members() {
+			var node kubernetesimalv1alpha1.EtcdNode
+			if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: m.namespace, Name: name}, &node); err != nil {
+				return err
+			}
+			if node.Spec.AsFirstNode {
+				return fmt.Errorf("%s is the first member, which the operator has not replaced yet", name)
+			}
+		}
+		return nil
+	}
+}
+
 // settledAt returns an error until the cluster has the given number of members, all of them ready and of the given
 // etcd version, as many virtual machines, and a status that says so.
 func settledAt(

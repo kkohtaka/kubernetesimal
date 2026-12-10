@@ -259,7 +259,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 	It("[ETCD-017] [ETCD-019] removes a member through the cluster Service only when the server there presents a "+
 		"certificate of the cluster's authority with the cluster's name", func() {
 		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
-		m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
+		m.drive(anyMember, settledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
 		// The operator replaces the first member of a new cluster once, which is a known limitation. The record
 		// starts after that, so that it holds only what the test makes the operator do.
 		m.set(func(m *memberModel) {
