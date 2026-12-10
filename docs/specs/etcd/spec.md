@@ -261,16 +261,15 @@ The requirements above describe the intended behavior. The code does not meet th
 
 | Requirement | Today |
 |---|---|
-| ETCD-090 | The operator generates no host key. The image or cloud-init generates the host keys of each virtual machine when it first boots. |
-| ETCD-091 | No Secret `ssh-host-keypair-<member>` is created. |
 | ETCD-092 | The operator accepts any host key, and authenticates and runs its commands on any server that answers at the address of the member. |
-| ETCD-093 | A member is set up on whatever server answers, and the operator has no key that it could miss. |
+| ETCD-093 | A member is set up on whatever server answers, whatever host key it presents, and also when the Secret of ETCD-091 is missing. |
 
 ETCD-082 is not claimed by any test yet, so whether it holds today is not known.
 ETCD-094 holds today, because no host key is checked, but it is not claimed by any test yet.
 Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
-the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on 2026-12-09, and the rows of ETCD-017 to ETCD-019 were
-removed on 2026-12-10, when the code came to meet them.
+the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of
+ETCD-090 and ETCD-091 were removed on 2026-12-10, when the code came to meet them. The row of ETCD-093 was checked
+again on 2026-12-10.
 
 ## Known limitations
 

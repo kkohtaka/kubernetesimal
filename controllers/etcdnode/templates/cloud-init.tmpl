@@ -11,6 +11,13 @@ ssh_authorized_keys:
   - {{ . }}
 {{- end }}
 {{- end }}
+{{- if .HostPrivateKey }}
+ssh_deletekeys: true
+ssh_keys:
+  ed25519_private: |
+{{ .HostPrivateKey | trim | indent 4 }}
+  ed25519_public: {{ .HostPublicKey }}
+{{- end }}
 write_files:
 - encoding: b64
   content: {{ .StartClusterScript }}

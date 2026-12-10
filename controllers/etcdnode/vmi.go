@@ -93,6 +93,17 @@ func reconcileUserData(
 		return nil, err
 	}
 
+	// The host key comes before the user data that holds it (ETCD-090).
+	hostKey, err := reconcileHostKey(ctx, c, scheme, obj)
+	if err != nil {
+		return nil, err
+	}
+	var hostPrivateKey, hostPublicKey string
+	if hostKey != nil {
+		hostPrivateKey = string(hostKey.privateKey)
+		hostPublicKey = strings.TrimSpace(string(hostKey.publicKey))
+	}
+
 	service, peerService, err := getUserDataServices(ctx, c, obj, spec, status)
 	if err != nil {
 		return nil, err
@@ -219,6 +230,8 @@ func reconcileUserData(
 			JoinClusterScript           string
 			LeaveClusterScript          string
 			CACertificate, CAPrivateKey string
+			HostPrivateKey              string
+			HostPublicKey               string
 		}{
 			LoginPassword:      secrets.loginPassword,
 			AuthorizedKeys:     []string{string(secrets.publicKey)},
@@ -227,6 +240,8 @@ func reconcileUserData(
 			LeaveClusterScript: base64.StdEncoding.EncodeToString(leaveClusterScriptBuf.Bytes()),
 			CACertificate:      base64.StdEncoding.EncodeToString(secrets.caCertificate),
 			CAPrivateKey:       base64.StdEncoding.EncodeToString(secrets.caPrivateKey),
+			HostPrivateKey:     hostPrivateKey,
+			HostPublicKey:      hostPublicKey,
 		},
 	); err != nil {
 		return nil, fmt.Errorf("unable to render a cloud-config from a template: %w", err)

@@ -1,0 +1,3 @@
+kind: Security
+body: 'Every etcd member now gets an Ed25519 SSH host key that the operator generates and installs in its virtual machine, and whose public key is in the Secret ssh-host-keypair-<member>, which is deleted with the member. Before, each virtual machine generated its own host keys when it first booted. The operator does not check the host key yet: it still connects to whatever server answers at the address of a member.'
+time: 2026-12-10T17:16:39.220733256Z
