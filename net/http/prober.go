@@ -90,9 +90,13 @@ func (p *Prober) Once(ctx context.Context) (bool, error) {
 	}
 	client := *nethttp.DefaultClient
 	if p.tlsConfig != nil {
-		client.Transport = &nethttp.Transport{
-			TLSClientConfig: p.tlsConfig,
+		// A transport of its own is used for one request only, so it keeps no connection open afterwards.
+		transport := &nethttp.Transport{
+			TLSClientConfig:   p.tlsConfig,
+			DisableKeepAlives: true,
 		}
+		defer transport.CloseIdleConnections()
+		client.Transport = transport
 	}
 	resp, err := client.Do(req)
 	if err != nil {

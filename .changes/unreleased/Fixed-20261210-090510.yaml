@@ -1,0 +1,3 @@
+kind: Fixed
+body: The operator no longer leaves connections to etcd open after each probe of an etcd cluster and its members, so connections and goroutines no longer pile up in the operator over time.
+time: 2026-12-10T09:05:10.311825182Z
