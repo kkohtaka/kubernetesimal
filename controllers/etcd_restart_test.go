@@ -121,10 +121,13 @@ var _ = Describe("Restarting the operator", func() {
 	})
 
 	It("[ETCD-082] keeps a cluster running, and replaces and removes none of its members", func() {
-		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
+		// The cluster runs a version that is not the default, so that a restart that fell back to the default would
+		// show as members of another version.
+		const version = "3.5.4"
+		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3), withVersion(version))
 		// The first member is replaced once after the cluster becomes ready for the first time, which is a known
 		// limitation and not caused by a restart. The test restarts the operator after that replacement.
-		m.drive(anyMember, settledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.drive(anyMember, settledWithoutFirstMember(ctx, m, e, 3, version))
 
 		members := m.members()
 		Expect(members).To(HaveLen(3))
@@ -160,7 +163,7 @@ var _ = Describe("Restarting the operator", func() {
 			if current := m.members(); fmt.Sprint(current) != fmt.Sprint(members) {
 				return fmt.Errorf("the member list was %v and is %v", members, current)
 			}
-			if err := settledAt(ctx, m, e, 3, "3.5.1")(); err != nil {
+			if err := settledAt(ctx, m, e, 3, version)(); err != nil {
 				return err
 			}
 			current, err := clusterObjects(ctx, namespace)
