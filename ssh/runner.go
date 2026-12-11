@@ -43,6 +43,21 @@ func (e *ConnectError) Unwrap() error {
 	return e.Err
 }
 
+// HostKeyError says that a command was not run, because the SSH server of the machine did not prove that it holds
+// the host key that the machine was expected to have. The client did not authenticate to that server and sent it no
+// command. Its message is the message of the error it wraps.
+type HostKeyError struct {
+	Err error
+}
+
+func (e *HostKeyError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *HostKeyError) Unwrap() error {
+	return e.Err
+}
+
 const (
 	// DefaultConnectTimeout is how long a Runner waits for a machine to accept a connection and a login.
 	DefaultConnectTimeout = 10 * time.Second
@@ -69,9 +84,16 @@ func NewRunner() *Runner {
 	}
 }
 
-// Run connects to a machine and runs one command on it. It returns a ConnectError when it could not connect, and
-// another error when the command ran and failed, or did not finish in time.
-func (r *Runner) Run(ctx context.Context, privateKey []byte, address string, port int, command string) error {
+// Run connects to a machine and runs one command on it. hostKey is the public host key that the machine is expected
+// to have, as a line of an authorized_keys file, which is not checked yet. It returns a ConnectError when it could not connect, and another
+// error when the command ran and failed, or did not finish in time.
+func (r *Runner) Run(
+	ctx context.Context,
+	privateKey, hostKey []byte,
+	address string,
+	port int,
+	command string,
+) error {
 	connectCtx, cancelConnect := context.WithTimeout(ctx, orDefault(r.ConnectTimeout, DefaultConnectTimeout))
 	defer cancelConnect()
 	client, closer, err := StartSSHConnection(connectCtx, privateKey, address, port)

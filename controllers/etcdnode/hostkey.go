@@ -147,6 +147,20 @@ func hostKeyOfSecret(secret *corev1.Secret) *hostKey {
 	}
 }
 
+// getHostPublicKey returns the public SSH host key of a member, as a line of an authorized_keys file, from its
+// Secret. It returns an error that apierrors.IsNotFound recognizes when the Secret does not exist.
+func getHostPublicKey(ctx context.Context, c client.Client, obj client.Object) ([]byte, error) {
+	var secret corev1.Secret
+	if err := c.Get(
+		ctx,
+		types.NamespacedName{Namespace: obj.GetNamespace(), Name: newHostKeySecretName(obj)},
+		&secret,
+	); err != nil {
+		return nil, err
+	}
+	return secret.Data[sshPublicKeyKey], nil
+}
+
 // finalizeHostKey deletes the Secret of the SSH host key of a member. The Secret is owned by the member, and the
 // garbage collector would delete it after the member is gone. It is deleted here, like the virtual machine, so that
 // the member is gone only once its key is.

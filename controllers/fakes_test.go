@@ -160,6 +160,7 @@ func (k *fakeKubeVirt) SetupWithManager(mgr ctrl.Manager) error {
 // commandCall is one command that the operator ran on a machine.
 type commandCall struct {
 	PrivateKey []byte
+	HostKey    []byte
 	Address    string
 	Port       int
 	Command    string
@@ -180,9 +181,16 @@ func newFakeCommandRunner() *fakeCommandRunner {
 	return &fakeCommandRunner{}
 }
 
-func (r *fakeCommandRunner) Run(ctx context.Context, privateKey []byte, address string, port int, command string) error {
+func (r *fakeCommandRunner) Run(
+	ctx context.Context,
+	privateKey, hostKey []byte,
+	address string,
+	port int,
+	command string,
+) error {
 	call := commandCall{
 		PrivateKey: append([]byte(nil), privateKey...),
+		HostKey:    append([]byte(nil), hostKey...),
 		Address:    address,
 		Port:       port,
 		Command:    command,
