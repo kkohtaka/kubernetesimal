@@ -26,7 +26,11 @@ package ssh
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // ConnectError says that a command was not run, because no SSH session with the machine could be set up. Its message
@@ -84,9 +88,10 @@ func NewRunner() *Runner {
 	}
 }
 
-// Run connects to a machine and runs one command on it. hostKey is the public host key that the machine is expected
-// to have, as a line of an authorized_keys file, which is not checked yet. It returns a ConnectError when it could not connect, and another
-// error when the command ran and failed, or did not finish in time.
+// Run connects to a machine and runs one command on it. hostKey is the public Ed25519 host key that the machine is
+// expected to have, as a line of an authorized_keys file. Run returns an error before it dials when hostKey cannot be
+// read, a HostKeyError when the SSH server of the machine did not prove that it holds hostKey, a ConnectError when it
+// could not connect otherwise, and another error when the command ran and failed, or did not finish in time.
 func (r *Runner) Run(
 	ctx context.Context,
 	privateKey, hostKey []byte,
@@ -94,10 +99,19 @@ func (r *Runner) Run(
 	port int,
 	command string,
 ) error {
+	expected, _, _, _, err := ssh.ParseAuthorizedKey(hostKey)
+	if err != nil {
+		return fmt.Errorf("unable to parse the host key that the machine is expected to have: %w", err)
+	}
+
 	connectCtx, cancelConnect := context.WithTimeout(ctx, orDefault(r.ConnectTimeout, DefaultConnectTimeout))
 	defer cancelConnect()
-	client, closer, err := StartSSHConnection(connectCtx, privateKey, address, port)
+	client, closer, err := StartSSHConnection(connectCtx, privateKey, expected, address, port)
 	if err != nil {
+		var hostKeyErr *HostKeyError
+		if errors.As(err, &hostKeyErr) {
+			return hostKeyErr
+		}
 		return &ConnectError{Err: err}
 	}
 	defer closer()

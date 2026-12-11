@@ -27,9 +27,11 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
+	"sync"
 
 	"golang.org/x/crypto/ssh"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -37,18 +39,34 @@ import (
 
 // StartSSHConnection connects to a machine and logs in. It gives up when the context ends, and the context should
 // have a deadline: without one, a machine that accepts the connection and then says nothing is waited for forever.
-func StartSSHConnection(ctx context.Context, privateKey []byte, address string, port int) (*ssh.Client, func(), error) {
+//
+// The SSH server of the machine is asked only for an Ed25519 host key, and has to prove that it holds hostKey during
+// the key exchange. That comes before the client authenticates, so a server that does not prove it receives neither a
+// signature nor a command, and StartSSHConnection returns a HostKeyError.
+func StartSSHConnection(
+	ctx context.Context,
+	privateKey []byte,
+	hostKey ssh.PublicKey,
+	address string,
+	port int,
+) (*ssh.Client, func(), error) {
+	if hostKey == nil {
+		return nil, nil, errors.New("no host key is expected of the machine")
+	}
 	signer, err := ssh.ParsePrivateKey(privateKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("unable to parse private key: %w", err)
 	}
 
+	checker := &hostKeyChecker{expected: hostKey}
 	config := &ssh.ClientConfig{
 		User: "fedora",
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeys(signer),
 		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec // G106: host keys are not verified yet, see https://github.com/kkohtaka/kubernetesimal/issues/328
+		HostKeyCallback: checker.check,
+		// The machine may have host keys of other types as well. Only the expected one is asked for.
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 	}
 
 	target := net.JoinHostPort(address, strconv.Itoa(port))
@@ -66,6 +84,9 @@ func StartSSHConnection(ctx context.Context, privateKey []byte, address string, 
 	clientConn, channels, requests, err := ssh.NewClientConn(conn, target, config)
 	if err != nil {
 		_ = conn.Close()
+		if mismatch := checker.mismatch(); mismatch != nil {
+			return nil, nil, &HostKeyError{Err: fmt.Errorf("could not dial: %w", mismatch)}
+		}
 		return nil, nil, fmt.Errorf("could not dial: %w", err)
 	}
 	// The deadline was for logging in. How long a command may take is up to RunCommandOverSSHSession.
@@ -77,6 +98,32 @@ func StartSSHConnection(ctx context.Context, privateKey []byte, address string, 
 	client := ssh.NewClient(clientConn, channels, requests)
 	// The caller is done with the client when it calls this, and has nothing to do about a failure to close it.
 	return client, func() { _ = client.Close() }, nil
+}
+
+// hostKeyChecker accepts only one host key, and remembers when a server presented another one.
+type hostKeyChecker struct {
+	expected ssh.PublicKey
+
+	mu  sync.Mutex
+	err error
+}
+
+func (c *hostKeyChecker) check(hostname string, remote net.Addr, key ssh.PublicKey) error {
+	err := ssh.FixedHostKey(c.expected)(hostname, remote, key)
+	if err != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.err = fmt.Errorf("the SSH server presented the host key %s, not the expected %s: %w",
+			ssh.FingerprintSHA256(key), ssh.FingerprintSHA256(c.expected), err)
+	}
+	return err
+}
+
+// mismatch returns the error of a host key that was not the expected one, or nil.
+func (c *hostKeyChecker) mismatch() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
 }
 
 // RunCommandOverSSHSession runs a command and waits for it. When the context ends first, it closes the connection,
