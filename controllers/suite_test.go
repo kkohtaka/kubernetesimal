@@ -120,6 +120,9 @@ var _ = BeforeSuite(func() {
 		},
 		ErrorIfCRDPathMissing: true,
 	}
+	// envtest runs no namespace controller, so every Service that a test creates stays until the suite ends. The
+	// default range of cluster addresses, a /24, runs out before the suite does.
+	testEnv.ControlPlane.GetAPIServer().Configure().Set("service-cluster-ip-range", serviceNetwork)
 
 	cfg, err := testEnv.Start()
 	Expect(err).NotTo(HaveOccurred())
