@@ -34,6 +34,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -44,6 +45,11 @@ import (
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
+
+// etcdNodeSetHistoryLimit is the number of EtcdNodeSets of replaced members that an EtcdNodeDeployment keeps. The
+// operator never rolls back to an old EtcdNodeSet, so the one that is kept serves only to show what the members were
+// before the latest replacement.
+const etcdNodeSetHistoryLimit int32 = 1
 
 func newEtcdNodeDeploymentName(e client.Object) string {
 	return e.GetName()
@@ -106,6 +112,7 @@ func reconcileEtcdNodeDeployment(
 		k8s_etcdnodedeployment.WithReplicas(replicas),
 		k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
 		k8s_etcdnodedeployment.WithTemplate(&template),
+		k8s_etcdnodedeployment.WithRevisionHistoryLimit(ptr.To(etcdNodeSetHistoryLimit)),
 	); err != nil {
 		return nil, fmt.Errorf("unable to reconcile EtcdNodeDeployment: %w", err)
 	} else {

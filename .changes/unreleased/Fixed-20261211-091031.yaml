@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Each replacement of etcd members no longer leaves an empty EtcdNodeSet behind: the operator keeps the EtcdNodeSet of the members before the latest replacement and deletes older ones, including those that earlier versions left behind. An EtcdNodeDeployment whose EtcdNodeSet name collides with an existing object no longer stalls: the operator retries with a new name.'
+time: 2026-12-11T09:10:31.785462773Z
