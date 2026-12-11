@@ -84,3 +84,53 @@ func TestGetEtcdTLSConfigReportsAClientPrivateKeyThatIsNotPreparedYet(t *testing
 		t.Errorf("got a TLS configuration without a client private key")
 	}
 }
+
+// TestGetEtcdTLSConfigSkipsAMissingKey pins that a Secret that exists without the key that a reference names skips
+// the probe, as a Secret that does not exist does, instead of failing on an empty value (issue #389).
+func TestGetEtcdTLSConfigSkipsAMissingKey(t *testing.T) {
+	const namespace = "default"
+
+	caCertificate, _, err := pki.CreateCACertificateAndPrivateKey("ca", pki.WithKeySize(1024))
+	if err != nil {
+		t.Fatal(err)
+	}
+	selector := func(name, key string) *corev1.SecretKeySelector {
+		return &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: name}, Key: key}
+	}
+	status := &kubernetesimalv1alpha1.EtcdStatus{
+		CACertificateRef:     selector("ca", corev1.TLSCertKey),
+		ClientCertificateRef: selector("client", corev1.TLSCertKey),
+		ClientPrivateKeyRef:  selector("client", corev1.TLSPrivateKeyKey),
+	}
+	obj := &kubernetesimalv1alpha1.Etcd{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd"}}
+
+	for _, tc := range []struct {
+		name       string
+		ca, client map[string][]byte
+	}{
+		{name: "no key of the CA certificate", ca: map[string][]byte{}},
+		{name: "no key of the client certificate", client: map[string][]byte{corev1.TLSPrivateKeyKey: []byte("key")}},
+		{name: "no key of the client private key", client: map[string][]byte{corev1.TLSCertKey: []byte("certificate")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ca := tc.ca
+			if ca == nil {
+				ca = map[string][]byte{corev1.TLSCertKey: caCertificate}
+			}
+			scheme := runtime.NewScheme()
+			if err := clientgoscheme.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "ca"}, Data: ca},
+				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "client"}, Data: tc.client},
+			).Build()
+
+			tlsConfig, err := getEtcdTLSConfig(context.Background(), c, obj, status, "etcd.default.svc")
+			if err != nil || tlsConfig != nil {
+				t.Errorf("got the TLS configuration %v and the error %v, want neither, so that the probe is skipped",
+					tlsConfig, err)
+			}
+		})
+	}
+}
