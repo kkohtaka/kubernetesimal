@@ -493,3 +493,49 @@ func TestRunLeaveScriptSkipsWhatItCannotReach(t *testing.T) {
 		})
 	}
 }
+
+// addressRunner records the address and the port at which it is asked to run each command.
+type addressRunner struct {
+	addresses []string
+}
+
+func (r *addressRunner) Run(_ context.Context, _, _ []byte, address string, port int, _ string) error {
+	r.addresses = append(r.addresses, fmt.Sprintf("%s:%d", address, port))
+	return nil
+}
+
+// TestSSHUsesThePortOfTheService pins that the operator logs in to a member at the cluster IP of the member's Service
+// on the port of that Service, which is where a cluster IP is reached, and not on the port of the virtual machine
+// that the Service forwards to (issue #389). The operator gives both the same number, so the test gives them two.
+func TestSSHUsesThePortOfTheService(t *testing.T) {
+	objectsWithPorts := func(t *testing.T) []client.Object {
+		objects := removalObjects(t)
+		peer := objects[5].(*corev1.Service)
+		peer.Spec.Ports = []corev1.ServicePort{{Name: serviceNameSSH, Port: 2222, TargetPort: intstr.FromInt(22)}}
+		vmi := objects[6].(*kubevirtv1.VirtualMachineInstance)
+		vmi.Status.Phase = kubevirtv1.Running
+		return objects
+	}
+
+	t.Run("setting a member up", func(t *testing.T) {
+		node, spec, status := removalNode()
+		c := removalClient(t, objectsWithPorts(t), "", "", false)
+		runner := &addressRunner{}
+
+		checkError(t, provisionEtcdMember(context.Background(), c, runner, node, spec, status), "", false)
+		if want := []string{"10.0.0.2:2222"}; fmt.Sprint(runner.addresses) != fmt.Sprint(want) {
+			t.Errorf("ran commands at %v, want %v", runner.addresses, want)
+		}
+	})
+
+	t.Run("running the leave script", func(t *testing.T) {
+		node, spec, status := removalNode()
+		c := removalClient(t, objectsWithPorts(t), "", "", false)
+		runner := &addressRunner{}
+
+		runLeaveScript(context.Background(), c, runner, node, spec, status)
+		if want := []string{"10.0.0.2:2222"}; fmt.Sprint(runner.addresses) != fmt.Sprint(want) {
+			t.Errorf("ran commands at %v, want %v", runner.addresses, want)
+		}
+	})
+}

@@ -145,6 +145,7 @@ func TestGetUserDataSecrets(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		missing, failing string
+		missingKey       string
 		want             string
 		wantRequeue      bool
 	}{
@@ -158,10 +159,30 @@ func TestGetUserDataSecrets(t *testing.T) {
 		// ETCD-026: a password Secret that does not exist yet is waited for, like the other Secrets.
 		{name: "no login password", missing: "password", want: "waiting for a login password prepared", wantRequeue: true},
 		{name: "the login password fails", failing: "password", want: "unable to get a login password"},
+		// ETCD-026: so is a key that the password Secret does not have yet.
+		{
+			name: "no key of the login password", missingKey: "password",
+			want: "waiting for a login password prepared", wantRequeue: true,
+		},
+		// The Secrets of the operator are read the same way, and a key that one of them lacks is waited for.
+		{
+			name: "no key of the SSH public key", missingKey: "ssh",
+			want: "waiting for an SSH public key prepared", wantRequeue: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, spec, _ := testEtcdNode()
-			c := testClient(t, objects, tc.missing, tc.failing)
+			served := objects
+			if tc.missingKey != "" {
+				served = nil
+				for _, object := range objects {
+					if object.GetName() == tc.missingKey {
+						object = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: tc.missingKey}}
+					}
+					served = append(served, object)
+				}
+			}
+			c := testClient(t, served, tc.missing, tc.failing)
 
 			got, err := getUserDataSecrets(context.Background(), c, node, spec)
 			checkError(t, err, tc.want, tc.wantRequeue)
