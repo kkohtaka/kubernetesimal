@@ -29,6 +29,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"net"
 	"sync"
@@ -53,8 +54,16 @@ type server struct {
 	hang chan struct{}
 
 	mu       sync.Mutex
+	auths    int
 	users    []string
 	commands []string
+}
+
+// authAttempts returns how many times a client tried to authenticate to the server, with any method.
+func (s *server) authAttempts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.auths
 }
 
 func (s *server) recorded() (users, commands []string) {
@@ -65,13 +74,23 @@ func (s *server) recorded() (users, commands []string) {
 
 func startServer(t *testing.T, authorizedKey []byte, exitStatus uint32) *server {
 	t.Helper()
+	return startServerWithHostKeys(t, authorizedKey, exitStatus, newHostSigner(t))
+}
+
+// startServerWithHostKeys starts a server that presents host keys. Its hostKey is the first of them.
+func startServerWithHostKeys(t *testing.T, authorizedKey []byte, exitStatus uint32, hostSigners ...ssh.Signer) *server {
+	t.Helper()
 
 	allowed, _, _, _, err := ssh.ParseAuthorizedKey(authorizedKey)
 	require.NoError(t, err)
 
-	hostSigner := newHostSigner(t)
-
+	s := &server{hostKey: ssh.MarshalAuthorizedKey(hostSigners[0].PublicKey())}
 	config := &ssh.ServerConfig{
+		AuthLogCallback: func(ssh.ConnMetadata, string, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.auths++
+		},
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if !bytes.Equal(key.Marshal(), allowed.Marshal()) {
 				return nil, errors.New("unknown public key")
@@ -79,7 +98,9 @@ func startServer(t *testing.T, authorizedKey []byte, exitStatus uint32) *server 
 			return &ssh.Permissions{}, nil
 		},
 	}
-	config.AddHostKey(hostSigner)
+	for _, hostSigner := range hostSigners {
+		config.AddHostKey(hostSigner)
+	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -87,7 +108,7 @@ func startServer(t *testing.T, authorizedKey []byte, exitStatus uint32) *server 
 
 	addr, ok := listener.Addr().(*net.TCPAddr)
 	require.True(t, ok)
-	s := &server{host: addr.IP.String(), port: addr.Port, hostKey: ssh.MarshalAuthorizedKey(hostSigner.PublicKey())}
+	s.host, s.port = addr.IP.String(), addr.Port
 
 	go func() {
 		for {
@@ -375,4 +396,158 @@ func TestRunnerHasTimeLimitsUnlessToldOtherwise(t *testing.T) {
 	assert.Positive(t, runner.ConnectTimeout)
 	assert.Positive(t, runner.CommandTimeout)
 	assert.Greater(t, runner.CommandTimeout, runner.ConnectTimeout)
+}
+
+// newRSAHostSigner returns a new RSA host key.
+func newRSAHostSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	hostSigner, err := ssh.NewSignerFromKey(privateKey)
+	require.NoError(t, err)
+	return hostSigner
+}
+
+func TestRunnerChecksTheHostKeyOfTheMachine(t *testing.T) {
+	t.Run("[ETCD-092] a command is run on a machine that proves that it holds the expected host key", func(t *testing.T) {
+		privateKey, publicKey := newKeyPair(t)
+		s := startServer(t, publicKey, 0)
+
+		err := kssh.NewRunner().Run(context.Background(), privateKey, s.hostKey, s.host, s.port, "true")
+		require.NoError(t, err)
+
+		_, commands := s.recorded()
+		assert.Equal(t, []string{"true"}, commands)
+	})
+
+	t.Run("[ETCD-092] a command is run on a machine that also has host keys of other types", func(t *testing.T) {
+		privateKey, publicKey := newKeyPair(t)
+		expected := newHostSigner(t)
+		s := startServerWithHostKeys(t, publicKey, 0, newRSAHostSigner(t), expected)
+
+		err := kssh.NewRunner().Run(
+			context.Background(), privateKey, ssh.MarshalAuthorizedKey(expected.PublicKey()), s.host, s.port, "true")
+		require.NoError(t, err)
+
+		_, commands := s.recorded()
+		assert.Equal(t, []string{"true"}, commands)
+	})
+
+	for _, tc := range []struct {
+		name  string
+		start func(t *testing.T, authorizedKey []byte) (s *server, expected []byte)
+	}{
+		{
+			name: "the host key of another machine",
+			start: func(t *testing.T, authorizedKey []byte) (*server, []byte) {
+				other := startServer(t, authorizedKey, 0)
+				return startServer(t, authorizedKey, 0), other.hostKey
+			},
+		},
+		{
+			name: "a host key that nobody expects",
+			start: func(t *testing.T, authorizedKey []byte) (*server, []byte) {
+				return startServer(t, authorizedKey, 0), newHostKey(t)
+			},
+		},
+		{
+			name: "a host key of the expected type next to one of another type",
+			start: func(t *testing.T, authorizedKey []byte) (*server, []byte) {
+				return startServerWithHostKeys(t, authorizedKey, 0, newRSAHostSigner(t), newHostSigner(t)), newHostKey(t)
+			},
+		},
+	} {
+		t.Run("[ETCD-092] a machine that presents "+tc.name+" is not authenticated to and gets no command",
+			func(t *testing.T) {
+				privateKey, publicKey := newKeyPair(t)
+				s, expected := tc.start(t, publicKey)
+
+				err := kssh.NewRunner().Run(context.Background(), privateKey, expected, s.host, s.port, "true")
+				require.Error(t, err)
+
+				var hostKeyErr *kssh.HostKeyError
+				require.True(t, errors.As(err, &hostKeyErr), "got %v", err)
+				var connectErr *kssh.ConnectError
+				assert.False(t, errors.As(err, &connectErr), "a wrong host key is not a failure to connect")
+				assert.Equal(t, hostKeyErr.Err.Error(), err.Error(), "the message is the one of the underlying error")
+
+				_, commands := s.recorded()
+				assert.Zero(t, s.authAttempts(), "the client tried to authenticate")
+				assert.Empty(t, commands)
+			})
+	}
+
+	t.Run("[ETCD-092] a machine that presents only a host key of another type is not authenticated to and gets no "+
+		"command", func(t *testing.T) {
+		privateKey, publicKey := newKeyPair(t)
+		s := startServerWithHostKeys(t, publicKey, 0, newRSAHostSigner(t))
+
+		err := kssh.NewRunner().Run(context.Background(), privateKey, newHostKey(t), s.host, s.port, "true")
+		require.Error(t, err)
+
+		_, commands := s.recorded()
+		assert.Zero(t, s.authAttempts(), "the client tried to authenticate")
+		assert.Empty(t, commands)
+	})
+}
+
+// startCountingListener accepts connections, closes them at once, and counts them.
+func startCountingListener(t *testing.T) (host string, port int, accepted func() int) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	var (
+		mu    sync.Mutex
+		count int
+	)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			count++
+			mu.Unlock()
+			_ = conn.Close()
+		}
+	}()
+
+	addr, ok := listener.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+	return addr.IP.String(), addr.Port, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return count
+	}
+}
+
+func TestRunnerRefusesAHostKeyItCannotUse(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		hostKey []byte
+	}{
+		{name: "no host key", hostKey: nil},
+		{name: "an empty host key", hostKey: []byte{}},
+		{name: "a host key that cannot be read", hostKey: []byte("ssh-ed25519 not-a-key")},
+	} {
+		t.Run("[ETCD-092] "+tc.name+" is refused before anything is dialed", func(t *testing.T) {
+			privateKey, _ := newKeyPair(t)
+			host, port, accepted := startCountingListener(t)
+
+			err := kssh.NewRunner().Run(context.Background(), privateKey, tc.hostKey, host, port, "true")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "host key")
+
+			// A key that the operator cannot use is not a machine that is still booting.
+			var connectErr *kssh.ConnectError
+			assert.False(t, errors.As(err, &connectErr), "got %v", err)
+
+			// Give a connection that was dialed the time to be accepted.
+			time.Sleep(100 * time.Millisecond)
+			assert.Zero(t, accepted(), "a connection was dialed")
+		})
+	}
 }

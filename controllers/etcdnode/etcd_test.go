@@ -129,6 +129,7 @@ func removalObjects(t *testing.T) []client.Object {
 		peer,
 		&kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "node"}},
 		other,
+		testSecret("ssh-host-keypair-node", "ssh-publickey", "host key"),
 	}
 }
 
@@ -473,6 +474,8 @@ func TestRunLeaveScriptSkipsWhatItCannotReach(t *testing.T) {
 		{name: "the member has no virtual machine", noMachine: true},
 		{name: "the virtual machine is gone", missing: "node"},
 		{name: "no SSH private key", missing: "ssh"},
+		{name: "[ETCD-093] no Secret of the SSH host key", missing: "ssh-host-keypair-node"},
+		{name: "the Secret of the SSH host key cannot be read", failing: "ssh-host-keypair-node"},
 		{name: "the peer Service cannot be read", failing: "peer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
