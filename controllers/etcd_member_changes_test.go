@@ -409,5 +409,37 @@ var _ = Describe("An etcd cluster whose members change", func() {
 
 				Eventually(listVirtualMachines(ctx, namespace), secretFoundWithin, interval).ShouldNot(BeEmpty())
 			})
+
+		It("[ETCD-026] keeps members from being created until the password Secret has the key, and is found within a "+
+			"minute", func() {
+			password := corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "login"},
+				StringData: map[string]string{"other": "secret"},
+			}
+			Expect(k8sClient.Create(ctx, &password)).To(Succeed())
+			newEtcd(ctx, namespace, func(e *kubernetesimalv1alpha1.Etcd) {
+				e.Spec.LoginPasswordSecretKeySelector = &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: "login"},
+					Key:                  "password",
+				}
+			})
+
+			// The operator has got as far as the member, which it cannot build without the password.
+			Eventually(func() ([]string, error) { return listNodes(ctx, namespace) }, timeout, interval).
+				ShouldNot(BeEmpty())
+
+			// As above, long enough that the operator looks for the key again by itself rather than by chance.
+			Consistently(listVirtualMachines(ctx, namespace), 90*time.Second, time.Second).Should(BeEmpty())
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&password), &password)).To(Succeed())
+			password.Data["password"] = []byte("correct horse")
+			Expect(k8sClient.Update(ctx, &password)).To(Succeed())
+
+			Eventually(listVirtualMachines(ctx, namespace), secretFoundWithin, interval).ShouldNot(BeEmpty())
+			// The member is built with the password of the key, not with an empty one that was read before.
+			node, _ := waitForNode(ctx, namespace)
+			Expect(getCloudConfig(ctx, getVirtualMachine(ctx, node))).
+				To(HaveKeyWithValue("password", "correct horse"))
+		})
 	})
 })
