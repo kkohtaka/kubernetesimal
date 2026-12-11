@@ -979,10 +979,40 @@ func TestEtcdOneMember(t *testing.T) {
 		verifyHostKeys(t, members)
 	})
 
-	t.Run("[ETCD-070] deleting the Etcd object deletes the virtual machine, the cluster Service, and the Secrets, "+
-		"and the Etcd object goes last", func(t *testing.T) {
+	// TestEtcdThreeMembers deletes a cluster whose member answers. This cluster is deleted after its virtual machine
+	// was paused, so that the deletion cannot depend on the member: it does not answer, etcd in it does not run, and
+	// the cluster has no quorum.
+	t.Run("[ETCD-070][ETCD-071] deleting the Etcd object whose virtual machine was paused first deletes the virtual "+
+		"machine, the cluster Service, and the Secrets, and the Etcd object goes last", func(t *testing.T) {
+		pauseMachines(t, name, members, clientSecret)
 		verifyDeletion(t, name)
 	})
+}
+
+// pauseMachines pauses the virtual machines of the members of the Etcd object name through the pause subresource of
+// KubeVirt, and checks that etcd in none of them answers any more. A paused virtual machine keeps existing, and its
+// address stays, but nothing in it runs.
+func pauseMachines(t *testing.T, name string, members []machine, clientSecret string) {
+	t.Helper()
+	var script strings.Builder
+	for i, m := range members {
+		pause := kubectl("replace", "--raw", fmt.Sprintf(
+			"/apis/subresources.kubevirt.io/v1/namespaces/%s/virtualmachineinstances/%s/pause", etcdNamespace, m.Name),
+			"-f", "-")
+		pause.Stdin = strings.NewReader("{}")
+		mustOutput(t, pause)
+		mustOutput(t, kubectl("-n", etcdNamespace, "wait", "virtualmachineinstance", m.Name,
+			"--for=condition=Paused", "--timeout=2m"))
+		script.WriteString(curlCommand(fmt.Sprintf("MEMBER%d", i), memberTarget(name, m.Name, m.Address, "/health"),
+			clientSecret))
+	}
+	out := runClient(t, script.String(), caSecretOf(name), clientSecret)
+	for i, m := range members {
+		if ok, response := responseOf(t, out, fmt.Sprintf("MEMBER%d", i)); ok {
+			t.Fatalf("the member %s still answers after its virtual machine was paused: %s", m.Name, response)
+		}
+	}
+	t.Logf("the virtual machines %v of the Etcd object %s are paused and do not answer", members, name)
 }
 
 // TestEtcdThreeMembers creates an etcd cluster of one member, scales it to three, connects to them, replaces them by
