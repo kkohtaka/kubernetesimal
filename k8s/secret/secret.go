@@ -31,6 +31,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -156,7 +157,32 @@ func GetValueFromSecretKeySelector(
 	if err := c.Get(ctx, key, &secret); err != nil {
 		return nil, fmt.Errorf("unable to get Secret %s: %w", key, err)
 	}
-	return secret.Data[selector.Key], nil
+	value, ok := secret.Data[selector.Key]
+	if !ok {
+		return nil, &KeyNotFoundError{Secret: key, Key: selector.Key}
+	}
+	return value, nil
+}
+
+// KeyNotFoundError is returned for a Secret that exists but does not have the key that a selector names. It is
+// "not found" to apierrors.IsNotFound, so that a caller waits for a missing key as it waits for a missing Secret.
+type KeyNotFoundError struct {
+	Secret types.NamespacedName
+	Key    string
+}
+
+func (e *KeyNotFoundError) Error() string {
+	return fmt.Sprintf("the Secret %s has no key %q", e.Secret, e.Key)
+}
+
+// Status makes the error an apierrors.APIStatus with the reason NotFound.
+func (e *KeyNotFoundError) Status() metav1.Status {
+	return metav1.Status{
+		Status:  metav1.StatusFailure,
+		Code:    http.StatusNotFound,
+		Reason:  metav1.StatusReasonNotFound,
+		Message: e.Error(),
+	}
 }
 
 func GetCertificateFromSecretKeySelector(

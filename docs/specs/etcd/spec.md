@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # etcd clusters
@@ -257,19 +257,15 @@ new permission, because the controller that creates the Secret of ETCD-091 alrea
 
 ## Differences from the current behavior
 
-The requirements above describe the intended behavior. The code does not meet them in the following ways:
-
-| Requirement | Current behavior |
-|---|---|
-| ETCD-026 | When the Secret exists without the key, members are created with an empty password. Their cloud-init data is not corrected once the key is added. |
-
-Every requirement that is not in the table is claimed by a test that passes.
+The requirements above describe the intended behavior. The code meets all of them, and every one is claimed by a
+test that passes.
 
 The table of differences was last checked against the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on
 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of ETCD-090 and ETCD-091 were removed on 2026-12-10, when the
 code came to meet them. ETCD-082 was found to hold on 2026-12-11, when a test came to claim it. The rows of ETCD-092
 and ETCD-093 were removed on 2026-12-11, when the operator came to check the host keys of members, and ETCD-094 came
-to be claimed. The row of ETCD-026 was added on 2026-12-11, when the requirement came to cover a missing key.
+to be claimed. The row of ETCD-026 was added on 2026-12-11, when the requirement came to cover a missing key, and removed on
+2026-12-11, when the operator came to wait for the key.
 
 ## Known limitations
 

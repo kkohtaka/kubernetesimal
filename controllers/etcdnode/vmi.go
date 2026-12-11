@@ -412,7 +412,7 @@ func reconcileVirtualMachineInstance(
 		c,
 		newVirtualMachineInstanceName(obj),
 		obj.GetNamespace(),
-		k8s_object.WithLabel("app.kubernetes.io/name", "virtualmachineimage"),
+		k8s_object.WithLabel("app.kubernetes.io/name", "virtualmachineinstance"),
 		k8s_object.WithLabel("app.kubernetes.io/instance", newVirtualMachineInstanceName(obj)),
 		k8s_object.WithLabel("app.kubernetes.io/part-of", "etcd"),
 		k8s_object.WithOwner(obj, scheme),
