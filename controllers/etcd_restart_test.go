@@ -52,11 +52,28 @@ const restartObserved = 45 * time.Second
 // that, also when it restarted in the meantime.
 const probedWithin = 4 * time.Minute
 
-// commandCount returns the number of commands that the operator has run on any machine.
-func commandCount() int {
-	machines.mu.Lock()
-	defer machines.mu.Unlock()
-	return len(machines.calls)
+// machineAddresses returns the addresses of the virtual machines of a namespace.
+func machineAddresses(ctx context.Context, namespace string) []string {
+	var vmis kubevirtv1.VirtualMachineInstanceList
+	ExpectWithOffset(1, k8sClient.List(ctx, &vmis, client.InNamespace(namespace))).To(Succeed())
+	var addresses []string
+	for i := range vmis.Items {
+		address := addressOf(&vmis.Items[i])
+		ExpectWithOffset(1, address).NotTo(BeEmpty())
+		addresses = append(addresses, address)
+	}
+	return addresses
+}
+
+// commandCount returns the number of commands that the operator has run on the machines at some addresses. The
+// fake KubeVirt never gives two machines one address, so the count leaves out the commands that the operator runs on
+// the machines of other clusters, such as the clusters that earlier tests left behind.
+func commandCount(addresses []string) int {
+	count := 0
+	for _, address := range addresses {
+		count += len(machines.CallsTo(address))
+	}
+	return count
 }
 
 // probeTargets returns the addresses at which the operator checks the health of a cluster and of each of its members.
@@ -137,6 +154,8 @@ var _ = Describe("Restarting the operator", func() {
 		left := m.leftMembers()
 		deleted := m.deletedMachines()
 		removed := m.removedThroughTheCluster()
+		addresses := machineAddresses(ctx, namespace)
+		Expect(addresses).To(HaveLen(3))
 		targets := probeTargets(ctx, e)
 		Expect(targets).To(HaveLen(4))
 		probes := map[string]int{}
@@ -147,7 +166,7 @@ var _ = Describe("Restarting the operator", func() {
 		By("restarting the operator")
 		restarted := time.Now()
 		restartManager()
-		commands := commandCount()
+		commands := commandCount(addresses)
 
 		// probed says whether the restarted operator has checked the health of the cluster and of every member.
 		probed := func() bool {
@@ -183,7 +202,7 @@ var _ = Describe("Restarting the operator", func() {
 					return fmt.Errorf("the condition Ready is %s: %s", condition.Status, condition.Message)
 				}
 			}
-			if n := commandCount(); n != commands {
+			if n := commandCount(addresses); n != commands {
 				return fmt.Errorf("the operator ran %d commands on the machines after it restarted", n-commands)
 			}
 			return nil
