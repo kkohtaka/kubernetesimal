@@ -137,11 +137,16 @@ func provisionEtcdMember(
 		return errors.NewRequeueError("waiting for an SSH port of the etcd peer Service prepared").Wrap(err)
 	}
 
+	hostKey, err := getHostPublicKey(ctx, c, obj)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("unable to get the SSH host key: %w", err)
+	}
+
 	command := joinClusterCommand
 	if spec.AsFirstNode {
 		command = startClusterCommand
 	}
-	if err := runner.Run(ctx, privateKey, peerService.Spec.ClusterIP, int(port), command); err != nil {
+	if err := runner.Run(ctx, privateKey, hostKey, peerService.Spec.ClusterIP, int(port), command); err != nil {
 		var connectErr *ssh.ConnectError
 		if stderrors.As(err, &connectErr) {
 			return newUnreachableError(err)
@@ -417,9 +422,17 @@ func runLeaveScript(
 		}
 	}
 
+	hostKey, err := getHostPublicKey(ctx, c, obj)
+	if err != nil && !apierrors.IsNotFound(err) {
+		logger.Info("Skip running the leave script since the SSH host key cannot be read.", "reason", err)
+		return
+	}
+
 	leaveCtx, cancel := context.WithTimeout(ctx, leaveTimeout)
 	defer cancel()
-	if err := runner.Run(leaveCtx, privateKey, peerService.Spec.ClusterIP, int(port), leaveClusterCommand); err != nil {
+	if err := runner.Run(
+		leaveCtx, privateKey, hostKey, peerService.Spec.ClusterIP, int(port), leaveClusterCommand,
+	); err != nil {
 		logger.Info("Ignore a failure of the leave script, since the etcd member has left its cluster.", "reason", err)
 	}
 }

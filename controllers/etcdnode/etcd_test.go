@@ -215,7 +215,7 @@ type recordingRunner struct {
 	commands []string
 }
 
-func (r *recordingRunner) Run(context.Context, []byte, string, int, string) error {
+func (r *recordingRunner) Run(context.Context, []byte, []byte, string, int, string) error {
 	r.commands = append(r.commands, leaveClusterCommand)
 	return nil
 }
