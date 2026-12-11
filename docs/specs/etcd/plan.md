@@ -109,6 +109,13 @@ Every wait that returns without a delay today gets one. The affected places are 
 cluster addresses in `controllers/etcd` and `controllers/etcdnode`. This is ETCD-026 for the password Secret, and
 removes a whole class of silent stalls for the rest.
 
+A Secret that exists without the key that a selector names is waited for like a Secret that does not exist (ETCD-026,
+issue #389). `GetValueFromSecretKeySelector` in `k8s/secret` returns an error for a missing key that
+`apierrors.IsNotFound` recognizes, so every caller that waits for a missing Secret also waits for a missing key,
+without a change of its own. A key that exists with an empty value is still read as it is. Waiting matters most for
+the cloud-init data, which is created once and never corrected: without it, a member is created for good with an
+empty password, certificate, or key.
+
 ### One member at a time (ETCD-025, ETCD-050, ETCD-051, ETCD-061)
 
 The `EtcdNodeSet` controller creates at most one `EtcdNode` per pass and only when every node it already has is
@@ -328,7 +335,7 @@ writing the status of the objects the operator creates.
 | ETCD-022 | envtest | Checks how the virtual machine references the claim. |
 | ETCD-023, ETCD-024 | envtest | Checks the cloud-init data that the virtual machine is given. For ETCD-023 that is the password of the default user, which the preconditions of the specification say is `fedora`. Logging in is not tested. |
 | ETCD-025 | envtest and end-to-end | envtest controls when a fake member becomes ready and counts the members. |
-| ETCD-026 | envtest | |
+| ETCD-026 | envtest and unit test | envtest creates the Secret late, and in a second case creates it without the key and adds the key late. The `k8s/secret` package tests the error for a missing key. |
 | ETCD-030, ETCD-032, ETCD-033 | envtest | Checks the Service and the endpoints. |
 | ETCD-031 | end-to-end | Connects from a Pod. |
 | ETCD-034 | envtest | Two objects with one name in two namespaces. |
