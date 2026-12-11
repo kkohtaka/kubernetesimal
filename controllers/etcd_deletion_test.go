@@ -222,6 +222,17 @@ var _ = Describe("Deleting an etcd cluster", func() {
 		Expect(virtualMachines(ctx, namespace)).To(BeEmpty())
 	})
 
+	It("[ETCD-094] completes when the SSH servers of the virtual machines present other host keys", func() {
+		e := buildThreeMembers(ctx, namespace)
+
+		machines.Answer(hostKeyMismatch)
+
+		Expect(k8sClient.Delete(ctx, e)).To(Succeed())
+
+		Expect(goneAfterTheMachines(ctx, e, buildWithin)).To(Succeed())
+		Expect(virtualMachines(ctx, namespace)).To(BeEmpty())
+	})
+
 	It("[ETCD-071] completes when etcd in the virtual machines is not running and the cluster has lost its quorum",
 		func() {
 			e := buildThreeMembers(ctx, namespace)

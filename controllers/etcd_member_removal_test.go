@@ -110,6 +110,21 @@ var _ = Describe("Removing a member of an etcd cluster", func() {
 		Expect(m.deletedMachines()).To(Equal(m.leftMembers()))
 	})
 
+	It("[ETCD-094] removes a member whose SSH server presents another host key, through the members that remain",
+		func() {
+			e, m := buildModel()
+			// Whichever member the operator removes, its SSH server does not prove the host key of the member.
+			machines.Answer(hostKeyMismatch)
+
+			changeEtcd(ctx, e, withReplicas(2))
+
+			m.drive(anyMember, settledAt(ctx, m, e, 2, "3.5.1"))
+			Expect(m.recordedViolations()).To(BeEmpty())
+			Expect(m.leftMembers()).To(HaveLen(1))
+			Expect(m.removedThroughTheCluster()).To(Equal(1))
+			Expect(m.deletedMachines()).To(Equal(m.leftMembers()))
+		})
+
 	It("[ETCD-053] removes a member whose virtual machine never finishes a command, through the members that remain",
 		func() {
 			e, m := buildModel()
