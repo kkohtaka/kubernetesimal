@@ -129,7 +129,7 @@ func provisionEtcdMember(
 	var port int32
 	for i := range peerService.Spec.Ports {
 		if peerService.Spec.Ports[i].Name == serviceNameSSH {
-			port = peerService.Spec.Ports[i].TargetPort.IntVal
+			port = peerService.Spec.Ports[i].Port
 			break
 		}
 	}
@@ -426,7 +426,7 @@ func runLeaveScript(
 	var port int32
 	for i := range peerService.Spec.Ports {
 		if peerService.Spec.Ports[i].Name == serviceNameSSH {
-			port = peerService.Spec.Ports[i].TargetPort.IntVal
+			port = peerService.Spec.Ports[i].Port
 			break
 		}
 	}

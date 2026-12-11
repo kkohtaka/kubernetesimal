@@ -80,7 +80,7 @@ func reconcilePeerService(
 		k8s_service.WithPort(serviceNameEtcd, servicePortEtcd, serviceContainerPortEtcd),
 		k8s_service.WithPort(serviceNamePeer, servicePortPeer, serviceContainerPortPeer),
 		k8s_service.WithPort(serviceNameSSH, servicePortSSH, serviceContainerPortSSH),
-		k8s_service.WithSelector("app.kubernetes.io/name", "virtualmachineimage"),
+		k8s_service.WithSelector("app.kubernetes.io/name", "virtualmachineinstance"),
 		k8s_service.WithSelector("app.kubernetes.io/instance", newVirtualMachineInstanceName(obj)),
 		k8s_service.WithSelector("app.kubernetes.io/part-of", "etcd"),
 	); err != nil {

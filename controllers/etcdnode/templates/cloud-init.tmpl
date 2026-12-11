@@ -1,4 +1,4 @@
-{{ define "cloud-init.tmpl" }}
+{{ define "cloud-init.tmpl" -}}
 #cloud-config
 {{- if .LoginPassword }}
 password: {{ quote .LoginPassword }}

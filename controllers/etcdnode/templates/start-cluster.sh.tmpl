@@ -1,4 +1,4 @@
-{{ define "start-cluster.sh.tmpl" }}
+{{ define "start-cluster.sh.tmpl" -}}
 #!/usr/bin/env bash
 
 if etcdadm version --short | grep -F 'v{{ .EtcdadmVersion }}'; then
