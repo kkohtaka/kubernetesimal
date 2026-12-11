@@ -257,18 +257,14 @@ new permission, because the controller that creates the Secret of ETCD-091 alrea
 
 ## Differences from the current behavior
 
-The requirements above describe the intended behavior. The code does not meet these today:
+The requirements above describe the intended behavior. The code meets all of them, and every one is claimed by a
+test that passes.
 
-| Requirement | Today |
-|---|---|
-| ETCD-092 | The operator accepts any host key, and authenticates and runs its commands on any server that answers at the address of the member. |
-| ETCD-093 | A member is set up on whatever server answers, whatever host key it presents, and also when the Secret of ETCD-091 is missing. |
-
-ETCD-094 holds today, because no host key is checked, but it is not claimed by any test yet.
-Every other requirement that is not in the table is claimed by a test that passes. The table was last checked against
-the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of
-ETCD-090 and ETCD-091 were removed on 2026-12-10, when the code came to meet them. The row of ETCD-093 was checked
-again on 2026-12-10. ETCD-082 was found to hold on 2026-12-11, when a test came to claim it.
+The table of differences was last checked against the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on
+2026-12-09, and the rows of ETCD-017 to ETCD-019 and of ETCD-090 and ETCD-091 were removed on 2026-12-10, when the
+code came to meet them. ETCD-082 was found to hold on 2026-12-11, when a test came to claim it. The rows of ETCD-092
+and ETCD-093 were removed on 2026-12-11, when the operator came to check the host keys of members, and ETCD-094 came
+to be claimed.
 
 ## Known limitations
 

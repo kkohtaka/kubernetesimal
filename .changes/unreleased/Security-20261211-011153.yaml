@@ -1,0 +1,3 @@
+kind: Security
+body: 'The operator now checks the SSH host key of every etcd member before it logs in: it runs its setup and leave scripts only on a server that proves it holds the Ed25519 host key that the operator generated for that member, kept in the Secret ssh-host-keypair-<member>. To any other server it neither authenticates nor sends a command, and it logs an error and tries again. A member whose Secret ssh-host-keypair-<member> is missing is no longer logged in to, which includes members created by an earlier version of the operator: they keep running, and only the best-effort leave script is skipped when they are removed.'
+time: 2026-12-11T01:11:53.805927996Z
