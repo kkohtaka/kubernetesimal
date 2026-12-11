@@ -56,9 +56,12 @@ type fakeKubeVirt struct {
 	addresses int
 }
 
-// podNetwork is the range that the fake KubeVirt takes the addresses of the machines from. The API server of envtest gives Services
-// cluster addresses from 10.0.0.0/24, so the two never meet.
+// podNetwork is the range that the fake KubeVirt takes the addresses of the machines from. The API server of envtest
+// gives Services cluster addresses from serviceNetwork, so the two never meet.
 const podNetwork = "10.244"
+
+// serviceNetwork is the range of the cluster addresses of Services in envtest.
+const serviceNetwork = "10.0.0.0/16"
 
 // nextAddress returns an address in the Pod network that no machine has had before.
 func (k *fakeKubeVirt) nextAddress() string {
