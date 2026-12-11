@@ -33,6 +33,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -45,6 +46,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/hash"
 	"github.com/kkohtaka/kubernetesimal/intconv"
 	k8s_etcdnodeset "github.com/kkohtaka/kubernetesimal/k8s/etcdnodeset"
@@ -86,7 +88,9 @@ func reconcileEtcdNodeSets(
 		}
 		*status.CollisionCount++
 		logger.V(2).Info("Found a hash collision", "collisionCount", *status.CollisionCount)
-		return status, nil
+		// Nothing that the controller watches changes after a collision, so it tries again by itself, with the new
+		// collision count in the status.
+		return status, errors.NewRequeueError("found a hash collision").WithDelay(time.Second)
 	}
 	status.Revision = &newRevision
 
