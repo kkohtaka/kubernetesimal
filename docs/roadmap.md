@@ -1,9 +1,12 @@
 # Roadmap
 
 Kubernetesimal builds Kubernetes clusters on top of Kubernetes, using KubeVirt virtual machines. Today it manages
-etcd clusters only. This roadmap takes it from there to a complete cluster created from a single resource.
+etcd clusters only. This roadmap takes it from there to a complete, conformant cluster created from a single
+resource, and then to the final goal ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)): a cluster that
+hosts KubeVirt and kubernetesimal itself and manages its own etcd, control plane, and nodes.
 
 Milestones are worked on in order. Each one ends when its exit criteria hold, not when its list of work is done.
+Each milestone adds one new capability, and an end-to-end test shows it.
 Work follows the specification workflow in [`docs/specs`](specs/README.md), and decisions that shape more than one
 milestone are recorded in [`docs/adr`](adr/README.md).
 
@@ -13,8 +16,11 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | Not started |
 | [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Not started |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Not started |
-| [M4](#m4-worker-nodes) | Pods run. | Not started |
-| [M5](#m5-one-cluster-resource) | One resource creates and upgrades a whole cluster. | Not started |
+| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Not started |
+| [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Not started |
+| [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
+| [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
+| [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
 
 ## M0. Revive the foundation
 
@@ -109,40 +115,92 @@ in virtual machines. The PKI design of M2 depends on it.
 - An end-to-end test creates a control plane and `kubectl get namespaces` succeeds against it.
 - The control plane survives the loss of one of its replicas.
 
-## M4. Worker nodes
+## M4. A conformant cluster
 
-**Goal:** Pods run.
+**Goal:** Worker nodes join, and the cluster passes Kubernetes conformance.
 
 - Node pools of virtual machines, reusing the Deployment, Set, and Node structure of the etcd layer.
 - Nodes that join the cluster by themselves.
 - A network plugin, so that nodes become ready.
+- Kubernetes conformance tests against a cluster the operator created. Which tool runs them,
+  [hydrophone](https://github.com/kubernetes-sigs/hydrophone) or [Sonobuoy](https://sonobuoy.io), is decided in
+  this milestone.
+- In CI, every pull request runs a short smoke subset of the `[Conformance]` tests, such as those of Pods, Services,
+  DNS, and RBAC. The full run is scheduled on a self-hosted runner on the local dev machine instead: it takes one to
+  two hours and needs at least two schedulable nodes, which does not fit GitHub-hosted runners.
 
 **Exit criteria:**
 
-- An end-to-end test creates a node pool and a Pod on it reaches `Running`.
+- A full conformance run passes once against a cluster the operator created.
+- The scheduled full conformance run on the self-hosted runner is green.
+- Pull requests run the smoke subset of the conformance tests in CI.
 - Scaling a node pool up and down adds and drains nodes.
 
 ## M5. One cluster resource
 
-**Goal:** One resource creates and upgrades a whole cluster.
+**Goal:** One resource creates a whole cluster, and it stays conformant in CI.
 
 - A `Cluster` resource that owns etcd, the control plane, and the node pools.
-- Upgrades of the Kubernetes version, in the order the components require.
-- Backup and restore of etcd.
-- Promotion of the API from `v1alpha1` to `v1beta1`, with conversion.
 
 **Exit criteria:**
 
 - One manifest creates a working cluster in an end-to-end test.
-- The same test upgrades the cluster by one minor version without losing workloads.
+- The conformance checks of M4 keep passing in CI against a cluster created this way.
+
+## M6. Day-2 operations
+
+**Goal:** Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to
+`v1beta1`.
+
+- Upgrades of the Kubernetes version, in the order the components require.
+- Backup and restore of etcd.
+- Rotation of the certificates of the control plane.
+- Promotion of the API from `v1alpha1` to `v1beta1`, with conversion.
+
+**Exit criteria:**
+
+- An end-to-end test upgrades a cluster by one minor version without losing workloads, and conformance still passes
+  after the upgrade.
 - A cluster is restored from a backup in an end-to-end test.
+
+## M7. Manage an existing cluster
+
+**Goal:** Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster.
+This is stage 1 of self-hosting ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)).
+
+- Physical machines that kubernetesimal does not create join the cluster as worker nodes, next to node pools of
+  virtual machines.
+- The control plane runs where the management cluster can host it.
+- KubeVirt runs on the managed cluster.
+
+**Exit criteria:**
+
+- A node that the operator did not create joins the cluster in an end-to-end test. In CI, a virtual machine stands
+  in for the physical machine.
+- A KubeVirt virtual machine runs on the managed cluster.
+
+## M8. Self-hosting
+
+**Goal:** A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can
+move back to a management cluster. This is stage 2 of self-hosting
+([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)).
+
+- Moving kubernetesimal and its resources into the cluster it manages, and back to a management cluster.
+- Starting the cluster again after all of its machines lose power.
+
+**Exit criteria:**
+
+- An end-to-end test moves a cluster to self-hosting and back to a management cluster.
+- An end-to-end test restarts all nodes of a self-hosted cluster, and the cluster comes back.
 
 ## Open decisions
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| Control plane as Pods or in virtual machines | End of M1 | An ADR |
+| Control plane as Pods or in virtual machines ([#298](https://github.com/kkohtaka/kubernetesimal/issues/298)). It should take the self-hosting goal of [#403](https://github.com/kkohtaka/kubernetesimal/issues/403) into account. | End of M1 | An ADR |
 | What replaces etcdadm | Start of M2 | An ADR |
+| Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
+| How the control plane moves between the management cluster and the self-hosted cluster | Start of M7 | An ADR |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
 release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
