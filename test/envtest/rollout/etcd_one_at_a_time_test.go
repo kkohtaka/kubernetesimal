@@ -248,7 +248,10 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 
 	It("[ETCD-066] keeps the members while none of them is ready when the replicas are decreased", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(2))
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
+		// The cluster can look settled at two members while the first member is still one of them, just before the
+		// operator adds the next member and removes the first one (ETCD-065). Made not ready then, the two members
+		// would keep that replacement from ever ending, so the spec starts only once the first member is gone.
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
 		members := m.Members()
 
 		m.Set(func(m *harness.MemberModel) { m.MinReady = 1 })
