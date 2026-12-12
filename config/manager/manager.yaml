@@ -48,13 +48,15 @@ spec:
           initialDelaySeconds: 5
           periodSeconds: 10
         resources:
-          # Provisional: these are the values that the experiments of ADR 0003 ran with. They are going to be set
-          # from a measurement of what the operator uses.
+          # Set from a measurement (INST-008): through the whole end-to-end suite, which creates, resizes, and
+          # deletes clusters of up to three members, the container used at most 26 MiB of memory and 0.9 CPUs for a
+          # moment, and about 0.05 CPUs otherwise. The limit leaves room for a larger cluster, since the operator
+          # caches every Secret and Service of the cluster: raise it when the cluster holds many of them.
           limits:
             cpu: "1"
-            memory: 512Mi
+            memory: 256Mi
           requests:
             cpu: 100m
-            memory: 128Mi
+            memory: 64Mi
       serviceAccountName: controller-manager
       terminationGracePeriodSeconds: 10
