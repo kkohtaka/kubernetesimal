@@ -1,0 +1,3 @@
+kind: Changed
+body: 'The operator''s container now requests 64Mi of memory and is limited to 256Mi, instead of 128Mi and 512Mi. The values come from a measurement: the operator used at most 26 MiB while it created, resized, and deleted etcd clusters of up to three members. Raise the limit if the cluster holds many Secrets or Services, which the operator caches.'
+time: 2026-12-12T01:22:49.914870549Z
