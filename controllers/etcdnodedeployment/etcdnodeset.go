@@ -105,12 +105,16 @@ func reconcileEtcdNodeSets(
 		return nil, err
 	}
 
-	if deploymentComplete(deployment, spec, status) {
+	// Whether the deployment is complete is decided on the status that this reconcile computes from the EtcdNodeSets,
+	// not on the status that an earlier reconcile stored. A change of its own status does not reconcile the
+	// deployment again, so the reconcile that first sees the old EtcdNodeSets at zero replicas may be the last one.
+	newStatus := syncRolloutStatus(ctx, deployment, status, allSets, newSet)
+	if deploymentComplete(deployment, spec, newStatus) {
 		if err := cleanupDeployment(ctx, c, spec, oldSets); err != nil {
 			return nil, err
 		}
 	}
-	return syncRolloutStatus(ctx, deployment, status, allSets, newSet), nil
+	return newStatus, nil
 }
 
 // etcdNodeCounts counts the EtcdNodes of one EtcdNodeSet.

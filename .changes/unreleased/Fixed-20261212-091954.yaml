@@ -1,0 +1,3 @@
+kind: Fixed
+body: Old EtcdNodeSets beyond the revision history limit are now removed after every rollout. Before, one could be left behind when the last reconcile of the rollout saw its replicas drop to zero.
+time: 2026-12-12T09:19:54.376573425Z
