@@ -1021,6 +1021,9 @@ func TestEtcdThreeMembers(t *testing.T) {
 	const name = "three"
 	clientSecret := "api-client-" + name
 
+	// INST-008 is about the time from here until the cluster has three ready members.
+	operatorBefore := readOperatorContainer(t)
+	usage := startOperatorUsage(t)
 	createEtcd(t, name, 1)
 	// Settling first lets the operator replace the first member before the scaling starts: see settleTime.
 	before := waitUntilSettled(t, name, 1)
@@ -1037,6 +1040,22 @@ func TestEtcdThreeMembers(t *testing.T) {
 	problems := watchScaleUp(t, name, 3, existing)
 	members := waitUntilSettled(t, name, 3)
 	logResourceUsage(t)
+	usage.stop(t, "creating a cluster of three members")
+	operatorAfter := readOperatorContainer(t)
+
+	t.Run("[INST-008] while it creates an etcd cluster of three members, the operator's container is not restarted",
+		func(t *testing.T) {
+			if operatorAfter.UID != operatorBefore.UID {
+				t.Errorf("the operator's Pod %s was replaced by %s while it created the cluster",
+					operatorBefore.Pod, operatorAfter.Pod)
+			}
+			if operatorAfter.RestartCount != operatorBefore.RestartCount {
+				t.Errorf("the operator's container was restarted %d times while it created the cluster; the last "+
+					"one ended with %s", operatorAfter.RestartCount-operatorBefore.RestartCount,
+					operatorAfter.LastState)
+			}
+		})
+	usage = startOperatorUsage(t)
 
 	t.Run("[ETCD-025][ETCD-050] increasing the replicas adds members one at a time, each after the previous one is "+
 		"ready, and keeps the member that exists", func(t *testing.T) {
@@ -1180,6 +1199,16 @@ func TestEtcdThreeMembers(t *testing.T) {
 	t.Run("[ETCD-070] deleting the Etcd object deletes the virtual machine, the cluster Service, and the Secrets, "+
 		"and the Etcd object goes last", func(t *testing.T) {
 		verifyDeletion(t, name)
+	})
+	usage.stop(t, "replacing, removing, and deleting the members")
+
+	// The operator has created, resized, and deleted clusters by now, here and in TestEtcdOneMember, and its log
+	// covers all of it since it was installed.
+	t.Run("[INST-010] while it creates, resizes, and deletes an etcd cluster, the API server refuses none of the "+
+		"operator's requests for lack of permission", func(t *testing.T) {
+		for _, line := range refusedRequests(operatorLog(t)) {
+			t.Errorf("the API server refused a request of the operator: %s", line)
+		}
 	})
 }
 
