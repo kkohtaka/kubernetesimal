@@ -49,7 +49,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/onsi/ginkgo"
+	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"go.opentelemetry.io/otel/trace"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
@@ -196,7 +196,7 @@ func Run(t *testing.T, description string) {
 	}
 	t.Setenv("SSL_CERT_FILE", bundle)
 
-	ginkgo.BeforeSuite(setUp, 60)
+	ginkgo.BeforeSuite(setUp)
 	ginkgo.AfterSuite(tearDown)
 	ginkgo.RunSpecs(t, description)
 }

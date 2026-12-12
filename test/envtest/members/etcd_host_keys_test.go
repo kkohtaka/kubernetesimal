@@ -32,7 +32,7 @@ import (
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
-	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
