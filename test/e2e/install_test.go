@@ -39,6 +39,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -403,3 +404,177 @@ func TestNoTraces(t *testing.T) {
 		}
 	})
 }
+
+// operatorContainer is the state of the operator's container at one moment.
+type operatorContainer struct {
+	Pod          string
+	UID          string
+	Node         string
+	RestartCount int
+	// LastState is how the previous container of the Pod ended, if it was restarted.
+	LastState string
+}
+
+// readOperatorContainer reads the state of the container of the operator. The operator runs one replica.
+func readOperatorContainer(t *testing.T) operatorContainer {
+	t.Helper()
+	var pods struct {
+		Items []struct {
+			Metadata struct {
+				Name              string `json:"name"`
+				UID               string `json:"uid"`
+				DeletionTimestamp string `json:"deletionTimestamp"`
+			} `json:"metadata"`
+			Spec struct {
+				NodeName string `json:"nodeName"`
+			} `json:"spec"`
+			Status struct {
+				ContainerStatuses []struct {
+					Name         string          `json:"name"`
+					RestartCount int             `json:"restartCount"`
+					LastState    json.RawMessage `json:"lastState"`
+				} `json:"containerStatuses"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	raw := mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector, "-o", "json"))
+	if err := json.Unmarshal([]byte(raw), &pods); err != nil {
+		t.Fatal(err)
+	}
+	var containers []operatorContainer
+	for _, pod := range pods.Items {
+		if pod.Metadata.DeletionTimestamp != "" {
+			continue
+		}
+		for _, status := range pod.Status.ContainerStatuses {
+			if status.Name != operatorContainerName {
+				continue
+			}
+			containers = append(containers, operatorContainer{
+				Pod:          pod.Metadata.Name,
+				UID:          pod.Metadata.UID,
+				Node:         pod.Spec.NodeName,
+				RestartCount: status.RestartCount,
+				LastState:    string(status.LastState),
+			})
+		}
+	}
+	if len(containers) != 1 {
+		t.Fatalf("the operator has the containers %+v, want one", containers)
+	}
+	return containers[0]
+}
+
+// operatorContainerName is the name of the operator's container in its Pod.
+const operatorContainerName = "manager"
+
+// operatorUsage samples how much memory and CPU the operator's container uses, as the kubelet of its node reports
+// them, until it is stopped. The samples are the measurement that the operator's requests and limits are set from.
+type operatorUsage struct {
+	once    sync.Once
+	stopped chan struct{}
+	done    chan struct{}
+	samples int
+	// peakMemory and peakCPU are the largest working set in bytes and the largest use of CPU in cores.
+	peakMemory uint64
+	peakCPU    float64
+	failures   []string
+}
+
+// startOperatorUsage starts sampling the use of the operator's container every few seconds.
+func startOperatorUsage(t *testing.T) *operatorUsage {
+	t.Helper()
+	container := readOperatorContainer(t)
+	u := &operatorUsage{stopped: make(chan struct{}), done: make(chan struct{})}
+	// A test that fails before it stops the sampling stops it here.
+	t.Cleanup(u.halt)
+	go func() {
+		defer close(u.done)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			u.sample(container)
+			select {
+			case <-u.stopped:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return u
+}
+
+// halt stops the sampling and waits for the last sample.
+func (u *operatorUsage) halt() {
+	u.once.Do(func() { close(u.stopped) })
+	<-u.done
+}
+
+func (u *operatorUsage) sample(container operatorContainer) {
+	var summary struct {
+		Pods []struct {
+			PodRef struct {
+				UID string `json:"uid"`
+			} `json:"podRef"`
+			Containers []struct {
+				Name string `json:"name"`
+				CPU  struct {
+					UsageNanoCores uint64 `json:"usageNanoCores"`
+				} `json:"cpu"`
+				Memory struct {
+					WorkingSetBytes uint64 `json:"workingSetBytes"`
+				} `json:"memory"`
+			} `json:"containers"`
+		} `json:"pods"`
+	}
+	raw, err := output(kubectl("get", "--raw", "/api/v1/nodes/"+container.Node+"/proxy/stats/summary"))
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &summary)
+	}
+	if err != nil {
+		u.failures = append(u.failures, err.Error())
+		return
+	}
+	for _, pod := range summary.Pods {
+		if pod.PodRef.UID != container.UID {
+			continue
+		}
+		for _, c := range pod.Containers {
+			if c.Name != operatorContainerName {
+				continue
+			}
+			u.samples++
+			u.peakMemory = max(u.peakMemory, c.Memory.WorkingSetBytes)
+			u.peakCPU = max(u.peakCPU, float64(c.CPU.UsageNanoCores)/1e9)
+		}
+	}
+}
+
+// stop stops sampling and logs the peaks. The use is for the record: failing to read it fails nothing.
+func (u *operatorUsage) stop(t *testing.T, during string) {
+	t.Helper()
+	u.halt()
+	if len(u.failures) > 0 {
+		t.Logf("the use of the operator's container could not be read %d times, first: %s", len(u.failures),
+			u.failures[0])
+	}
+	const mebibyte = 1 << 20
+	t.Logf("while %s, the operator's container used at most %.1f MiB of memory (working set) and %.3f CPUs, "+
+		"in %d samples", during, float64(u.peakMemory)/mebibyte, u.peakCPU, u.samples)
+}
+
+// refusedRequests returns the lines of the operator's log that report a request that the API server refused for lack
+// of permission. The API server answers such a request with the reason Forbidden, whose message is "<resource> is
+// forbidden: User ... cannot <verb> resource ...". client-go logs it when a watch or a list fails, the controllers
+// log it when a reconciliation fails, and the event recorder when an event is rejected.
+func refusedRequests(log string) []string {
+	var refused []string
+	for _, line := range strings.Split(log, "\n") {
+		if forbidden.MatchString(line) {
+			refused = append(refused, line)
+		}
+	}
+	return refused
+}
+
+var forbidden = regexp.MustCompile(`(?i)\bforbidden\b`)
