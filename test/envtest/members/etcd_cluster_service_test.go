@@ -22,13 +22,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controllers
+package members
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -58,7 +60,7 @@ type endpoint struct {
 func clusterEndpoints(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) func() ([]endpoint, error) {
 	return func() ([]endpoint, error) {
 		var slices discoveryv1.EndpointSliceList
-		if err := k8sClient.List(
+		if err := harness.K8sClient.List(
 			ctx,
 			&slices,
 			client.InNamespace(e.Namespace),
@@ -96,10 +98,10 @@ func readyAddresses(endpoints []endpoint) []string {
 }
 
 // reconciledEndpoints asks the operator to reconcile an Etcd object, and returns the endpoints of its cluster
-// Service. See reconciledStatus for why the test has to ask.
+// service. See ReconciledStatus for why the test has to ask.
 func reconciledEndpoints(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) func() ([]endpoint, error) {
 	return func() ([]endpoint, error) {
-		if _, err := reconciledStatus(ctx, e)(); err != nil {
+		if _, err := harness.ReconciledStatus(ctx, e)(); err != nil {
 			return nil, err
 		}
 		return clusterEndpoints(ctx, e)()
@@ -110,9 +112,9 @@ func reconciledEndpoints(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) fu
 func machineAddress(ctx context.Context, node *kubernetesimalv1alpha1.EtcdNode) string {
 	var address string
 	EventuallyWithOffset(1, func() string {
-		address = addressOf(getVirtualMachine(ctx, node))
+		address = harness.AddressOf(harness.GetVirtualMachine(ctx, node))
 		return address
-	}, timeout, interval).ShouldNot(BeEmpty())
+	}, harness.Timeout, harness.Interval).ShouldNot(BeEmpty())
 	return address
 }
 
@@ -124,29 +126,29 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		resetFakes()
-		namespace = newNamespace(ctx)
+		harness.ResetFakes()
+		namespace = harness.NewNamespace(ctx)
 	})
 
 	AfterEach(func() {
-		resetFakes()
+		harness.ResetFakes()
 	})
 
 	It("sends clients to the address of a ready member's virtual machine, on port 2379, and not to a Service", func() {
-		e := newEtcd(ctx, namespace)
-		node, peerAddress := waitForNode(ctx, namespace)
+		e := harness.NewEtcd(ctx, namespace)
+		node, peerAddress := harness.WaitForNode(ctx, namespace)
 		vmAddress := machineAddress(ctx, node)
 
-		answerForMember(fmt.Sprintf("%s:2379", peerAddress))
-		Eventually(nodeStatus(ctx, node), timeout, interval).
+		harness.AnswerForMember(fmt.Sprintf("%s:2379", peerAddress))
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 			Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
 
-		Eventually(reconciledEndpoints(ctx, e), timeout, time.Second).
+		Eventually(reconciledEndpoints(ctx, e), harness.Timeout, time.Second).
 			Should(ConsistOf(endpoint{Address: vmAddress, Port: 2379, Ready: true}))
 
 		// Kubernetes does not route to the cluster address of another Service through an endpoint.
 		var services corev1.ServiceList
-		Expect(k8sClient.List(ctx, &services, client.InNamespace(namespace))).To(Succeed())
+		Expect(harness.K8sClient.List(ctx, &services, client.InNamespace(namespace))).To(Succeed())
 		Expect(services.Items).NotTo(BeEmpty())
 		for _, service := range services.Items {
 			Expect(service.Spec.ClusterIPs).NotTo(ContainElement(vmAddress))
@@ -154,36 +156,36 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 	})
 
 	It("[ETCD-032] sends no new clients to a member that is not ready, or that is being removed", func() {
-		e := newEtcd(ctx, namespace)
-		node, peerAddress := waitForNode(ctx, namespace)
+		e := harness.NewEtcd(ctx, namespace)
+		node, peerAddress := harness.WaitForNode(ctx, namespace)
 		vmAddress := machineAddress(ctx, node)
-		Eventually(nodeStatus(ctx, node), timeout, interval).
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 			Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
 
 		By("having a member that is not ready")
-		Eventually(reconciledEndpoints(ctx, e), timeout, time.Second).
+		Eventually(reconciledEndpoints(ctx, e), harness.Timeout, time.Second).
 			Should(ContainElement(endpoint{Address: vmAddress, Port: 2379, Ready: false}))
 		Consistently(reconciledEndpoints(ctx, e), 3*time.Second, time.Second).
 			Should(WithTransform(readyAddresses, BeEmpty()))
 
 		By("having the member ready")
-		answerForMember(fmt.Sprintf("%s:2379", peerAddress))
-		Eventually(nodeStatus(ctx, node), timeout, interval).
+		harness.AnswerForMember(fmt.Sprintf("%s:2379", peerAddress))
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 			Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
-		Eventually(reconciledEndpoints(ctx, e), timeout, time.Second).
+		Eventually(reconciledEndpoints(ctx, e), harness.Timeout, time.Second).
 			Should(WithTransform(readyAddresses, ConsistOf(vmAddress)))
 
 		By("removing the member, which stays while the machine does not finish leaving the cluster")
-		machines.Hang(func(call commandCall) bool { return call.Command == leaveScript })
-		Expect(k8sClient.Delete(ctx, node)).To(Succeed())
+		harness.Machines.Hang(func(call harness.CommandCall) bool { return call.Command == harness.LeaveScript })
+		Expect(harness.K8sClient.Delete(ctx, node)).To(Succeed())
 		Eventually(func() ([]string, error) {
-			return commands(machines.CallsTo(peerAddress)), nil
-		}, timeout, interval).Should(ContainElement(leaveScript))
+			return harness.Commands(harness.Machines.CallsTo(peerAddress)), nil
+		}, harness.Timeout, harness.Interval).Should(ContainElement(harness.LeaveScript))
 		var removed kubernetesimalv1alpha1.EtcdNode
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(node), &removed)).To(Succeed())
+		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(node), &removed)).To(Succeed())
 		Expect(removed.DeletionTimestamp).NotTo(BeNil())
 
-		Eventually(reconciledEndpoints(ctx, e), timeout, time.Second).
+		Eventually(reconciledEndpoints(ctx, e), harness.Timeout, time.Second).
 			Should(WithTransform(readyAddresses, Not(ContainElement(vmAddress))))
 		Consistently(reconciledEndpoints(ctx, e), 3*time.Second, time.Second).
 			Should(WithTransform(readyAddresses, Not(ContainElement(vmAddress))))
@@ -191,7 +193,7 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 
 	It("[ETCD-034] reaches only its own members, and describes only them, when another namespace has its name", func() {
 		const name = "etcd"
-		other := newNamespace(ctx)
+		other := harness.NewNamespace(ctx)
 		named := func(e *kubernetesimalv1alpha1.Etcd) { e.Name = name }
 
 		type cluster struct {
@@ -201,13 +203,13 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 		}
 		var clusters []cluster
 		for _, ns := range []string{namespace, other} {
-			e := newEtcd(ctx, ns, named)
-			node, peerAddress := waitForNode(ctx, ns)
+			e := harness.NewEtcd(ctx, ns, named)
+			node, peerAddress := harness.WaitForNode(ctx, ns)
 			vmAddress := machineAddress(ctx, node)
 			memberAddress := fmt.Sprintf("%s:2379", peerAddress)
 
-			answerForMember(memberAddress)
-			Eventually(nodeStatus(ctx, node), timeout, interval).
+			harness.AnswerForMember(memberAddress)
+			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
 			clusters = append(clusters, cluster{etcd: e, node: node, vmAddress: vmAddress})
 		}
@@ -215,7 +217,7 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 
 		By("sending the clients of each cluster Service to its own member only")
 		for _, c := range clusters {
-			Eventually(reconciledEndpoints(ctx, c.etcd), timeout, time.Second).
+			Eventually(reconciledEndpoints(ctx, c.etcd), harness.Timeout, time.Second).
 				Should(ConsistOf(endpoint{Address: c.vmAddress, Port: 2379, Ready: true}))
 		}
 
@@ -224,13 +226,13 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 		memberAddresses, clusterAddresses := map[string]string{}, map[string]string{}
 		for _, c := range clusters {
 			var service corev1.Service
-			Expect(k8sClient.Get(
+			Expect(harness.K8sClient.Get(
 				ctx,
 				types.NamespacedName{Namespace: c.node.Namespace, Name: c.node.Status.PeerServiceRef.Name},
 				&service,
 			)).To(Succeed())
 			memberAddresses[c.node.Namespace] = fmt.Sprintf("%s:2379", service.Spec.ClusterIP)
-			clusterAddresses[c.node.Namespace] = getClusterAddress(ctx, c.etcd)
+			clusterAddresses[c.node.Namespace] = harness.GetClusterAddress(ctx, c.etcd)
 		}
 		answerForClusters(map[string]clusterAnswer{
 			namespace: {node: clusters[0].node, member: memberAddresses[namespace], cluster: clusterAddresses[namespace]},
@@ -238,7 +240,7 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 		})
 
 		for _, c := range clusters {
-			Eventually(reconciledStatus(ctx, c.etcd), timeout, time.Second).Should(SatisfyAll(
+			Eventually(harness.ReconciledStatus(ctx, c.etcd), harness.Timeout, time.Second).Should(SatisfyAll(
 				HaveField("ReadyReplicas", int32(1)),
 				HaveField("Conditions", ContainElement(SatisfyAll(
 					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
@@ -260,7 +262,7 @@ type clusterAnswer struct {
 // answerForClusters makes the fake etcd answer for several clusters of one member each, as answerForCluster does for
 // one. Every cluster only answers at its own addresses.
 func answerForClusters(answers map[string]clusterAnswer) {
-	etcdCluster.AnswerHealth(func(address string) (bool, error) {
+	harness.EtcdCluster.AnswerHealth(func(address string) (bool, error) {
 		for _, a := range answers {
 			if address == a.member || address == a.cluster {
 				return true, nil
@@ -268,7 +270,7 @@ func answerForClusters(answers map[string]clusterAnswer) {
 		}
 		return false, nil
 	})
-	etcdCluster.AnswerMemberList(func(address string) ([]etcdclient.Member, error) {
+	harness.EtcdCluster.AnswerMemberList(func(address string) ([]etcdclient.Member, error) {
 		for _, a := range answers {
 			if address == a.cluster {
 				return []etcdclient.Member{{Name: a.node.Name, ClientURLs: []string{"https://" + a.member}}}, nil
@@ -276,7 +278,7 @@ func answerForClusters(answers map[string]clusterAnswer) {
 		}
 		return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
 	})
-	etcdCluster.AnswerMemberStatus(func(clientURL string) error {
+	harness.EtcdCluster.AnswerMemberStatus(func(clientURL string) error {
 		for _, a := range answers {
 			if clientURL == "https://"+a.member {
 				return nil

@@ -22,11 +22,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controllers
+package members
 
 import (
 	"context"
 	"encoding/base64"
+
+	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -48,23 +50,23 @@ var _ = Describe("The objects of a member", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		resetFakes()
-		namespace = newNamespace(ctx)
+		harness.ResetFakes()
+		namespace = harness.NewNamespace(ctx)
 	})
 
 	AfterEach(func() {
-		resetFakes()
+		harness.ResetFakes()
 	})
 
 	It("label the virtual machine as a VirtualMachineInstance, and the member's Service selects it by that label", func() {
-		newEtcd(ctx, namespace)
-		node, _ := waitForNode(ctx, namespace)
-		vmi := getVirtualMachine(ctx, node)
+		harness.NewEtcd(ctx, namespace)
+		node, _ := harness.WaitForNode(ctx, namespace)
+		vmi := harness.GetVirtualMachine(ctx, node)
 
 		Expect(vmi.Labels).To(HaveKeyWithValue("app.kubernetes.io/name", "virtualmachineinstance"))
 
 		var service corev1.Service
-		Expect(k8sClient.Get(
+		Expect(harness.K8sClient.Get(
 			ctx,
 			types.NamespacedName{Namespace: namespace, Name: node.Status.PeerServiceRef.Name},
 			&service,
@@ -76,12 +78,12 @@ var _ = Describe("The objects of a member", func() {
 	})
 
 	It("start the cloud-init data and every script with its marker on the first line", func() {
-		newEtcd(ctx, namespace)
-		node, _ := waitForNode(ctx, namespace)
+		harness.NewEtcd(ctx, namespace)
+		node, _ := harness.WaitForNode(ctx, namespace)
 		Expect(node.Status.UserDataRef).NotTo(BeNil())
 
 		// cloud-init takes the data for a cloud-config only when its first line is "#cloud-config".
-		userData := getSecret(ctx, namespace, node.Status.UserDataRef.Name).Data["userdata"]
+		userData := harness.GetSecret(ctx, namespace, node.Status.UserDataRef.Name).Data["userdata"]
 		Expect(string(userData)).To(HavePrefix("#cloud-config\n"))
 
 		// The kernel runs a script with the interpreter of its first line only when that line starts with "#!".

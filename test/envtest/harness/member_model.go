@@ -1,0 +1,717 @@
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+package harness
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
+	kubevirtv1 "kubevirt.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
+)
+
+const (
+	joinScript = "sudo /opt/bin/join-cluster.sh"
+
+	// BuildWithin is how long a test lets the operator build or change a cluster. Every member waits for the probe
+	// of its machine, which comes every five seconds while the member is not ready.
+	BuildWithin = 5 * time.Minute
+
+	// Settle is how long a test waits before it makes a member ready. It gives the operator the chance to add or
+	// remove another member in the meantime, which the model of the cluster would record.
+	Settle = 2 * time.Second
+)
+
+// etcdVersionPattern finds the etcd version in the scripts that set up etcd on a member.
+var etcdVersionPattern = regexp.MustCompile(`--version=([0-9]+\.[0-9]+\.[0-9]+)`)
+
+// MemberModel plays the part of the etcd cluster of one Etcd object, as its members see it. A member joins the
+// member list when the operator runs the start or the join script on its machine. It leaves the member list when the
+// operator asks the cluster to remove it, or runs the leave script on its machine, which removes it as well. A member
+// answers a health check once the test makes it ready. The cluster answers health checks and member lists through its
+// Service while one of its members is ready, and removes a member through its Service while another member is ready,
+// since the Service no longer reaches a member that is being removed.
+//
+// The model lets a member join a cluster that has no members, which etcd does not. That matters only for the first
+// member of a new cluster, which the operator may remove before its replacement has joined: see
+// https://github.com/kkohtaka/kubernetesimal/issues/350.
+//
+// One ready member is the leader. A member that is not ready does not stay the leader, and the cluster elects the ready
+// member that joined first when it needs a leader. So the leader is an old member while a replacement goes on, until
+// it hands the leadership to another member. A member answers which member it takes to be the leader while it is ready, and the
+// leader hands the leadership to another ready member when the operator asks it to. When the leader leaves the member
+// list, the cluster has no leader until it elects a new one, and in the meantime no member answers a health check
+// as ready, which is what etcd does.
+//
+// The model records every moment at which the cluster breaks a rule that a test turns on. The rules are checked when
+// a member joins or leaves, and when the operator deletes a virtual machine, which is when they can break.
+type MemberModel struct {
+	ctx            context.Context
+	Namespace      string
+	clusterAddress string
+
+	mu sync.Mutex
+	// listed holds the names of the members in the member list.
+	listed map[string]bool
+	// Ready holds the names of the members whose etcd answers.
+	Ready map[string]bool
+	// leaving holds the names of the members whose leave script is running.
+	leaving map[string]bool
+	// Left holds the names of the members that have left the member list, in order.
+	Left []string
+	// ids holds the ID that the cluster gave each member that has joined, by name.
+	ids map[string]uint64
+	// lastID is the last ID that the cluster gave a member.
+	lastID uint64
+	// ClusterDown makes the cluster not answer through its Service, whatever its members do.
+	ClusterDown bool
+	// Removals is the number of members that the operator removed through the cluster.
+	Removals int
+	// MachinesDeleted holds the names of the members whose virtual machines the operator deleted, in order.
+	MachinesDeleted []string
+	// leader is the name of the member that was the leader when the cluster last looked. Use currentLeader.
+	leader string
+	// transfers holds the names of the members that handed the leadership to another member, in order.
+	transfers []string
+	// RefuseLeaderMove makes the leader refuse to hand the leadership to another member.
+	RefuseLeaderMove bool
+
+	// LeaveTakes is how long the leave script runs.
+	LeaveTakes time.Duration
+	// JoinOnlyWhenReady turns on the rule of ETCD-025: a member joins only when every other member is ready.
+	JoinOnlyWhenReady bool
+	// LeaveOneAtATime turns on the rule of ETCD-051: a member starts leaving only when no other member is leaving.
+	LeaveOneAtATime bool
+	// MinReady turns on the first rule of ETCD-061, when it is not zero: the cluster keeps at least this many ready
+	// members when one leaves.
+	MinReady int
+	// MaxMembers turns on the second rule of ETCD-061, when it is not zero: the cluster has at most this many
+	// members when one joins.
+	MaxMembers int
+	// LeaveBeforeMachineGoes turns on the rule of ETCD-052: the virtual machine of a member is deleted only after the
+	// member left the member list.
+	LeaveBeforeMachineGoes bool
+
+	violations []string
+}
+
+// NewEtcdWithModel creates an Etcd object, as NewEtcd does, together with the model of its cluster.
+//
+// The model answers for the machines and the cluster before the object exists, so that it records every script that
+// the operator runs, the start script of the first member included. The cluster address is known only once the
+// operator has created the cluster Service, so the model learns it then. Until it does, the cluster does not answer
+// through its Service, which is what a cluster without a ready member does.
+func NewEtcdWithModel(
+	ctx context.Context,
+	namespace string,
+	changes ...func(*kubernetesimalv1alpha1.Etcd),
+) (*kubernetesimalv1alpha1.Etcd, *MemberModel) {
+	m := &MemberModel{
+		ctx:       ctx,
+		Namespace: namespace,
+		listed:    map[string]bool{},
+		Ready:     map[string]bool{},
+		leaving:   map[string]bool{},
+		ids:       map[string]uint64{},
+	}
+	Machines.Answer(m.Run)
+	EtcdCluster.AnswerHealth(m.health)
+	EtcdCluster.AnswerMemberList(m.memberList)
+	EtcdCluster.AnswerMemberStatus(func(string) error { return nil })
+	EtcdCluster.AnswerMemberRemove(m.memberRemove)
+	EtcdCluster.AnswerLeader(m.leaderAt)
+	EtcdCluster.AnswerMoveLeader(m.moveLeader)
+	Writes.BeforeDelete(m.BeforeDelete)
+
+	e := NewEtcd(ctx, namespace, changes...)
+	address := GetClusterAddress(ctx, e)
+	m.Set(func(m *MemberModel) { m.clusterAddress = address })
+	return e, m
+}
+
+func (m *MemberModel) Set(change func(*MemberModel)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	change(m)
+}
+
+// NameAt returns the name of the member of the cluster whose machine has an address, or nothing for a machine of
+// another cluster. The operator reaches the machine of a member through the cluster address of its peer Service, which
+// its EtcdNode owns.
+//
+// The peer Service is found by its address and its owner, and not through the status of the EtcdNode: the operator can
+// run a script on a machine in the same pass in which it creates the peer Service, before the status names it.
+func (m *MemberModel) NameAt(address string) string {
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		address = host
+	}
+	var services corev1.ServiceList
+	if err := K8sClient.List(m.ctx, &services, client.InNamespace(m.Namespace)); err != nil {
+		return ""
+	}
+	for i := range services.Items {
+		service := &services.Items[i]
+		if service.Spec.ClusterIP != address {
+			continue
+		}
+		for _, owner := range service.OwnerReferences {
+			if owner.Kind == "EtcdNode" {
+				return owner.Name
+			}
+		}
+	}
+	return ""
+}
+
+func (m *MemberModel) violate(format string, args ...any) {
+	m.violations = append(m.violations, fmt.Sprintf(format, args...))
+}
+
+// Run is what the machines of the cluster do with a command.
+func (m *MemberModel) Run(call CommandCall) error {
+	name := m.NameAt(call.Address)
+	if name == "" {
+		return nil
+	}
+	switch call.Command {
+	case StartScript, joinScript:
+		m.join(name)
+	case LeaveScript:
+		m.leave(name)
+	}
+	return nil
+}
+
+func (m *MemberModel) join(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.listed[name] {
+		// The operator ran the script again on a machine whose member has joined already.
+		return
+	}
+	if m.JoinOnlyWhenReady {
+		for other := range m.listed {
+			if !m.Ready[other] {
+				m.violate("%s joined while %s was not ready", name, other)
+			}
+		}
+	}
+	m.listed[name] = true
+	m.lastID++
+	m.ids[name] = m.lastID
+	if m.MaxMembers > 0 && len(m.listed) > m.MaxMembers {
+		m.violate("%s joined and made %d members, more than %d", name, len(m.listed), m.MaxMembers)
+	}
+}
+
+// leave takes a member out of the member list, which takes LeaveTakes. A member that is not in the member list, or
+// that is leaving already, does not leave again.
+func (m *MemberModel) leave(name string) {
+	m.mu.Lock()
+	if !m.listed[name] || m.leaving[name] {
+		m.mu.Unlock()
+		return
+	}
+	if m.LeaveOneAtATime {
+		for other := range m.leaving {
+			m.violate("%s started leaving while %s was still in the member list", name, other)
+		}
+	}
+	m.leaving[name] = true
+	takes := m.LeaveTakes
+	m.mu.Unlock()
+
+	time.Sleep(takes)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.leaving, name)
+	if !m.listed[name] {
+		return
+	}
+	wasLeader := m.currentLeader() == name
+	delete(m.listed, name)
+	delete(m.Ready, name)
+	m.Left = append(m.Left, name)
+	if wasLeader {
+		m.leader = ""
+	}
+	if m.MinReady > 0 {
+		if wasLeader {
+			m.violate("%s left while it was the leader, and no member was ready until the cluster elected another "+
+				"leader", name)
+		} else if ready := m.readyCount(); ready < m.MinReady {
+			m.violate("%s left and left %d ready members, fewer than %d", name, ready, m.MinReady)
+		}
+	}
+}
+
+// currentLeader returns the name of the leader, or nothing while the cluster has no ready member. A leader that is not
+// ready or not in the member list is replaced by the ready member that joined first. The caller holds the lock.
+func (m *MemberModel) currentLeader() string {
+	if m.leader != "" && m.listed[m.leader] && m.Ready[m.leader] {
+		return m.leader
+	}
+	m.leader = ""
+	for name := range m.listed {
+		if m.Ready[name] && (m.leader == "" || m.ids[name] < m.ids[m.leader]) {
+			m.leader = name
+		}
+	}
+	return m.leader
+}
+
+// nameOfURL returns the name of the member that advertises a client URL. See MemberURL.
+func nameOfURL(clientURL string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(clientURL, "https://"), ":2379")
+}
+
+// leaderAt is what the member at a client URL answers when it is asked which member is the leader.
+func (m *MemberModel) leaderAt(clientURL string) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	name := nameOfURL(clientURL)
+	if !m.listed[name] || !m.Ready[name] {
+		return 0, fmt.Errorf("unable to get the status of the etcd member at %s: the fake member does not answer",
+			clientURL)
+	}
+	return m.ids[m.currentLeader()], nil
+}
+
+// moveLeader is what the member at a client URL does when it is asked to hand the leadership to another member.
+func (m *MemberModel) moveLeader(clientURL string, transfereeID uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	name := nameOfURL(clientURL)
+	if !m.listed[name] || !m.Ready[name] {
+		return fmt.Errorf("unable to move the leadership: the fake member at %s does not answer", clientURL)
+	}
+	if m.RefuseLeaderMove {
+		return errors.New("unable to move the leadership: etcdserver: request timed out, leader transfer took too long")
+	}
+	if m.currentLeader() != name {
+		return errors.New("unable to move the leadership: etcdserver: not leader")
+	}
+	for transferee, id := range m.ids {
+		if id == transfereeID && transferee != name && m.listed[transferee] && m.Ready[transferee] {
+			m.leader = transferee
+			m.transfers = append(m.transfers, name)
+			return nil
+		}
+	}
+	return errors.New("unable to move the leadership: etcdserver: bad leader transferee")
+}
+
+// LeaderNow returns the name of the leader, or nothing while the cluster has none.
+func (m *MemberModel) LeaderNow() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.currentLeader()
+}
+
+// HandedOver returns the names of the members that handed the leadership to another member, in order.
+func (m *MemberModel) HandedOver() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.transfers...)
+}
+
+// readyCount is the number of ready members in the member list. The caller holds the lock.
+func (m *MemberModel) readyCount() int {
+	count := 0
+	for name := range m.listed {
+		if m.Ready[name] {
+			count++
+		}
+	}
+	return count
+}
+
+// isClusterAddress says whether the operator reaches the cluster through its Service at an address. No address is
+// the cluster address before the model has learned it.
+func (m *MemberModel) isClusterAddress(address string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.clusterAddress != "" && address == m.clusterAddress
+}
+
+func (m *MemberModel) health(address string) (bool, error) {
+	if m.isClusterAddress(address) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return !m.ClusterDown && m.readyCount() > 0, nil
+	}
+	name := m.NameAt(address)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return name != "" && m.listed[name] && m.Ready[name], nil
+}
+
+func (m *MemberModel) memberList(address string) ([]etcdclient.Member, error) {
+	m.mu.Lock()
+	down := m.ClusterDown
+	m.mu.Unlock()
+	if !m.isClusterAddress(address) || down {
+		return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
+	}
+	var members []etcdclient.Member
+	for _, name := range m.Members() {
+		m.mu.Lock()
+		id := m.ids[name]
+		m.mu.Unlock()
+		members = append(members, etcdclient.Member{ID: id, Name: name, ClientURLs: []string{MemberURL(name)}})
+	}
+	return members, nil
+}
+
+// memberRemove is what the cluster does when the operator asks it through its Service to remove a member.
+func (m *MemberModel) memberRemove(address string, id uint64) error {
+	m.mu.Lock()
+	name := ""
+	for n, i := range m.ids {
+		if i == id && m.listed[n] {
+			name = n
+		}
+	}
+	answers := false
+	for other := range m.listed {
+		answers = answers || (other != name && m.Ready[other])
+	}
+	if m.clusterAddress == "" || address != m.clusterAddress || m.ClusterDown || !answers {
+		m.mu.Unlock()
+		return fmt.Errorf("unable to remove the etcd member %x: the fake cluster does not answer", id)
+	}
+	if name == "" {
+		m.mu.Unlock()
+		return fmt.Errorf("unable to remove the etcd member %x: etcdserver: member not found", id)
+	}
+	m.Removals++
+	m.mu.Unlock()
+
+	m.leave(name)
+	return nil
+}
+
+// BeforeDelete is told about every object that the operator deletes. It checks the rule of ETCD-052 when the object
+// is the virtual machine of a member of the cluster.
+func (m *MemberModel) BeforeDelete(obj client.Object) {
+	vmi, ok := obj.(*kubevirtv1.VirtualMachineInstance)
+	if !ok || vmi.Namespace != m.Namespace {
+		return
+	}
+	name := ""
+	for _, owner := range vmi.OwnerReferences {
+		if owner.Kind == "EtcdNode" {
+			name = owner.Name
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.MachinesDeleted = append(m.MachinesDeleted, name)
+	if m.LeaveBeforeMachineGoes && m.listed[name] {
+		m.violate("the virtual machine of %s was deleted while %s was in the member list", name, name)
+	}
+}
+
+// RemovedThroughTheCluster returns the number of members that the operator removed through the cluster.
+func (m *MemberModel) RemovedThroughTheCluster() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Removals
+}
+
+// DeletedMachines returns the names of the members whose virtual machines the operator deleted, in order.
+func (m *MemberModel) DeletedMachines() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.MachinesDeleted...)
+}
+
+// Members returns the names of the members in the member list, sorted.
+func (m *MemberModel) Members() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var names []string
+	for name := range m.listed {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// LeftMembers returns the names of the members that have left the member list, in order.
+func (m *MemberModel) LeftMembers() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.Left...)
+}
+
+func (m *MemberModel) RecordedViolations() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.violations...)
+}
+
+// notReady returns a member in the member list that is not ready and that mayBeReady accepts, or nothing.
+func (m *MemberModel) notReady(mayBeReady func(string) bool) string {
+	for _, name := range m.Members() {
+		m.mu.Lock()
+		ready := m.Ready[name]
+		m.mu.Unlock()
+		if !ready && mayBeReady(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// Drive makes members ready one at a time, as they join, until done returns no error. It makes only members ready
+// that mayBeReady accepts. Before it makes a member ready, it waits a moment, in which the operator could add or
+// remove another member.
+func (m *MemberModel) Drive(mayBeReady func(string) bool, done func() error) {
+	deadline := time.Now().Add(BuildWithin)
+	for {
+		err := done()
+		if err == nil {
+			return
+		}
+		gomega.ExpectWithOffset(1, time.Now().Before(deadline)).
+			To(gomega.BeTrue(), "not done after %s: %v", BuildWithin, err)
+		if name := m.notReady(mayBeReady); name != "" {
+			time.Sleep(Settle)
+			m.Set(func(m *MemberModel) { m.Ready[name] = true })
+		}
+		time.Sleep(Interval)
+	}
+}
+
+// AnyMember lets every member become ready.
+func AnyMember(string) bool { return true }
+
+// MemberVersion returns the etcd version that the operator gave the member of a name, which the scripts in the
+// cloud-init data of its machine install.
+func MemberVersion(ctx context.Context, namespace, name string) (string, error) {
+	var node kubernetesimalv1alpha1.EtcdNode
+	if err := K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &node); err != nil {
+		return "", err
+	}
+	if node.Status.UserDataRef == nil {
+		return "", fmt.Errorf("the machine of %s has no cloud-init data yet", name)
+	}
+	var userData corev1.Secret
+	if err := K8sClient.Get(
+		ctx,
+		types.NamespacedName{Namespace: namespace, Name: node.Status.UserDataRef.Name},
+		&userData,
+	); err != nil {
+		return "", err
+	}
+	// The scripts are files that the cloud-config writes, encoded in base64.
+	var config struct {
+		WriteFiles []struct {
+			Encoding string `json:"encoding"`
+			Content  string `json:"content"`
+			Path     string `json:"path"`
+		} `json:"write_files"`
+	}
+	if err := yaml.Unmarshal(userData.Data["userdata"], &config); err != nil {
+		return "", err
+	}
+	for _, file := range config.WriteFiles {
+		if file.Path != "/opt/bin/start-cluster.sh" && file.Path != "/opt/bin/join-cluster.sh" {
+			continue
+		}
+		content := []byte(file.Content)
+		if file.Encoding == "b64" {
+			decoded, err := base64.StdEncoding.DecodeString(file.Content)
+			if err != nil {
+				return "", err
+			}
+			content = decoded
+		}
+		if found := etcdVersionPattern.FindSubmatch(content); found != nil {
+			return string(found[1]), nil
+		}
+	}
+	return "", fmt.Errorf("the cloud-init data of %s names no etcd version", name)
+}
+
+// CountVirtualMachines returns the number of VirtualMachineInstance objects of a namespace.
+func CountVirtualMachines(ctx context.Context, namespace string) (int, error) {
+	var vmis kubevirtv1.VirtualMachineInstanceList
+	if err := K8sClient.List(ctx, &vmis, client.InNamespace(namespace)); err != nil {
+		return 0, err
+	}
+	return len(vmis.Items), nil
+}
+
+// SettledWithoutFirstMember is SettledAt, and also returns an error while a member is the first member of the cluster.
+//
+// The operator replaces the first member of a new cluster once, which is a known limitation. It can do that after the
+// cluster has reached its size, so a cluster that SettledAt accepts can still be about to add a member and remove the
+// first one. A test that records what the operator does from then on waits with this instead.
+func SettledWithoutFirstMember(
+	ctx context.Context,
+	m *MemberModel,
+	e *kubernetesimalv1alpha1.Etcd,
+	replicas int,
+	version string,
+) func() error {
+	settled := SettledAt(ctx, m, e, replicas, version)
+	return func() error {
+		if err := settled(); err != nil {
+			return err
+		}
+		for _, name := range m.Members() {
+			var node kubernetesimalv1alpha1.EtcdNode
+			if err := K8sClient.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name}, &node); err != nil {
+				return err
+			}
+			if node.Spec.AsFirstNode {
+				return fmt.Errorf("%s is the first member, which the operator has not replaced yet", name)
+			}
+		}
+		return nil
+	}
+}
+
+// SettledAt returns an error until the cluster has the given number of members, all of them ready and of the given
+// etcd version, as many virtual machines, and a status that says so.
+func SettledAt(
+	ctx context.Context,
+	m *MemberModel,
+	e *kubernetesimalv1alpha1.Etcd,
+	replicas int,
+	version string,
+) func() error {
+	return func() error {
+		members := m.Members()
+		if len(members) != replicas {
+			return fmt.Errorf("the member list is %v", members)
+		}
+		for _, name := range members {
+			m.mu.Lock()
+			ready := m.Ready[name]
+			m.mu.Unlock()
+			if !ready {
+				return fmt.Errorf("%s is not ready", name)
+			}
+			v, err := MemberVersion(ctx, m.Namespace, name)
+			if err != nil {
+				return err
+			}
+			if v != version {
+				return fmt.Errorf("%s runs etcd %s", name, v)
+			}
+		}
+		machineCount, err := CountVirtualMachines(ctx, m.Namespace)
+		if err != nil {
+			return err
+		}
+		if machineCount != replicas {
+			return fmt.Errorf("the cluster has %d virtual machines", machineCount)
+		}
+		status, err := EtcdStatus(ctx, e)()
+		if err != nil {
+			return err
+		}
+		if status.Phase != kubernetesimalv1alpha1.EtcdPhaseRunning || int(status.ReadyReplicas) != replicas {
+			return fmt.Errorf("the status has the phase %s and %d ready replicas", status.Phase, status.ReadyReplicas)
+		}
+		return nil
+	}
+}
+
+// ChangeEtcd changes the spec of an Etcd object.
+func ChangeEtcd(ctx context.Context, e *kubernetesimalv1alpha1.Etcd, change func(*kubernetesimalv1alpha1.Etcd)) {
+	gomega.EventuallyWithOffset(1, func() error {
+		var current kubernetesimalv1alpha1.Etcd
+		if err := K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current); err != nil {
+			return err
+		}
+		change(&current)
+		return K8sClient.Update(ctx, &current)
+	}, Timeout, Interval).Should(gomega.Succeed())
+}
+
+func WithReplicas(replicas int32) func(*kubernetesimalv1alpha1.Etcd) {
+	return func(e *kubernetesimalv1alpha1.Etcd) { e.Spec.Replicas = &replicas }
+}
+
+func WithVersion(version string) func(*kubernetesimalv1alpha1.Etcd) {
+	return func(e *kubernetesimalv1alpha1.Etcd) { e.Spec.Version = &version }
+}
+
+// MakeNotReady makes a member stop answering a health check, and has the operator see that at once, by writing the
+// condition Ready of its EtcdNode as False. The operator would otherwise see it only at the next probe of the member,
+// which comes three minutes after the last one for a member that is ready.
+func MakeNotReady(ctx context.Context, m *MemberModel, name string) {
+	m.Set(func(m *MemberModel) { m.Ready[name] = false })
+	gomega.EventuallyWithOffset(1, func() error {
+		var node kubernetesimalv1alpha1.EtcdNode
+		if err := K8sClient.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name}, &node); err != nil {
+			return err
+		}
+		node.Status.WithReady(false, "the test made the member stop answering").DeepCopyInto(&node.Status)
+		return K8sClient.Status().Update(ctx, &node)
+	}, Timeout, Interval).Should(gomega.Succeed())
+}
+
+// HasLeft returns an error until the member of a name has left the member list, and then what done returns.
+func HasLeft(m *MemberModel, name string, done func() error) func() error {
+	return func() error {
+		for _, left := range m.LeftMembers() {
+			if left == name {
+				return done()
+			}
+		}
+		return fmt.Errorf("%s has not left the member list yet", name)
+	}
+}
+
+// MemberOf returns an error unless the member of a name is in the member list.
+func (m *MemberModel) MemberOf(name string) error {
+	for _, member := range m.Members() {
+		if member == name {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s has left the member list %v", name, m.Members())
+}

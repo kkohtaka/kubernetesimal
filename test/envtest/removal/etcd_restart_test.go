@@ -22,12 +22,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controllers
+package removal
 
 import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -55,10 +57,10 @@ const probedWithin = 4 * time.Minute
 // machineAddresses returns the addresses of the virtual machines of a namespace.
 func machineAddresses(ctx context.Context, namespace string) []string {
 	var vmis kubevirtv1.VirtualMachineInstanceList
-	ExpectWithOffset(1, k8sClient.List(ctx, &vmis, client.InNamespace(namespace))).To(Succeed())
+	ExpectWithOffset(1, harness.K8sClient.List(ctx, &vmis, client.InNamespace(namespace))).To(Succeed())
 	var addresses []string
 	for i := range vmis.Items {
-		address := addressOf(&vmis.Items[i])
+		address := harness.AddressOf(&vmis.Items[i])
 		ExpectWithOffset(1, address).NotTo(BeEmpty())
 		addresses = append(addresses, address)
 	}
@@ -71,18 +73,18 @@ func machineAddresses(ctx context.Context, namespace string) []string {
 func commandCount(addresses []string) int {
 	count := 0
 	for _, address := range addresses {
-		count += len(machines.CallsTo(address))
+		count += len(harness.Machines.CallsTo(address))
 	}
 	return count
 }
 
 // probeTargets returns the addresses at which the operator checks the health of a cluster and of each of its members.
 func probeTargets(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) []string {
-	targets := []string{getClusterAddress(ctx, e)}
-	for _, node := range listEtcdNodes(ctx, e.Namespace) {
+	targets := []string{harness.GetClusterAddress(ctx, e)}
+	for _, node := range harness.ListEtcdNodes(ctx, e.Namespace) {
 		var service corev1.Service
 		ExpectWithOffset(1, node.Status.PeerServiceRef).NotTo(BeNil())
-		ExpectWithOffset(1, k8sClient.Get(
+		ExpectWithOffset(1, harness.K8sClient.Get(
 			ctx,
 			types.NamespacedName{Namespace: e.Namespace, Name: node.Status.PeerServiceRef.Name},
 			&service,
@@ -97,7 +99,7 @@ func probeTargets(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) []string 
 func clusterObjects(ctx context.Context, namespace string) (map[string]types.UID, error) {
 	objects := map[string]types.UID{}
 	var nodes kubernetesimalv1alpha1.EtcdNodeList
-	if err := k8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
+	if err := harness.K8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
 		return nil, err
 	}
 	for i := range nodes.Items {
@@ -108,7 +110,7 @@ func clusterObjects(ctx context.Context, namespace string) (map[string]types.UID
 		objects["EtcdNode/"+node.Name] = node.UID
 	}
 	var vmis kubevirtv1.VirtualMachineInstanceList
-	if err := k8sClient.List(ctx, &vmis, client.InNamespace(namespace)); err != nil {
+	if err := harness.K8sClient.List(ctx, &vmis, client.InNamespace(namespace)); err != nil {
 		return nil, err
 	}
 	for i := range vmis.Items {
@@ -129,49 +131,49 @@ var _ = Describe("Restarting the operator", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		resetFakes()
-		namespace = newNamespace(ctx)
+		harness.ResetFakes()
+		namespace = harness.NewNamespace(ctx)
 	})
 
 	AfterEach(func() {
-		resetFakes()
+		harness.ResetFakes()
 	})
 
 	It("[ETCD-082] keeps a cluster running, and replaces and removes none of its members", func() {
 		// The cluster runs a version that is not the default, so that a restart that fell back to the default would
 		// show as members of another version.
 		const version = "3.5.4"
-		e, m := newEtcdWithModel(ctx, namespace, withReplicas(3), withVersion(version))
+		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithVersion(version))
 		// The first member is replaced once after the cluster becomes ready for the first time, which is a known
 		// limitation and not caused by a restart. The test restarts the operator after that replacement.
-		m.drive(anyMember, settledWithoutFirstMember(ctx, m, e, 3, version))
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, version))
 
-		members := m.members()
+		members := m.Members()
 		Expect(members).To(HaveLen(3))
 		objects, err := clusterObjects(ctx, namespace)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(objects).To(HaveLen(6))
-		left := m.leftMembers()
-		deleted := m.deletedMachines()
-		removed := m.removedThroughTheCluster()
+		left := m.LeftMembers()
+		deleted := m.DeletedMachines()
+		removed := m.RemovedThroughTheCluster()
 		addresses := machineAddresses(ctx, namespace)
 		Expect(addresses).To(HaveLen(3))
 		targets := probeTargets(ctx, e)
 		Expect(targets).To(HaveLen(4))
 		probes := map[string]int{}
 		for _, target := range targets {
-			probes[target] = len(etcdCluster.CallsTo(etcdMethodHealth, target))
+			probes[target] = len(harness.EtcdCluster.CallsTo(harness.EtcdMethodHealth, target))
 		}
 
 		By("restarting the operator")
 		restarted := time.Now()
-		restartManager()
+		harness.RestartManager()
 		commands := commandCount(addresses)
 
 		// probed says whether the restarted operator has checked the health of the cluster and of every member.
 		probed := func() bool {
 			for _, target := range targets {
-				if len(etcdCluster.CallsTo(etcdMethodHealth, target)) <= probes[target] {
+				if len(harness.EtcdCluster.CallsTo(harness.EtcdMethodHealth, target)) <= probes[target] {
 					return false
 				}
 			}
@@ -179,10 +181,10 @@ var _ = Describe("Restarting the operator", func() {
 		}
 
 		running := func() error {
-			if current := m.members(); fmt.Sprint(current) != fmt.Sprint(members) {
+			if current := m.Members(); fmt.Sprint(current) != fmt.Sprint(members) {
 				return fmt.Errorf("the member list was %v and is %v", members, current)
 			}
-			if err := settledAt(ctx, m, e, 3, version)(); err != nil {
+			if err := harness.SettledAt(ctx, m, e, 3, version)(); err != nil {
 				return err
 			}
 			current, err := clusterObjects(ctx, namespace)
@@ -192,7 +194,7 @@ var _ = Describe("Restarting the operator", func() {
 			if fmt.Sprint(current) != fmt.Sprint(objects) {
 				return fmt.Errorf("the EtcdNodes and virtual machines were %v and are %v", objects, current)
 			}
-			status, err := etcdStatus(ctx, e)()
+			status, err := harness.EtcdStatus(ctx, e)()
 			if err != nil {
 				return err
 			}
@@ -213,14 +215,14 @@ var _ = Describe("Restarting the operator", func() {
 			Expect(running()).To(Succeed())
 			Expect(time.Since(restarted)).To(BeNumerically("<", probedWithin),
 				"the restarted operator did not probe the cluster and every member")
-			time.Sleep(interval)
+			time.Sleep(harness.Interval)
 		}
 		// The probes may have been answered just now, and the operator acts on them within a moment.
-		Consistently(running, settle, interval).Should(Succeed())
+		Consistently(running, harness.Settle, harness.Interval).Should(Succeed())
 
-		Expect(m.leftMembers()).To(Equal(left), "a member left the member list")
-		Expect(m.deletedMachines()).To(Equal(deleted), "the operator deleted a virtual machine")
-		Expect(m.removedThroughTheCluster()).To(Equal(removed), "the operator removed a member through the cluster")
-		Expect(m.recordedViolations()).To(BeEmpty())
+		Expect(m.LeftMembers()).To(Equal(left), "a member left the member list")
+		Expect(m.DeletedMachines()).To(Equal(deleted), "the operator deleted a virtual machine")
+		Expect(m.RemovedThroughTheCluster()).To(Equal(removed), "the operator removed a member through the cluster")
+		Expect(m.RecordedViolations()).To(BeEmpty())
 	})
 })

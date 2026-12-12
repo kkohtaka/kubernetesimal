@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controllers
+package harness
 
 import (
 	"context"
@@ -44,11 +44,11 @@ import (
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 )
 
-// fakeKubeVirt plays the part of KubeVirt in envtest. It reports every VirtualMachineInstance as running, as soon as
+// FakeKubeVirt plays the part of KubeVirt in envtest. It reports every VirtualMachineInstance as running, as soon as
 // it sees it, unless the namespace of the object is held. Like KubeVirt with the bridge binding, it reports the
 // address of the machine's Pod in the Pod network as the address of the machine's interface. Every machine gets an
 // address of its own, which is never the cluster address of a Service.
-type fakeKubeVirt struct {
+type FakeKubeVirt struct {
 	client client.Client
 
 	mu        sync.Mutex
@@ -64,15 +64,15 @@ const podNetwork = "10.244"
 const serviceNetwork = "10.0.0.0/16"
 
 // nextAddress returns an address in the Pod network that no machine has had before.
-func (k *fakeKubeVirt) nextAddress() string {
+func (k *FakeKubeVirt) nextAddress() string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.addresses++
 	return fmt.Sprintf("%s.%d.%d", podNetwork, k.addresses/250, k.addresses%250+1)
 }
 
-// addressOf returns the address that the fake KubeVirt reported for a machine, or nothing before it did.
-func addressOf(vmi *kubevirtv1.VirtualMachineInstance) string {
+// AddressOf returns the address that the fake KubeVirt reported for a machine, or nothing before it did.
+func AddressOf(vmi *kubevirtv1.VirtualMachineInstance) string {
 	for _, iface := range vmi.Status.Interfaces {
 		if iface.IP != "" {
 			return iface.IP
@@ -81,32 +81,32 @@ func addressOf(vmi *kubevirtv1.VirtualMachineInstance) string {
 	return ""
 }
 
-func newFakeKubeVirt() *fakeKubeVirt {
-	return &fakeKubeVirt{held: map[string]bool{}}
+func newFakeKubeVirt() *FakeKubeVirt {
+	return &FakeKubeVirt{held: map[string]bool{}}
 }
 
 // SetClient makes the fake KubeVirt use a client of the manager that runs it, from now on.
-func (k *fakeKubeVirt) SetClient(c client.Client) {
+func (k *FakeKubeVirt) SetClient(c client.Client) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.client = c
 }
 
-func (k *fakeKubeVirt) getClient() client.Client {
+func (k *FakeKubeVirt) getClient() client.Client {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.client
 }
 
 // Hold keeps the virtual machines of a namespace from starting, until Release is called.
-func (k *fakeKubeVirt) Hold(namespace string) {
+func (k *FakeKubeVirt) Hold(namespace string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.held[namespace] = true
 }
 
 // Release starts the virtual machines of a namespace that Hold kept from starting.
-func (k *fakeKubeVirt) Release(ctx context.Context, namespace string) error {
+func (k *FakeKubeVirt) Release(ctx context.Context, namespace string) error {
 	k.mu.Lock()
 	delete(k.held, namespace)
 	k.mu.Unlock()
@@ -123,7 +123,7 @@ func (k *fakeKubeVirt) Release(ctx context.Context, namespace string) error {
 	return nil
 }
 
-func (k *fakeKubeVirt) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (k *FakeKubeVirt) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	k.mu.Lock()
 	held := k.held[req.Namespace]
 	k.mu.Unlock()
@@ -153,15 +153,15 @@ func (k *fakeKubeVirt) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 	return ctrl.Result{}, nil
 }
 
-func (k *fakeKubeVirt) SetupWithManager(mgr ctrl.Manager) error {
+func (k *FakeKubeVirt) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("fake-kubevirt").
 		For(&kubevirtv1.VirtualMachineInstance{}).
 		Complete(k)
 }
 
-// commandCall is one command that the operator ran on a machine.
-type commandCall struct {
+// CommandCall is one command that the operator ran on a machine.
+type CommandCall struct {
 	PrivateKey []byte
 	HostKey    []byte
 	Address    string
@@ -169,29 +169,29 @@ type commandCall struct {
 	Command    string
 }
 
-// fakeCommandRunner stands in for SSH. It records every command, and answers it with what the test decides. Until a
+// FakeCommandRunner stands in for SSH. It records every command, and answers it with what the test decides. Until a
 // test decides otherwise, every command succeeds.
-type fakeCommandRunner struct {
+type FakeCommandRunner struct {
 	mu     sync.Mutex
-	calls  []commandCall
-	answer func(commandCall) error
-	hang   func(commandCall) bool
+	calls  []CommandCall
+	answer func(CommandCall) error
+	hang   func(CommandCall) bool
 }
 
-var _ etcdnode.CommandRunner = (*fakeCommandRunner)(nil)
+var _ etcdnode.CommandRunner = (*FakeCommandRunner)(nil)
 
-func newFakeCommandRunner() *fakeCommandRunner {
-	return &fakeCommandRunner{}
+func newFakeCommandRunner() *FakeCommandRunner {
+	return &FakeCommandRunner{}
 }
 
-func (r *fakeCommandRunner) Run(
+func (r *FakeCommandRunner) Run(
 	ctx context.Context,
 	privateKey, hostKey []byte,
 	address string,
 	port int,
 	command string,
 ) error {
-	call := commandCall{
+	call := CommandCall{
 		PrivateKey: append([]byte(nil), privateKey...),
 		HostKey:    append([]byte(nil), hostKey...),
 		Address:    address,
@@ -217,24 +217,24 @@ func (r *fakeCommandRunner) Run(
 }
 
 // Answer decides what the commands return from now on. A nil function makes every command succeed.
-func (r *fakeCommandRunner) Answer(answer func(commandCall) error) {
+func (r *FakeCommandRunner) Answer(answer func(CommandCall) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.answer = answer
 }
 
 // Hang makes the commands that hang accepts never finish, from now on. A nil function lets every command finish.
-func (r *fakeCommandRunner) Hang(hang func(commandCall) bool) {
+func (r *FakeCommandRunner) Hang(hang func(CommandCall) bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.hang = hang
 }
 
 // CallsTo returns the commands that were run on the machine at an address, in order.
-func (r *fakeCommandRunner) CallsTo(address string) []commandCall {
+func (r *FakeCommandRunner) CallsTo(address string) []CommandCall {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var calls []commandCall
+	var calls []CommandCall
 	for _, call := range r.calls {
 		if call.Address == address {
 			calls = append(calls, call)
@@ -243,10 +243,10 @@ func (r *fakeCommandRunner) CallsTo(address string) []commandCall {
 	return calls
 }
 
-// etcdCall is one request that the operator made to etcd. Target is the address or the URL that it was made to.
+// EtcdCall is one request that the operator made to etcd. Target is the address or the URL that it was made to.
 // Refused is the error with which the operator refused the certificate that the server at the target presented, or
 // nil when no certificate was presented or the operator accepted it.
-type etcdCall struct {
+type EtcdCall struct {
 	Method    string
 	Target    string
 	TLSConfig *tls.Config
@@ -254,24 +254,24 @@ type etcdCall struct {
 }
 
 const (
-	etcdMethodHealth       = "Health"
-	etcdMethodMemberList   = "MemberList"
-	etcdMethodMemberStatus = "MemberStatus"
-	etcdMethodMemberRemove = "MemberRemove"
-	etcdMethodLeader       = "Leader"
-	etcdMethodMoveLeader   = "MoveLeader"
+	EtcdMethodHealth       = "Health"
+	EtcdMethodMemberList   = "MemberList"
+	EtcdMethodMemberStatus = "MemberStatus"
+	EtcdMethodMemberRemove = "MemberRemove"
+	EtcdMethodLeader       = "Leader"
+	EtcdMethodMoveLeader   = "MoveLeader"
 )
 
-// fakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
+// FakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
 // test decides otherwise, nothing answers: no address is healthy, and no cluster lists its members.
 //
 // A test can make the server at a target present a certificate. Every request to that target then starts with a real
 // TLS handshake, made with the TLS configuration that the operator passed and a server that presents the certificate.
 // When the handshake fails, the request fails with its error, as it would with a real etcd, and the test's answer is
 // not asked.
-type fakeEtcdClient struct {
-	mu           sync.Mutex
-	calls        []etcdCall
+type FakeEtcdClient struct {
+	Mu           sync.Mutex
+	Calls        []EtcdCall
 	presented    map[string]tls.Certificate
 	health       func(address string) (bool, error)
 	memberList   func(address string) ([]etcdclient.Member, error)
@@ -281,33 +281,33 @@ type fakeEtcdClient struct {
 	moveLeader   func(clientURL string, transfereeID uint64) error
 }
 
-var _ etcdclient.Interface = (*fakeEtcdClient)(nil)
+var _ etcdclient.Interface = (*FakeEtcdClient)(nil)
 
-func newFakeEtcdClient() *fakeEtcdClient {
-	return &fakeEtcdClient{presented: map[string]tls.Certificate{}}
+func newFakeEtcdClient() *FakeEtcdClient {
+	return &FakeEtcdClient{presented: map[string]tls.Certificate{}}
 }
 
 // record records a request, after making the TLS handshake with the server at its target when the server presents a
 // certificate. It returns the error of a handshake that failed.
-func (c *fakeEtcdClient) record(method, target string, tlsConfig *tls.Config) error {
-	c.mu.Lock()
+func (c *FakeEtcdClient) record(method, target string, tlsConfig *tls.Config) error {
+	c.Mu.Lock()
 	certificate, presents := c.presented[target]
-	c.mu.Unlock()
+	c.Mu.Unlock()
 
 	var refused error
 	if presents {
-		refused = handshake(tlsConfig, certificate)
+		refused = Handshake(tlsConfig, certificate)
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.calls = append(c.calls, etcdCall{Method: method, Target: target, TLSConfig: tlsConfig, Refused: refused})
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.Calls = append(c.Calls, EtcdCall{Method: method, Target: target, TLSConfig: tlsConfig, Refused: refused})
 	return refused
 }
 
-// handshake makes a TLS handshake between a client with a configuration and a server that presents a certificate,
+// Handshake makes a TLS handshake between a client with a configuration and a server that presents a certificate,
 // over a connection on the loopback interface. It returns the error of the client.
-func handshake(clientConfig *tls.Config, certificate tls.Certificate) error {
+func Handshake(clientConfig *tls.Config, certificate tls.Certificate) error {
 	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
 		Certificates: []tls.Certificate{certificate},
 		MinVersion:   tls.VersionTLS12,
@@ -343,99 +343,99 @@ func handshake(clientConfig *tls.Config, certificate tls.Certificate) error {
 }
 
 // Present makes the server at a target present a certificate from now on.
-func (c *fakeEtcdClient) Present(target string, certificate tls.Certificate) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) Present(target string, certificate tls.Certificate) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.presented[target] = certificate
 }
 
-func (c *fakeEtcdClient) Health(_ context.Context, address string, tlsConfig *tls.Config) (bool, error) {
-	if err := c.record(etcdMethodHealth, address, tlsConfig); err != nil {
+func (c *FakeEtcdClient) Health(_ context.Context, address string, tlsConfig *tls.Config) (bool, error) {
+	if err := c.record(EtcdMethodHealth, address, tlsConfig); err != nil {
 		return false, err
 	}
 
-	c.mu.Lock()
+	c.Mu.Lock()
 	health := c.health
-	c.mu.Unlock()
+	c.Mu.Unlock()
 	if health == nil {
 		return false, nil
 	}
 	return health(address)
 }
 
-func (c *fakeEtcdClient) MemberList(
+func (c *FakeEtcdClient) MemberList(
 	_ context.Context,
 	address string,
 	tlsConfig *tls.Config,
 ) ([]etcdclient.Member, error) {
-	if err := c.record(etcdMethodMemberList, address, tlsConfig); err != nil {
+	if err := c.record(EtcdMethodMemberList, address, tlsConfig); err != nil {
 		return nil, err
 	}
 
-	c.mu.Lock()
+	c.Mu.Lock()
 	memberList := c.memberList
-	c.mu.Unlock()
+	c.Mu.Unlock()
 	if memberList == nil {
 		return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
 	}
 	return memberList(address)
 }
 
-func (c *fakeEtcdClient) MemberStatus(_ context.Context, clientURL string, tlsConfig *tls.Config) error {
-	if err := c.record(etcdMethodMemberStatus, clientURL, tlsConfig); err != nil {
+func (c *FakeEtcdClient) MemberStatus(_ context.Context, clientURL string, tlsConfig *tls.Config) error {
+	if err := c.record(EtcdMethodMemberStatus, clientURL, tlsConfig); err != nil {
 		return err
 	}
 
-	c.mu.Lock()
+	c.Mu.Lock()
 	memberStatus := c.memberStatus
-	c.mu.Unlock()
+	c.Mu.Unlock()
 	if memberStatus == nil {
 		return errors.New("the fake member does not answer")
 	}
 	return memberStatus(clientURL)
 }
 
-func (c *fakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConfig *tls.Config, id uint64) error {
-	if err := c.record(etcdMethodMemberRemove, address, tlsConfig); err != nil {
+func (c *FakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConfig *tls.Config, id uint64) error {
+	if err := c.record(EtcdMethodMemberRemove, address, tlsConfig); err != nil {
 		return err
 	}
 
-	c.mu.Lock()
+	c.Mu.Lock()
 	memberRemove := c.memberRemove
-	c.mu.Unlock()
+	c.Mu.Unlock()
 	if memberRemove == nil {
 		return fmt.Errorf("unable to remove the etcd member %x: the fake cluster does not answer", id)
 	}
 	return memberRemove(address, id)
 }
 
-func (c *fakeEtcdClient) Leader(_ context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
-	if err := c.record(etcdMethodLeader, clientURL, tlsConfig); err != nil {
+func (c *FakeEtcdClient) Leader(_ context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
+	if err := c.record(EtcdMethodLeader, clientURL, tlsConfig); err != nil {
 		return 0, err
 	}
 
-	c.mu.Lock()
+	c.Mu.Lock()
 	leader := c.leader
-	c.mu.Unlock()
+	c.Mu.Unlock()
 	if leader == nil {
 		return 0, errors.New("unable to get the status of the etcd member: the fake member does not answer")
 	}
 	return leader(clientURL)
 }
 
-func (c *fakeEtcdClient) MoveLeader(
+func (c *FakeEtcdClient) MoveLeader(
 	_ context.Context,
 	clientURL string,
 	tlsConfig *tls.Config,
 	transfereeID uint64,
 ) error {
-	if err := c.record(etcdMethodMoveLeader, clientURL, tlsConfig); err != nil {
+	if err := c.record(EtcdMethodMoveLeader, clientURL, tlsConfig); err != nil {
 		return err
 	}
 
-	c.mu.Lock()
+	c.Mu.Lock()
 	moveLeader := c.moveLeader
-	c.mu.Unlock()
+	c.Mu.Unlock()
 	if moveLeader == nil {
 		return fmt.Errorf("unable to move the leadership to the etcd member %x: the fake member does not answer",
 			transfereeID)
@@ -444,55 +444,55 @@ func (c *fakeEtcdClient) MoveLeader(
 }
 
 // AnswerHealth decides which addresses are healthy from now on.
-func (c *fakeEtcdClient) AnswerHealth(health func(address string) (bool, error)) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) AnswerHealth(health func(address string) (bool, error)) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.health = health
 }
 
 // AnswerMemberList decides what the cluster behind an address lists as its members from now on.
-func (c *fakeEtcdClient) AnswerMemberList(memberList func(address string) ([]etcdclient.Member, error)) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) AnswerMemberList(memberList func(address string) ([]etcdclient.Member, error)) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.memberList = memberList
 }
 
 // AnswerMemberStatus decides which client URLs of members answer from now on.
-func (c *fakeEtcdClient) AnswerMemberStatus(memberStatus func(clientURL string) error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) AnswerMemberStatus(memberStatus func(clientURL string) error) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.memberStatus = memberStatus
 }
 
 // AnswerMemberRemove decides what the cluster behind an address does when it is asked to remove a member, from now
 // on.
-func (c *fakeEtcdClient) AnswerMemberRemove(memberRemove func(address string, id uint64) error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) AnswerMemberRemove(memberRemove func(address string, id uint64) error) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.memberRemove = memberRemove
 }
 
 // AnswerLeader decides which member the member at a client URL takes to be the leader, from now on.
-func (c *fakeEtcdClient) AnswerLeader(leader func(clientURL string) (uint64, error)) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) AnswerLeader(leader func(clientURL string) (uint64, error)) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.leader = leader
 }
 
 // AnswerMoveLeader decides what the member at a client URL does when it is asked to hand the leadership to another
 // member, from now on.
-func (c *fakeEtcdClient) AnswerMoveLeader(moveLeader func(clientURL string, transfereeID uint64) error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) AnswerMoveLeader(moveLeader func(clientURL string, transfereeID uint64) error) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.moveLeader = moveLeader
 }
 
 // CallsTo returns the requests of one kind that were made to an address or a URL, in order.
-func (c *fakeEtcdClient) CallsTo(method, target string) []etcdCall {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var calls []etcdCall
-	for _, call := range c.calls {
+func (c *FakeEtcdClient) CallsTo(method, target string) []EtcdCall {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	var calls []EtcdCall
+	for _, call := range c.Calls {
 		if call.Method == method && call.Target == target {
 			calls = append(calls, call)
 		}
@@ -502,11 +502,11 @@ func (c *fakeEtcdClient) CallsTo(method, target string) []etcdCall {
 
 // RefusedCalls returns how many requests of a kind to a target failed because the operator refused the certificate
 // that the server presented.
-func (c *fakeEtcdClient) RefusedCalls(method, target string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) RefusedCalls(method, target string) int {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	refused := 0
-	for _, call := range c.calls {
+	for _, call := range c.Calls {
 		if call.Method == method && call.Target == target && call.Refused != nil {
 			refused++
 		}
@@ -514,32 +514,32 @@ func (c *fakeEtcdClient) RefusedCalls(method, target string) int {
 	return refused
 }
 
-// resetFakes makes the fakes answer as they do when the suite starts. It keeps what they recorded, because objects of
+// ResetFakes makes the fakes answer as they do when the suite starts. It keeps what they recorded, because objects of
 // earlier tests stay in the API server and their addresses do not repeat.
-func resetFakes() {
-	writes.Reset()
-	machines.Answer(nil)
-	machines.Hang(nil)
-	etcdCluster.AnswerHealth(nil)
-	etcdCluster.AnswerMemberList(nil)
-	etcdCluster.AnswerMemberStatus(nil)
-	etcdCluster.AnswerMemberRemove(nil)
-	etcdCluster.AnswerLeader(nil)
-	etcdCluster.AnswerMoveLeader(nil)
-	etcdCluster.StopPresenting()
+func ResetFakes() {
+	Writes.Reset()
+	Machines.Answer(nil)
+	Machines.Hang(nil)
+	EtcdCluster.AnswerHealth(nil)
+	EtcdCluster.AnswerMemberList(nil)
+	EtcdCluster.AnswerMemberStatus(nil)
+	EtcdCluster.AnswerMemberRemove(nil)
+	EtcdCluster.AnswerLeader(nil)
+	EtcdCluster.AnswerMoveLeader(nil)
+	EtcdCluster.StopPresenting()
 }
 
 // StopPresenting makes no server present a certificate from now on.
-func (c *fakeEtcdClient) StopPresenting() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *FakeEtcdClient) StopPresenting() {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.presented = map[string]tls.Certificate{}
 }
 
-// fakeWriteFailures makes the operator's writes to the API server fail, for the kinds and namespaces that a test
+// FakeWriteFailures makes the operator's writes to the API server fail, for the kinds and namespaces that a test
 // names. It stands for everything that can keep the operator from creating or updating an object: an API server
 // that is overloaded, a quota, an admission webhook that refuses. Writes of the status are not affected.
-type fakeWriteFailures struct {
+type FakeWriteFailures struct {
 	mu       sync.Mutex
 	failing  map[string]bool
 	attempts map[string]int
@@ -547,8 +547,8 @@ type fakeWriteFailures struct {
 	beforeDelete func(client.Object)
 }
 
-func newFakeWriteFailures() *fakeWriteFailures {
-	return &fakeWriteFailures{failing: map[string]bool{}, attempts: map[string]int{}}
+func newFakeWriteFailures() *FakeWriteFailures {
+	return &FakeWriteFailures{failing: map[string]bool{}, attempts: map[string]int{}}
 }
 
 func writeKey(namespace, kind string) string {
@@ -557,21 +557,21 @@ func writeKey(namespace, kind string) string {
 
 // Fail makes every creation and update of objects of a kind in a namespace fail, until Reset is called. The kind is
 // the name of the Go type, such as "Service".
-func (w *fakeWriteFailures) Fail(namespace, kind string) {
+func (w *FakeWriteFailures) Fail(namespace, kind string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failing[writeKey(namespace, kind)] = true
 }
 
 // Attempts returns how many writes of a kind in a namespace have failed.
-func (w *fakeWriteFailures) Attempts(namespace, kind string) int {
+func (w *FakeWriteFailures) Attempts(namespace, kind string) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.attempts[writeKey(namespace, kind)]
 }
 
 // Reset lets every write through again, and stops telling anyone about deletions.
-func (w *fakeWriteFailures) Reset() {
+func (w *FakeWriteFailures) Reset() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failing = map[string]bool{}
@@ -580,13 +580,13 @@ func (w *fakeWriteFailures) Reset() {
 
 // BeforeDelete tells a function about every object that the operator deletes from now on, before the object is
 // deleted. The function sees the object as the operator passes it, which names the object but may hold no more.
-func (w *fakeWriteFailures) BeforeDelete(beforeDelete func(client.Object)) {
+func (w *FakeWriteFailures) BeforeDelete(beforeDelete func(client.Object)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.beforeDelete = beforeDelete
 }
 
-func (w *fakeWriteFailures) check(obj client.Object) error {
+func (w *FakeWriteFailures) check(obj client.Object) error {
 	kind := reflect.TypeOf(obj).Elem().Name()
 	key := writeKey(obj.GetNamespace(), kind)
 
@@ -600,7 +600,7 @@ func (w *fakeWriteFailures) check(obj client.Object) error {
 }
 
 // Funcs returns what the client of the operator calls instead of writing.
-func (w *fakeWriteFailures) Funcs() interceptor.Funcs {
+func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 	return interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			if err := w.check(obj); err != nil {

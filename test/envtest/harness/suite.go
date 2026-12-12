@@ -1,0 +1,259 @@
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// Package harness runs every controller of the operator against the API server of envtest, wired as main.go wires
+// them, for the envtest suites under test/envtest.
+//
+// envtest has no KubeVirt, no virtual machines, and no etcd. Three fakes stand in for them:
+//
+//   - KubeVirt plays the part of KubeVirt: it reports the VirtualMachineInstance objects that the operator creates
+//     as running.
+//   - Machines is the command runner that the operator is given instead of SSH. It records the commands.
+//   - EtcdCluster is the etcd client that the operator is given. Tests decide what it answers.
+//
+// A fourth fake, Writes, sits between the operator and the API server and lets a test make the operator's writes
+// fail.
+//
+// What the fakes cannot show, such as a virtual machine that boots and an etcd that forms a cluster, is left to the
+// end-to-end tests.
+//
+// Each suite is a package of its own, so that go test runs the suites in parallel. Each starts its own envtest and
+// its own operator, and has its own fakes.
+package harness
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/onsi/ginkgo"
+	"github.com/onsi/gomega"
+	"go.opentelemetry.io/otel/trace"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	kubevirtv1 "kubevirt.io/api/core/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controller/expectations"
+	"github.com/kkohtaka/kubernetesimal/controllers/etcd"
+	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
+	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
+	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodeset"
+	//+kubebuilder:scaffold:imports
+)
+
+var (
+	K8sClient client.Client
+	TestEnv   *envtest.Environment
+
+	suiteCtx    context.Context
+	suiteCancel context.CancelFunc
+
+	KubeVirt    *FakeKubeVirt
+	Machines    *FakeCommandRunner
+	EtcdCluster *FakeEtcdClient
+	Writes      *FakeWriteFailures
+
+	// stopManager stops the manager that runs the operator, and returns once it has stopped.
+	stopManager func()
+
+	// SystemAuthority is a certificate authority that the operating system of the operator trusts in this suite.
+	SystemAuthority *CertificateAuthority
+)
+
+// startManager starts a manager with every controller of the operator, wired as main.go wires them, and the fake
+// KubeVirt. The fakes are kept from one manager to the next, so that a test can restart the operator without losing
+// what the fakes recorded.
+func startManager() {
+	// The suite does not turn on the recovery of panics that main.go turns on, so that a panic in a reconciler
+	// ends the suite, and every test shows that the operator does not panic.
+	mgr, err := ctrl.NewManager(TestEnv.Config, ctrl.Options{
+		Scheme:         K8sClient.Scheme(),
+		LeaderElection: false,
+		Metrics:        metricsserver.Options{BindAddress: "0"},
+		NewClient: func(config *rest.Config, options client.Options) (client.Client, error) {
+			c, err := client.NewWithWatch(config, options)
+			if err != nil {
+				return nil, err
+			}
+			return interceptor.NewClient(c, Writes.Funcs()), nil
+		},
+	})
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+
+	KubeVirt.SetClient(mgr.GetClient())
+	gomega.ExpectWithOffset(1, KubeVirt.SetupWithManager(mgr)).To(gomega.Succeed())
+
+	tracer := trace.NewNoopTracerProvider().Tracer("test")
+
+	// The operator creates RSA keys of 4096 bits for every Etcd object, which takes seconds each. The suite creates
+	// so many Etcd objects that it uses keys of 2048 bits, which no test depends on.
+	gomega.ExpectWithOffset(1, (&etcd.Reconciler{
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Tracer:  tracer,
+		KeySize: 2048,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&etcd.Prober{
+		Client:     mgr.GetClient(),
+		Scheme:     mgr.GetScheme(),
+		Tracer:     tracer,
+		EtcdClient: EtcdCluster,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&etcdnode.Reconciler{
+		Client:        mgr.GetClient(),
+		Scheme:        mgr.GetScheme(),
+		Tracer:        tracer,
+		CommandRunner: Machines,
+		EtcdClient:    EtcdCluster,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&etcdnode.Prober{
+		Client:     mgr.GetClient(),
+		Scheme:     mgr.GetScheme(),
+		Tracer:     tracer,
+		EtcdClient: EtcdCluster,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&etcdnodeset.Reconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Tracer: tracer,
+		Expectations: expectations.NewUIDTrackingControllerExpectations(
+			expectations.NewControllerExpectations(),
+		),
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&etcdnodedeployment.Reconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Tracer: tracer,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+
+	ctx, cancel := context.WithCancel(suiteCtx)
+	done := make(chan struct{})
+	stopManager = func() {
+		cancel()
+		<-done
+	}
+	go func() {
+		defer ginkgo.GinkgoRecover()
+		defer close(done)
+		gomega.Expect(mgr.Start(ctx)).To(gomega.Succeed())
+	}()
+}
+
+// RestartManager stops the operator and starts it again, as a restart of its process does: nothing that it holds in
+// memory is kept.
+func RestartManager() {
+	stopManager()
+	startManager()
+}
+
+// Run runs the specs of a suite against an operator of its own, which it starts before the first spec and stops
+// after the last one. A suite calls it from its only test function.
+func Run(t *testing.T, description string) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+
+	// The operating system's pool of authorities is read once, the first time anything asks for it, so the authority
+	// is made trusted before anything runs.
+	var err error
+	SystemAuthority, err = NewCertificateAuthority("system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "system-authorities.pem")
+	if err := os.WriteFile(bundle, SystemAuthority.CertificatePEM(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", bundle)
+
+	ginkgo.BeforeSuite(setUp, 60)
+	ginkgo.AfterSuite(tearDown)
+	ginkgo.RunSpecs(t, description)
+}
+
+// testdata returns the path of the directory testdata next to this file, whichever package the suite runs in.
+func testdata(elem ...string) string {
+	_, file, _, ok := runtime.Caller(0)
+	gomega.Expect(ok).To(gomega.BeTrue())
+	return filepath.Join(append([]string{filepath.Dir(file), "testdata"}, elem...)...)
+}
+
+func setUp() {
+	logf.SetLogger(zap.New(zap.WriteTo(ginkgo.GinkgoWriter), zap.UseDevMode(true)))
+
+	suiteCtx, suiteCancel = context.WithCancel(context.Background())
+
+	ginkgo.By("bootstrapping test environment")
+	TestEnv = &envtest.Environment{
+		CRDDirectoryPaths: []string{
+			testdata("config", "crd", "bases"),
+			testdata("kubevirt"),
+		},
+		ErrorIfCRDPathMissing: true,
+	}
+	// envtest runs no namespace controller, so every Service that a test creates stays until the suite ends. The
+	// default range of cluster addresses, a /24, runs out before the suite does.
+	TestEnv.ControlPlane.GetAPIServer().Configure().Set("service-cluster-ip-range", serviceNetwork)
+
+	cfg, err := TestEnv.Start()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(cfg).NotTo(gomega.BeNil())
+
+	scheme := k8sruntime.NewScheme()
+	gomega.Expect(clientgoscheme.AddToScheme(scheme)).To(gomega.Succeed())
+	gomega.Expect(kubernetesimalv1alpha1.AddToScheme(scheme)).To(gomega.Succeed())
+	gomega.Expect(kubevirtv1.AddToScheme(scheme)).To(gomega.Succeed())
+
+	//+kubebuilder:scaffold:scheme
+
+	K8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(K8sClient).NotTo(gomega.BeNil())
+
+	Writes = newFakeWriteFailures()
+	Machines = newFakeCommandRunner()
+	EtcdCluster = newFakeEtcdClient()
+	KubeVirt = newFakeKubeVirt()
+
+	startManager()
+}
+
+func tearDown() {
+	ginkgo.By("stopping the controllers")
+	stopManager()
+	suiteCancel()
+
+	ginkgo.By("tearing down the test environment")
+	err := TestEnv.Stop()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+}
