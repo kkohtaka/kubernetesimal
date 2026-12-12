@@ -378,7 +378,7 @@ func TestOperator(t *testing.T) {
 	testEnv := &envtest.Environment{
 		CRDDirectoryPaths: []string{
 			filepath.Join("config", "crd", "bases"),
-			filepath.Join("controllers", "testdata", "kubevirt"),
+			filepath.Join("test", "envtest", "harness", "testdata", "kubevirt"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}

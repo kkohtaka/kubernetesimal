@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controllers
+package members
 
 import (
 	"bytes"
@@ -33,6 +33,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -53,16 +55,11 @@ import (
 // envtest runs no virtual machine and no SSH server. The fake command runner records the host key that the operator
 // expects of each machine, and the tests make a real SSH handshake with it against an SSH server in the test process.
 
-// hostKeyMismatch is what the command runner returns for a machine whose SSH server presents another host key.
-func hostKeyMismatch(commandCall) error {
-	return &kssh.HostKeyError{Err: errors.New("could not dial: ssh: host key mismatch")}
-}
-
 // hostSignerOfVirtualMachine returns the private host key that the virtual machine of a member is given in its
 // cloud-config, which is what its SSH server presents.
 func hostSignerOfVirtualMachine(ctx context.Context, node *kubernetesimalv1alpha1.EtcdNode) ssh.Signer {
-	hostKeyOfVirtualMachine(ctx, node)
-	config := getCloudConfig(ctx, getVirtualMachine(ctx, node))
+	harness.HostKeyOfVirtualMachine(ctx, node)
+	config := harness.GetCloudConfig(ctx, harness.GetVirtualMachine(ctx, node))
 	keys, ok := config["ssh_keys"].(map[string]any)
 	ExpectWithOffset(1, ok).To(BeTrue())
 	privateKey, ok := keys["ed25519_private"].(string)
@@ -188,7 +185,7 @@ func (s *sshServer) serve(conn net.Conn, config *ssh.ServerConfig) {
 }
 
 // loginKeyOf returns the public key of the private key that the operator logged in with.
-func loginKeyOf(call commandCall) ssh.PublicKey {
+func loginKeyOf(call harness.CommandCall) ssh.PublicKey {
 	signer, err := ssh.ParsePrivateKey(call.PrivateKey)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	return signer.PublicKey()
@@ -202,24 +199,24 @@ var _ = Describe("Checking the SSH host keys of members", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		resetFakes()
-		namespace = newNamespace(ctx)
+		harness.ResetFakes()
+		namespace = harness.NewNamespace(ctx)
 	})
 
 	AfterEach(func() {
 		closeSSHServers()
-		resetFakes()
+		harness.ResetFakes()
 	})
 
 	It("[ETCD-092] runs commands only on an SSH server that proves that it holds the host key of the member", func() {
-		newEtcd(ctx, namespace)
-		node, address := waitForNode(ctx, namespace)
-		Eventually(nodeStatus(ctx, node), timeout, interval).
+		harness.NewEtcd(ctx, namespace)
+		node, address := harness.WaitForNode(ctx, namespace)
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 			Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
 
-		calls := machines.CallsTo(address)
+		calls := harness.Machines.CallsTo(address)
 		Expect(calls).NotTo(BeEmpty())
-		hostKey := hostKeyOfSecret(getSecret(ctx, namespace, hostKeySecretName(node)))
+		hostKey := harness.HostKeyOfSecret(harness.GetSecret(ctx, namespace, harness.HostKeySecretName(node)))
 		for _, call := range calls {
 			expected, _, _, rest, err := ssh.ParseAuthorizedKey(call.HostKey)
 			Expect(err).NotTo(HaveOccurred(), "the operator expected no host key, or one that cannot be read")
@@ -228,9 +225,9 @@ var _ = Describe("Checking the SSH host keys of members", func() {
 				"the operator expected another host key than the one of the member")
 		}
 
-		otherNamespace := newNamespace(ctx)
-		newEtcd(ctx, otherNamespace)
-		otherNode, _ := waitForNode(ctx, otherNamespace)
+		otherNamespace := harness.NewNamespace(ctx)
+		harness.NewEtcd(ctx, otherNamespace)
+		otherNode, _ := harness.WaitForNode(ctx, otherNamespace)
 
 		call := calls[0]
 		run := func(s *sshServer) error {
@@ -262,53 +259,61 @@ var _ = Describe("Checking the SSH host keys of members", func() {
 
 	It("[ETCD-093] does not set up a member whose SSH server presents another host key, and sets it up once it "+
 		"presents the right one", func() {
-		machines.Answer(hostKeyMismatch)
+		harness.Machines.Answer(harness.HostKeyMismatch)
 		// etcd would answer, so that only the SSH server keeps the member from being ready.
-		etcdCluster.AnswerHealth(func(string) (bool, error) { return true, nil })
-		e := newEtcd(ctx, namespace)
-		node, address := waitForNode(ctx, namespace)
+		harness.EtcdCluster.AnswerHealth(func(string) (bool, error) { return true, nil })
+		e := harness.NewEtcd(ctx, namespace)
+		node, address := harness.WaitForNode(ctx, namespace)
 
 		// The operator tries again.
-		Eventually(func() int { return len(machines.CallsTo(address)) }, timeout, interval).
+		Eventually(func() int { return len(harness.Machines.CallsTo(address)) }, harness.Timeout, harness.Interval).
 			Should(BeNumerically(">=", 2))
-		Consistently(nodeStatus(ctx, node), 3*time.Second, interval).Should(SatisfyAll(
+		Consistently(harness.NodeStatus(ctx, node), 3*time.Second, harness.Interval).Should(SatisfyAll(
 			WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeFalse()),
 			WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeFalse()),
 		))
-		Expect(reconciledStatus(ctx, e)()).To(HaveField("ReadyReplicas", int32(0)))
+		Expect(harness.ReconciledStatus(ctx, e)()).To(HaveField("ReadyReplicas", int32(0)))
 
-		machines.Answer(nil)
+		harness.Machines.Answer(nil)
 
-		Eventually(nodeStatus(ctx, node), timeout, interval).Should(SatisfyAll(
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).Should(SatisfyAll(
 			WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()),
 			WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()),
 		))
-		Eventually(reconciledStatus(ctx, e), timeout, time.Second).Should(HaveField("ReadyReplicas", int32(1)))
+		Eventually(
+			harness.ReconciledStatus(ctx, e),
+			harness.Timeout,
+			time.Second,
+		).Should(HaveField("ReadyReplicas", int32(1)))
 	})
 
 	It("[ETCD-093] does not log in to a member that has a virtual machine and no Secret of its host key, and creates "+
 		"no new key", func() {
 		// The virtual machine exists and does not run yet, so that the operator has not logged in to it.
-		kubeVirt.Hold(namespace)
-		newEtcd(ctx, namespace)
-		node, address := waitForNode(ctx, namespace)
-		getVirtualMachine(ctx, node)
+		harness.KubeVirt.Hold(namespace)
+		harness.NewEtcd(ctx, namespace)
+		node, address := harness.WaitForNode(ctx, namespace)
+		harness.GetVirtualMachine(ctx, node)
 
-		secret := getSecret(ctx, namespace, hostKeySecretName(node))
-		Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
+		secret := harness.GetSecret(ctx, namespace, harness.HostKeySecretName(node))
+		Expect(harness.K8sClient.Delete(ctx, secret)).To(Succeed())
 		secretIsGone := func() bool {
 			var current corev1.Secret
-			return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(secret), &current))
+			return apierrors.IsNotFound(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(secret), &current))
 		}
-		Eventually(secretIsGone, timeout, interval).Should(BeTrue())
+		Eventually(secretIsGone, harness.Timeout, harness.Interval).Should(BeTrue())
 
-		Expect(kubeVirt.Release(ctx, namespace)).To(Succeed())
-		reconcileNode(ctx, node)
+		Expect(harness.KubeVirt.Release(ctx, namespace)).To(Succeed())
+		harness.ReconcileNode(ctx, node)
 
-		Consistently(func() []commandCall { return machines.CallsTo(address) }, 5*time.Second, interval).
+		Consistently(
+			func() []harness.CommandCall { return harness.Machines.CallsTo(address) },
+			5*time.Second,
+			harness.Interval,
+		).
 			Should(BeEmpty(), "the operator logged in to the member")
 		Expect(secretIsGone()).To(BeTrue(), "the operator created a new host key")
-		Expect(nodeStatus(ctx, node)()).
+		Expect(harness.NodeStatus(ctx, node)()).
 			To(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeFalse()))
 	})
 })

@@ -22,11 +22,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controllers
+package rollout
 
 import (
 	"context"
 	"fmt"
+
+	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -50,7 +52,7 @@ const templateHashLabel = "etcd-node-template-hash"
 func listEtcdNodeSets(ctx context.Context, namespace string) func() ([]string, error) {
 	return func() ([]string, error) {
 		var sets kubernetesimalv1alpha1.EtcdNodeSetList
-		if err := k8sClient.List(ctx, &sets, client.InNamespace(namespace)); err != nil {
+		if err := harness.K8sClient.List(ctx, &sets, client.InNamespace(namespace)); err != nil {
 			return nil, err
 		}
 		var names []string
@@ -68,11 +70,11 @@ func etcdNodeSetOf(
 ) func() (*kubernetesimalv1alpha1.EtcdNodeSet, error) {
 	return func() (*kubernetesimalv1alpha1.EtcdNodeSet, error) {
 		var current kubernetesimalv1alpha1.EtcdNodeDeployment
-		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(deployment), &current); err != nil {
+		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(deployment), &current); err != nil {
 			return nil, err
 		}
 		var sets kubernetesimalv1alpha1.EtcdNodeSetList
-		if err := k8sClient.List(ctx, &sets, client.InNamespace(deployment.Namespace)); err != nil {
+		if err := harness.K8sClient.List(ctx, &sets, client.InNamespace(deployment.Namespace)); err != nil {
 			return nil, err
 		}
 		var owned []*kubernetesimalv1alpha1.EtcdNodeSet
@@ -96,7 +98,7 @@ func nodeTemplate(version string) kubernetesimalv1alpha1.EtcdNodeTemplateSpec {
 		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "rollout-test"}},
 		Spec: kubernetesimalv1alpha1.EtcdNodeSpec{
 			Version:                       version,
-			ImagePersistentVolumeClaimRef: corev1.LocalObjectReference{Name: bootImage},
+			ImagePersistentVolumeClaimRef: corev1.LocalObjectReference{Name: harness.BootImage},
 			CACertificateRef:              ref,
 			CAPrivateKeyRef:               ref,
 			ClientCertificateRef:          ref,
@@ -122,7 +124,7 @@ func newEtcdNodeDeployment(
 			Template: template,
 		},
 	}
-	ExpectWithOffset(1, k8sClient.Create(ctx, &deployment)).To(Succeed())
+	ExpectWithOffset(1, harness.K8sClient.Create(ctx, &deployment)).To(Succeed())
 	return &deployment
 }
 
@@ -131,34 +133,34 @@ var _ = Describe("The rollout of the members of an etcd cluster", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		resetFakes()
+		harness.ResetFakes()
 	})
 
 	AfterEach(func() {
-		resetFakes()
+		harness.ResetFakes()
 	})
 
 	It("removes the EtcdNodeSets of replaced members, and keeps only the latest of them", func() {
-		namespace := newNamespace(ctx)
-		e, m := newEtcdWithModel(ctx, namespace)
+		namespace := harness.NewNamespace(ctx)
+		e, m := harness.NewEtcdWithModel(ctx, namespace)
 
 		// The first member is replaced right after the cluster becomes ready for the first time, which leaves the
 		// EtcdNodeSet of the first member behind. Two changes of the version leave two more.
-		Eventually(m.members, timeout, interval).Should(HaveLen(1))
-		first := m.members()[0]
-		m.drive(anyMember, hasLeft(m, first, settledAt(ctx, m, e, 1, "3.5.1")))
-		changeEtcd(ctx, e, withVersion("3.5.6"))
-		m.drive(anyMember, settledAt(ctx, m, e, 1, "3.5.6"))
-		Eventually(listEtcdNodeSets(ctx, namespace), timeout, interval).Should(HaveLen(2))
+		Eventually(m.Members, harness.Timeout, harness.Interval).Should(HaveLen(1))
+		first := m.Members()[0]
+		m.Drive(harness.AnyMember, harness.HasLeft(m, first, harness.SettledAt(ctx, m, e, 1, "3.5.1")))
+		harness.ChangeEtcd(ctx, e, harness.WithVersion("3.5.6"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.6"))
+		Eventually(listEtcdNodeSets(ctx, namespace), harness.Timeout, harness.Interval).Should(HaveLen(2))
 		previous, err := listEtcdNodeSets(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 
-		changeEtcd(ctx, e, withVersion("3.5.7"))
-		m.drive(anyMember, settledAt(ctx, m, e, 1, "3.5.7"))
+		harness.ChangeEtcd(ctx, e, harness.WithVersion("3.5.7"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.7"))
 
 		// The set of the current members stays, and so does the set of the members before them. Older ones go.
-		Eventually(listEtcdNodeSets(ctx, namespace), timeout, interval).Should(HaveLen(2))
-		Consistently(listEtcdNodeSets(ctx, namespace), settle, interval).Should(HaveLen(2))
+		Eventually(listEtcdNodeSets(ctx, namespace), harness.Timeout, harness.Interval).Should(HaveLen(2))
+		Consistently(listEtcdNodeSets(ctx, namespace), harness.Settle, harness.Interval).Should(HaveLen(2))
 		sets, err := listEtcdNodeSets(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sets).To(ContainElement(BeElementOf(previous)))
@@ -170,8 +172,8 @@ var _ = Describe("The rollout of the members of an etcd cluster", func() {
 
 		// The hash of a template does not depend on the deployment, so a deployment in another namespace shows the
 		// name that the set of the template takes.
-		probe := newEtcdNodeDeployment(ctx, newNamespace(ctx), "collide", template)
-		Eventually(etcdNodeSetOf(ctx, probe), timeout, interval).Should(Not(BeNil()))
+		probe := newEtcdNodeDeployment(ctx, harness.NewNamespace(ctx), "collide", template)
+		Eventually(etcdNodeSetOf(ctx, probe), harness.Timeout, harness.Interval).Should(Not(BeNil()))
 		probeSet, err := etcdNodeSetOf(ctx, probe)()
 		Expect(err).NotTo(HaveOccurred())
 		hash := probeSet.Labels[templateHashLabel]
@@ -180,7 +182,7 @@ var _ = Describe("The rollout of the members of an etcd cluster", func() {
 
 		// An EtcdNodeSet of another template already has that name. The rollout counts a collision, and has to try
 		// again with another name without anything else changing.
-		namespace := newNamespace(ctx)
+		namespace := harness.NewNamespace(ctx)
 		other := nodeTemplate("3.5.6")
 		collider := kubernetesimalv1alpha1.EtcdNodeSet{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "collide-" + hash},
@@ -190,16 +192,16 @@ var _ = Describe("The rollout of the members of an etcd cluster", func() {
 				Template: other,
 			},
 		}
-		Expect(k8sClient.Create(ctx, &collider)).To(Succeed())
+		Expect(harness.K8sClient.Create(ctx, &collider)).To(Succeed())
 
 		deployment := newEtcdNodeDeployment(ctx, namespace, "collide", template)
 
-		Eventually(etcdNodeSetOf(ctx, deployment), timeout, interval).Should(SatisfyAll(
+		Eventually(etcdNodeSetOf(ctx, deployment), harness.Timeout, harness.Interval).Should(SatisfyAll(
 			HaveField("Name", Not(Equal(collider.Name))),
 			HaveField("Spec.Template.Spec", Equal(template.Spec)),
 		))
 		var current kubernetesimalv1alpha1.EtcdNodeDeployment
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(deployment), &current)).To(Succeed())
+		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(deployment), &current)).To(Succeed())
 		Expect(current.Status.CollisionCount).To(HaveValue(BeNumerically(">=", 1)))
 	})
 })

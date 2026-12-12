@@ -22,13 +22,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controllers
+package cluster
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -39,7 +40,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/ssh"
 )
@@ -59,15 +59,6 @@ const (
 	operatorHadFinished = 45 * time.Second
 )
 
-// virtualMachines returns the VirtualMachineInstance objects of a namespace.
-func virtualMachines(ctx context.Context, namespace string) ([]kubevirtv1.VirtualMachineInstance, error) {
-	var vmis kubevirtv1.VirtualMachineInstanceList
-	if err := k8sClient.List(ctx, &vmis, client.InNamespace(namespace)); err != nil {
-		return nil, err
-	}
-	return vmis.Items, nil
-}
-
 // changeVirtualMachines applies a change to every VirtualMachineInstance of a namespace, and writes the ones that
 // change says it changed.
 func changeVirtualMachines(
@@ -75,7 +66,7 @@ func changeVirtualMachines(
 	namespace string,
 	change func(*kubevirtv1.VirtualMachineInstance) bool,
 ) error {
-	vmis, err := virtualMachines(ctx, namespace)
+	vmis, err := harness.VirtualMachines(ctx, namespace)
 	if err != nil {
 		return err
 	}
@@ -83,57 +74,11 @@ func changeVirtualMachines(
 		if !change(&vmis[i]) {
 			continue
 		}
-		if err := k8sClient.Update(ctx, &vmis[i]); err != nil && !apierrors.IsNotFound(err) {
+		if err := harness.K8sClient.Update(ctx, &vmis[i]); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
 	}
 	return nil
-}
-
-// etcdExists reports whether an Etcd object is still in the API server.
-func etcdExists(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) (bool, error) {
-	var current kubernetesimalv1alpha1.Etcd
-	err := k8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current)
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// goneAfterTheMachines waits until an Etcd object is gone. It returns an error when the object is not gone in time,
-// or when it was gone while a virtual machine of its namespace was still there.
-func goneAfterTheMachines(ctx context.Context, e *kubernetesimalv1alpha1.Etcd, within time.Duration) error {
-	deadline := time.Now().Add(within)
-	for {
-		// The object is looked at first: a machine that is still there after the object was gone shows that the
-		// object went first. Counted the other way round, the operator could delete a machine in between.
-		exists, err := etcdExists(ctx, e)
-		if err != nil {
-			return err
-		}
-		vmis, err := virtualMachines(ctx, e.Namespace)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			if len(vmis) > 0 {
-				return fmt.Errorf("the Etcd object was gone while %d virtual machines were still there", len(vmis))
-			}
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the Etcd object is still there %s after it was deleted, with %d virtual machines",
-				within, len(vmis))
-		}
-		time.Sleep(interval)
-	}
-}
-
-// buildThreeMembers creates an Etcd object of three members and waits until they are all ready.
-func buildThreeMembers(ctx context.Context, namespace string) *kubernetesimalv1alpha1.Etcd {
-	e, m := newEtcdWithModel(ctx, namespace, withReplicas(3))
-	m.drive(anyMember, settledAt(ctx, m, e, 3, "3.5.1"))
-	return e
 }
 
 var _ = Describe("Deleting an etcd cluster", func() {
@@ -144,27 +89,27 @@ var _ = Describe("Deleting an etcd cluster", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		resetFakes()
-		namespace = newNamespace(ctx)
+		harness.ResetFakes()
+		namespace = harness.NewNamespace(ctx)
 	})
 
 	AfterEach(func() {
-		resetFakes()
+		harness.ResetFakes()
 	})
 
 	It("[ETCD-070] deletes the virtual machines, the cluster Service, and the Secrets, and the Etcd object goes last",
 		func() {
-			e := buildThreeMembers(ctx, namespace)
+			e := harness.BuildThreeMembers(ctx, namespace)
 
 			// The machines stay after they are deleted, until the test lets them go.
 			Expect(changeVirtualMachines(ctx, namespace, func(vmi *kubevirtv1.VirtualMachineInstance) bool {
 				return controllerutil.AddFinalizer(vmi, holdFinalizer)
 			})).To(Succeed())
 
-			Expect(k8sClient.Delete(ctx, e)).To(Succeed())
+			Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 
 			Eventually(func() (int, error) {
-				vmis, err := virtualMachines(ctx, namespace)
+				vmis, err := harness.VirtualMachines(ctx, namespace)
 				deleting := 0
 				for i := range vmis {
 					if !vmis[i].DeletionTimestamp.IsZero() {
@@ -172,8 +117,8 @@ var _ = Describe("Deleting an etcd cluster", func() {
 					}
 				}
 				return deleting, err
-			}, timeout, interval).Should(BeNumerically(">", 0))
-			Consistently(func() (bool, error) { return etcdExists(ctx, e) }, operatorHadFinished, interval).
+			}, harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
+			Consistently(func() (bool, error) { return harness.EtcdExists(ctx, e) }, operatorHadFinished, harness.Interval).
 				Should(BeTrue())
 
 			// From now on every machine goes as soon as the operator deletes it.
@@ -185,74 +130,74 @@ var _ = Describe("Deleting an etcd cluster", func() {
 					}); err != nil {
 						return
 					}
-					if exists, err := etcdExists(ctx, e); err != nil || !exists {
+					if exists, err := harness.EtcdExists(ctx, e); err != nil || !exists {
 						return
 					}
-					time.Sleep(interval)
+					time.Sleep(harness.Interval)
 				}
 			}
 			go release()
 
-			Expect(goneAfterTheMachines(ctx, e, buildWithin)).To(Succeed())
-			Expect(virtualMachines(ctx, namespace)).To(BeEmpty())
+			Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
+			Expect(harness.VirtualMachines(ctx, namespace)).To(BeEmpty())
 
 			var service corev1.Service
-			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(e), &service))).
+			Expect(apierrors.IsNotFound(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &service))).
 				To(BeTrue(), "the cluster Service is still there")
 			for _, name := range []string{"ca-" + e.Name, "api-client-" + e.Name, "peer-" + e.Name} {
 				var secret corev1.Secret
-				err := k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret)
+				err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret)
 				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the Secret %s is still there", name)
 			}
 		})
 
 	It("[ETCD-071] completes when the virtual machines do not answer", func() {
-		e := buildThreeMembers(ctx, namespace)
+		e := harness.BuildThreeMembers(ctx, namespace)
 
-		machines.Answer(func(commandCall) error {
+		harness.Machines.Answer(func(harness.CommandCall) error {
 			return &ssh.ConnectError{Err: errors.New("could not dial: i/o timeout")}
 		})
-		etcdCluster.AnswerHealth(func(string) (bool, error) { return false, nil })
-		etcdCluster.AnswerMemberList(nil)
-		etcdCluster.AnswerMemberStatus(nil)
+		harness.EtcdCluster.AnswerHealth(func(string) (bool, error) { return false, nil })
+		harness.EtcdCluster.AnswerMemberList(nil)
+		harness.EtcdCluster.AnswerMemberStatus(nil)
 
-		Expect(k8sClient.Delete(ctx, e)).To(Succeed())
+		Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 
-		Expect(goneAfterTheMachines(ctx, e, buildWithin)).To(Succeed())
-		Expect(virtualMachines(ctx, namespace)).To(BeEmpty())
+		Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
+		Expect(harness.VirtualMachines(ctx, namespace)).To(BeEmpty())
 	})
 
 	It("[ETCD-094] completes when the SSH servers of the virtual machines present other host keys", func() {
-		e := buildThreeMembers(ctx, namespace)
+		e := harness.BuildThreeMembers(ctx, namespace)
 
-		machines.Answer(hostKeyMismatch)
+		harness.Machines.Answer(harness.HostKeyMismatch)
 
-		Expect(k8sClient.Delete(ctx, e)).To(Succeed())
+		Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 
-		Expect(goneAfterTheMachines(ctx, e, buildWithin)).To(Succeed())
-		Expect(virtualMachines(ctx, namespace)).To(BeEmpty())
+		Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
+		Expect(harness.VirtualMachines(ctx, namespace)).To(BeEmpty())
 	})
 
 	It("[ETCD-071] completes when etcd in the virtual machines is not running and the cluster has lost its quorum",
 		func() {
-			e := buildThreeMembers(ctx, namespace)
+			e := harness.BuildThreeMembers(ctx, namespace)
 
 			// The machines answer, and every command that needs etcd fails, as etcdadm does without a quorum.
-			machines.Answer(func(call commandCall) error {
-				if call.Command == leaveScript {
+			harness.Machines.Answer(func(call harness.CommandCall) error {
+				if call.Command == harness.LeaveScript {
 					return errors.New("unable to complete a command: Process exited with status 1")
 				}
 				return nil
 			})
-			etcdCluster.AnswerHealth(func(string) (bool, error) { return false, nil })
-			etcdCluster.AnswerMemberList(func(string) ([]etcdclient.Member, error) {
+			harness.EtcdCluster.AnswerHealth(func(string) (bool, error) { return false, nil })
+			harness.EtcdCluster.AnswerMemberList(func(string) ([]etcdclient.Member, error) {
 				return nil, errors.New("unable to list etcd members: context deadline exceeded")
 			})
-			etcdCluster.AnswerMemberStatus(nil)
+			harness.EtcdCluster.AnswerMemberStatus(nil)
 
-			Expect(k8sClient.Delete(ctx, e)).To(Succeed())
+			Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 
-			Expect(goneAfterTheMachines(ctx, e, buildWithin)).To(Succeed())
-			Expect(virtualMachines(ctx, namespace)).To(BeEmpty())
+			Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
+			Expect(harness.VirtualMachines(ctx, namespace)).To(BeEmpty())
 		})
 })
