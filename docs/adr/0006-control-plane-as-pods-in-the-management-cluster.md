@@ -1,6 +1,6 @@
 # 0006. The control plane runs as Pods in the management cluster
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-13
 
 ## Context
@@ -127,9 +127,8 @@ second form is needed, and which one, is decided by the record the roadmap alrea
 
 ## Decision
 
-Proposed: **option 4**. The control plane runs as Pods in the management cluster, etcd stays in virtual machines,
-and the API of M3 does not make the Pods part of its contract. The owner decides, and merging this record with the
-status `accepted` is the decision.
+**Option 4.** The control plane runs as Pods in the management cluster, etcd stays in virtual machines, and the API
+of M3 does not make the Pods part of its contract.
 
 The reasons, in the order of their weight:
 
