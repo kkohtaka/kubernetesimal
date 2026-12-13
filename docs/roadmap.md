@@ -108,6 +108,9 @@ what the code does before anything changes it.
   [ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md) decides.
 - PKI for the control plane: serving certificates, the front proxy, and service account keys.
 - A kubeconfig for administrators, published as a Secret.
+- An experiment, once the control plane works: run it as a Cluster API control plane provider with
+  cluster-api-provider-kubevirt on a hosted runner. It prepares the decision whether kubernetesimal conforms to
+  Cluster API, which [ADR 0007](adr/0007-cluster-api-conformance.md) puts before the start of M4.
 
 **Exit criteria:**
 
@@ -201,7 +204,7 @@ move back to a management cluster. This is stage 2 of self-hosting
 | Decision | Needed by | Recorded in |
 |---|---|---|
 | What replaces etcdadm | Start of M2 | An ADR |
-| Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io) | Start of M4 | [ADR 0007](adr/0007-cluster-api-conformance.md), proposed, which defers it to a later ADR |
+| Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io), after the experiment that [ADR 0007](adr/0007-cluster-api-conformance.md) asks for | Start of M4 | An ADR |
 | Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
 | The self-hosted runner for the scheduled full conformance run, next to ADR 0003 | During M4 | An ADR |
 | How the control plane moves between the management cluster and the self-hosted cluster | Start of M7 | An ADR |
@@ -210,6 +213,8 @@ Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-
 release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
 ([ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md)), that the control plane runs as Pods in the management
 cluster while etcd stays in virtual machines
-([ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md)), and that virtual machines keep KubeVirt's
-bridge binding in M1, which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md),
-approved in [#300](https://github.com/kkohtaka/kubernetesimal/pull/300)).
+([ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md)), that kubernetesimal does not become a
+Cluster API provider in M2 or M3 but takes over its conventions where they cost nothing
+([ADR 0007](adr/0007-cluster-api-conformance.md)), and that virtual machines keep KubeVirt's bridge binding in M1,
+which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md), approved in
+[#300](https://github.com/kkohtaka/kubernetesimal/pull/300)).
