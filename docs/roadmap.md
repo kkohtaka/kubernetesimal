@@ -74,9 +74,6 @@ what the code does before anything changes it.
    `imagePersistentVolumeClaimRef` on update but not on create.
 5. Clear the lint backlog, now that tests protect the code, and make `make lint` judge all code.
 
-Decide during this milestone, as an ADR, whether the control plane of M3 runs as Pods in the management cluster or
-in virtual machines. The PKI design of M2 depends on it.
-
 **Exit criteria:**
 
 - The specification of the etcd layer is `implemented`.
@@ -106,7 +103,9 @@ in virtual machines. The PKI design of M2 depends on it.
 
 **Goal:** `kubectl` reaches an API server that the operator created.
 
-- Resources and controllers for kube-apiserver, kube-controller-manager, and kube-scheduler, on top of `Etcd`.
+- Resources and controllers for kube-apiserver, kube-controller-manager, and kube-scheduler, on top of `Etcd`. They
+  run as Pods in the management cluster, and etcd stays in virtual machines, as
+  [ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md) decides.
 - PKI for the control plane: serving certificates, the front proxy, and service account keys.
 - A kubeconfig for administrators, published as a Secret.
 
@@ -122,6 +121,8 @@ in virtual machines. The PKI design of M2 depends on it.
 - Node pools of virtual machines, reusing the Deployment, Set, and Node structure of the etcd layer.
 - Nodes that join the cluster by themselves.
 - A network plugin, so that nodes become ready.
+- A tunnel from the API server into the cluster it serves, such as konnectivity, which the conformance tests need when
+  the control plane runs as Pods in the management cluster (ADR 0006).
 - Kubernetes conformance tests against a cluster the operator created. Which tool runs them,
   [hydrophone](https://github.com/kubernetes-sigs/hydrophone) or [Sonobuoy](https://sonobuoy.io), is decided in
   this milestone.
@@ -199,7 +200,6 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| Control plane as Pods or in virtual machines ([#298](https://github.com/kkohtaka/kubernetesimal/issues/298)). It should take the self-hosting goal of [#403](https://github.com/kkohtaka/kubernetesimal/issues/403) into account. | End of M1 | [ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md), proposed |
 | What replaces etcdadm | Start of M2 | An ADR |
 | Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
 | The self-hosted runner for the scheduled full conformance run, next to ADR 0003 | During M4 | An ADR |
@@ -207,6 +207,8 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
 release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
-([ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md)), and that virtual machines keep KubeVirt's bridge binding
-in M1, which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md), approved in
-[#300](https://github.com/kkohtaka/kubernetesimal/pull/300)).
+([ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md)), that the control plane runs as Pods in the management
+cluster while etcd stays in virtual machines
+([ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md)), and that virtual machines keep KubeVirt's
+bridge binding in M1, which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md),
+approved in [#300](https://github.com/kkohtaka/kubernetesimal/pull/300)).
