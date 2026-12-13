@@ -51,7 +51,7 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
-	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -115,7 +115,7 @@ func startManager() {
 	KubeVirt.SetClient(mgr.GetClient())
 	gomega.ExpectWithOffset(1, KubeVirt.SetupWithManager(mgr)).To(gomega.Succeed())
 
-	tracer := trace.NewNoopTracerProvider().Tracer("test")
+	tracer := noop.NewTracerProvider().Tracer("test")
 
 	// The operator creates RSA keys of 4096 bits for every Etcd object, which takes seconds each. The suite creates
 	// so many Etcd objects that it uses keys of 2048 bits, which no test depends on.
