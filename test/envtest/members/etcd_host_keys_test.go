@@ -85,9 +85,23 @@ var _ = Describe("The SSH host keys of members", func() {
 	})
 
 	It("[ETCD-090] [ETCD-091] differ between the members of a cluster and between clusters", func() {
-		harness.BuildThreeMembers(ctx, namespace)
-		nodes := harness.ListEtcdNodes(ctx, namespace)
-		Expect(nodes).To(HaveLen(3))
+		// The operator replaces the first member of a new cluster once (ETCD-065), and it can do that after the cluster
+		// has reached its size, so the test waits until that is over.
+		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		members := m.Members()
+		Expect(members).To(HaveLen(3))
+		// The EtcdNode of the first member goes last when it is replaced, after its virtual machine.
+		var nodes []kubernetesimalv1alpha1.EtcdNode
+		Eventually(func() []string {
+			nodes = harness.ListEtcdNodes(ctx, namespace)
+			names := make([]string, 0, len(nodes))
+			for i := range nodes {
+				names = append(names, nodes[i].Name)
+			}
+			return names
+		}, harness.Timeout, harness.Interval).Should(ConsistOf(members),
+			"the EtcdNodes are not the members of the cluster")
 
 		otherNamespace := harness.NewNamespace(ctx)
 		harness.NewEtcd(ctx, otherNamespace)
