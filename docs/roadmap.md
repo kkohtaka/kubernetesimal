@@ -201,6 +201,7 @@ move back to a management cluster. This is stage 2 of self-hosting
 | Decision | Needed by | Recorded in |
 |---|---|---|
 | What replaces etcdadm | Start of M2 | An ADR |
+| Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io) | Start of M4 | [ADR 0007](adr/0007-cluster-api-conformance.md), proposed, which defers it to a later ADR |
 | Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
 | The self-hosted runner for the scheduled full conformance run, next to ADR 0003 | During M4 | An ADR |
 | How the control plane moves between the management cluster and the self-hosted cluster | Start of M7 | An ADR |
