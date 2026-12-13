@@ -1,6 +1,6 @@
 # 0007. Conformance to Cluster API is decided before M4, and kept possible until then
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-13
 
 ## Context
@@ -76,9 +76,8 @@ repositories of the providers, on 2026-12-13.
   and references to them in the status of the `Etcd` object
   ([etcd specification](../specs/etcd/spec.md), ETCD-010 to ETCD-013).
 - No release yet. Names of Secrets and fields of the API can still change without breaking a user.
-- A proposal, not yet decided, that the control plane of M3 runs as Pods in the management cluster and that the
-  Pods are not part of the contract of the M3 resources
-  ([ADR 0006, proposed in #406](https://github.com/kkohtaka/kubernetesimal/pull/406)).
+- The decision that the control plane of M3 runs as Pods in the management cluster, and that the Pods are not part
+  of the contract of the M3 resources ([ADR 0006](0006-control-plane-as-pods-in-the-management-cluster.md)).
 - The final goal of self-hosting ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)), which needs
   physical machines as nodes in M7 and moving resources in both directions in M8.
 - End-to-end tests on GitHub-hosted runners with four cores and about 16 GiB of memory. With three etcd members
@@ -177,10 +176,10 @@ have replaced.
 
 ## Decision
 
-Proposed: **option C1**. Kubernetesimal does not become a Cluster API provider in M2 or M3. It takes over the
+**Option C1.** Kubernetesimal does not become a Cluster API provider in M2 or M3. It takes over the
 conventions listed under C1, and the question of conforming is decided in a new record before M4 starts, after an
 experiment that runs the control plane of M3 as a control plane provider with cluster-api-provider-kubevirt on a
-hosted runner. The owner decides, and merging this record with the status `accepted` is the decision.
+hosted runner.
 
 The reasons, in the order of their weight:
 
@@ -202,12 +201,12 @@ The reasons, in the order of their weight:
 
 As things stand, the evidence leans towards conforming at M4: most of what M4 and M5 plan exists in Cluster API,
 and what is particular to kubernetesimal is etcd in virtual machines, the control plane on top of it, and
-self-hosting. This lean is not part of the proposal. It is what the experiment before M4 is meant to confirm or
+self-hosting. This lean is not part of the decision. It is what the experiment before M4 is meant to confirm or
 refute.
 
 ### How this fits ADR 0006
 
-ADR 0006 is proposed, not decided. This record does not depend on its outcome, but the two interact.
+This record builds on ADR 0006, and the two interact.
 
 - **Pods in the management cluster fit Cluster API.** The contract does not require the control plane to be made of
   Machines, and two listed control plane providers run control planes as Pods. Nothing in ADR 0006 closes the way
@@ -217,9 +216,8 @@ ADR 0006 is proposed, not decided. This record does not depend on its outcome, b
   Deployments or Pods. The contract of a control plane provider asks for the same things and nothing about where
   the control plane runs. Taking its field names makes that statement of ADR 0006 concrete.
 - **One detail differs.** ADR 0006 says that the address of the API server is a field of the status. The contract
-  puts it in `spec.controlPlaneEndpoint`, which the provider writes. If both records are accepted, the
-  specification of M3 follows the contract here, and the sentence in ADR 0006 is read as "a field of the resource,
-  not derived from a Pod".
+  puts it in `spec.controlPlaneEndpoint`, which the provider writes. The specification of M3 follows the contract
+  here, and the sentence in ADR 0006 is read as "a field of the resource, not derived from a Pod".
 - **A second form in virtual machines would also fit.** If the record planned for the start of M7 adds a control
   plane in virtual machines, the optional rules about Machines apply to that form only.
 - **Node pools.** ADR 0006 says that the node pools of M4 reuse the structure of the etcd layer. That holds only
