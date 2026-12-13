@@ -86,9 +86,11 @@ api-check: ## Check that the CRDs have no unacknowledged incompatible changes si
 	go run ./hack/crdcompat -old $(LOCALBIN)/api-base/config/crd/bases -new config/crd/bases \
 		-acknowledged docs/api-breaking-changes.md
 
+# 'go run pkg@version' ignores the go line of go.mod, so the Go version is set explicitly. An older Go builds a
+# govulncheck that cannot load the packages.
 .PHONY: vuln-check
 vuln-check: ## Report known vulnerabilities in the code that is actually reachable.
-	GOTOOLCHAIN=auto go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+	GOTOOLCHAIN=go$$(go list -m -f '{{.GoVersion}}') go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 .PHONY: change-check
 change-check: ## Check that a change to what users get comes with a change file.
