@@ -199,7 +199,7 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| Control plane as Pods or in virtual machines ([#298](https://github.com/kkohtaka/kubernetesimal/issues/298)). It should take the self-hosting goal of [#403](https://github.com/kkohtaka/kubernetesimal/issues/403) into account. | End of M1 | An ADR |
+| Control plane as Pods or in virtual machines ([#298](https://github.com/kkohtaka/kubernetesimal/issues/298)). It should take the self-hosting goal of [#403](https://github.com/kkohtaka/kubernetesimal/issues/403) into account. | End of M1 | [ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md), proposed |
 | What replaces etcdadm | Start of M2 | An ADR |
 | Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
 | The self-hosted runner for the scheduled full conformance run, next to ADR 0003 | During M4 | An ADR |
