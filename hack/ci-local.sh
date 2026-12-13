@@ -13,12 +13,12 @@
 #   lint      make lint
 #   test      make test, then git diff --exit-code (generated files are up to date), spec-check, cover-check,
 #             api-check, and change-check
+#   vulnerabilities  make vuln-check
 #   build     docker build, when a Docker daemon is reachable
 #
 # What it does not run:
 #   e2e       The end-to-end tests need a kind cluster with KubeVirt and take up to an hour. See
 #             'make e2e-local'.
-#   vulnerabilities  The job only warns and never fails a pull request. Run 'make vuln-check' to see its report.
 #   claude-review    The review runs in CI only, with a token that is not available here.
 #
 # CI checks the merge of the branch into main with Go of the version in go.mod. This script uses the same Go version,
@@ -95,6 +95,7 @@ run "test: make cover-check" make_target -s cover-check
 run "test: make api-check" make_target -s api-check
 run "test: make change-check (CI skips it when the pull request has the skip-changelog label)" \
   make_target -s change-check
+run "vulnerabilities: make vuln-check" make_target -s vuln-check
 
 if [ "${#docker_cmd[@]}" -eq 1 ]; then
   run "build: docker build" docker build --quiet --tag kubernetesimal:ci-local .
@@ -104,7 +105,6 @@ else
   skip "build: docker build" "no Docker daemon is reachable"
 fi
 skip "e2e" "needs a kind cluster with KubeVirt; see make e2e-local"
-skip "vulnerabilities" "only warns in CI; run 'make vuln-check'"
 skip "claude-review" "runs in CI only"
 
 echo
