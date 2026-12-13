@@ -8,17 +8,6 @@ rules:
   - ""
   resources:
   - secrets
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - services
   verbs:
   - create
@@ -44,83 +33,8 @@ rules:
   - kubernetesimal.kkohtaka.org
   resources:
   - etcdnodedeployments
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodedeployments/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodedeployments/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
   - etcdnodes
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodes/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodes/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
   - etcdnodesets
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodesets/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodesets/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
   - etcds
   verbs:
   - create
@@ -133,12 +47,18 @@ rules:
 - apiGroups:
   - kubernetesimal.kkohtaka.org
   resources:
+  - etcdnodedeployments/finalizers
+  - etcdnodes/finalizers
+  - etcdnodesets/finalizers
   - etcds/finalizers
   verbs:
   - update
 - apiGroups:
   - kubernetesimal.kkohtaka.org
   resources:
+  - etcdnodedeployments/status
+  - etcdnodes/status
+  - etcdnodesets/status
   - etcds/status
   verbs:
   - get
