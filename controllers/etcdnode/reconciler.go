@@ -71,6 +71,10 @@ type Reconciler struct {
 	// EtcdClient is how the reconciler talks to etcd clusters, to remove members from them.
 	EtcdClient etcdclient.Interface
 
+	// APIReader reads from the API server rather than from the cache. SetupWithManager sets it to the one of the
+	// manager when it is nil.
+	APIReader client.Reader
+
 	// MaxConcurrentReconciles is how many etcd members are reconciled at the same time. Zero means the default.
 	MaxConcurrentReconciles int
 }
@@ -212,7 +216,7 @@ func (r *Reconciler) finalizeExternalResources(
 		status = newStatus
 	}
 
-	if newStatus, err := finalizeVirtualMachineInstance(ctx, r.Client, obj, status); err != nil {
+	if newStatus, err := finalizeVirtualMachineInstance(ctx, r.APIReader, r.Client, obj, status); err != nil {
 		return newStatus, err
 	} else {
 		status = newStatus
@@ -319,6 +323,9 @@ func (r *Reconciler) updateStatus(
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.APIReader == nil {
+		r.APIReader = mgr.GetAPIReader()
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("etcdnode-reconciler").
 		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles(r.MaxConcurrentReconciles)}).
