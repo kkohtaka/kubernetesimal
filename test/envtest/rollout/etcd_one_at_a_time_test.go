@@ -129,7 +129,9 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 	It("[ETCD-051] removes members one at a time when the replicas are decreased, each after the previous one left",
 		func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
+			// The replacement of the first member (ETCD-065) is over before the replicas are decreased, so that the
+			// members removed from then on are the ones of the decrease.
+			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
 
 			// Leaving takes a while, so that the operator has the chance to remove a second member while the first
 			// one is still in the member list.
@@ -148,7 +150,9 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 		func() {
 			// With four members, the operator used to let one member be unavailable during a replacement.
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(4))
-			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 4, "3.5.1"))
+			// The replacement of the first member (ETCD-065) is over before the version changes, so that the old
+			// members are the ones that the change replaces.
+			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 4, "3.5.1"))
 			old := m.Members()
 			leader := m.LeaderNow()
 			Expect(old).To(ContainElement(leader))
@@ -171,7 +175,9 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 
 	It("[ETCD-063] ends up with members of the latest specification when it changes during a replacement", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
+		// The replacement of the first member (ETCD-065) is over before the version changes. Otherwise the first
+		// member is one of the old members, and its replacement could pass for the one that the change starts.
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
 		old := m.Members()
 
 		m.Set(func(m *harness.MemberModel) {

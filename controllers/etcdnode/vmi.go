@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/Masterminds/sprig/v3"
 	"go.opentelemetry.io/otel/trace"
@@ -46,7 +47,6 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
-	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	k8s_vmi "github.com/kkohtaka/kubernetesimal/k8s/vmi"
@@ -430,9 +430,17 @@ func reconcileVirtualMachineInstance(
 	}
 }
 
+// finalizeVirtualMachineInstance deletes the VirtualMachineInstance of an EtcdNode, and returns a RequeueError until it
+// is gone.
+//
+// The machine is looked up by its name, whether or not the status names it, and with reader, which reads from the API
+// server rather than the cache. The reconcile before this one may have created the machine just before the EtcdNode
+// was deleted, and the cache may have seen neither the machine nor the status that names it. Going by them would let
+// the EtcdNode go and leave the machine behind.
 func finalizeVirtualMachineInstance(
 	ctx context.Context,
-	client client.Client,
+	reader client.Reader,
+	c client.Client,
 	obj client.Object,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 ) (*kubernetesimalv1alpha1.EtcdNodeStatus, error) {
@@ -440,26 +448,26 @@ func finalizeVirtualMachineInstance(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeVirtualMachineInstance")
 	defer span.End()
 
-	if status.VirtualMachineInstanceRef == nil {
-		return status, nil
-	}
-
+	name := newVirtualMachineInstanceName(obj)
 	logger := log.FromContext(ctx).WithValues(
-		"object", status.VirtualMachineInstanceRef.Name,
+		"object", name,
 		"resource", "VirtualMachineInstance",
 	)
-	ctx = log.IntoContext(ctx, logger)
 
-	if err := finalizer.FinalizeObject(
-		ctx,
-		client,
-		obj.GetNamespace(),
-		status.VirtualMachineInstanceRef.Name,
-		&kubevirtv1.VirtualMachineInstance{},
-	); err != nil {
-		return status, err
+	var vmi kubevirtv1.VirtualMachineInstance
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: name}, &vmi); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return status, fmt.Errorf("unable to get VirtualMachineInstance %s: %w", name, err)
+		}
+		status.VirtualMachineInstanceRef = nil
+		logger.Info("VirtualMachineInstance was finalized.")
+		return status, nil
 	}
-	status.VirtualMachineInstanceRef = nil
-	logger.Info("VirtualMachineInstance was finalized.")
-	return status, nil
+	if vmi.DeletionTimestamp.IsZero() {
+		if err := c.Delete(ctx, &vmi); err != nil && !apierrors.IsNotFound(err) {
+			return status, fmt.Errorf("unable to delete VirtualMachineInstance %s: %w", name, err)
+		}
+		logger.Info("The object has started to be deleted.")
+	}
+	return status, errors.NewRequeueError("waiting for an object deleted").WithDelay(5 * time.Second)
 }
