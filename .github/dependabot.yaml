@@ -28,6 +28,9 @@ updates:
       ginkgo-gomega:
         patterns:
           - "github.com/onsi/*"
+      etcd:
+        patterns:
+          - "go.etcd.io/etcd/*"
 
   # An update of the golang builder image changes the Go version. Whoever merges it adds the matching "go" line of
   # go.mod to the same pull request, so that the tests and the image use one version of Go.
