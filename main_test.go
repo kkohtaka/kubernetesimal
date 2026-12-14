@@ -245,15 +245,38 @@ func TestUndefinedFlags(t *testing.T) {
 	}
 }
 
-// freeAddress returns a loopback address with a port that nothing listens on.
-func freeAddress(t *testing.T) string {
+// freeAddresses returns n loopback addresses with distinct ports that nothing listens on. It keeps every listener
+// open until all the ports are chosen, so that the kernel cannot hand out the same port twice.
+func freeAddresses(t *testing.T, n int) []string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	addresses := make([]string, 0, n)
+	for range n {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = listener.Close() }()
+		addresses = append(addresses, listener.Addr().String())
 	}
-	defer listener.Close()
-	return listener.Addr().String()
+	return addresses
+}
+
+// TestFreeAddresses checks the helper that chooses the addresses of the operator: the ports it returns are distinct,
+// and free once it returns.
+func TestFreeAddresses(t *testing.T) {
+	for range 100 {
+		addresses := freeAddresses(t, 2)
+		if addresses[0] == addresses[1] {
+			t.Fatalf("freeAddresses returned the same address twice: %v", addresses)
+		}
+		for _, address := range addresses {
+			listener, err := net.Listen("tcp", address)
+			if err != nil {
+				t.Fatalf("the address %s is not free: %v", address, err)
+			}
+			_ = listener.Close()
+		}
+	}
 }
 
 // operator is the operator, run by the function that main calls, against the API server of envtest.
@@ -286,15 +309,17 @@ func (b *syncBuffer) String() string {
 func startOperator(t *testing.T, kubeconfig string, args ...string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
+	addresses := freeAddresses(t, 2)
+	metricsAddr, healthAddr := addresses[0], addresses[1]
 	o := &operator{
-		healthAddr: freeAddress(t),
+		healthAddr: healthAddr,
 		cancel:     cancel,
 		done:       make(chan int, 1),
 		output:     &syncBuffer{},
 	}
 	args = append([]string{
 		"--kubeconfig=" + kubeconfig,
-		"--metrics-bind-address=" + freeAddress(t),
+		"--metrics-bind-address=" + metricsAddr,
 		"--health-probe-bind-address=" + o.healthAddr,
 	}, args...)
 	go func() { o.done <- run(ctx, args, o.output) }()
