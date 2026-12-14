@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/config"
@@ -113,6 +114,20 @@ func newFlagSet(output io.Writer) (*flag.FlagSet, *settings) {
 	return fs, s
 }
 
+// The client-side rate limit of the requests to the API server: the limit of the Kubernetes controller manager, which
+// controller-runtime applied by default before v0.18.
+const (
+	clientQPS   = 20
+	clientBurst = 30
+)
+
+// limitRequests sets the client-side rate limit of cfg. controller-runtime now turns the client-side limit off by
+// default and leaves the limiting to the API server, so the operator sets it explicitly to keep the earlier limit.
+func limitRequests(cfg *rest.Config) {
+	cfg.QPS = clientQPS
+	cfg.Burst = clientBurst
+}
+
 // run parses args, the arguments of the operator without the name of the program, and runs the operator until ctx is
 // done. It returns the status that the process exits with. The usage, errors of parsing, and logs go to stderr.
 func run(ctx context.Context, args []string, stderr io.Writer) int {
@@ -135,7 +150,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		LeaderElectionID:       "b197ccb6.kkohtaka.org",
 		// A panic in a reconciler is logged and the object is tried again, instead of ending the operator for
 		// every object.
-		Controller: config.Controller{RecoverPanic: ptr.To(true)},
+		//
+		// controller-runtime refuses a controller whose name a controller of any earlier manager of the process used.
+		// The tests call run more than once in one process, and the names of the controllers are fixed, so the check
+		// is skipped.
+		Controller: config.Controller{RecoverPanic: ptr.To(true), SkipNameValidation: ptr.To(true)},
 	}
 
 	provider, err := tracing.NewTracerProvider(ctx, s.otlpAddr, s.otlpGRPCAddr)
@@ -149,6 +168,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		setupLog.Error(err, "unable to get the configuration for the API server")
 		return 1
 	}
+	limitRequests(restConfig)
 
 	mgr, err := ctrl.NewManager(restConfig, ctrlOpts)
 	if err != nil {

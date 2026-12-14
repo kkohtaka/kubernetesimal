@@ -54,6 +54,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -482,4 +483,17 @@ func TestOperator(t *testing.T) {
 			time.Sleep(time.Second)
 		}
 	})
+}
+
+// TestLimitRequests checks that the operator keeps the client-side rate limit that controller-runtime applied before
+// v0.18, whatever the configuration that controller-runtime loads says.
+func TestLimitRequests(t *testing.T) {
+	for _, loaded := range []rest.Config{{}, {QPS: -1}, {QPS: 5, Burst: 10}} {
+		cfg := loaded
+		limitRequests(&cfg)
+		if cfg.QPS != 20 || cfg.Burst != 30 {
+			t.Errorf("limitRequests(QPS %v, burst %v) = QPS %v, burst %v, want QPS 20, burst 30",
+				loaded.QPS, loaded.Burst, cfg.QPS, cfg.Burst)
+		}
+	}
 }

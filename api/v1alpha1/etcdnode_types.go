@@ -161,7 +161,7 @@ type EtcdNodeList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&EtcdNode{}, &EtcdNodeList{})
+	register(&EtcdNode{}, &EtcdNodeList{})
 }
 
 func (status *EtcdNodeStatus) LastReadyProbeTime() *metav1.Time {
