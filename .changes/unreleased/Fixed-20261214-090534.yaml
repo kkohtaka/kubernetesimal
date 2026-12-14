@@ -1,0 +1,3 @@
+kind: Fixed
+body: When an EtcdNode is deleted just after it is created, as can happen while a member is replaced, the operator deletes its virtual machine itself. Before, the machine could stay until the Kubernetes garbage collector removed it.
+time: 2026-12-14T09:05:34.941178261Z
