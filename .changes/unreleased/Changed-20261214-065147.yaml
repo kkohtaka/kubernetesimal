@@ -1,0 +1,3 @@
+kind: Changed
+body: 'The operator is built with newer Kubernetes libraries: k8s.io v0.37.4, controller-runtime v0.25.3, the KubeVirt API v1.10.0, and the etcd client v3.7.0. It still limits its requests to the API server to 20 per second, with bursts of 30. The regenerated CustomResourceDefinitions set `default: ""` on the `name` of object references, and mark the label selector lists `matchExpressions` and `values` as atomic. Objects that were valid before stay valid.'
+time: 2026-12-14T06:51:47.157992858Z
