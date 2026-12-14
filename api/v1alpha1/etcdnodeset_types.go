@@ -92,5 +92,5 @@ type EtcdNodeSetList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&EtcdNodeSet{}, &EtcdNodeSetList{})
+	register(&EtcdNodeSet{}, &EtcdNodeSetList{})
 }

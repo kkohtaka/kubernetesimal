@@ -113,5 +113,5 @@ type EtcdNodeDeploymentList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&EtcdNodeDeployment{}, &EtcdNodeDeploymentList{})
+	register(&EtcdNodeDeployment{}, &EtcdNodeDeploymentList{})
 }

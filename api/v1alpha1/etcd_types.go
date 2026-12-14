@@ -180,7 +180,7 @@ type EtcdList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&Etcd{}, &EtcdList{})
+	register(&Etcd{}, &EtcdList{})
 }
 
 // VersionOrDefault returns the version, or the default when the object names none.
