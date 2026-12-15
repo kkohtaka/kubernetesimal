@@ -147,6 +147,16 @@ func haveBeenProbed() OmegaMatcher {
 	})
 }
 
+// withoutObservedGenerations returns a status with the observedGeneration of every condition cleared, so that two
+// statuses can be compared by their values when the generation of the object changed between them.
+func withoutObservedGenerations(status *kubernetesimalv1alpha1.EtcdStatus) *kubernetesimalv1alpha1.EtcdStatus {
+	status = status.DeepCopy()
+	for i := range status.Conditions {
+		status.Conditions[i].ObservedGeneration = 0
+	}
+	return status
+}
+
 // haveBecomeReady matches a status whose field initialization.becameReady is true (ETCD-114).
 func haveBecomeReady() OmegaMatcher {
 	return HaveField("Initialization", SatisfyAll(
@@ -806,7 +816,13 @@ var _ = Describe("An etcd cluster", func() {
 				harness.Timeout,
 				harness.Interval,
 			).Should(BeNumerically(">=", 4))
-			Expect(harness.EtcdStatus(ctx, e)()).To(Equal(before))
+			// The prober checks the cluster again for the new generation, and its conditions say so in their
+			// observedGeneration, as ETCD-112 requires. Every value of the status stays as it was.
+			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
+				Should(HaveField("Conditions", HaveEach(HaveField("ObservedGeneration", current.Generation))))
+			after, err := harness.EtcdStatus(ctx, e)()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(withoutObservedGenerations(after)).To(Equal(withoutObservedGenerations(before)))
 
 			By("applying the version once it can, without another change to the Etcd object")
 			harness.Writes.Reset()
