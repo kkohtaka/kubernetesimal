@@ -31,6 +31,7 @@ import (
 
 	"github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -127,11 +128,19 @@ func ReconciledStatus(
 	}
 }
 
-// HaveReady matches a status whose condition Ready has the given value.
-func HaveReady(status corev1.ConditionStatus) gomega.OmegaMatcher {
+// HaveReady matches a status whose condition Ready has the given value, with the reason that ETCD-113 gives it, and
+// the lastTransitionTime and observedGeneration of ETCD-112.
+func HaveReady(status metav1.ConditionStatus) gomega.OmegaMatcher {
+	reason := kubernetesimalv1alpha1.EtcdReasonHealthCheckFailed
+	if status == metav1.ConditionTrue {
+		reason = kubernetesimalv1alpha1.EtcdReasonHealthCheckSucceeded
+	}
 	return gomega.HaveField("Conditions", gomega.ContainElement(gomega.SatisfyAll(
 		gomega.HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeReady),
 		gomega.HaveField("Status", status),
+		gomega.HaveField("Reason", reason),
+		gomega.HaveField("LastTransitionTime.Time", gomega.Not(gomega.BeZero())),
+		gomega.HaveField("ObservedGeneration", gomega.BeNumerically(">", 0)),
 	)))
 }
 

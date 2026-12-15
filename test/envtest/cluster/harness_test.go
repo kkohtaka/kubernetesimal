@@ -245,11 +245,11 @@ var _ = Describe("The operator in envtest", func() {
 			).Should(HaveField("Conditions", ContainElements(
 				SatisfyAll(
 					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeReady),
-					HaveField("Status", corev1.ConditionFalse),
+					HaveField("Status", metav1.ConditionFalse),
 				),
 				SatisfyAll(
 					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
-					HaveField("Status", corev1.ConditionFalse),
+					HaveField("Status", metav1.ConditionFalse),
 					HaveField("Message", "unable to list etcd members: the fake cluster does not answer"),
 				),
 			)))
@@ -293,11 +293,11 @@ var _ = Describe("The operator in envtest", func() {
 			).Should(HaveField("Conditions", ContainElements(
 				SatisfyAll(
 					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeReady),
-					HaveField("Status", corev1.ConditionTrue),
+					HaveField("Status", metav1.ConditionTrue),
 				),
 				SatisfyAll(
 					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
-					HaveField("Status", corev1.ConditionTrue),
+					HaveField("Status", metav1.ConditionTrue),
 				),
 			)))
 

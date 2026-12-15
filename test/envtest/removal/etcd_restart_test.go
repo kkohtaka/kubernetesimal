@@ -34,6 +34,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -200,7 +201,7 @@ var _ = Describe("Restarting the operator", func() {
 			}
 			for _, condition := range status.Conditions {
 				if condition.Type == kubernetesimalv1alpha1.EtcdConditionTypeReady &&
-					condition.Status != corev1.ConditionTrue {
+					condition.Status != metav1.ConditionTrue {
 					return fmt.Errorf("the condition Ready is %s: %s", condition.Status, condition.Message)
 				}
 			}

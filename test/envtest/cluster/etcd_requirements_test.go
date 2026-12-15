@@ -147,6 +147,14 @@ func haveBeenProbed() OmegaMatcher {
 	})
 }
 
+// haveBecomeReady matches a status whose field initialization.becameReady is true (ETCD-114).
+func haveBecomeReady() OmegaMatcher {
+	return HaveField("Initialization", SatisfyAll(
+		Not(BeNil()),
+		HaveField("BecameReady", HaveValue(BeTrue())),
+	))
+}
+
 var _ = Describe("An etcd cluster", func() {
 	var (
 		ctx       context.Context
@@ -555,7 +563,7 @@ var _ = Describe("An etcd cluster", func() {
 				answerForCluster(node, memberAddress, harness.GetClusterAddress(ctx, e))
 
 				Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
-					harness.HaveReady(corev1.ConditionTrue),
+					harness.HaveReady(metav1.ConditionTrue),
 					HaveField("ReadyReplicas", int32(1)),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseRunning),
 				))
@@ -566,14 +574,15 @@ var _ = Describe("An etcd cluster", func() {
 				Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 
 				Eventually(statuses, harness.Timeout, harness.Interval).Should(ContainElement(SatisfyAll(
-					harness.HaveReady(corev1.ConditionTrue),
+					harness.HaveReady(metav1.ConditionTrue),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseDeleting),
 				)))
 			},
 		)
 
 		It(
-			"[ETCD-043] [ETCD-045] reports Error when all members are ready and it is not, and Deleting once deleted",
+			"[ETCD-043] [ETCD-045] [ETCD-114] reports Error when all members are ready and it is not, and Deleting "+
+				"once deleted, without having become ready",
 			func() {
 				e := harness.NewEtcd(ctx, namespace)
 				_, address := harness.WaitForNode(ctx, namespace)
@@ -581,9 +590,10 @@ var _ = Describe("An etcd cluster", func() {
 				harness.AnswerForMember(fmt.Sprintf("%s:2379", address))
 
 				Eventually(harness.ReconciledStatus(ctx, e), harness.Timeout, time.Second).Should(SatisfyAll(
-					harness.HaveReady(corev1.ConditionFalse),
+					harness.HaveReady(metav1.ConditionFalse),
 					HaveField("ReadyReplicas", int32(1)),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseError),
+					HaveField("Initialization", BeNil()),
 				))
 
 				By("requesting the deletion of an object whose phase would be Error")
@@ -592,13 +602,14 @@ var _ = Describe("An etcd cluster", func() {
 				Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 
 				Eventually(statuses, harness.Timeout, harness.Interval).Should(ContainElement(SatisfyAll(
-					harness.HaveReady(corev1.ConditionFalse),
+					harness.HaveReady(metav1.ConditionFalse),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseDeleting),
 				)))
 			},
 		)
 
-		It("[ETCD-045] [ETCD-046] reports Creating while members are missing, and Error once it was ready and is not",
+		It("[ETCD-045] [ETCD-046] [ETCD-114] reports Creating while members are missing, and Error once it was ready "+
+			"and is not, and keeps that it became ready",
 			func() {
 				// Two replicas, of which the operator starts one before the cluster has been ready. The fake etcd
 				// answers for that one only, so the number of ready members stays below two.
@@ -609,6 +620,9 @@ var _ = Describe("An etcd cluster", func() {
 				node, address := harness.WaitForNode(ctx, namespace)
 				memberAddress := fmt.Sprintf("%s:2379", address)
 				clusterAddress := harness.GetClusterAddress(ctx, e)
+
+				Consistently(harness.ReconciledStatus(ctx, e), 3*time.Second, time.Second).
+					Should(HaveField("Initialization", BeNil()))
 
 				By("being ready with a member missing")
 				harness.AnswerForMember(memberAddress)
@@ -622,19 +636,30 @@ var _ = Describe("An etcd cluster", func() {
 				})
 
 				Eventually(harness.ReconciledStatus(ctx, e), harness.Timeout, time.Second).Should(SatisfyAll(
-					harness.HaveReady(corev1.ConditionTrue),
+					harness.HaveReady(metav1.ConditionTrue),
 					HaveField("ReadyReplicas", BeNumerically("<", 2)),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseCreating),
+					haveBecomeReady(),
 				))
 
 				By("not being ready any more")
 				harness.AnswerForMember(memberAddress)
 
 				Eventually(harness.ReconciledStatus(ctx, e), harness.Timeout, time.Second).Should(SatisfyAll(
-					harness.HaveReady(corev1.ConditionFalse),
+					harness.HaveReady(metav1.ConditionFalse),
 					HaveField("ReadyReplicas", BeNumerically("<", 2)),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseError),
+					haveBecomeReady(),
 				))
+				Consistently(harness.EtcdStatus(ctx, e), 3*time.Second, harness.Interval).Should(haveBecomeReady())
+
+				By("being deleted")
+				statuses, stop := observedStatuses(ctx, e)
+				defer stop()
+				Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
+				Eventually(statuses, harness.Timeout, harness.Interval).
+					Should(ContainElement(HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseDeleting)))
+				Expect(statuses()).To(HaveEach(haveBecomeReady()))
 			})
 
 		It("[ETCD-046] reports the phase Creating while it has not been ready and members are missing", func() {
@@ -644,7 +669,7 @@ var _ = Describe("An etcd cluster", func() {
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
 
 			Consistently(harness.ReconciledStatus(ctx, e), 3*time.Second, time.Second).Should(SatisfyAll(
-				Not(harness.HaveReady(corev1.ConditionTrue)),
+				Not(harness.HaveReady(metav1.ConditionTrue)),
 				HaveField("ReadyReplicas", int32(0)),
 				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseCreating),
 			))
@@ -826,7 +851,7 @@ var _ = Describe("An etcd cluster", func() {
 			answerForCluster(node, memberAddress, harness.GetClusterAddress(ctx, e))
 
 			Eventually(harness.ReconciledStatus(ctx, e), harness.Timeout, time.Second).Should(SatisfyAll(
-				harness.HaveReady(corev1.ConditionTrue),
+				harness.HaveReady(metav1.ConditionTrue),
 				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseRunning),
 			))
 

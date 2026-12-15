@@ -30,20 +30,40 @@ import (
 	"sync"
 
 	"github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 )
 
 // HaveMembersHealthy matches a status whose condition MembersHealthy has the given value and a message that the
-// given matcher accepts.
-func HaveMembersHealthy(status corev1.ConditionStatus, message gomega.OmegaMatcher) gomega.OmegaMatcher {
+// given matcher accepts, with the lastTransitionTime and observedGeneration of ETCD-112. When the value is True, the
+// reason is MembersHealthy, as ETCD-113 says. HaveMembersUnhealthy checks the reason of a value of False.
+func HaveMembersHealthy(status metav1.ConditionStatus, message gomega.OmegaMatcher) gomega.OmegaMatcher {
+	reason := gomega.Not(gomega.BeEmpty())
+	if status == metav1.ConditionTrue {
+		reason = gomega.Equal(kubernetesimalv1alpha1.EtcdReasonMembersHealthy)
+	}
 	return gomega.HaveField("Conditions", gomega.ContainElement(gomega.SatisfyAll(
 		gomega.HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
 		gomega.HaveField("Status", status),
+		gomega.HaveField("Reason", reason),
 		gomega.HaveField("Message", message),
+		gomega.HaveField("LastTransitionTime.Time", gomega.Not(gomega.BeZero())),
+		gomega.HaveField("ObservedGeneration", gomega.BeNumerically(">", 0)),
 	)))
+}
+
+// HaveMembersUnhealthy matches a status whose condition MembersHealthy is False with the given reason of ETCD-113 and
+// a message that the given matcher accepts.
+func HaveMembersUnhealthy(reason string, message gomega.OmegaMatcher) gomega.OmegaMatcher {
+	return gomega.SatisfyAll(
+		HaveMembersHealthy(metav1.ConditionFalse, message),
+		gomega.HaveField("Conditions", gomega.ContainElement(gomega.SatisfyAll(
+			gomega.HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
+			gomega.HaveField("Reason", reason),
+		))),
+	)
 }
 
 // MemberURL is the client URL that the fake cluster lists for a member.
