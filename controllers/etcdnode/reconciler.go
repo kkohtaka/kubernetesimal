@@ -187,7 +187,7 @@ func (r *Reconciler) doReconcile(
 	if newStatus, err := r.reconcileExternalResources(ctx, obj, spec, status); err != nil {
 		if notOwned := k8s_object.AsNotOwned(err); notOwned != nil {
 			// The object in the way is not one that the reconciler watches, so it looks again after a delay.
-			return newStatus.WithNameConflict(notOwned.Error()),
+			return newStatus.WithNameConflict(obj.GetGeneration(), notOwned.Error()),
 				errors.NewRequeueError("waiting for an object that the operator does not own to be gone").Wrap(err)
 		}
 		return newStatus, err
@@ -280,14 +280,14 @@ func (r *Reconciler) reconcileExternalResources(
 		status.VirtualMachineInstanceRef = vmiRef
 	}
 	// Every object of the member up to its virtual machine is its own.
-	status.WithNameConflict("").DeepCopyInto(status)
+	status.WithNameConflict(obj.GetGeneration(), "").DeepCopyInto(status)
 
 	if !status.IsProvisioned() {
 		if err := provisionEtcdMember(ctx, r.Client, r.CommandRunner, obj, spec, status); err != nil {
-			status.WithProvisioned(false, err.Error()).DeepCopyInto(status)
+			status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
 			return status, fmt.Errorf("unable to provision an etcd member: %w", err)
 		}
-		status.WithProvisioned(true, "").DeepCopyInto(status)
+		status.WithProvisioned(obj.GetGeneration(), true, "").DeepCopyInto(status)
 		logger.Info("Provisioning an etcd member was completed.")
 	}
 
@@ -306,7 +306,7 @@ func (r *Reconciler) updateStatus(
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseDeleting
 	case status.IsReady():
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseRunning
-	case status.IsReadyOnce():
+	case status.HasBecomeReady():
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseError
 	case status.IsProvisioned():
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseProvisioned

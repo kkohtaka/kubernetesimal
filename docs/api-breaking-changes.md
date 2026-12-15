@@ -22,6 +22,31 @@ This file is also the history of how the API broke, so entries are never removed
 
 ### 2026-12-15
 
+For the internal kind `EtcdNode`, whose conditions become the standard type `metav1.Condition`, in a list that is a
+map keyed by `type` (decision 16 of the [plan of etcd clusters](specs/etcd/plan.md), issue #384):
+
+- `etcdnodes.kubernetesimal.kkohtaka.org/v1alpha1: .status.conditions[].lastProbeTime: removed`: The standard type
+  has no such field. The operator used it to remember that a condition had been `True`. The new field
+  `status.initialization.becameReady` records that for `Ready`, and `Provisioned` and `MemberFinalized` stay `True`
+  once they are.
+- `etcdnodes.kubernetesimal.kkohtaka.org/v1alpha1: .status.conditions[].lastTransitionTime: became required`: The
+  standard type requires it.
+- `etcdnodes.kubernetesimal.kkohtaka.org/v1alpha1: .status.conditions[].message: became required`: The standard type
+  requires it.
+- `etcdnodes.kubernetesimal.kkohtaka.org/v1alpha1: .status.conditions[].reason: became required`: The standard type
+  requires it, and every condition now has a reason from the table in the plan.
+- `etcdnodes.kubernetesimal.kkohtaka.org/v1alpha1: .status.conditions[].reason: pattern changed from (none) to ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`:
+  The standard type validates the reason.
+- `etcdnodes.kubernetesimal.kkohtaka.org/v1alpha1: .status.conditions[].status: enum restriction added`: The standard
+  type accepts only `True`, `False`, and `Unknown`.
+- `etcdnodes.kubernetesimal.kkohtaka.org/v1alpha1: .status.conditions[].type: pattern changed from (none) to ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$`:
+  The standard type validates the type.
+
+The kind is internal to the operator, see "Out of scope" in the [specification of etcd clusters](specs/etcd/spec.md).
+Objects are not migrated, because nothing has been released yet (decision 16, point 3). A status that an earlier
+build wrote has conditions without a reason, which a write of the status can fail to pass the new validation with, so
+`Etcd` objects that an earlier build created have to be deleted and created again.
+
 For the internal kinds `EtcdNodeDeployment` and `EtcdNodeSet`:
 
 - `etcdnodedeployments.kubernetesimal.kkohtaka.org/v1alpha1: .spec.selector: removed`: The operator filled the field

@@ -240,13 +240,13 @@ func finalizeEtcdMember(
 	if !remain {
 		logger.Info("Skip removing an etcd member through its cluster since no other member remains.")
 	} else if err := removeEtcdMember(ctx, c, etcd, obj, spec); err != nil {
-		return status.WithMemberFinalized(false, err.Error()), err
+		return status.WithMemberFinalized(obj.GetGeneration(), false, err.Error()), err
 	}
 
 	runLeaveScript(ctx, c, runner, obj, spec, status)
 
 	logger.Info("An etcd member was finalized successfully.")
-	return status.WithMemberFinalized(true, ""), nil
+	return status.WithMemberFinalized(obj.GetGeneration(), true, ""), nil
 }
 
 // otherMembersExist reports whether another EtcdNode of the cluster of an EtcdNode has been provisioned, so that its
