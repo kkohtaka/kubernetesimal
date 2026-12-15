@@ -31,7 +31,6 @@ import (
 	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -49,17 +48,6 @@ func WithReplicas(replicas int32) k8s_object.ObjectOption {
 			return errors.New("not a instance of EtcdNodeSet")
 		}
 		node.Spec.Replicas = &replicas
-		return nil
-	}
-}
-
-func WithSelector(selector *metav1.LabelSelector) k8s_object.ObjectOption {
-	return func(o runtime.Object) error {
-		node, ok := o.(*kubernetesimalv1alpha1.EtcdNodeSet)
-		if !ok {
-			return errors.New("not a instance of EtcdNodeSet")
-		}
-		node.Spec.Selector = selector
 		return nil
 	}
 }

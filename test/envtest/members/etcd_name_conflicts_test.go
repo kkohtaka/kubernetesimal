@@ -253,7 +253,6 @@ func foreignEtcdNodeDeployment(namespace, name string) *foreignObject {
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 			Spec: kubernetesimalv1alpha1.EtcdNodeDeploymentSpec{
 				Replicas: ptr.To(int32(0)),
-				Selector: metav1.SetAsLabelSelector(labels),
 				Template: kubernetesimalv1alpha1.EtcdNodeTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{Labels: labels},
 					Spec: kubernetesimalv1alpha1.EtcdNodeSpec{
