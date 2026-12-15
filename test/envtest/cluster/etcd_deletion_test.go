@@ -27,6 +27,7 @@ package cluster
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
@@ -34,19 +35,22 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/ssh"
 )
 
 // These tests claim the requirements of docs/specs/etcd/spec.md that step 10 of its plan is about: deleting an Etcd
 // object deletes what belongs to it, and the object is gone only after its virtual machines are (ETCD-070), and the
-// deletion does not depend on the members (ETCD-071).
+// deletion does not depend on the members (ETCD-071), and that the references in the status stay true while the object
+// is being deleted (ETCD-072).
 
 const (
 	// holdFinalizer is a finalizer that a test puts on a virtual machine, so that the machine stays until the test
@@ -79,6 +83,145 @@ func changeVirtualMachines(
 		}
 	}
 	return nil
+}
+
+// statusReference is one reference in the status of an Etcd object, with the object it is meant to name.
+type statusReference struct {
+	field  string
+	name   func(*kubernetesimalv1alpha1.EtcdStatus) (string, bool)
+	object func() client.Object
+	want   string
+}
+
+func secretKeyReference(
+	field, want string,
+	ref func(*kubernetesimalv1alpha1.EtcdStatus) *corev1.SecretKeySelector,
+) statusReference {
+	return statusReference{
+		field: field,
+		name: func(status *kubernetesimalv1alpha1.EtcdStatus) (string, bool) {
+			if r := ref(status); r != nil {
+				return r.Name, true
+			}
+			return "", false
+		},
+		object: func() client.Object { return &corev1.Secret{} },
+		want:   want,
+	}
+}
+
+func objectReference(
+	field, want string,
+	ref func(*kubernetesimalv1alpha1.EtcdStatus) *corev1.LocalObjectReference,
+	object func() client.Object,
+) statusReference {
+	return statusReference{
+		field: field,
+		name: func(status *kubernetesimalv1alpha1.EtcdStatus) (string, bool) {
+			if r := ref(status); r != nil {
+				return r.Name, true
+			}
+			return "", false
+		},
+		object: object,
+		want:   want,
+	}
+}
+
+// statusReferences returns every reference in the status of an Etcd object.
+func statusReferences(e *kubernetesimalv1alpha1.Etcd) []statusReference {
+	type s = kubernetesimalv1alpha1.EtcdStatus
+	return []statusReference{
+		secretKeyReference("caCertificateRef", "ca-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.CACertificateRef
+		}),
+		secretKeyReference("caPrivateKeyRef", "ca-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.CAPrivateKeyRef
+		}),
+		secretKeyReference("clientCertificateRef", "api-client-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.ClientCertificateRef
+		}),
+		secretKeyReference("clientPrivateKeyRef", "api-client-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.ClientPrivateKeyRef
+		}),
+		secretKeyReference("peerCertificateRef", "peer-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.PeerCertificateRef
+		}),
+		secretKeyReference("peerPrivateKeyRef", "peer-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.PeerPrivateKeyRef
+		}),
+		secretKeyReference("sshPrivateKeyRef", "ssh-keypair-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.SSHPrivateKeyRef
+		}),
+		secretKeyReference("sshPublicKeyRef", "ssh-keypair-"+e.Name, func(s *s) *corev1.SecretKeySelector {
+			return s.SSHPublicKeyRef
+		}),
+		objectReference("serviceRef", e.Name, func(s *s) *corev1.LocalObjectReference {
+			return s.ServiceRef
+		}, func() client.Object { return &corev1.Service{} }),
+		objectReference("endpointSliceRef", e.Name, func(s *s) *corev1.LocalObjectReference {
+			return s.EndpointSliceRef
+		}, func() client.Object { return &discoveryv1.EndpointSlice{} }),
+	}
+}
+
+// referencesAreTrue returns an error unless the Etcd object is being deleted, every reference in its status that is
+// set names the object it is meant to name and that object exists, and every reference that is cleared names an object
+// that is gone. It returns the fields that are still set.
+func referencesAreTrue(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) ([]string, error) {
+	var current kubernetesimalv1alpha1.Etcd
+	if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current); err != nil {
+		return nil, err
+	}
+	if current.DeletionTimestamp.IsZero() {
+		return nil, errors.New("the Etcd object is not being deleted")
+	}
+	var set []string
+	for _, ref := range statusReferences(e) {
+		name, ok := ref.name(&current.Status)
+		if ok && name != ref.want {
+			return nil, fmt.Errorf("%s names %s, not %s", ref.field, name, ref.want)
+		}
+		err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: e.Namespace, Name: ref.want}, ref.object())
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+		exists := err == nil
+		switch {
+		case ok && !exists:
+			return nil, fmt.Errorf("%s names %s, which is gone", ref.field, ref.want)
+		case !ok && exists:
+			return nil, fmt.Errorf("%s is cleared while %s is still there", ref.field, ref.want)
+		}
+		if ok {
+			set = append(set, ref.field)
+		}
+	}
+	return set, nil
+}
+
+// holdSecret puts the finalizer of the test on a Secret, so that the Secret stays after it is deleted.
+func holdSecret(ctx context.Context, namespace, name string) {
+	EventuallyWithOffset(1, func() error {
+		var secret corev1.Secret
+		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret); err != nil {
+			return err
+		}
+		controllerutil.AddFinalizer(&secret, holdFinalizer)
+		return harness.K8sClient.Update(ctx, &secret)
+	}, harness.Timeout, harness.Interval).Should(Succeed())
+}
+
+// releaseSecret takes the finalizer of the test off a Secret, so that the Secret goes once it is deleted.
+func releaseSecret(ctx context.Context, namespace, name string) {
+	EventuallyWithOffset(1, func() error {
+		var secret corev1.Secret
+		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		controllerutil.RemoveFinalizer(&secret, holdFinalizer)
+		return harness.K8sClient.Update(ctx, &secret)
+	}, harness.Timeout, harness.Interval).Should(Succeed())
 }
 
 var _ = Describe("Deleting an etcd cluster", func() {
@@ -150,6 +293,57 @@ var _ = Describe("Deleting an etcd cluster", func() {
 				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the Secret %s is still there", name)
 			}
 		})
+
+	It("[ETCD-072] clears each reference in the status once the object it names is gone, and not before", func() {
+		e := harness.NewEtcd(ctx, namespace)
+
+		Eventually(func(g Gomega) {
+			var current kubernetesimalv1alpha1.Etcd
+			g.Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current)).To(Succeed())
+			for _, ref := range statusReferences(e) {
+				name, ok := ref.name(&current.Status)
+				g.Expect(ok).To(BeTrue(), "%s is not set", ref.field)
+				g.Expect(name).To(Equal(ref.want), "%s", ref.field)
+			}
+		}, harness.Timeout, harness.Interval).Should(Succeed())
+
+		// The deletion stops at the client Secret and, once that is let go, at the SSH Secret.
+		clientSecret, sshSecret := "api-client-"+e.Name, "ssh-keypair-"+e.Name
+		holdSecret(ctx, namespace, clientSecret)
+		holdSecret(ctx, namespace, sshSecret)
+		DeferCleanup(func() {
+			releaseSecret(ctx, namespace, clientSecret)
+			releaseSecret(ctx, namespace, sshSecret)
+		})
+
+		Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
+
+		stoppedAt := func(fields ...string) {
+			GinkgoHelper()
+			Eventually(func() ([]string, error) { return referencesAreTrue(ctx, e) }, harness.Timeout, harness.Interval).
+				Should(ConsistOf(fields))
+			Consistently(func() ([]string, error) { return referencesAreTrue(ctx, e) }, 15*time.Second, harness.Interval).
+				Should(ConsistOf(fields))
+		}
+
+		// The cluster Service, the EndpointSlice, and the CA Secret are gone. The client Secret is being deleted and
+		// is still there, and so are the Secrets after it.
+		stoppedAt(
+			"clientCertificateRef", "clientPrivateKeyRef",
+			"peerCertificateRef", "peerPrivateKeyRef",
+			"sshPrivateKeyRef", "sshPublicKeyRef",
+		)
+
+		releaseSecret(ctx, namespace, clientSecret)
+
+		// The client Secret and the peer Secret are gone. The SSH Secret is being deleted and is still there.
+		stoppedAt("sshPrivateKeyRef", "sshPublicKeyRef")
+
+		releaseSecret(ctx, namespace, sshSecret)
+
+		Eventually(func() (bool, error) { return harness.EtcdExists(ctx, e) }, harness.Timeout, harness.Interval).
+			Should(BeFalse())
+	})
 
 	It("[ETCD-071] completes when the virtual machines do not answer", func() {
 		e := harness.BuildThreeMembers(ctx, namespace)

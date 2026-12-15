@@ -209,6 +209,11 @@ specification could not be replaced, not even after the user fixes the specifica
   are gone.
 - **ETCD-071**: Deleting an `Etcd` object does not depend on its members. It completes when the virtual machines do
   not answer, when etcd in them is not running, and when the cluster has lost its quorum.
+- **ETCD-072**: While an `Etcd` object is being deleted, every reference in its status names an object that exists.
+  The operator clears `caCertificateRef`, `caPrivateKeyRef`, `clientCertificateRef`, `clientPrivateKeyRef`,
+  `peerCertificateRef`, `peerPrivateKeyRef`, `sshPrivateKeyRef`, `sshPublicKeyRef`, `serviceRef`, and
+  `endpointSliceRef` once the object that the reference names is gone, and not before. The operator deletes the
+  EndpointSlice `<name>` after the cluster Service, so that no reference is left when the deletion completes.
 
 ### Staying in operation
 
@@ -270,7 +275,8 @@ code came to meet them. ETCD-082 was found to hold on 2026-12-11, when a test ca
 and ETCD-093 were removed on 2026-12-11, when the operator came to check the host keys of members, and ETCD-094 came
 to be claimed. The row of ETCD-026 was added on 2026-12-11, when the requirement came to cover a missing key, and removed on
 2026-12-11, when the operator came to wait for the key. ETCD-049 was added on 2026-12-15 for issue #388, together with the code
-that meets it.
+that meets it. ETCD-072 was added on 2026-12-15, when the owner decided for issue #387 what the references in the
+status mean during a deletion, together with the code that meets it.
 
 ## Known limitations
 
