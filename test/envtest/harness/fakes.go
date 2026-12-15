@@ -245,12 +245,15 @@ func (r *FakeCommandRunner) CallsTo(address string) []CommandCall {
 
 // EtcdCall is one request that the operator made to etcd. Target is the address or the URL that it was made to.
 // Refused is the error with which the operator refused the certificate that the server at the target presented, or
-// nil when no certificate was presented or the operator accepted it.
+// nil when no certificate was presented or the operator accepted it. At is when the request was made, and Deadline is
+// the deadline of its context, which is zero when the context has none.
 type EtcdCall struct {
 	Method    string
 	Target    string
 	TLSConfig *tls.Config
 	Refused   error
+	At        time.Time
+	Deadline  time.Time
 }
 
 const (
@@ -289,7 +292,9 @@ func newFakeEtcdClient() *FakeEtcdClient {
 
 // record records a request, after making the TLS handshake with the server at its target when the server presents a
 // certificate. It returns the error of a handshake that failed.
-func (c *FakeEtcdClient) record(method, target string, tlsConfig *tls.Config) error {
+func (c *FakeEtcdClient) record(ctx context.Context, method, target string, tlsConfig *tls.Config) error {
+	at := time.Now()
+	deadline, _ := ctx.Deadline()
 	c.Mu.Lock()
 	certificate, presents := c.presented[target]
 	c.Mu.Unlock()
@@ -301,7 +306,14 @@ func (c *FakeEtcdClient) record(method, target string, tlsConfig *tls.Config) er
 
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
-	c.Calls = append(c.Calls, EtcdCall{Method: method, Target: target, TLSConfig: tlsConfig, Refused: refused})
+	c.Calls = append(c.Calls, EtcdCall{
+		Method:    method,
+		Target:    target,
+		TLSConfig: tlsConfig,
+		Refused:   refused,
+		At:        at,
+		Deadline:  deadline,
+	})
 	return refused
 }
 
@@ -349,8 +361,8 @@ func (c *FakeEtcdClient) Present(target string, certificate tls.Certificate) {
 	c.presented[target] = certificate
 }
 
-func (c *FakeEtcdClient) Health(_ context.Context, address string, tlsConfig *tls.Config) (bool, error) {
-	if err := c.record(EtcdMethodHealth, address, tlsConfig); err != nil {
+func (c *FakeEtcdClient) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, error) {
+	if err := c.record(ctx, EtcdMethodHealth, address, tlsConfig); err != nil {
 		return false, err
 	}
 
@@ -364,11 +376,11 @@ func (c *FakeEtcdClient) Health(_ context.Context, address string, tlsConfig *tl
 }
 
 func (c *FakeEtcdClient) MemberList(
-	_ context.Context,
+	ctx context.Context,
 	address string,
 	tlsConfig *tls.Config,
 ) ([]etcdclient.Member, error) {
-	if err := c.record(EtcdMethodMemberList, address, tlsConfig); err != nil {
+	if err := c.record(ctx, EtcdMethodMemberList, address, tlsConfig); err != nil {
 		return nil, err
 	}
 
@@ -381,8 +393,8 @@ func (c *FakeEtcdClient) MemberList(
 	return memberList(address)
 }
 
-func (c *FakeEtcdClient) MemberStatus(_ context.Context, clientURL string, tlsConfig *tls.Config) error {
-	if err := c.record(EtcdMethodMemberStatus, clientURL, tlsConfig); err != nil {
+func (c *FakeEtcdClient) MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error {
+	if err := c.record(ctx, EtcdMethodMemberStatus, clientURL, tlsConfig); err != nil {
 		return err
 	}
 
@@ -395,8 +407,8 @@ func (c *FakeEtcdClient) MemberStatus(_ context.Context, clientURL string, tlsCo
 	return memberStatus(clientURL)
 }
 
-func (c *FakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConfig *tls.Config, id uint64) error {
-	if err := c.record(EtcdMethodMemberRemove, address, tlsConfig); err != nil {
+func (c *FakeEtcdClient) MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {
+	if err := c.record(ctx, EtcdMethodMemberRemove, address, tlsConfig); err != nil {
 		return err
 	}
 
@@ -409,8 +421,8 @@ func (c *FakeEtcdClient) MemberRemove(_ context.Context, address string, tlsConf
 	return memberRemove(address, id)
 }
 
-func (c *FakeEtcdClient) Leader(_ context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
-	if err := c.record(EtcdMethodLeader, clientURL, tlsConfig); err != nil {
+func (c *FakeEtcdClient) Leader(ctx context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
+	if err := c.record(ctx, EtcdMethodLeader, clientURL, tlsConfig); err != nil {
 		return 0, err
 	}
 
@@ -424,12 +436,12 @@ func (c *FakeEtcdClient) Leader(_ context.Context, clientURL string, tlsConfig *
 }
 
 func (c *FakeEtcdClient) MoveLeader(
-	_ context.Context,
+	ctx context.Context,
 	clientURL string,
 	tlsConfig *tls.Config,
 	transfereeID uint64,
 ) error {
-	if err := c.record(EtcdMethodMoveLeader, clientURL, tlsConfig); err != nil {
+	if err := c.record(ctx, EtcdMethodMoveLeader, clientURL, tlsConfig); err != nil {
 		return err
 	}
 

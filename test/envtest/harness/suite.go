@@ -87,6 +87,9 @@ var (
 	EtcdCluster *FakeEtcdClient
 	Writes      *FakeWriteFailures
 
+	// OperatorErrors records the errors that the operator logs.
+	OperatorErrors = &ErrorRecorder{}
+
 	// stopManager stops the manager that runs the operator, and returns once it has stopped.
 	stopManager func()
 
@@ -214,7 +217,7 @@ func testdata(elem ...string) string {
 }
 
 func setUp() {
-	logf.SetLogger(zap.New(zap.WriteTo(ginkgo.GinkgoWriter), zap.UseDevMode(true)))
+	logf.SetLogger(OperatorErrors.Wrap(zap.New(zap.WriteTo(ginkgo.GinkgoWriter), zap.UseDevMode(true))))
 
 	suiteCtx, suiteCancel = context.WithCancel(context.Background())
 

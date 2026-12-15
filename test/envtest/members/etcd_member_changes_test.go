@@ -230,6 +230,38 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					harness.EtcdCluster.CallsTo(harness.EtcdMethodMemberStatus, harness.MemberURL(node.Name)),
 				).NotTo(BeEmpty())
 			})
+
+		It("[ETCD-049] is checked while the cluster is not ready, waiting at most one second for the member list, "+
+			"and a member list that does not come is not logged as an error", func() {
+			e := harness.NewEtcd(ctx, namespace)
+			node, _ := harness.WaitForNode(ctx, namespace)
+			// The cluster is never healthy as a whole in this test, so the condition Ready stays False.
+			members := &harness.FakeMembers{ClusterAddress: harness.GetClusterAddress(ctx, e)}
+			members.Answer()
+
+			By("not listing the members, as a cluster that is down does not")
+			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
+				harness.HaveReady(corev1.ConditionFalse),
+				harness.HaveMembersHealthy(corev1.ConditionFalse, ContainSubstring("unable to list etcd members")),
+			))
+			// Several probe cycles, so that what holds for one holds for each.
+			Eventually(func() int {
+				return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodMemberList, members.ClusterAddress))
+			}, harness.Timeout, harness.Interval).Should(BeNumerically(">=", 3))
+			Expect(harness.EtcdStatus(ctx, e)()).To(harness.HaveReady(corev1.ConditionFalse))
+			for _, call := range harness.EtcdCluster.CallsTo(harness.EtcdMethodMemberList, members.ClusterAddress) {
+				Expect(call.Deadline).NotTo(BeZero(), "the member list was asked for without a deadline")
+				Expect(call.Deadline.Sub(call.At)).To(BeNumerically("<=", time.Second))
+			}
+			Expect(harness.OperatorErrors.Of("etcd-prober", namespace)).To(BeEmpty())
+
+			By("listing the member, which answers, while the cluster is still not ready")
+			members.Set(func(m *harness.FakeMembers) { m.List = harness.Listing(node.Name) })
+			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
+				harness.HaveReady(corev1.ConditionFalse),
+				harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+			))
+		})
 	})
 
 	Describe("the status", func() {

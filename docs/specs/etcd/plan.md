@@ -65,6 +65,13 @@ the owner's to overrule before the specification is approved.
     - This comes before the operator issues certificates itself in M2, on its own. It does not depend on replacing
       etcdadm, and once certificates travel over SSH the host key check is what protects them.
     - No SSH host certificates now. They can be added on top of this later without breaking it.
+13. **A cluster that is down is cheap to probe, and `MembersHealthy` stays independent of `Ready` (ETCD-049).**
+    Decided by the owner on 2026-12-13 for issue #388. The members are still checked while `Ready` is `False`, so
+    ETCD-042 and ETCD-018 are unchanged. Of the three ways to make that cheap, two are taken: the member list waits at
+    most one second instead of five, and a member list that does not come is reported in the condition, not logged as
+    an error. Neither alone removes both the wait and the log line. The probe interval is not made longer, because
+    ETCD-047 asks a cluster that comes up to show it within 30 seconds, and the interval of five seconds is what keeps
+    that.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -340,6 +347,7 @@ writing the status of the objects the operator creates.
 | ETCD-031 | end-to-end | Connects from a Pod. |
 | ETCD-034 | envtest | Two objects with one name in two namespaces. |
 | ETCD-040 to ETCD-048 | envtest | The fake etcd client decides what the probes see. The time limits are checked with the real intervals. |
+| ETCD-049 | envtest | The fake etcd client records the deadline of each request for the member list, and the suite records the errors that the operator logs. |
 | ETCD-050 to ETCD-052 | envtest and end-to-end | envtest checks the order of calls. End-to-end checks the member list. |
 | ETCD-053 | envtest and end-to-end | End-to-end stops a virtual machine and scales down. |
 | ETCD-060, ETCD-061, ETCD-063, ETCD-064 | envtest | Counts members and ready members throughout. |
