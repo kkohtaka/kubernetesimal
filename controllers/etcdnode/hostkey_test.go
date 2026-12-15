@@ -96,7 +96,7 @@ func TestReconcileHostKey(t *testing.T) {
 	})
 
 	t.Run("a member with user data and no Secret gets no key", func(t *testing.T) {
-		c := testClient(t, []client.Object{testSecret(newUserDataName(node), "userdata", "#cloud-config")}, "", "")
+		c := testClient(t, []client.Object{ownedByTestNode(testSecret(newUserDataName(node), "userdata", "#cloud-config"))}, "", "")
 		key, err := reconcileHostKey(context.Background(), c, scheme, node)
 		if err != nil || key != nil {
 			t.Fatalf("got the key %v and the error %v, want neither", key, err)
@@ -122,7 +122,7 @@ func TestReconcileHostKey(t *testing.T) {
 
 func TestFinalizeHostKey(t *testing.T) {
 	node, _, _ := testEtcdNode()
-	c := testClient(t, []client.Object{testSecret(newHostKeySecretName(node), sshPublicKeyKey, "key")}, "", "")
+	c := testClient(t, []client.Object{ownedByTestNode(testSecret(newHostKeySecretName(node), sshPublicKeyKey, "key"))}, "", "")
 	for i := 0; i < 2; i++ {
 		if err := finalizeHostKey(context.Background(), c, node); err != nil {
 			t.Fatalf("pass %d: %v", i, err)
