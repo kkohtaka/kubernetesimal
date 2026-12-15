@@ -88,13 +88,27 @@ type etcdStatus struct {
 	Conditions    []struct {
 		Type   string `json:"type"`
 		Status string `json:"status"`
+		Reason string `json:"reason"`
 	} `json:"conditions"`
+	Initialization struct {
+		BecameReady bool `json:"becameReady"`
+	} `json:"initialization"`
 }
 
 func (s etcdStatus) condition(conditionType string) string {
 	for _, c := range s.Conditions {
 		if c.Type == conditionType {
 			return c.Status
+		}
+	}
+	return ""
+}
+
+// reason returns the reason of a condition.
+func (s etcdStatus) reason(conditionType string) string {
+	for _, c := range s.Conditions {
+		if c.Type == conditionType {
+			return c.Reason
 		}
 	}
 	return ""
@@ -244,14 +258,16 @@ func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Du
 		var names []string
 		settled := status.Phase == "Running" && status.ReadyReplicas == replicas &&
 			status.condition("Ready") == "True" && status.condition("MembersHealthy") == "True" &&
-			len(current) == replicas
+			status.reason("Ready") == "HealthCheckSucceeded" && status.reason("MembersHealthy") == "MembersHealthy" &&
+			status.Initialization.BecameReady && len(current) == replicas
 		for _, m := range current {
 			names = append(names, m.Name)
 			settled = settled && !m.Deleting && m.Address != ""
 		}
-		state := fmt.Sprintf("phase %q, %d ready replicas, condition Ready %q, condition MembersHealthy %q, "+
-			"virtual machines %v",
-			status.Phase, status.ReadyReplicas, status.condition("Ready"), status.condition("MembersHealthy"), names)
+		state := fmt.Sprintf("phase %q, %d ready replicas, condition Ready %q (%s), condition MembersHealthy %q (%s), "+
+			"became ready %v, virtual machines %v",
+			status.Phase, status.ReadyReplicas, status.condition("Ready"), status.reason("Ready"),
+			status.condition("MembersHealthy"), status.reason("MembersHealthy"), status.Initialization.BecameReady, names)
 		switch {
 		case !settled:
 			since = time.Time{}

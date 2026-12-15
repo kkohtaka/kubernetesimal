@@ -36,6 +36,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -244,7 +245,7 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 				HaveField("ReadyReplicas", int32(1)),
 				HaveField("Conditions", ContainElement(SatisfyAll(
 					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
-					HaveField("Status", corev1.ConditionTrue),
+					HaveField("Status", metav1.ConditionTrue),
 				))),
 			))
 		}

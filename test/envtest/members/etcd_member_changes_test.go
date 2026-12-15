@@ -35,6 +35,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -116,7 +117,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 	})
 
 	Describe("the condition Ready", func() {
-		It("[ETCD-041] is True when /health through the cluster Service answers, asked with the client certificate",
+		It("[ETCD-041] [ETCD-112] [ETCD-113] is True when /health through the cluster Service answers, asked with the "+
+			"client certificate",
 			func() {
 				e := harness.NewEtcd(ctx, namespace)
 				harness.WaitForNode(ctx, namespace)
@@ -128,7 +130,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					harness.EtcdStatus(ctx, e),
 					3*time.Second,
 					harness.Interval,
-				).Should(Not(harness.HaveReady(corev1.ConditionTrue)))
+				).Should(Not(harness.HaveReady(metav1.ConditionTrue)))
 
 				By("answering through the cluster Service, and nowhere else")
 				members.Set(func(m *harness.FakeMembers) { m.ClusterHealthy = true })
@@ -136,7 +138,13 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					harness.EtcdStatus(ctx, e),
 					harness.Timeout,
 					harness.Interval,
-				).Should(harness.HaveReady(corev1.ConditionTrue))
+				).Should(harness.HaveReady(metav1.ConditionTrue))
+
+				// The condition observed the generation of the object that the operator read (ETCD-112).
+				var current kubernetesimalv1alpha1.Etcd
+				Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current)).To(Succeed())
+				Expect(meta.FindStatusCondition(current.Status.Conditions, kubernetesimalv1alpha1.EtcdConditionTypeReady)).
+					To(HaveField("ObservedGeneration", current.Generation))
 
 				// The health check that made the condition True was made through the cluster Service, with the
 				// client certificate.
@@ -150,7 +158,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					To(Equal(harness.DerOf(clientCertificate.Data[corev1.TLSCertKey])))
 			})
 
-		It("[ETCD-041] is False when /health through the cluster Service does not answer with success", func() {
+		It("[ETCD-041] [ETCD-113] is False when /health through the cluster Service does not answer with success", func() {
 			e := harness.NewEtcd(ctx, namespace)
 			harness.WaitForNode(ctx, namespace)
 			members := &harness.FakeMembers{ClusterAddress: harness.GetClusterAddress(ctx, e), ClusterHealthy: true}
@@ -159,7 +167,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				harness.EtcdStatus(ctx, e),
 				harness.Timeout,
 				harness.Interval,
-			).Should(harness.HaveReady(corev1.ConditionTrue))
+			).Should(harness.HaveReady(metav1.ConditionTrue))
 
 			By("answering that the cluster is not healthy")
 			members.Set(func(m *harness.FakeMembers) { m.ClusterHealthy = false })
@@ -167,7 +175,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				harness.EtcdStatus(ctx, e),
 				harness.Timeout,
 				harness.Interval,
-			).Should(harness.HaveReady(corev1.ConditionFalse))
+			).Should(harness.HaveReady(metav1.ConditionFalse))
 
 			By("answering again, and then failing to answer at all")
 			members.Set(func(m *harness.FakeMembers) { m.ClusterHealthy = true })
@@ -175,7 +183,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				harness.EtcdStatus(ctx, e),
 				harness.Timeout,
 				harness.Interval,
-			).Should(harness.HaveReady(corev1.ConditionTrue))
+			).Should(harness.HaveReady(metav1.ConditionTrue))
 			harness.EtcdCluster.AnswerHealth(func(string) (bool, error) {
 				return false, errors.New("the fake cluster does not answer")
 			})
@@ -183,12 +191,13 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				harness.EtcdStatus(ctx, e),
 				harness.Timeout,
 				harness.Interval,
-			).Should(harness.HaveReady(corev1.ConditionFalse))
+			).Should(harness.HaveReady(metav1.ConditionFalse))
 		})
 	})
 
 	Describe("the condition MembersHealthy", func() {
-		It("[ETCD-042] is True only when the member list is the members that the operator runs, and all of them answer",
+		It("[ETCD-042] [ETCD-113] is True only when the member list is the members that the operator runs, and all of "+
+			"them answer",
 			func() {
 				e := harness.NewEtcd(ctx, namespace)
 				node, _ := harness.WaitForNode(ctx, namespace)
@@ -202,22 +211,23 @@ var _ = Describe("An etcd cluster whose members change", func() {
 
 				By("listing the one member, which answers")
 				Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-					Should(harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()))
+					Should(harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()))
 
 				By("listing a member that the operator does not run")
 				members.Set(func(m *harness.FakeMembers) { m.List = harness.Listing(node.Name, "stranger") })
 				Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-					Should(harness.HaveMembersHealthy(corev1.ConditionFalse, ContainSubstring(`"stranger"`)))
+					Should(harness.HaveMembersUnhealthy(kubernetesimalv1alpha1.EtcdReasonMemberUnexpected, ContainSubstring(`"stranger"`)))
 
 				By("listing the member again")
 				members.Set(func(m *harness.FakeMembers) { m.List = harness.Listing(node.Name) })
 				Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-					Should(harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()))
+					Should(harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()))
 
 				By("missing the member that the operator runs")
 				members.Set(func(m *harness.FakeMembers) { m.List = harness.Listing() })
 				Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-					Should(harness.HaveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", node.Name))))
+					Should(harness.HaveMembersUnhealthy(kubernetesimalv1alpha1.EtcdReasonMemberMissing,
+						ContainSubstring(fmt.Sprintf("%q", node.Name))))
 
 				By("listing the member, which does not answer")
 				members.Set(func(m *harness.FakeMembers) {
@@ -225,13 +235,14 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					m.Silent = map[string]bool{harness.MemberURL(node.Name): true}
 				})
 				Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-					Should(harness.HaveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", node.Name))))
+					Should(harness.HaveMembersUnhealthy(kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering,
+						ContainSubstring(fmt.Sprintf("%q", node.Name))))
 				Expect(
 					harness.EtcdCluster.CallsTo(harness.EtcdMethodMemberStatus, harness.MemberURL(node.Name)),
 				).NotTo(BeEmpty())
 			})
 
-		It("[ETCD-049] is checked while the cluster is not ready, waiting at most one second for the member list, "+
+		It("[ETCD-049] [ETCD-113] is checked while the cluster is not ready, waiting at most one second for the member list, "+
 			"and a member list that does not come is not logged as an error", func() {
 			e := harness.NewEtcd(ctx, namespace)
 			node, _ := harness.WaitForNode(ctx, namespace)
@@ -241,14 +252,15 @@ var _ = Describe("An etcd cluster whose members change", func() {
 
 			By("not listing the members, as a cluster that is down does not")
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
-				harness.HaveReady(corev1.ConditionFalse),
-				harness.HaveMembersHealthy(corev1.ConditionFalse, ContainSubstring("unable to list etcd members")),
+				harness.HaveReady(metav1.ConditionFalse),
+				harness.HaveMembersUnhealthy(kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable,
+					ContainSubstring("unable to list etcd members")),
 			))
 			// Several probe cycles, so that what holds for one holds for each.
 			Eventually(func() int {
 				return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodMemberList, members.ClusterAddress))
 			}, harness.Timeout, harness.Interval).Should(BeNumerically(">=", 3))
-			Expect(harness.EtcdStatus(ctx, e)()).To(harness.HaveReady(corev1.ConditionFalse))
+			Expect(harness.EtcdStatus(ctx, e)()).To(harness.HaveReady(metav1.ConditionFalse))
 			for _, call := range harness.EtcdCluster.CallsTo(harness.EtcdMethodMemberList, members.ClusterAddress) {
 				Expect(call.Deadline).NotTo(BeZero(), "the member list was asked for without a deadline")
 				Expect(call.Deadline.Sub(call.At)).To(BeNumerically("<=", time.Second))
@@ -258,8 +270,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 			By("listing the member, which answers, while the cluster is still not ready")
 			members.Set(func(m *harness.FakeMembers) { m.List = harness.Listing(node.Name) })
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
-				harness.HaveReady(corev1.ConditionFalse),
-				harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+				harness.HaveReady(metav1.ConditionFalse),
+				harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()),
 			))
 		})
 	})
@@ -288,8 +300,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				}
 				members.Answer()
 				noMemberReady := SatisfyAll(
-					harness.HaveReady(corev1.ConditionTrue),
-					harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+					harness.HaveReady(metav1.ConditionTrue),
+					harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()),
 					HaveField("ReadyReplicas", int32(0)),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseCreating),
 				)
@@ -299,8 +311,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				By("having the member become ready")
 				members.Set(func(m *harness.FakeMembers) { m.HealthyMember = fmt.Sprintf("%s:2379", ip) })
 				Eventually(harness.EtcdStatus(ctx, e), memberReadyWithin, harness.Interval).Should(SatisfyAll(
-					harness.HaveReady(corev1.ConditionTrue),
-					harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+					harness.HaveReady(metav1.ConditionTrue),
+					harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()),
 					HaveField("ReadyReplicas", int32(1)),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseRunning),
 				))
@@ -312,8 +324,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 					m.List = nil
 				})
 				Eventually(harness.EtcdStatus(ctx, e), memberNotReadyWithin, time.Second).Should(SatisfyAll(
-					harness.HaveReady(corev1.ConditionFalse),
-					harness.HaveMembersHealthy(corev1.ConditionFalse, Not(BeEmpty())),
+					harness.HaveReady(metav1.ConditionFalse),
+					harness.HaveMembersHealthy(metav1.ConditionFalse, Not(BeEmpty())),
 					HaveField("ReadyReplicas", int32(0)),
 					HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseError),
 				))
@@ -335,7 +347,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				harness.EtcdStatus(ctx, e),
 				harness.Timeout,
 				harness.Interval,
-			).Should(harness.HaveReady(corev1.ConditionTrue))
+			).Should(harness.HaveReady(metav1.ConditionTrue))
 
 			// The only member is not ready, so nothing answers through the cluster Service either, and the member
 			// that the cluster lists does not answer a status request. The cluster has been ready, so its phase is
@@ -346,8 +358,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				m.Silent = map[string]bool{harness.MemberURL(node.Name): true}
 			})
 			noMemberReady := SatisfyAll(
-				harness.HaveReady(corev1.ConditionFalse),
-				harness.HaveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", node.Name))),
+				harness.HaveReady(metav1.ConditionFalse),
+				harness.HaveMembersHealthy(metav1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", node.Name))),
 				HaveField("ReadyReplicas", int32(0)),
 				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseError),
 			)
@@ -361,8 +373,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				m.Silent = nil
 			})
 			Eventually(harness.EtcdStatus(ctx, e), memberReadyWithin, harness.Interval).Should(SatisfyAll(
-				harness.HaveReady(corev1.ConditionTrue),
-				harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+				harness.HaveReady(metav1.ConditionTrue),
+				harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()),
 				HaveField("ReadyReplicas", int32(1)),
 				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseRunning),
 			))

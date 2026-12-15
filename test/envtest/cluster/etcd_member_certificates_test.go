@@ -340,7 +340,8 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		).Should(HaveField("Conditions",
 			ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeReady),
-				HaveField("Status", corev1.ConditionFalse),
+				HaveField("Status", metav1.ConditionFalse),
+				HaveField("Reason", kubernetesimalv1alpha1.EtcdReasonHealthCheckFailed),
 				HaveField("Message", ContainSubstring("x509: certificate")),
 			))))
 	}
@@ -376,8 +377,8 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		By("accepting the cluster's name from the cluster's authority")
 		harness.EtcdCluster.Present(cluster, authority.Issue(svc(e.Name)))
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
-			harness.HaveReady(corev1.ConditionTrue),
-			harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()),
+			harness.HaveReady(metav1.ConditionTrue),
+			harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()),
 		))
 		for _, method := range []string{harness.EtcdMethodHealth, harness.EtcdMethodMemberList} {
 			calls := harness.EtcdCluster.CallsTo(method, cluster)
@@ -417,7 +418,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 	healthyWith := func(e *kubernetesimalv1alpha1.Etcd, url string, certificate tls.Certificate) {
 		harness.EtcdCluster.Present(url, certificate)
 		EventuallyWithOffset(1, harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-			Should(harness.HaveMembersHealthy(corev1.ConditionTrue, BeEmpty()))
+			Should(harness.HaveMembersHealthy(metav1.ConditionTrue, BeEmpty()))
 		calls := harness.EtcdCluster.CallsTo(harness.EtcdMethodMemberStatus, url)
 		ExpectWithOffset(1, calls[len(calls)-1].Refused).NotTo(HaveOccurred())
 	}
@@ -427,7 +428,8 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 	unhealthyWith := func(e *kubernetesimalv1alpha1.Etcd, member, url string, certificate tls.Certificate) {
 		refusedTwice(harness.EtcdMethodMemberStatus, url, certificate)
 		EventuallyWithOffset(1, harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-			Should(harness.HaveMembersHealthy(corev1.ConditionFalse, ContainSubstring(fmt.Sprintf("%q", member))))
+			Should(harness.HaveMembersUnhealthy(kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering,
+				ContainSubstring(fmt.Sprintf("%q", member))))
 	}
 
 	It("[ETCD-018] makes the members healthy only when each presents a certificate of the cluster's authority with "+
