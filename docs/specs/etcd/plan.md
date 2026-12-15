@@ -89,7 +89,9 @@ the owner's to overrule before the specification is approved.
       only exists while something is wrong.
     - The condition appears only once a conflict has been found, and stays `False` afterwards. Writing it for every
       cluster would make the reconciler write the list of conditions, which the prober writes as well, on every
-      cluster, until issue #384 changes how the status is written.
+      cluster, until issue #384 changes how the status is written. Decision 16 does: from then on the reconciler
+      owns the condition and writes it with server-side apply, but it still appears only once a conflict has been
+      found, so that the status of a cluster that never had one is unchanged.
     - A conflict on an object of a member is reported on the `Etcd` object, where a user looks, and not only on the
       internal `EtcdNode` object.
     - One event is recorded each time the condition becomes `True` or comes to name another object, not on every
@@ -100,6 +102,37 @@ the owner's to overrule before the specification is approved.
       report it, but the specification does not promise it.
     - An object that the operator replaced is checked as well: a Secret of the cluster whose status names it, but
       that is no longer owned because someone deleted it and created another one, counts as a conflict.
+
+16. **How the status is written when a write fails or two parts of the operator write it (ETCD-110 to ETCD-114).**
+    Decided by the owner on 2026-12-15 for issue #384: a status write that fails fails the reconciliation, so that
+    it is retried with backoff, and the two writers of a status, the reconciler and the prober, use server-side apply
+    with one field manager each, designed together with the move to `metav1.Condition`. The owner accepted the seven
+    points of the implementation plan in the issue as they were recommended:
+    1. The specification promises only that the operator retries until the write succeeds (ETCD-110), without a time
+       bound. The retry backs off, so after a long outage of the API server the next attempt can be minutes away.
+       ETCD-047 and ETCD-048 hold while the API server accepts writes of the status, as the note under ETCD-048 says.
+    2. `metav1.Condition` has no `lastProbeTime`, which the code uses today to remember that `Ready` has been `True`
+       (ETCD-045, ETCD-066, and the phase `Error` of a member). That fact moves to a field that is set once and never
+       cleared, written by the prober, in the style of the `status.initialization` fields of Cluster API, as
+       [ADR 0007](../../adr/0007-cluster-api-conformance.md) suggests. A one-way condition was rejected, because a
+       condition describes the current state. The field is `status.initialization.becameReady` (ETCD-114): a boolean,
+       absent until it is `true`. The name was chosen while drafting, and is the owner's to overrule.
+    3. Objects that an earlier build created are not migrated. There is no release yet, as decisions 11 and 12 found
+       for host keys. `docs/api-breaking-changes.md` says that such `Etcd` objects have to be deleted and created
+       again. If a release is cut before the step that moves `EtcdNode` to `metav1.Condition` merges, that step also
+       removes the old field manager entry of the status from `metadata.managedFields` once per object, because a
+       field that the old manager still owns cannot be cleared by an apply, which would break ETCD-072.
+    4. The reasons of the conditions are part of the specification (ETCD-113). A reason is API by the Kubernetes
+       conventions, and the control plane of M3 will read them. Issue #385 gave the condition `NameConflict` no
+       reason, so its reasons, `ObjectNotOwned` and `NoConflict`, were chosen while drafting, and are the owner's to
+       overrule. The reason of the event of ETCD-103 stays `NameConflict`.
+    5. `EtcdNodeSet` and `EtcdNodeDeployment` have one writer each and no conditions. They stay on merge patches, and
+       only get the first part: a failed write fails the reconciliation.
+    6. The phases and `status.observedGeneration` do not change here. Each condition gets its own
+       `observedGeneration` (ETCD-112).
+    7. `make generate` also generates apply configurations for `api/v1alpha1`, because an apply has to send exactly
+       the fields that a writer owns, which the Go types cannot express: a field without `omitempty`, such as
+       `phase`, is always sent.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -372,6 +405,109 @@ The order of this work, after the pull request that changes this plan:
 
 Step 2 depends on step 1. Neither changes the API or the permissions.
 
+### Writing the status (ETCD-045, ETCD-110 to ETCD-114)
+
+Six places write a status today, all with `client.MergeFrom` of a copy of the object and without a resource version:
+the four reconcilers and the two probers of `Etcd` and `EtcdNode`. The four reconcilers log a failed write and drop
+it. The two probers return it. A merge patch replaces a list as a whole, so a writer that changes one condition from a
+stale copy writes back the other writer's conditions as it last saw them. For `EtcdNode` the reconciler writes
+`Provisioned`, `MemberFinalized`, and `NameConflict`, and the prober writes `Ready`. For `Etcd` the reconciler writes
+`NameConflict` since issue #385, and the prober writes `Ready` and `MembersHealthy`.
+
+#### A failed status write (ETCD-110)
+
+In the four reconcilers, an error from the status write is returned from `Reconcile`, so that the object is requeued
+with backoff. It is returned together with the error of the reconciliation when there is one, and it wins over a
+`RequeueError`, because a requeue with a fixed delay would hide it. "Not found" is still ignored: the object is gone.
+The probers already behave this way and stay as they are.
+
+When a member was set up and the write of `Provisioned` fails, the next reconciliation sets it up again. That is
+already true today, and the scripts tolerate it.
+
+#### Who owns what (ETCD-111)
+
+The reconciler and the prober of `Etcd` and of `EtcdNode` write their status with server-side apply, each with its
+own field manager. A writer sends all the fields it owns in every apply, and nothing else. A field that it leaves out
+is removed, which is how a reference is cleared during a deletion (ETCD-072). Every apply forces ownership, so a
+writer always wins for its own fields. A writer skips the apply when none of its own fields changed, as it skips the
+patch today.
+
+**`Etcd`**
+
+| Field manager | Fields |
+|---|---|
+| `kubernetesimal-etcd-reconciler` | `phase`, `replicas`, `readyReplicas`, the ten reference fields (`caCertificateRef` to `endpointSliceRef`), and the condition `NameConflict` |
+| `kubernetesimal-etcd-prober` | the conditions `Ready` and `MembersHealthy`, and `initialization.becameReady` |
+
+**`EtcdNode`**
+
+| Field manager | Fields |
+|---|---|
+| `kubernetesimal-etcdnode-reconciler` | `phase`, `userDataRef`, `virtualMachineInstanceRef`, `peerServiceRef`, and the conditions `Provisioned`, `MemberFinalized`, and `NameConflict` |
+| `kubernetesimal-etcdnode-prober` | the condition `Ready`, and `initialization.becameReady` |
+
+The names are the controller names that exist today (`etcd-reconciler`, `etcd-prober`, `etcdnode-reconciler`,
+`etcdnode-prober`) with the prefix `kubernetesimal-`.
+
+The phase is still computed by the reconciler from the prober's `Ready` and `initialization.becameReady`. The
+reconciler reads them and never writes them. It already watches the object, so a write by the prober starts a
+reconciliation.
+
+The `EtcdNodeSet` and `EtcdNodeDeployment` controllers have one writer each, and stay on merge patches (decision 16,
+point 5).
+
+The writers build each apply from apply configurations that `make generate` generates for `api/v1alpha1` with
+controller-gen (decision 16, point 7). That the pinned version v0.23.0 generates what these types need is checked
+first. If it does not, the writers build the apply as an unstructured object instead.
+
+#### Reading its own writes
+
+Server-side apply protects one writer from the other. It does not protect a writer from itself: a writer that
+computes from a cached copy that does not show its own last write yet sends its fields as they were, and a field that
+is set once could be dropped. The same weakness exists today. controller-runtime v0.25.3 has a cache option for this,
+`EnableReadYourWritesConsistency`, which makes a read wait until the cache has seen the client's own writes. It is
+turned on, after checking that it covers an apply on a subresource. If it does not, the two writers read the object
+from the API server, not from the cache, before they compute a status.
+
+#### Conditions (ETCD-112, ETCD-113)
+
+- `conditions` becomes `[]metav1.Condition` in `EtcdStatus` and `EtcdNodeStatus`, marked `+listType=map` and
+  `+listMapKey=type`. The API server then tracks each condition as its own entry, and a manager owns the entries it
+  applied.
+- The types `EtcdCondition`, `EtcdNodeCondition`, and their helpers are removed. The standard helpers of
+  `k8s.io/apimachinery/pkg/api/meta` replace them, which change `lastTransitionTime` only when the status of the
+  condition changes. Each writer sets `observedGeneration` from the object it read.
+- `Provisioned` and `MemberFinalized` need no extra memory. The reconciler stops trying once they are `True`, so "the
+  condition is `True`" means the same as today.
+- The probers no longer store when they last probed. The prober controllers stop reacting to changes of the status,
+  with a predicate on the generation, and the interval comes from `RequeueAfter` alone, as it mostly does today. After
+  a restart every object is probed once.
+- `status.phase` becomes optional in both schemas, because a prober that applies only its own fields to an object
+  without a phase would otherwise be rejected.
+- The reasons of the `Etcd` kind are those of ETCD-113. The internal `EtcdNode` kind uses these:
+
+  | Condition | Reasons |
+  |---|---|
+  | `Ready` | `HealthCheckSucceeded`, `HealthCheckFailed` |
+  | `Provisioned` | `Provisioned`, `ProvisioningFailed` |
+  | `MemberFinalized` | `MemberRemoved`, `MemberRemovalFailed` |
+  | `NameConflict` | `ObjectNotOwned`, `NoConflict` |
+
+#### Has become ready (ETCD-045, ETCD-114)
+
+`status.initialization.becameReady`, a `*bool` with `omitempty`, replaces `lastProbeTime` of `Ready` wherever the
+code asks whether `Ready` has been `True` before (`IsReadyOnce` today): the phase `Error` of an `Etcd` object
+(ETCD-045), the phase `Error` of a member, and the check of the `Etcd` reconciler whether the cluster has been ready,
+on which ETCD-064 to ETCD-066 depend. The prober sets it in the same apply in which it first sets `Ready` to
+`True`, and keeps sending it as `true` in every apply after that, so that it is never removed.
+
+#### API change, and no conversion
+
+The version stays `v1alpha1`, and there is no conversion webhook. Only one version is stored, and nothing was
+released. `make api-check` reports the change of `.status.conditions` for `etcds` and `etcdnodes`, and each line it
+prints is recorded in `docs/api-breaking-changes.md`, with the text of decision 16, point 3, about existing objects.
+The added `initialization` field and the optional `phase` are not incompatible.
+
 ### Not crashing and not stalling (ETCD-080 to ETCD-082)
 
 - The `Etcd` reconciler returns the status it had when creating or updating the members fails, instead of nil.
@@ -431,6 +567,10 @@ writing the status of the objects the operator creates.
 | ETCD-093 | envtest | The fake command runner answers with `HostKeyError`: the member does not become ready and `status.readyReplicas` does not count it. Then it answers normally, and the member is set up. A second case deletes the Secret of a member and checks that no command is run and no new Secret appears. |
 | ETCD-100 to ETCD-104 | envtest | Creates an object with an expected name before the operator does, for each kind. For the objects of a member, whose name is generated, the `Etcd` object names a login password Secret that does not exist yet, which holds the member before its user data (ETCD-026), and the test creates the object in that time. The Service of a member is created before that point, so its test makes the operator's writes of Services fail until the object is in place. Checks that the object is unchanged, that the next object is not created or no command is run, the condition and the event, that the operator continues once the object is deleted, and that deleting the `Etcd` object leaves the object in place. |
 | ETCD-094 | envtest | With the fake command runner answering `HostKeyError`, scales down and deletes the `Etcd` object, and checks that both complete. |
+| ETCD-110 | envtest | A `ValidatingAdmissionPolicy` denies writes to `etcds/status`. The test makes a member ready, checks that the status does not change and that the operator keeps running, removes the policy, and checks that the status catches up while the test changes nothing else. If a policy is awkward in the harness, a client interceptor that fails the status write does the same. The same test runs once for each of the three internal kinds, without a claim. |
+| ETCD-111 | envtest | Against the real API server, calls the two status writers directly. Reads a copy of the object, lets the prober write `Ready` as `True`, then lets the reconciler write from the old copy with a change to `NameConflict`: `Ready` is still `True`, and the reconciler's fields are there. Then the reverse. The stale writer has to change a condition of its own, otherwise a merge patch passes the test too. The same test reads `metadata.managedFields` and checks the names of the two managers and that they own disjoint fields. A second case without a claim does the same for `EtcdNode`, with `Provisioned`. Written first, the test fails before the change. |
+| ETCD-112, ETCD-113 | envtest | A schema test in `api/v1alpha1` rejects a condition without a reason. The existing cases of ETCD-017, ETCD-018, ETCD-041, ETCD-042, ETCD-049, and ETCD-103 also check the reason, `lastTransitionTime`, and `observedGeneration`. |
+| ETCD-114, ETCD-045 | envtest | The existing tests of the phases, and a case where `Ready` goes back to `False` and the field stays `true`. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
 login and the preconditions under "Background" are not verified automatically.
@@ -458,6 +598,25 @@ Each step is one pull request, leaves all tests passing, and comes with a change
 12. Set `status: implemented`.
 
 Steps 3 and 4 do not depend on each other, and neither do 9 and 10.
+
+The decisions of issue #384 (decision 16) are implemented in four more pull requests, after this specification. The
+specification stays `approved` until the last of them sets it to `implemented`:
+
+1. **A failed status write fails the reconciliation.** The four reconcilers, and the tests of ETCD-110. No API change,
+   and no dependency on the rest. A change file of the kind `Fixed`.
+2. **`metav1.Condition` for `EtcdNode`.** The internal kind first, because it has all the difficult parts:
+   `Provisioned`, `MemberFinalized`, `initialization.becameReady`, the prober without `lastProbeTime`, and the
+   optional `phase`. The writes are still merge patches. An entry in `docs/api-breaking-changes.md`.
+3. **`metav1.Condition` for `Etcd`.** The same for the kind that users read, with the reasons, ETCD-112 to ETCD-114,
+   the revised ETCD-045, the end-to-end tests, an entry in `docs/api-breaking-changes.md`, and a change file that tells
+   users what changed in the status.
+4. **Server-side apply for the two writers of `Etcd` and `EtcdNode`.** The generated apply configurations, the four
+   field managers, the cache option, and the tests of ETCD-111, committed first. No schema change, because the list
+   markers arrive in steps 2 and 3. A change file of the kind `Fixed`. Sets the specification to `implemented`.
+
+Steps 2 and 3 put the list markers in place but do not close the race yet: a merge patch replaces a list as a whole
+whatever its markers say. Until step 4 merges, the prober can overwrite `NameConflict` with an older list. The
+reconciler writes it again on its next pass, so it comes back, but it can flicker.
 
 ## Risks
 
