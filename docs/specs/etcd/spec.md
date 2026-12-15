@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # etcd clusters
@@ -157,13 +157,17 @@ objects are in the namespace of that object.
 - **ETCD-043**: `status.phase` is `Deleting` once deletion of the `Etcd` object has been requested.
 - **ETCD-044**: Otherwise `status.phase` is `Running` when the condition `Ready` is `True` and `status.readyReplicas`
   equals `spec.replicas`.
-- **ETCD-045**: Otherwise `status.phase` is `Error` when the condition `Ready` is `False` and either has been `True`
-  before or `status.readyReplicas` equals `spec.replicas`.
+- **ETCD-045**: Otherwise `status.phase` is `Error` when the condition `Ready` is `False` and either
+  `status.initialization.becameReady` is `true` (ETCD-114) or `status.readyReplicas` equals `spec.replicas`.
 - **ETCD-046**: Otherwise `status.phase` is `Creating`.
 - **ETCD-047**: When a member becomes ready, `status.readyReplicas`, `status.phase`, and the conditions show it
   within 30 seconds.
 - **ETCD-048**: When a member stops being ready, `status.readyReplicas`, `status.phase`, and the conditions show it
   within five minutes.
+
+  Note: the bounds of ETCD-047 and ETCD-048 hold while the API server accepts writes of the status. While it does
+  not, ETCD-110 applies: the operator tries again, with a delay between attempts that grows, so the status can take
+  longer to catch up after the API server accepts writes again.
 - **ETCD-049**: The operator checks the members for the condition `MembersHealthy` whether or not the condition
   `Ready` is `True`. While `Ready` is `False`, it waits at most one second for the member list through the cluster
   Service. A member list that does not come within that time makes `MembersHealthy` `False` with a message that says
@@ -172,6 +176,44 @@ objects are in the namespace of that object.
 By ETCD-044 to ETCD-046, the phase is `Creating`, not `Running`, when the condition `Ready` is `True` and
 `status.readyReplicas` differs from `spec.replicas`, as while a healthy cluster is resized. This is intended, for the
 reason given in decision 8 of the [plan](plan.md#decisions).
+
+### Writing the status
+
+The status of an `Etcd` object is written by two parts of the operator: one that manages the objects of the cluster,
+and one that checks the health of etcd. The requirements below say what a reader of the status can rely on when a
+write fails, and when both parts write at the same time.
+
+- **ETCD-110**: When the operator cannot write the status of an `Etcd` object, it tries again until the write
+  succeeds, without waiting for any other change to the object, to its members, or to the objects that belong to it.
+  Once a write succeeds, the status shows the state of the cluster at the time of that write. The operator keeps
+  running while it tries.
+- **ETCD-111**: A write of one part of the status does not change another part. The conditions `Ready` and
+  `MembersHealthy` and `status.initialization.becameReady` keep their values when the operator writes `status.phase`,
+  `status.replicas`, `status.readyReplicas`, a reference, or the condition `NameConflict`, and the reverse. This also
+  holds when the two writes happen at the same time, and when each of them was computed from a copy of the status
+  that does not show the other.
+- **ETCD-112**: Every condition in `status.conditions` has a `type`, a `status` of `True` or `False`, a `reason` that
+  is not empty, a `message`, a `lastTransitionTime`, and an `observedGeneration`. `lastTransitionTime` changes only
+  when the `status` of the condition changes. `observedGeneration` is the `metadata.generation` of the `Etcd` object
+  that the operator had read when it last set the condition. No two conditions have the same `type`.
+- **ETCD-113**: The `reason` of a condition is the one that the table below gives for its `type`, its `status`, and
+  the case that applies.
+
+  | Condition | Status | Reason | Case |
+  |---|---|---|---|
+  | `Ready` | `True` | `HealthCheckSucceeded` | The health check of ETCD-041 is answered with the HTTP status 200. |
+  | `Ready` | `False` | `HealthCheckFailed` | Any other outcome of the health check, including no answer, no cluster Service yet, and a certificate that ETCD-017 does not accept. |
+  | `MembersHealthy` | `True` | `MembersHealthy` | Every member is listed and answers, as ETCD-042 says. |
+  | `MembersHealthy` | `False` | `MemberListUnavailable` | The member list of the cluster was not obtained, as in ETCD-049. |
+  | `MembersHealthy` | `False` | `MemberUnexpected` | The message names a member that is in the member list and that the operator does not run. |
+  | `MembersHealthy` | `False` | `MemberNotAnswering` | The message names a member that is in the member list and does not answer a status request, including one whose certificate ETCD-018 does not accept. |
+  | `MembersHealthy` | `False` | `MemberMissing` | The message names a member that the operator runs and that is not in the member list. |
+  | `NameConflict` | `True` | `ObjectNotOwned` | An object with an expected name is not owned by the operator, as ETCD-103 says. |
+  | `NameConflict` | `False` | `NoConflict` | No such object is left. |
+
+- **ETCD-114**: `status.initialization.becameReady` is set to `true` when the condition `Ready` is `True` for the first
+  time. Before that, it is absent. Once set, it is never cleared or set to `false`, also when `Ready` becomes `False`
+  again and while the `Etcd` object is being deleted.
 
 ### Changing the size
 
@@ -295,8 +337,20 @@ specification could not be replaced, not even after the user fixes the specifica
 - The condition type of the `Etcd` kind accepts the new value `NameConflict` (ETCD-103), and the one of the internal
   `EtcdNode` kind accepts it as well.
 
-No field is added to or removed from the `Etcd` kind. ETCD-090 to ETCD-094 change no API: the Secret of ETCD-091
-has a name that is derived from the name of the member, and no status field names it.
+- `status.conditions` of the `Etcd` kind becomes a list of the standard type `metav1.Condition` (ETCD-112), a list
+  that is a map keyed by `type`. Compared with today, `lastProbeTime` is removed, `reason`, `message`, and
+  `lastTransitionTime` become required, `observedGeneration` is added, and `type` and `reason` are validated as the
+  standard type validates them. The internal `EtcdNode` kind changes in the same way. These are incompatible changes,
+  recorded in `docs/api-breaking-changes.md`. `Etcd` objects that a build before this change created have to be
+  deleted and created again. There is no migration, because nothing has been released yet.
+- `status.initialization.becameReady` is added to the `Etcd` kind (ETCD-114), an optional boolean. The internal
+  `EtcdNode` kind gets the same field.
+- `status.phase` is no longer required in the schemas of the `Etcd` and `EtcdNode` kinds. The operator still always
+  sets it on an `Etcd` object. It becomes optional so that the part of the operator that checks health can write its
+  own fields without the phase, which it does not own (ETCD-111).
+
+ETCD-090 to ETCD-094 change no API: the Secret of ETCD-091 has a name that is derived from the name of the member, and
+no status field names it.
 
 ## Permission changes
 
@@ -307,10 +361,23 @@ new permission, because the controller that creates the Secret of ETCD-091 alrea
 ETCD-103 needs the operator to record events. It gets the permission to create and patch `events` of the API group
 `events.k8s.io`.
 
+ETCD-110 to ETCD-114 need no new permission: the operator already has the verb `patch` on the status of every kind,
+which is what server-side apply uses.
+
 ## Differences from the current behavior
 
-The requirements above describe the intended behavior. The code meets all of them, and every one is claimed by a
-test that passes.
+The requirements above describe the intended behavior. The code does not meet these today:
+
+| Requirement | Today |
+|---|---|
+| ETCD-045 | The phase `Error` depends on `lastProbeTime` of the condition `Ready`, which is the last time the condition was `True`. `status.initialization.becameReady` does not exist. |
+| ETCD-110 | A status write of the reconciler that fails is logged and not retried. The status stays as it was until another event causes a reconciliation. The prober already returns the error and is retried. |
+| ETCD-111 | Every write is a merge patch of the whole list of conditions without a resource version. A writer that works from a stale copy can write back the other writer's conditions as it last saw them, such as an older `Ready` or `NameConflict`. |
+| ETCD-112 | Conditions have no `reason` and no `observedGeneration`, and have a `lastProbeTime`. |
+| ETCD-113 | Conditions have no `reason`. |
+| ETCD-114 | `status.initialization.becameReady` does not exist. |
+
+Every other requirement is met, and is claimed by a test that passes.
 
 The table of differences was last checked against the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on
 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of ETCD-090 and ETCD-091 were removed on 2026-12-10, when the
@@ -321,7 +388,9 @@ to be claimed. The row of ETCD-026 was added on 2026-12-11, when the requirement
 that meets it. ETCD-072 was added on 2026-12-15, when the owner decided for issue #387 what the references in the
 status mean during a deletion, together with the code that meets it. ETCD-100 to ETCD-104 were added on 2026-12-15,
 when the owner decided for issue #385 what happens to an object with an expected name that the operator does not own,
-together with the code that meets them.
+together with the code that meets them. ETCD-110 to ETCD-114 were added, ETCD-045 was revised, and the note under
+ETCD-048 was added on 2026-12-15, when the owner decided for issue #384 how the status is written when a write
+fails or two parts of the operator write it, together with the rows of the table above.
 
 ## Known limitations
 
@@ -357,8 +426,6 @@ on them staying this way.
 - `status.replicas` repeats `spec.replicas` and says nothing about the members that exist.
 - `status.observedGeneration` is never set.
 - The Secret `peer-<name>` and the status fields that name it exist but are not used for anything.
-- Conditions have no `reason`, and their `lastProbeTime` is the last time they were `True`, not the last time they
-  were checked.
 
 ## Open questions
 
