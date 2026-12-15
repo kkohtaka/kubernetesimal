@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -176,6 +177,10 @@ func probeEtcd(
 	return probed, "", nil
 }
 
+// memberListTimeoutWhileNotReady is how long the member list of a cluster whose condition Ready is False is waited
+// for (ETCD-049).
+const memberListTimeoutWhileNotReady = time.Second
+
 func probeEtcdMembers(
 	ctx context.Context,
 	c client.Client,
@@ -207,9 +212,22 @@ func probeEtcdMembers(
 		return false, "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
 	}
 
+	// A cluster whose health check failed usually does not list its members either. Its member list is waited for
+	// only briefly, and one that does not come is a result of the probe, not an error of the operator (ETCD-049).
+	ready := status.IsReady()
+	listCtx := ctx
+	if !ready {
+		var cancel context.CancelFunc
+		listCtx, cancel = context.WithTimeout(ctx, memberListTimeoutWhileNotReady)
+		defer cancel()
+	}
 	// The etcd client words its own errors, so that the message in the status says which step failed.
-	members, err := etcd.MemberList(ctx, address, tlsConfig)
+	members, err := etcd.MemberList(listCtx, address, tlsConfig)
 	if err != nil {
+		if !ready {
+			logger.V(4).Info("Skip probing etcd members since the member list is not answered.", "reason", err)
+			return false, err.Error(), nil
+		}
 		return false, "", err
 	}
 
