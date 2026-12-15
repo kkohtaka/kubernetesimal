@@ -78,6 +78,28 @@ the owner's to overrule before the specification is approved.
     a deletion. The EndpointSlice used to be left to the garbage collector, which deletes it only after the `Etcd`
     object is gone. The operator now deletes it after the cluster Service, which is already gone by then, so that
     its reference is cleared like the others and a deletion that completes leaves no reference behind.
+15. **The operator refuses an object with an expected name that it does not own (ETCD-100 to ETCD-104).** Decided
+    by the owner on 2026-12-15 for issue #385, out of three options: refuse, adopt under conditions as the upstream
+    controllers do, or avoid the collision with generated names. The operator leaves such an object alone, reports
+    it in a condition and an event, makes no progress until it is gone, and never deletes it. This covers every
+    object that the operator creates by name. The following details were decided while implementing it, and are the
+    owner's to overrule:
+    - The condition is called `NameConflict` and is `True` while there is a conflict, which is the opposite polarity
+      to `Ready` and `MembersHealthy`. A positive name such as `NamesAvailable` reads awkwardly for an object that
+      only exists while something is wrong.
+    - The condition appears only once a conflict has been found, and stays `False` afterwards. Writing it for every
+      cluster would make the reconciler write the list of conditions, which the prober writes as well, on every
+      cluster, until issue #384 changes how the status is written.
+    - A conflict on an object of a member is reported on the `Etcd` object, where a user looks, and not only on the
+      internal `EtcdNode` object.
+    - One event is recorded each time the condition becomes `True` or comes to name another object, not on every
+      attempt, so that a conflict that lasts does not flood the events of the namespace.
+    - The EtcdNodeDeployment `<name>` is not one of the objects with expected names, because its kind is internal and
+      its own controller reconciles every object of the kind, whoever created it, and adds its finalizer. The `Etcd`
+      reconciler still refuses one that it does not own, as it does the others, and the condition and the event
+      report it, but the specification does not promise it.
+    - An object that the operator replaced is checked as well: a Secret of the cluster whose status names it, but
+      that is no longer owned because someone deleted it and created another one, counts as a conflict.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -166,6 +188,35 @@ references that name it, its certificate or public key and its private key. A st
 clears the references, so a deletion that is interrupted, or whose status was not written, continues where it
 stopped. The status is written
 after every pass, also when a step is still waiting, so a deletion that cannot complete shows which objects are left.
+
+### Objects with expected names that the operator does not own (ETCD-100 to ETCD-104)
+
+The helpers in `k8s/*` that create an object by name, `k8s/secret.CreateOnlyIfNotExist`,
+`k8s/vmi.CreateOnlyIfNotExist`, and the `Reconcile` functions of `k8s/service`, `k8s/endpointslice`, and
+`k8s/etcdnodedeployment`, take the owner, and return a `k8s/object.NotOwnedError` that names the kind and the name
+when the object exists and `metav1.IsControlledBy` does not hold for the owner. They return it before they change
+anything, so the object is left as it is. The `Etcd` reconciler also checks the owner on its shortcut for Secrets
+that its status already names, and the `EtcdNode` reconciler checks it where it reads the Secret of the host key and
+looks for existing user data.
+
+Every step of a reconciler returns the error, so the steps after it do not run: that is how no progress is made. The
+reconcilers turn a `NotOwnedError` into a `RequeueError`, so that the reconciler looks again after five seconds,
+since the object that is in the way is not one that it watches. They do not log it as an error.
+
+- The `EtcdNode` reconciler records the conflict in a condition `NameConflict` of the `EtcdNode` object, whose
+  message is the error, and sets it `False` once the steps up to the virtual machine pass.
+- The `Etcd` reconciler sets its own condition `NameConflict` from its own conflict, or, when it has none, from the
+  first `EtcdNode` of the cluster by name whose condition `NameConflict` is `True`. It watches `EtcdNode` objects
+  already. It records an event through the event recorder of the manager, of the API group `events.k8s.io`, when the
+  condition becomes `True` or its message changes.
+
+The condition is set with the existing helpers of the status, so moving it to `metav1.Condition` with issue #384 is
+the same change as for the other conditions.
+
+On deletion, `finalizer.FinalizeObject` and the steps of the `EtcdNode` reconciler that delete the virtual machine
+and the Secret of the host key take the owner, and treat an object that the owner does not control as gone: they do
+not delete it, and clear the reference to it. The garbage collector does not delete such an object either, because
+it has no owner reference to the `Etcd` object.
 
 ### Building from the latest specification (ETCD-063, ETCD-064)
 
@@ -376,6 +427,7 @@ writing the status of the objects the operator creates.
 | ETCD-091 | envtest | Reads the Secret, reconciles again and restarts the manager, reads it again, deletes the member, and waits for the Secret to go. |
 | ETCD-092 | envtest and unit test | A real SSH handshake with the host key that the operator gave the fake command runner, against a server with the member's key, another member's key, and a fresh key. The `ssh` package tests the same against its test server. |
 | ETCD-093 | envtest | The fake command runner answers with `HostKeyError`: the member does not become ready and `status.readyReplicas` does not count it. Then it answers normally, and the member is set up. A second case deletes the Secret of a member and checks that no command is run and no new Secret appears. |
+| ETCD-100 to ETCD-104 | envtest | Creates an object with an expected name before the operator does, for each kind. For the objects of a member, whose name is generated, the `Etcd` object names a login password Secret that does not exist yet, which holds the member before its user data (ETCD-026), and the test creates the object in that time. The Service of a member is created before that point, so its test makes the operator's writes of Services fail until the object is in place. Checks that the object is unchanged, that the next object is not created or no command is run, the condition and the event, that the operator continues once the object is deleted, and that deleting the `Etcd` object leaves the object in place. |
 | ETCD-094 | envtest | With the fake command runner answering `HostKeyError`, scales down and deletes the `Etcd` object, and checks that both complete. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
