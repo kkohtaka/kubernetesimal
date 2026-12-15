@@ -72,6 +72,12 @@ the owner's to overrule before the specification is approved.
     an error. Neither alone removes both the wait and the log line. The probe interval is not made longer, because
     ETCD-047 asks a cluster that comes up to show it within 30 seconds, and the interval of five seconds is what keeps
     that.
+14. **The status stays true while an `Etcd` object is being deleted (ETCD-072).** Decided by the owner on
+    2026-12-13 for issue #387: every reference in the status is cleared once the object it names is gone, the
+    private key references and `endpointSliceRef` included, rather than leaving the references meaningless during
+    a deletion. The EndpointSlice used to be left to the garbage collector, which deletes it only after the `Etcd`
+    object is gone. The operator now deletes it after the cluster Service, which is already gone by then, so that
+    its reference is cleared like the others and a deletion that completes leaves no reference behind.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -153,6 +159,13 @@ When its `Etcd` object is being deleted, an `EtcdNode` skips the removal of its 
 machine at once. The `EtcdNode` learns this from an annotation that the `Etcd` controller puts on the
 `EtcdNodeDeployment` before it deletes it, and that is passed down. The `Etcd` controller waits until no `EtcdNode`
 of the cluster is left before it deletes the Secrets and removes its finalizer.
+
+Each step of the deletion deletes one object, waits until it is gone, and only then clears the references to it
+(ETCD-072): the cluster Service and `serviceRef`, the EndpointSlice and `endpointSliceRef`, and each Secret and both
+references that name it, its certificate or public key and its private key. A step that finds its object gone only
+clears the references, so a deletion that is interrupted, or whose status was not written, continues where it
+stopped. The status is written
+after every pass, also when a step is still waiting, so a deletion that cannot complete shows which objects are left.
 
 ### Building from the latest specification (ETCD-063, ETCD-064)
 
@@ -355,6 +368,7 @@ writing the status of the objects the operator creates.
 | ETCD-060 to ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. Counts the members that answer a health check as ready throughout. |
 | ETCD-070 | envtest and end-to-end | |
 | ETCD-071 | envtest and end-to-end | envtest makes the fakes fail. End-to-end stops the virtual machines first. |
+| ETCD-072 | envtest | Holds Secrets with a finalizer of the test, so that the deletion stops at a known step, and checks after each step that the status names exactly the objects that are left. |
 | ETCD-080 | envtest | Makes a create fail by putting an object with the same name and another owner in the way. |
 | ETCD-081 | envtest | A command runner that blocks for one cluster. |
 | ETCD-082 | envtest | Stops and starts the manager within the test. |
