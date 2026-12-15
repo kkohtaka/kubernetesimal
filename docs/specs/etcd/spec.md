@@ -272,6 +272,8 @@ specification could not be replaced, not even after the user fixes the specifica
 
 - **ETCD-080**: When the operator cannot create or update an object that belongs to an `Etcd` object, it tries again
   until it succeeds. The operator keeps running, and the status of the `Etcd` object keeps the values it had.
+  Note: the `observedGeneration` of a condition still follows ETCD-112, so it changes when the operator checks the
+  cluster again after a change of the `Etcd` object, while the other values of the status stay as they were.
 - **ETCD-081**: An `Etcd` object whose virtual machines do not answer does not hold up other `Etcd` objects. A
   cluster that is created while another one is in that state becomes ready as it would otherwise.
 - **ETCD-082**: When the operator restarts, the clusters keep running, and no member is replaced or removed because of
@@ -370,11 +372,7 @@ The requirements above describe the intended behavior. The code does not meet th
 
 | Requirement | Today |
 |---|---|
-| ETCD-045 | The phase `Error` depends on `lastProbeTime` of the condition `Ready`, which is the last time the condition was `True`. `status.initialization.becameReady` does not exist. |
 | ETCD-111 | Every write is a merge patch of the whole list of conditions without a resource version. A writer that works from a stale copy can write back the other writer's conditions as it last saw them, such as an older `Ready` or `NameConflict`. |
-| ETCD-112 | Conditions have no `reason` and no `observedGeneration`, and have a `lastProbeTime`. |
-| ETCD-113 | Conditions have no `reason`. |
-| ETCD-114 | `status.initialization.becameReady` does not exist. |
 
 Every other requirement is met, and is claimed by a test that passes.
 
@@ -390,7 +388,9 @@ when the owner decided for issue #385 what happens to an object with an expected
 together with the code that meets them. ETCD-110 to ETCD-114 were added, ETCD-045 was revised, and the note under
 ETCD-048 was added on 2026-12-15, when the owner decided for issue #384 how the status is written when a write
 fails or two parts of the operator write it, together with the rows of the table above. The row of ETCD-110 was
-removed on 2026-12-15, when the reconcilers came to fail a reconciliation whose status they could not write.
+removed on 2026-12-15, when the reconcilers came to fail a reconciliation whose status they could not write. The
+rows of ETCD-045 and ETCD-112 to ETCD-114 were removed, and the note under ETCD-080 was added, on 2026-12-15, when
+the conditions of the `Etcd` kind came to have the standard form.
 
 ## Known limitations
 
