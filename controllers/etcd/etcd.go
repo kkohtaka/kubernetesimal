@@ -181,6 +181,9 @@ func probeEtcd(
 // for (ETCD-049).
 const memberListTimeoutWhileNotReady = time.Second
 
+// probeEtcdMembers checks the members of a cluster for the condition MembersHealthy, and returns the reason of the
+// condition and its message (ETCD-042, ETCD-113). The reason MembersHealthy means that the condition is True. An error
+// means that the member list was not obtained.
 func probeEtcdMembers(
 	ctx context.Context,
 	c client.Client,
@@ -188,7 +191,7 @@ func probeEtcdMembers(
 	obj client.Object,
 	_ *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
-) (bool, string, error) {
+) (string, string, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "probeEtcdMembers")
 	defer span.End()
@@ -196,20 +199,20 @@ func probeEtcdMembers(
 
 	if status.ServiceRef == nil {
 		logger.V(4).Info("a Service for an etcd is not prepared yet")
-		return false, "a Service is not prepared yet", nil
+		return kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, "a Service is not prepared yet", nil
 	}
 	address, err := k8s_service.GetAddressFromServiceRef(ctx, c, obj.GetNamespace(), "etcd", status.ServiceRef)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.V(4).Info("Skip probing an etcd since an etcd Service isn't prepared yet.")
-			return false, "a Service is not prepared yet", nil
+			return kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, "a Service is not prepared yet", nil
 		}
-		return false, "", fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
+		return "", "", fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
 	}
 
 	tlsConfig, err := getEtcdTLSConfig(ctx, c, obj, status, serviceServerName(obj, status.ServiceRef.Name))
 	if err != nil {
-		return false, "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
+		return "", "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
 	}
 
 	// A cluster whose health check failed usually does not list its members either. Its member list is waited for
@@ -226,14 +229,14 @@ func probeEtcdMembers(
 	if err != nil {
 		if !ready {
 			logger.V(4).Info("Skip probing etcd members since the member list is not answered.", "reason", err)
-			return false, err.Error(), nil
+			return kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, err.Error(), nil
 		}
-		return false, "", err
+		return "", "", err
 	}
 
 	nodes, err := getComponentEtcdNodes(ctx, c, obj)
 	if err != nil {
-		return false, "", fmt.Errorf("unable to list component EtcdNodes: %w", err)
+		return "", "", fmt.Errorf("unable to list component EtcdNodes: %w", err)
 	}
 
 	probed := map[string]bool{}
@@ -244,7 +247,7 @@ func probeEtcdMembers(
 members:
 	for _, member := range members {
 		if _, ok := probed[member.Name]; !ok {
-			return false, fmt.Sprintf("a member %q is not listed", member.Name), nil
+			return kubernetesimalv1alpha1.EtcdReasonMemberUnexpected, fmt.Sprintf("a member %q is not listed", member.Name), nil
 		}
 
 		// A member is asked at its own client URLs, so its certificate is verified under its own name, which is
@@ -261,7 +264,7 @@ members:
 			}
 			logger.V(4).Info("Failed probing an URL", "url", url)
 		}
-		return false, fmt.Sprintf("a member %q was not probed", member.Name), nil
+		return kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering, fmt.Sprintf("a member %q was not probed", member.Name), nil
 	}
 
 	var notFoundNodes []string
@@ -272,7 +275,8 @@ members:
 	}
 	if len(notFoundNodes) > 0 {
 		sort.Strings(notFoundNodes)
-		return false, fmt.Sprintf("[%s] are not members", strings.Join(notFoundNodes, ", ")), nil
+		return kubernetesimalv1alpha1.EtcdReasonMemberMissing,
+			fmt.Sprintf("[%s] are not members", strings.Join(notFoundNodes, ", ")), nil
 	}
-	return true, "", nil
+	return kubernetesimalv1alpha1.EtcdReasonMembersHealthy, "", nil
 }

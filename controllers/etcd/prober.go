@@ -34,9 +34,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
@@ -122,16 +124,8 @@ func (r *Prober) doReconcile(
 		return status, nil
 	}
 
-	if probeTime := status.LastReadyProbeTime(); probeTime != nil {
-		interval := getProbeInterval(status)
-		if time.Since(probeTime.Time) < interval {
-			return status, errors.NewRequeueError("the object was probed within the last probe interval").
-				WithDelay(interval - time.Since(probeTime.Time))
-		}
-	}
-
 	if probed, message, err := probeEtcd(ctx, r.Client, r.EtcdClient, obj, spec, status); err != nil {
-		status.WithReady(false, err.Error()).DeepCopyInto(status)
+		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to probe an etcd: %w", err)
 	} else {
 		if probed {
@@ -139,19 +133,21 @@ func (r *Prober) doReconcile(
 		} else {
 			logger.V(4).Info("Probing an etcd was failed.")
 		}
-		status.WithReady(probed, message).DeepCopyInto(status)
+		status.WithReady(obj.GetGeneration(), probed, message).DeepCopyInto(status)
 	}
 
-	if probed, message, err := probeEtcdMembers(ctx, r.Client, r.EtcdClient, obj, spec, status); err != nil {
-		status.WithMembersHealthy(false, err.Error()).DeepCopyInto(status)
+	reason, message, err := probeEtcdMembers(ctx, r.Client, r.EtcdClient, obj, spec, status)
+	switch {
+	case err != nil:
+		status.WithMembersUnhealthy(obj.GetGeneration(), kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable,
+			err.Error()).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to probe etcd members: %w", err)
-	} else {
-		if probed {
-			logger.V(4).Info("Probing etcd members was succeeded.")
-		} else {
-			logger.V(4).Info("Probing etcd members was failed.")
-		}
-		status.WithMembersHealthy(probed, message).DeepCopyInto(status)
+	case reason == kubernetesimalv1alpha1.EtcdReasonMembersHealthy:
+		logger.V(4).Info("Probing etcd members was succeeded.")
+		status.WithMembersHealthy(obj.GetGeneration(), message).DeepCopyInto(status)
+	default:
+		logger.V(4).Info("Probing etcd members was failed.", "reason", reason)
+		status.WithMembersUnhealthy(obj.GetGeneration(), reason, message).DeepCopyInto(status)
 	}
 
 	return status, nil
@@ -183,8 +179,16 @@ func (r *Prober) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("etcd-prober").
 		WithOptions(controller.Options{MaxConcurrentReconciles: r.maxConcurrentReconciles()}).
-		For(&kubernetesimalv1alpha1.Etcd{}).
+		For(&kubernetesimalv1alpha1.Etcd{}, builder.WithPredicates(probeTriggers())).
 		Complete(r)
+}
+
+// probeTriggers is what makes the prober probe a cluster at once, rather than at the end of its interval: a new
+// object, and a change of the spec. A change of the status does not, so that neither the prober's own writes nor
+// those of the reconciler bring the next probe forward. The interval comes from RequeueAfter alone, and after a
+// restart every cluster is probed once.
+func probeTriggers() predicate.Predicate {
+	return predicate.GenerationChangedPredicate{}
 }
 
 func (r *Prober) maxConcurrentReconciles() int {

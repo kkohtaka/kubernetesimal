@@ -92,7 +92,7 @@ func reconcileEtcdNodeDeployment(
 	}
 
 	replicas := spec.ReplicasOrDefault()
-	if !status.IsReadyOnce() {
+	if !status.HasBecomeReady() {
 		// Create a single-node cluster before it becomes ready once. A change of the spec before then is applied like
 		// any other, and the first member is replaced by one that is built from the changed spec.
 		template.Spec.AsFirstNode = true

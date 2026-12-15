@@ -178,7 +178,7 @@ func (r *Reconciler) doReconcile(
 	if newStatus, err := r.reconcileExternalResources(ctx, obj, spec, status); err != nil {
 		if notOwned := k8s_object.AsNotOwned(err); notOwned != nil {
 			// The object in the way is not one that the reconciler watches, so it looks again after a delay.
-			return newStatus.WithNameConflict(notOwned.Error()),
+			return newStatus.WithNameConflict(obj.GetGeneration(), notOwned.Error()),
 				errors.NewRequeueError("waiting for an object that the operator does not own to be gone").Wrap(err)
 		}
 		return newStatus, err
@@ -369,7 +369,7 @@ func (r *Reconciler) reconcileExternalResources(
 	if err != nil {
 		return status, err
 	}
-	status.WithNameConflict(conflict).DeepCopyInto(status)
+	status.WithNameConflict(obj.GetGeneration(), conflict).DeepCopyInto(status)
 	return status, nil
 }
 
@@ -386,7 +386,7 @@ func (r *Reconciler) updateStatus(
 	case !e.GetDeletionTimestamp().IsZero():
 		status.Phase = kubernetesimalv1alpha1.EtcdPhaseDeleting
 	case status.ReadyReplicas != e.Spec.ReplicasOrDefault():
-		if status.IsReadyOnce() && !status.IsReady() {
+		if status.HasBecomeReady() && !status.IsReady() {
 			status.Phase = kubernetesimalv1alpha1.EtcdPhaseError
 		} else {
 			status.Phase = kubernetesimalv1alpha1.EtcdPhaseCreating
