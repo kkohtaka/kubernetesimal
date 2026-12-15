@@ -1,0 +1,279 @@
+/*
+MIT License
+
+Copyright (c) 2026 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+package etcdnode
+
+import (
+	"context"
+	"crypto/tls"
+	stderrors "errors"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
+)
+
+// The tests below pin the conditions of an EtcdNode in the standard form that decision 16 of the plan of the
+// specification of etcd clusters gives them: each with a reason from the table of the plan and the generation that
+// the writer had read, and status.initialization.becameReady in place of the time that Ready was last True. They claim
+// no requirement, because the kind is internal.
+
+// testGeneration is the metadata.generation of the EtcdNode in these tests.
+const testGeneration = 3
+
+// healthCluster answers the health check of a member with healthy, or fails it with err, and counts the checks.
+type healthCluster struct {
+	etcdclient.Interface
+	healthy bool
+	err     error
+	checks  int
+}
+
+func (c *healthCluster) Health(context.Context, string, *tls.Config) (bool, error) {
+	c.checks++
+	return c.healthy, c.err
+}
+
+// probedNode returns a provisioned EtcdNode, with its spec and status, and a client that serves what probing its
+// member reads.
+func probedNode(t *testing.T) (
+	*kubernetesimalv1alpha1.EtcdNode, *kubernetesimalv1alpha1.EtcdNodeSpec, *kubernetesimalv1alpha1.EtcdNodeStatus,
+	client.Client,
+) {
+	t.Helper()
+	node, spec, status := removalNode()
+	node.Generation = testGeneration
+	certificate, key := testCertificate(t)
+	peer := testService("peer", "10.0.0.2")
+	peer.Spec.Ports = []corev1.ServicePort{{Name: "etcd", Port: 2379}}
+	c := removalClient(t, []client.Object{
+		testSecret("ca", "tls.crt", string(certificate)),
+		testSecret("client-cert", "tls.crt", string(certificate)),
+		testSecret("client-key", "tls.key", string(key)),
+		peer,
+	}, "", "", false)
+	return node, spec, status, c
+}
+
+// expectCondition fails unless a status has a condition of a type with the given status and reason, and the
+// generation of the test.
+func expectCondition(
+	t *testing.T,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+	conditionType string,
+	want metav1.ConditionStatus,
+	reason string,
+) *metav1.Condition {
+	t.Helper()
+	condition := meta.FindStatusCondition(status.Conditions, conditionType)
+	if condition == nil {
+		t.Fatalf("no condition %s in %+v", conditionType, status.Conditions)
+	}
+	if condition.Status != want || condition.Reason != reason {
+		t.Errorf("condition %s is %s with the reason %q, want %s with %q",
+			conditionType, condition.Status, condition.Reason, want, reason)
+	}
+	if condition.ObservedGeneration != testGeneration {
+		t.Errorf("condition %s observed the generation %d, want %d",
+			conditionType, condition.ObservedGeneration, testGeneration)
+	}
+	if condition.LastTransitionTime.IsZero() {
+		t.Errorf("condition %s has no lastTransitionTime", conditionType)
+	}
+	return condition
+}
+
+func TestProberWritesReadyInTheStandardForm(t *testing.T) {
+	node, spec, status, c := probedNode(t)
+	cluster := &healthCluster{}
+	prober := &Prober{Client: c, EtcdClient: cluster}
+	ctx := context.Background()
+
+	t.Run("a member that has never answered has not become ready", func(t *testing.T) {
+		newStatus, err := prober.doReconcile(ctx, node, spec, status.DeepCopy())
+		checkError(t, err, "", false)
+		expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionFalse,
+			kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
+		if newStatus.HasBecomeReady() || newStatus.Initialization != nil {
+			t.Errorf("initialization is %+v, want none", newStatus.Initialization)
+		}
+	})
+
+	cluster.healthy = true
+	ready, err := prober.doReconcile(ctx, node, spec, status.DeepCopy())
+	checkError(t, err, "", false)
+
+	t.Run("a member that answers is ready and has become ready", func(t *testing.T) {
+		expectCondition(t, ready, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionTrue,
+			kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckSucceeded)
+		if !ready.HasBecomeReady() {
+			t.Error("the member has not become ready, want it to have")
+		}
+	})
+
+	t.Run("probing a ready member again changes nothing in its status, however soon it comes", func(t *testing.T) {
+		checks := cluster.checks
+		again, err := prober.doReconcile(ctx, node, spec, ready.DeepCopy())
+		checkError(t, err, "", false)
+		if cluster.checks != checks+1 {
+			t.Errorf("checked the health %d times, want once more than %d", cluster.checks, checks)
+		}
+		if !apiequality.Semantic.DeepEqual(again, ready) {
+			t.Errorf("the status changed from %+v to %+v", ready, again)
+		}
+	})
+
+	t.Run("a member that stops answering is not ready and stays one that has become ready", func(t *testing.T) {
+		cluster.healthy = false
+		notReady, err := prober.doReconcile(ctx, node, spec, ready.DeepCopy())
+		checkError(t, err, "", false)
+		expectCondition(t, notReady, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionFalse,
+			kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
+		if !notReady.HasBecomeReady() {
+			t.Error("the member is no longer one that has become ready, want it to stay one")
+		}
+	})
+
+	t.Run("a health check that fails is reported with its error", func(t *testing.T) {
+		cluster.err = stderrors.New("the fake member does not answer")
+		failed, err := prober.doReconcile(ctx, node, spec, ready.DeepCopy())
+		checkError(t, err, "the fake member does not answer", false)
+		condition := expectCondition(t, failed, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady,
+			metav1.ConditionFalse, kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
+		if condition.Message != "the fake member does not answer" {
+			t.Errorf("the message is %q, want the error", condition.Message)
+		}
+		if !failed.HasBecomeReady() {
+			t.Error("the member is no longer one that has become ready, want it to stay one")
+		}
+	})
+}
+
+func TestProberIgnoresChangesOfTheStatus(t *testing.T) {
+	triggers := probeTriggers()
+	old := &kubernetesimalv1alpha1.EtcdNode{ObjectMeta: metav1.ObjectMeta{Name: "node", Generation: 1}}
+
+	statusChanged := old.DeepCopy()
+	statusChanged.Status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseRunning
+	if triggers.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: statusChanged}) {
+		t.Error("a change of the status starts a probe, want it not to")
+	}
+
+	specChanged := old.DeepCopy()
+	specChanged.Generation = 2
+	if !triggers.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: specChanged}) {
+		t.Error("a change of the spec does not start a probe, want it to")
+	}
+
+	if !triggers.Create(event.CreateEvent{Object: old}) {
+		t.Error("a new object does not start a probe, want it to")
+	}
+}
+
+func TestPhaseOfAMember(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status *kubernetesimalv1alpha1.EtcdNodeStatus
+		want   kubernetesimalv1alpha1.EtcdNodePhase
+	}{
+		{
+			name:   "not provisioned",
+			status: &kubernetesimalv1alpha1.EtcdNodeStatus{},
+			want:   kubernetesimalv1alpha1.EtcdNodePhaseCreating,
+		},
+		{
+			name: "provisioned and never ready",
+			status: (&kubernetesimalv1alpha1.EtcdNodeStatus{}).
+				WithProvisioned(testGeneration, true, "").
+				WithReady(testGeneration, false, ""),
+			want: kubernetesimalv1alpha1.EtcdNodePhaseProvisioned,
+		},
+		{
+			name: "ready",
+			status: (&kubernetesimalv1alpha1.EtcdNodeStatus{}).
+				WithProvisioned(testGeneration, true, "").
+				WithReady(testGeneration, true, ""),
+			want: kubernetesimalv1alpha1.EtcdNodePhaseRunning,
+		},
+		{
+			name: "no longer ready after it has become ready",
+			status: (&kubernetesimalv1alpha1.EtcdNodeStatus{}).
+				WithProvisioned(testGeneration, true, "").
+				WithReady(testGeneration, true, "").
+				WithReady(testGeneration, false, ""),
+			want: kubernetesimalv1alpha1.EtcdNodePhaseError,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node, _, _ := removalNode()
+			c := removalClient(t, []client.Object{node.DeepCopy()}, "", "", false)
+			r := &Reconciler{Client: c}
+			if err := r.updateStatus(context.Background(), node, tc.status); err != nil {
+				t.Fatal(err)
+			}
+			var stored kubernetesimalv1alpha1.EtcdNode
+			if err := c.Get(context.Background(), client.ObjectKeyFromObject(node), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored.Status.Phase != tc.want {
+				t.Errorf("the phase is %s, want %s", stored.Status.Phase, tc.want)
+			}
+		})
+	}
+}
+
+func TestFinalizeEtcdMemberWritesMemberFinalizedInTheStandardForm(t *testing.T) {
+	t.Run("a failed removal", func(t *testing.T) {
+		node, spec, status := removalNode()
+		node.Generation = testGeneration
+		c := removalClient(t, removalObjects(t), "", "", false)
+		cluster := &fakeCluster{listErr: stderrors.New("unable to list etcd members: timeout")}
+
+		newStatus, _ := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		condition := expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeMemberFinalized,
+			metav1.ConditionFalse, kubernetesimalv1alpha1.EtcdNodeReasonMemberRemovalFailed)
+		if condition.Message == "" {
+			t.Error("the message is empty, want the error")
+		}
+	})
+
+	t.Run("a removal that succeeds", func(t *testing.T) {
+		node, spec, status := removalNode()
+		node.Generation = testGeneration
+		c := removalClient(t, removalObjects(t), "", "", false)
+		cluster := &fakeCluster{members: []etcdclient.Member{{ID: 9, Name: "node"}}}
+
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		checkError(t, err, "", false)
+		expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeMemberFinalized,
+			metav1.ConditionTrue, kubernetesimalv1alpha1.EtcdNodeReasonMemberRemoved)
+	})
+}

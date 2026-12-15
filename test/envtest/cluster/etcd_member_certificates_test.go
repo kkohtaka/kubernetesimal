@@ -36,6 +36,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -152,7 +153,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		).Should(HaveField("Conditions",
 			ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.EtcdNodeConditionTypeReady),
-				HaveField("Status", corev1.ConditionFalse),
+				HaveField("Status", metav1.ConditionFalse),
 				HaveField("Message", ContainSubstring("x509: certificate")),
 			))))
 		status, err := harness.NodeStatus(ctx, node)()

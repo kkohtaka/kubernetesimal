@@ -103,7 +103,7 @@ func removalNode() (*kubernetesimalv1alpha1.EtcdNode, *kubernetesimalv1alpha1.Et
 	status := (&kubernetesimalv1alpha1.EtcdNodeStatus{
 		PeerServiceRef:            &corev1.LocalObjectReference{Name: "peer"},
 		VirtualMachineInstanceRef: &corev1.LocalObjectReference{Name: "node"},
-	}).WithProvisioned(true, "")
+	}).WithProvisioned(0, true, "")
 	return node, spec, status
 }
 
@@ -118,7 +118,7 @@ func removalObjects(t *testing.T) []client.Object {
 	peer.Spec.Ports = []corev1.ServicePort{{Name: serviceNameSSH, Port: 22, TargetPort: intstr.FromInt(22)}}
 	other := &kubernetesimalv1alpha1.EtcdNode{
 		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "other", Labels: membership.Labels("etcd")},
-		Status:     *(&kubernetesimalv1alpha1.EtcdNodeStatus{}).WithProvisioned(true, ""),
+		Status:     *(&kubernetesimalv1alpha1.EtcdNodeStatus{}).WithProvisioned(0, true, ""),
 	}
 	return []client.Object{
 		testSecret("ca", "tls.crt", string(certificate)),

@@ -30,7 +30,6 @@ import (
 	"strconv"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -116,8 +115,8 @@ func TestReconcileEtcdNodeSetsCleansUpOnTheStatusItComputes(t *testing.T) {
 			},
 		},
 		Status: kubernetesimalv1alpha1.EtcdNodeStatus{
-			Conditions: []kubernetesimalv1alpha1.EtcdNodeCondition{
-				{Type: kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, Status: corev1.ConditionTrue},
+			Conditions: []metav1.Condition{
+				{Type: kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, Status: metav1.ConditionTrue},
 			},
 		},
 	}
