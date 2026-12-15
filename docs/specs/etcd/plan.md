@@ -208,7 +208,9 @@ since the object that is in the way is not one that it watches. They do not log 
 - The `Etcd` reconciler sets its own condition `NameConflict` from its own conflict, or, when it has none, from the
   first `EtcdNode` of the cluster by name whose condition `NameConflict` is `True`. It watches `EtcdNode` objects
   already. It records an event through the event recorder of the manager, of the API group `events.k8s.io`, when the
-  condition becomes `True` or its message changes.
+  condition becomes `True` or its message changes. It compares with the status that it read and with the conflict that
+it recorded the last event for, which it keeps in memory: the status in its cache can be older than the one that it
+wrote last, and after a restart the status still holds the conflict.
 
 The condition is set with the existing helpers of the status, so moving it to `metav1.Condition` with issue #384 is
 the same change as for the other conditions.

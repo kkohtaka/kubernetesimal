@@ -27,6 +27,7 @@ package etcd
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -61,6 +62,11 @@ type Reconciler struct {
 
 	// Recorder records the events of Etcd objects. Nil records none.
 	Recorder events.EventRecorder
+
+	// reported holds, for each Etcd object, the conflict that the last event was recorded for. The status says the
+	// same, but the reconciler may read a status from its cache that is older than the one that it wrote last.
+	reportedMu sync.Mutex
+	reported   map[types.NamespacedName]reportedConflict
 
 	// KeySize is the size in bits of the RSA private keys of the certificates and of the SSH key pair that the
 	// reconciler creates. Zero means 4096. The tests use a smaller size, which takes far less time to create.
@@ -101,6 +107,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var e kubernetesimalv1alpha1.Etcd
 	if err := r.Get(ctx, req.NamespacedName, &e); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.forgetNameConflict(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -182,14 +189,40 @@ func (r *Reconciler) doReconcile(
 	return status, nil
 }
 
+// reportedConflict is the conflict that the last event of an Etcd object was recorded for.
+type reportedConflict struct {
+	uid      types.UID
+	conflict string
+}
+
 // recordNameConflict records an event for an Etcd object when the condition NameConflict of its new status becomes
-// True, or comes to name another object (ETCD-103).
+// True, or comes to name another object (ETCD-103). The event is not recorded again for a conflict that the status
+// that was read already names, as after a restart, or that the last event was recorded for.
 func (r *Reconciler) recordNameConflict(e *kubernetesimalv1alpha1.Etcd, status *kubernetesimalv1alpha1.EtcdStatus) {
 	conflict := status.NameConflict()
+	key := client.ObjectKeyFromObject(e)
+
+	r.reportedMu.Lock()
+	defer r.reportedMu.Unlock()
+	if r.reported == nil {
+		r.reported = map[types.NamespacedName]reportedConflict{}
+	}
+	last := r.reported[key]
+	r.reported[key] = reportedConflict{uid: e.UID, conflict: conflict}
 	if r.Recorder == nil || conflict == "" || conflict == e.Status.NameConflict() {
 		return
 	}
+	if last.uid == e.UID && last.conflict == conflict {
+		return
+	}
 	r.Recorder.Eventf(e, nil, corev1.EventTypeWarning, "NameConflict", "Reconcile", "%s", conflict)
+}
+
+// forgetNameConflict forgets the conflict that was reported for an Etcd object that is gone.
+func (r *Reconciler) forgetNameConflict(key types.NamespacedName) {
+	r.reportedMu.Lock()
+	defer r.reportedMu.Unlock()
+	delete(r.reported, key)
 }
 
 func (r *Reconciler) finalizeExternalResources(
