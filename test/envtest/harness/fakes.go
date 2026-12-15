@@ -550,17 +550,26 @@ func (c *FakeEtcdClient) StopPresenting() {
 
 // FakeWriteFailures makes the operator's writes to the API server fail, for the kinds and namespaces that a test
 // names. It stands for everything that can keep the operator from creating or updating an object: an API server
-// that is overloaded, a quota, an admission webhook that refuses. Writes of the status are not affected.
+// that is overloaded, a quota, an admission webhook that refuses. Writes of the status fail only when a test asks for
+// that with FailStatus, apart from writes of the objects themselves.
 type FakeWriteFailures struct {
 	mu       sync.Mutex
 	failing  map[string]bool
 	attempts map[string]int
+	// failingStatus and statusAttempts are as failing and attempts, for writes of the status.
+	failingStatus  map[string]bool
+	statusAttempts map[string]int
 	// beforeDelete is told about every object that the operator deletes, before the object is deleted.
 	beforeDelete func(client.Object)
 }
 
 func newFakeWriteFailures() *FakeWriteFailures {
-	return &FakeWriteFailures{failing: map[string]bool{}, attempts: map[string]int{}}
+	return &FakeWriteFailures{
+		failing:        map[string]bool{},
+		attempts:       map[string]int{},
+		failingStatus:  map[string]bool{},
+		statusAttempts: map[string]int{},
+	}
 }
 
 func writeKey(namespace, kind string) string {
@@ -582,11 +591,27 @@ func (w *FakeWriteFailures) Attempts(namespace, kind string) int {
 	return w.attempts[writeKey(namespace, kind)]
 }
 
+// FailStatus makes every write of the status of objects of a kind in a namespace fail, until Reset is called. The kind
+// is the name of the Go type, such as "Etcd". Writes of the objects themselves are not affected.
+func (w *FakeWriteFailures) FailStatus(namespace, kind string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failingStatus[writeKey(namespace, kind)] = true
+}
+
+// StatusAttempts returns how many writes of the status of a kind in a namespace have failed.
+func (w *FakeWriteFailures) StatusAttempts(namespace, kind string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.statusAttempts[writeKey(namespace, kind)]
+}
+
 // Reset lets every write through again, and stops telling anyone about deletions.
 func (w *FakeWriteFailures) Reset() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failing = map[string]bool{}
+	w.failingStatus = map[string]bool{}
 	w.beforeDelete = nil
 }
 
@@ -609,6 +634,22 @@ func (w *FakeWriteFailures) check(obj client.Object) error {
 	}
 	w.attempts[key]++
 	return apierrors.NewInternalError(fmt.Errorf("the test makes writes of %s objects fail", kind))
+}
+
+func (w *FakeWriteFailures) checkStatus(subResource string, obj client.Object) error {
+	if subResource != "status" {
+		return nil
+	}
+	kind := reflect.TypeOf(obj).Elem().Name()
+	key := writeKey(obj.GetNamespace(), kind)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.failingStatus[key] {
+		return nil
+	}
+	w.statusAttempts[key]++
+	return apierrors.NewInternalError(fmt.Errorf("the test makes writes of the status of %s objects fail", kind))
 }
 
 // Funcs returns what the client of the operator calls instead of writing.
@@ -637,6 +678,31 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 				return err
 			}
 			return c.Patch(ctx, obj, patch, opts...)
+		},
+		SubResourceUpdate: func(
+			ctx context.Context,
+			c client.Client,
+			subResource string,
+			obj client.Object,
+			opts ...client.SubResourceUpdateOption,
+		) error {
+			if err := w.checkStatus(subResource, obj); err != nil {
+				return err
+			}
+			return c.SubResource(subResource).Update(ctx, obj, opts...)
+		},
+		SubResourcePatch: func(
+			ctx context.Context,
+			c client.Client,
+			subResource string,
+			obj client.Object,
+			patch client.Patch,
+			opts ...client.SubResourcePatchOption,
+		) error {
+			if err := w.checkStatus(subResource, obj); err != nil {
+				return err
+			}
+			return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
 		},
 		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 			w.mu.Lock()
