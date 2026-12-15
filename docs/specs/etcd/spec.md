@@ -55,6 +55,17 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - The **name of a member** is the name under which it appears in the member list of the cluster.
 - The **host key** of an SSH server is the key with which it proves its identity to a client during the key
   exchange, before the client authenticates.
+- The **objects with expected names** of a cluster are the objects that the operator creates under a name that is
+  derived from the name of the `Etcd` object or of a member: the Secrets `ca-<name>`, `api-client-<name>`,
+  `peer-<name>`, and `ssh-keypair-<name>`, the cluster Service, the EndpointSlice `<name>`, and for each member its
+  virtual machine (the VirtualMachineInstance `<member>`), the Secret `userdata-<member>` that holds its cloud-init
+  data, the Secret `ssh-host-keypair-<member>`, and the Service `<member>`, where `<member>` is the name of the
+  member. The objects of the internal kinds are not among them, see [Out of scope](#out-of-scope).
+- An object is **owned by the operator** when its `metadata.ownerReferences` has an entry with `controller: true`
+  that names the `Etcd` object, for the objects whose names are derived from the name of the `Etcd` object, or the
+  internal object of the member, for the objects of a member. These are the entries that the operator sets when it
+  creates the objects. An object without such an entry, such as one that a user created, is not owned by the
+  operator, whatever its labels or contents.
 
 ## Requirements
 
@@ -206,7 +217,7 @@ specification could not be replaced, not even after the user fixes the specifica
 
 - **ETCD-070**: When an `Etcd` object is deleted, the operator deletes the virtual machines of all members, the
   cluster Service, and the Secrets of ETCD-010 to ETCD-012. The `Etcd` object is gone only after the virtual machines
-  are gone.
+  are gone. An object that the operator does not own is not deleted, as ETCD-104 says.
 - **ETCD-071**: Deleting an `Etcd` object does not depend on its members. It completes when the virtual machines do
   not answer, when etcd in them is not running, and when the cluster has lost its quorum.
 - **ETCD-072**: While an `Etcd` object is being deleted, every reference in its status names an object that exists.
@@ -231,7 +242,8 @@ specification could not be replaced, not even after the user fixes the specifica
   have the same host key.
 - **ETCD-091**: For each member the operator creates the Secret `ssh-host-keypair-<member>`, where `<member>` is the
   name of the member. Its `ssh-publickey` is the host key of ETCD-090 in the format of an `authorized_keys` line. The
-  operator does not change the Secret for as long as the member exists, and deletes it with the member.
+  operator does not change the Secret for as long as the member exists, and deletes it with the member, unless it
+  does not own it (ETCD-104).
 - **ETCD-092**: The operator runs a command on the virtual machine of a member only when the SSH server it reached has
   proven that it holds the host key of ETCD-090 of that member. To a server that presents any other host key,
   including the host key of another member, the operator does not authenticate and sends no command.
@@ -241,6 +253,31 @@ specification could not be replaced, not even after the user fixes the specifica
   does not create a new key.
 - **ETCD-094**: A failed check of ETCD-092 does not keep a member from being removed (ETCD-052, ETCD-053) or an `Etcd`
   object from being deleted (ETCD-071).
+
+### Objects with expected names that the operator does not own
+
+- **ETCD-100**: When an object with an expected name exists and is not owned by the operator, the operator leaves it
+  as it is: it does not update it, does not add an owner reference to it, and does not delete it. Its metadata, its
+  specification, and its data stay as they are.
+- **ETCD-101**: The operator does not use an object with an expected name that it does not own. It does not name the
+  object in the status of the `Etcd` object, gives no virtual machine the contents of such a Secret, and runs no
+  command on a virtual machine that it does not own.
+- **ETCD-102**: While an object with an expected name is not owned by the operator, the operator makes no progress
+  past it. While one of the objects whose names are derived from the name of the `Etcd` object is not owned, the
+  operator adds, removes, and replaces no members. While the cloud-init Secret, the Secret
+  `ssh-host-keypair-<member>`, or the Service of a member is not owned, the operator creates no virtual machine for
+  that member. While the virtual machine of a member is not owned, the member is not set up and does not become
+  ready. Within one minute after the object is gone, the operator continues and creates an object of its own in its
+  place, without any change to the `Etcd` object.
+- **ETCD-103**: While an object with an expected name is not owned by the operator, the condition `NameConflict` of
+  the `Etcd` object is `True`, and its message names the kind and the name of that object. When the condition becomes
+  `True`, and whenever it comes to name another object, the operator records an event of the type `Warning` with the
+  reason `NameConflict` for the `Etcd` object, whose note names the kind and the name of the object. Within one
+  minute after no such object is left, the condition is `False`. An `Etcd` object for which the operator never found
+  such an object has no condition `NameConflict`.
+- **ETCD-104**: When an `Etcd` object is deleted or a member is removed, the operator does not delete an object with
+  an expected name that it does not own. The deletion or the removal completes while that object is still there, and
+  the object stays as it is.
 
 ## API changes
 
@@ -255,14 +292,20 @@ specification could not be replaced, not even after the user fixes the specifica
   plan describes. Those changes are recorded as incompatible API changes, although no user is meant to depend on
   them.
 
+- The condition type of the `Etcd` kind accepts the new value `NameConflict` (ETCD-103), and the one of the internal
+  `EtcdNode` kind accepts it as well.
+
 No field is added to or removed from the `Etcd` kind. ETCD-090 to ETCD-094 change no API: the Secret of ETCD-091
 has a name that is derived from the name of the member, and no status field names it.
 
 ## Permission changes
 
-The operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
+Apart from ETCD-103, the operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
 controllers only read Secrets and Services, and lose the verbs that write them. ETCD-090 to ETCD-094 need no
 new permission, because the controller that creates the Secret of ETCD-091 already writes Secrets.
+
+ETCD-103 needs the operator to record events. It gets the permission to create and patch `events` of the API group
+`events.k8s.io`.
 
 ## Differences from the current behavior
 
@@ -276,7 +319,9 @@ and ETCD-093 were removed on 2026-12-11, when the operator came to check the hos
 to be claimed. The row of ETCD-026 was added on 2026-12-11, when the requirement came to cover a missing key, and removed on
 2026-12-11, when the operator came to wait for the key. ETCD-049 was added on 2026-12-15 for issue #388, together with the code
 that meets it. ETCD-072 was added on 2026-12-15, when the owner decided for issue #387 what the references in the
-status mean during a deletion, together with the code that meets it.
+status mean during a deletion, together with the code that meets it. ETCD-100 to ETCD-104 were added on 2026-12-15,
+when the owner decided for issue #385 what happens to an object with an expected name that the operator does not own,
+together with the code that meets them.
 
 ## Known limitations
 
