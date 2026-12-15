@@ -129,7 +129,7 @@ func removalObjects(t *testing.T) []client.Object {
 		peer,
 		&kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "node"}},
 		other,
-		testSecret("ssh-host-keypair-node", "ssh-publickey", "host key"),
+		ownedByTestNode(testSecret("ssh-host-keypair-node", "ssh-publickey", "host key")),
 	}
 }
 

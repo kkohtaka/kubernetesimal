@@ -33,6 +33,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -57,6 +58,22 @@ func testSecret(name, key, value string) *corev1.Secret {
 	}
 }
 
+// testNodeUID is the UID of the EtcdNode of testEtcdNode.
+const testNodeUID = "node-uid"
+
+// ownedByTestNode gives an object the controller reference to the EtcdNode of testEtcdNode that the operator sets on
+// the objects that it creates for the member.
+func ownedByTestNode[T client.Object](obj T) T {
+	obj.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: kubernetesimalv1alpha1.GroupVersion.String(),
+		Kind:       "EtcdNode",
+		Name:       "node",
+		UID:        testNodeUID,
+		Controller: ptr.To(true),
+	}})
+	return obj
+}
+
 func testService(name, clusterIP string) *corev1.Service {
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: name},
@@ -65,7 +82,9 @@ func testService(name, clusterIP string) *corev1.Service {
 }
 
 func testEtcdNode() (*kubernetesimalv1alpha1.EtcdNode, *kubernetesimalv1alpha1.EtcdNodeSpec, *kubernetesimalv1alpha1.EtcdNodeStatus) {
-	node := &kubernetesimalv1alpha1.EtcdNode{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "node"}}
+	node := &kubernetesimalv1alpha1.EtcdNode{
+		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "node", UID: testNodeUID},
+	}
 	password := secretKeySelector("password", "password")
 	spec := &kubernetesimalv1alpha1.EtcdNodeSpec{
 		SSHPublicKeyRef:                secretKeySelector("ssh", "ssh.pub"),

@@ -33,6 +33,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -94,7 +95,13 @@ func TestFinalizeVirtualMachineInstance(t *testing.T) {
 				Namespace: testNamespace,
 				Name:      newVirtualMachineInstanceName(node),
 				OwnerReferences: []metav1.OwnerReference{
-					{APIVersion: kubernetesimalv1alpha1.GroupVersion.String(), Kind: "EtcdNode", Name: node.Name},
+					{
+						APIVersion: kubernetesimalv1alpha1.GroupVersion.String(),
+						Kind:       "EtcdNode",
+						Name:       node.Name,
+						UID:        node.UID,
+						Controller: ptr.To(true),
+					},
 				},
 			},
 		}
