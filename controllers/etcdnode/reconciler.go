@@ -124,9 +124,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	status, err := r.doReconcile(ctx, &en, en.Spec.DeepCopy(), en.Status.DeepCopy())
-	if statusUpdateErr := r.updateStatus(ctx, &en, status); statusUpdateErr != nil {
-		logger.Error(statusUpdateErr, "unable to update a status of an object")
-	}
+	// A status that could not be written fails the reconciliation, so that it is retried with backoff (ETCD-110).
+	err = errors.WithStatusError(err, r.updateStatus(ctx, &en, status))
 	if err != nil {
 		if errors.ShouldRequeue(err) {
 			delay := errors.GetDelay(err)

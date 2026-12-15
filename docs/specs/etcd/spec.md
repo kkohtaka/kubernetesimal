@@ -371,7 +371,6 @@ The requirements above describe the intended behavior. The code does not meet th
 | Requirement | Today |
 |---|---|
 | ETCD-045 | The phase `Error` depends on `lastProbeTime` of the condition `Ready`, which is the last time the condition was `True`. `status.initialization.becameReady` does not exist. |
-| ETCD-110 | A status write of the reconciler that fails is logged and not retried. The status stays as it was until another event causes a reconciliation. The prober already returns the error and is retried. |
 | ETCD-111 | Every write is a merge patch of the whole list of conditions without a resource version. A writer that works from a stale copy can write back the other writer's conditions as it last saw them, such as an older `Ready` or `NameConflict`. |
 | ETCD-112 | Conditions have no `reason` and no `observedGeneration`, and have a `lastProbeTime`. |
 | ETCD-113 | Conditions have no `reason`. |
@@ -390,7 +389,8 @@ status mean during a deletion, together with the code that meets it. ETCD-100 to
 when the owner decided for issue #385 what happens to an object with an expected name that the operator does not own,
 together with the code that meets them. ETCD-110 to ETCD-114 were added, ETCD-045 was revised, and the note under
 ETCD-048 was added on 2026-12-15, when the owner decided for issue #384 how the status is written when a write
-fails or two parts of the operator write it, together with the rows of the table above.
+fails or two parts of the operator write it, together with the rows of the table above. The row of ETCD-110 was
+removed on 2026-12-15, when the reconcilers came to fail a reconciliation whose status they could not write.
 
 ## Known limitations
 
