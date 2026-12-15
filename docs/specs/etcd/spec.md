@@ -153,6 +153,10 @@ objects are in the namespace of that object.
   within 30 seconds.
 - **ETCD-048**: When a member stops being ready, `status.readyReplicas`, `status.phase`, and the conditions show it
   within five minutes.
+- **ETCD-049**: The operator checks the members for the condition `MembersHealthy` whether or not the condition
+  `Ready` is `True`. While `Ready` is `False`, it waits at most one second for the member list through the cluster
+  Service. A member list that does not come within that time makes `MembersHealthy` `False` with a message that says
+  so, as ETCD-042 requires, and is not logged as an error of the operator.
 
 By ETCD-044 to ETCD-046, the phase is `Creating`, not `Running`, when the condition `Ready` is `True` and
 `status.readyReplicas` differs from `spec.replicas`, as while a healthy cluster is resized. This is intended, for the
@@ -265,7 +269,8 @@ The table of differences was last checked against the code on 2026-12-07, the ro
 code came to meet them. ETCD-082 was found to hold on 2026-12-11, when a test came to claim it. The rows of ETCD-092
 and ETCD-093 were removed on 2026-12-11, when the operator came to check the host keys of members, and ETCD-094 came
 to be claimed. The row of ETCD-026 was added on 2026-12-11, when the requirement came to cover a missing key, and removed on
-2026-12-11, when the operator came to wait for the key.
+2026-12-11, when the operator came to wait for the key. ETCD-049 was added on 2026-12-15 for issue #388, together with the code
+that meets it.
 
 ## Known limitations
 
