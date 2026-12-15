@@ -1,0 +1,3 @@
+kind: Fixed
+body: While an etcd cluster does not answer its health check, the operator waits at most one second for its member list instead of five, and no longer logs an error on every probe. The condition MembersHealthy still reports the member list that does not come.
+time: 2026-12-15T03:45:33.679784222Z
