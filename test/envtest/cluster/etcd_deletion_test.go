@@ -200,27 +200,25 @@ func referencesAreTrue(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) ([]s
 	return set, nil
 }
 
-// holdSecret puts the finalizer of the test on a Secret, so that the Secret stays after it is deleted.
-func holdSecret(ctx context.Context, namespace, name string) {
+// hold puts the finalizer of the test on an object, so that the object stays after it is deleted.
+func hold(ctx context.Context, obj client.Object, namespace, name string) {
 	EventuallyWithOffset(1, func() error {
-		var secret corev1.Secret
-		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret); err != nil {
+		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, obj); err != nil {
 			return err
 		}
-		controllerutil.AddFinalizer(&secret, holdFinalizer)
-		return harness.K8sClient.Update(ctx, &secret)
+		controllerutil.AddFinalizer(obj, holdFinalizer)
+		return harness.K8sClient.Update(ctx, obj)
 	}, harness.Timeout, harness.Interval).Should(Succeed())
 }
 
-// releaseSecret takes the finalizer of the test off a Secret, so that the Secret goes once it is deleted.
-func releaseSecret(ctx context.Context, namespace, name string) {
+// release takes the finalizer of the test off an object, so that the object goes once it is deleted.
+func release(ctx context.Context, obj client.Object, namespace, name string) {
 	EventuallyWithOffset(1, func() error {
-		var secret corev1.Secret
-		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret); err != nil {
+		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, obj); err != nil {
 			return client.IgnoreNotFound(err)
 		}
-		controllerutil.RemoveFinalizer(&secret, holdFinalizer)
-		return harness.K8sClient.Update(ctx, &secret)
+		controllerutil.RemoveFinalizer(obj, holdFinalizer)
+		return harness.K8sClient.Update(ctx, obj)
 	}, harness.Timeout, harness.Interval).Should(Succeed())
 }
 
@@ -307,13 +305,16 @@ var _ = Describe("Deleting an etcd cluster", func() {
 			}
 		}, harness.Timeout, harness.Interval).Should(Succeed())
 
-		// The deletion stops at the client Secret and, once that is let go, at the SSH Secret.
+		// The deletion stops at the cluster Service, then at the client Secret, and then at the SSH Secret, each time
+		// until the test lets the object go.
 		clientSecret, sshSecret := "api-client-"+e.Name, "ssh-keypair-"+e.Name
-		holdSecret(ctx, namespace, clientSecret)
-		holdSecret(ctx, namespace, sshSecret)
+		hold(ctx, &corev1.Service{}, namespace, e.Name)
+		hold(ctx, &corev1.Secret{}, namespace, clientSecret)
+		hold(ctx, &corev1.Secret{}, namespace, sshSecret)
 		DeferCleanup(func() {
-			releaseSecret(ctx, namespace, clientSecret)
-			releaseSecret(ctx, namespace, sshSecret)
+			release(ctx, &corev1.Service{}, namespace, e.Name)
+			release(ctx, &corev1.Secret{}, namespace, clientSecret)
+			release(ctx, &corev1.Secret{}, namespace, sshSecret)
 		})
 
 		Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
@@ -326,6 +327,26 @@ var _ = Describe("Deleting an etcd cluster", func() {
 				Should(ConsistOf(fields))
 		}
 
+		// The cluster Service is being deleted and is still there. The EndpointSlice comes after it, so it has not
+		// been deleted yet, and every reference is still set.
+		Eventually(func() (bool, error) {
+			var service corev1.Service
+			err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &service)
+			return !service.DeletionTimestamp.IsZero(), err
+		}, harness.Timeout, harness.Interval).Should(BeTrue(), "the cluster Service is not being deleted")
+		stoppedAt(
+			"caCertificateRef", "caPrivateKeyRef",
+			"clientCertificateRef", "clientPrivateKeyRef",
+			"peerCertificateRef", "peerPrivateKeyRef",
+			"sshPrivateKeyRef", "sshPublicKeyRef",
+			"serviceRef", "endpointSliceRef",
+		)
+		var slice discoveryv1.EndpointSlice
+		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &slice)).To(Succeed())
+		Expect(slice.DeletionTimestamp.IsZero()).To(BeTrue(), "the EndpointSlice is deleted before the cluster Service is gone")
+
+		release(ctx, &corev1.Service{}, namespace, e.Name)
+
 		// The cluster Service, the EndpointSlice, and the CA Secret are gone. The client Secret is being deleted and
 		// is still there, and so are the Secrets after it.
 		stoppedAt(
@@ -334,12 +355,12 @@ var _ = Describe("Deleting an etcd cluster", func() {
 			"sshPrivateKeyRef", "sshPublicKeyRef",
 		)
 
-		releaseSecret(ctx, namespace, clientSecret)
+		release(ctx, &corev1.Secret{}, namespace, clientSecret)
 
 		// The client Secret and the peer Secret are gone. The SSH Secret is being deleted and is still there.
 		stoppedAt("sshPrivateKeyRef", "sshPublicKeyRef")
 
-		releaseSecret(ctx, namespace, sshSecret)
+		release(ctx, &corev1.Secret{}, namespace, sshSecret)
 
 		Eventually(func() (bool, error) { return harness.EtcdExists(ctx, e) }, harness.Timeout, harness.Interval).
 			Should(BeFalse())
