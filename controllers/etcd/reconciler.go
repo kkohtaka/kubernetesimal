@@ -189,6 +189,12 @@ func (r *Reconciler) finalizeExternalResources(
 		status = newStatus
 	}
 
+	if newStatus, err := finalizeEndpointSlice(ctx, r.Client, obj, status); err != nil {
+		return newStatus, err
+	} else {
+		status = newStatus
+	}
+
 	if newStatus, err := finalizeCACertificateSecret(ctx, r.Client, obj, status); err != nil {
 		return newStatus, err
 	} else {

@@ -37,7 +37,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
-	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -142,14 +141,12 @@ func finalizeSSHKeyPairSecret(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeSSHKeyPairSecret")
 	defer span.End()
 
-	if status.SSHPrivateKeyRef == nil {
-		return status, nil
-	}
-	if err := finalizer.FinalizeSecret(ctx, c, obj.GetNamespace(), status.SSHPrivateKeyRef.Name); err != nil {
+	if finalized, err := finalizeSecretOfReferences(
+		ctx, c, obj.GetNamespace(), &status.SSHPrivateKeyRef, &status.SSHPublicKeyRef,
+	); err != nil {
 		return status, err
+	} else if finalized {
+		log.FromContext(ctx).Info("SSH key-pair was finalized.")
 	}
-	status.SSHPrivateKeyRef = nil
-	status.SSHPublicKeyRef = nil
-	log.FromContext(ctx).Info("SSH key-pair was finalized.")
 	return status, nil
 }

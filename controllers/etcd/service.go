@@ -81,8 +81,8 @@ func reconcileService(
 	}
 }
 
-// finalizeService deletes the cluster Service of an Etcd object and waits until it is gone. Its EndpointSlice is owned
-// by the Etcd object, and the garbage collector deletes it with the object.
+// finalizeService deletes the cluster Service of an Etcd object, waits until it is gone, and only then clears
+// status.serviceRef.
 func finalizeService(
 	ctx context.Context,
 	c client.Client,
