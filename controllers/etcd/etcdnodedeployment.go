@@ -55,10 +55,6 @@ func newEtcdNodeDeploymentName(e client.Object) string {
 	return e.GetName()
 }
 
-func newEtcdNodeDeploymentSelector(e client.Object) *metav1.LabelSelector {
-	return metav1.SetAsLabelSelector(newEtcdNodeTemplateSpecLabels(e))
-}
-
 func newEtcdNodeTemplateSpecLabels(e client.Object) map[string]string {
 	return membership.Labels(e.GetName())
 }
@@ -111,7 +107,6 @@ func reconcileEtcdNodeDeployment(
 		e.GetNamespace(),
 		k8s_object.WithOwner(e, scheme),
 		k8s_etcdnodedeployment.WithReplicas(replicas),
-		k8s_etcdnodedeployment.WithSelector(newEtcdNodeDeploymentSelector(e)),
 		k8s_etcdnodedeployment.WithTemplate(&template),
 		k8s_etcdnodedeployment.WithRevisionHistoryLimit(ptr.To(etcdNodeSetHistoryLimit)),
 	); err != nil {

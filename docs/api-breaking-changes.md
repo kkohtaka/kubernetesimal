@@ -20,6 +20,18 @@ This file is also the history of how the API broke, so entries are never removed
   because ... Existing objects that omit the field have to set it before upgrading.
 -->
 
+### 2026-12-15
+
+For the internal kinds `EtcdNodeDeployment` and `EtcdNodeSet`:
+
+- `etcdnodedeployments.kubernetesimal.kkohtaka.org/v1alpha1: .spec.selector: removed`: The operator filled the field
+  in and copied it from one object to the next, but never evaluated it. Owner references alone decide which
+  `EtcdNodeSet` objects belong to an `EtcdNodeDeployment` and which `EtcdNode` objects belong to an `EtcdNodeSet`,
+  so the field looked like it selected something and had no effect. The kind is internal to the operator, see "Out of
+  scope" in the [specification of etcd clusters](specs/etcd/spec.md). Users have nothing to do.
+- `etcdnodesets.kubernetesimal.kkohtaka.org/v1alpha1: .spec.selector: removed`: The same as for
+  `EtcdNodeDeployment`.
+
 ### 2026-12-10
 
 For the `KubernetesimalConfig` kind:

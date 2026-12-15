@@ -120,7 +120,6 @@ func newEtcdNodeDeployment(
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 		Spec: kubernetesimalv1alpha1.EtcdNodeDeploymentSpec{
 			Replicas: ptr.To[int32](0),
-			Selector: metav1.SetAsLabelSelector(template.Labels),
 			Template: template,
 		},
 	}
@@ -188,7 +187,6 @@ var _ = Describe("The rollout of the members of an etcd cluster", func() {
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "collide-" + hash},
 			Spec: kubernetesimalv1alpha1.EtcdNodeSetSpec{
 				Replicas: ptr.To[int32](0),
-				Selector: metav1.SetAsLabelSelector(other.Labels),
 				Template: other,
 			},
 		}

@@ -64,7 +64,6 @@ func TestReconcileEtcdNodeSetsCleansUpOnTheStatusItComputes(t *testing.T) {
 		Spec: kubernetesimalv1alpha1.EtcdNodeDeploymentSpec{
 			Replicas:             ptr.To[int32](1),
 			RevisionHistoryLimit: ptr.To[int32](1),
-			Selector:             metav1.SetAsLabelSelector(template.Labels),
 			Template:             template,
 		},
 	}
@@ -94,7 +93,6 @@ func TestReconcileEtcdNodeSetsCleansUpOnTheStatusItComputes(t *testing.T) {
 			},
 			Spec: kubernetesimalv1alpha1.EtcdNodeSetSpec{
 				Replicas: ptr.To(replicas),
-				Selector: metav1.SetAsLabelSelector(template.Labels),
 				Template: setTemplate,
 			},
 			Status: kubernetesimalv1alpha1.EtcdNodeSetStatus{

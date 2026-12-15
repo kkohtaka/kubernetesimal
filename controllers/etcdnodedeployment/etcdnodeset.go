@@ -359,9 +359,8 @@ const (
 	// limit revision history length to 100 element (~2000 chars)
 	maxRevHistoryLengthInChars = 2000
 
-	// defaultDeploymentUniqueLabelKey is the default key of the selector that is added to existing EtcdNodeSets (and
-	// label key that is added to its EtcdNode) to prevent the existing EtcdNodeSets to select new EtcdNodes (and old
-	// EtcdNodes being select by new EtcdNodeSet).
+	// defaultDeploymentUniqueLabelKey is the key of the label that is added to each EtcdNodeSet and to the template of
+	// its EtcdNodes. Its value is the hash of the template, which also makes the name of the EtcdNodeSet unique.
 	defaultDeploymentUniqueLabelKey = "etcd-node-template-hash"
 )
 
@@ -430,8 +429,6 @@ func getNewEtcdNodeSet(
 		defaultDeploymentUniqueLabelKey,
 		nodeTemplateSpecHash,
 	)
-	// Add podTemplateHash label to selector.
-	newSetSelector := cloneSelectorAndAddLabel(spec.Selector, defaultDeploymentUniqueLabelKey, nodeTemplateSpecHash)
 
 	newSetAnnotations := make(map[string]string)
 	newEtcdNodeSetAnnotations(
@@ -456,7 +453,6 @@ func getNewEtcdNodeSet(
 		// The rollout adds its EtcdNodes one at a time.
 		k8s_etcdnodeset.WithReplicas(0),
 		k8s_etcdnodeset.WithTemplate(newSetTemplate),
-		k8s_etcdnodeset.WithSelector(newSetSelector),
 	)
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("unable to create EtcdNodeSet: %w", err)
@@ -527,44 +523,6 @@ func cloneAndAddLabel(
 	}
 	newLabels[labelKey] = labelValue
 	return newLabels
-}
-
-func cloneSelectorAndAddLabel(
-	selector *metav1.LabelSelector,
-	labelKey, labelValue string,
-) *metav1.LabelSelector {
-	if labelKey == "" {
-		// Don't need to add a label.
-		return selector
-	}
-
-	newSelector := new(metav1.LabelSelector)
-	newSelector.MatchLabels = make(map[string]string)
-	if selector != nil && selector.MatchLabels != nil {
-		for key, val := range selector.MatchLabels {
-			newSelector.MatchLabels[key] = val
-		}
-	}
-	newSelector.MatchLabels[labelKey] = labelValue
-
-	if selector != nil && selector.MatchExpressions != nil {
-		newMExps := make([]metav1.LabelSelectorRequirement, len(selector.MatchExpressions))
-		for i, me := range selector.MatchExpressions {
-			newMExps[i].Key = me.Key
-			newMExps[i].Operator = me.Operator
-			if me.Values != nil {
-				newMExps[i].Values = make([]string, len(me.Values))
-				copy(newMExps[i].Values, me.Values)
-			} else {
-				newMExps[i].Values = nil
-			}
-		}
-		newSelector.MatchExpressions = newMExps
-	} else {
-		newSelector.MatchExpressions = nil
-	}
-
-	return newSelector
 }
 
 func maxRevision(ctx context.Context, allSets []*kubernetesimalv1alpha1.EtcdNodeSet) int64 {
@@ -774,7 +732,6 @@ func scaleEtcdNodeSet(
 		set.Name,
 		set.Namespace,
 		k8s_etcdnodeset.WithReplicas(newReplicas),
-		k8s_etcdnodeset.WithSelector(set.Spec.Selector),
 		k8s_etcdnodeset.WithTemplate(set.Spec.Template),
 	); err != nil {
 		return fmt.Errorf("unable to scale EtcdNodeSet: %w", err)

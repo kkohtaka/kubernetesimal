@@ -36,8 +36,6 @@ type EtcdNodeDeploymentSpec struct {
 	//+kubebuilder:default=1
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	Selector *metav1.LabelSelector `json:"selector,omitempty"`
-
 	// Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.
 	Template EtcdNodeTemplateSpec `json:"template,omitempty"`
 

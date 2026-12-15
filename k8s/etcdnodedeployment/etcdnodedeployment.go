@@ -54,17 +54,6 @@ func WithReplicas(replicas int32) k8s_object.ObjectOption {
 	}
 }
 
-func WithSelector(selector *metav1.LabelSelector) k8s_object.ObjectOption {
-	return func(o runtime.Object) error {
-		deployment, ok := o.(*kubernetesimalv1alpha1.EtcdNodeDeployment)
-		if !ok {
-			return errors.New("not a instance of EtcdNodeDeployment")
-		}
-		deployment.Spec.Selector = selector
-		return nil
-	}
-}
-
 func WithTemplate(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		deployment, ok := o.(*kubernetesimalv1alpha1.EtcdNodeDeployment)
