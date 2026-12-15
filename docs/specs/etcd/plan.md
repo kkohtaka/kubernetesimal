@@ -368,7 +368,7 @@ writing the status of the objects the operator creates.
 | ETCD-060 to ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. Counts the members that answer a health check as ready throughout. |
 | ETCD-070 | envtest and end-to-end | |
 | ETCD-071 | envtest and end-to-end | envtest makes the fakes fail. End-to-end stops the virtual machines first. |
-| ETCD-072 | envtest | Holds Secrets with a finalizer of the test, so that the deletion stops at a known step, and checks after each step that the status names exactly the objects that are left. |
+| ETCD-072 | envtest | Holds the cluster Service and two Secrets with a finalizer of the test, so that the deletion stops at known steps, and checks at each stop that the status names exactly the objects that are left. While the Service is being deleted, the EndpointSlice is not yet. |
 | ETCD-080 | envtest | Makes a create fail by putting an object with the same name and another owner in the way. |
 | ETCD-081 | envtest | A command runner that blocks for one cluster. |
 | ETCD-082 | envtest | Stops and starts the manager within the test. |
