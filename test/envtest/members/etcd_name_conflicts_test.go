@@ -630,28 +630,88 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 				Should(BeFalse())
 			Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
 		})
+
+		It(fmt.Sprintf("[ETCD-104] does not delete %s that it does not own when the member is removed",
+			m.description), func() {
+			e, node, foreign, before := m.conflict()
+			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
+				Should(haveNameConflict(corev1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+
+			// A change of the version replaces the member, which has not become ready (ETCD-064).
+			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), e)).To(Succeed())
+			e.Spec.Version = ptr.To("3.5.6")
+			Expect(harness.K8sClient.Update(ctx, e)).To(Succeed())
+
+			Eventually(func() (bool, error) {
+				_, err := harness.GetNodeOf(ctx, namespace, node.Name)
+				if apierrors.IsNotFound(err) {
+					return true, nil
+				}
+				return false, err
+			}, harness.Timeout, harness.Interval).Should(BeTrue(), "the member was not removed")
+			Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
+		})
 	}
 
-	It("[ETCD-104] does not delete a virtual machine that it does not own when the member is removed", func() {
-		e, node := newHeldMember()
-		foreign := foreignVirtualMachine(namespace, node.Name)
-		before := foreign.create(ctx)
-		release()
+	It("[ETCD-102] adds, removes, and replaces no members of a cluster that runs while an object of the Etcd object "+
+		"is not owned", func() {
+		e, model := harness.NewEtcdWithModel(ctx, namespace)
+		model.Drive(harness.AnyMember, harness.SettledAt(ctx, model, e, 1, "3.5.1"))
+		members, err := componentNodes(ctx, e)()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(members).To(HaveLen(1))
+
+		// The operator's Secret of the peer certificate is replaced by one that it does not own. The operator's
+		// writes of Secrets fail meanwhile, so that it cannot create its own again before the test's is there.
+		harness.Writes.Fail(namespace, "Secret")
+		own := corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "peer-" + e.Name}}
+		Expect(harness.K8sClient.Delete(ctx, &own)).To(Succeed())
+		foreign := foreignSecret(namespace, own.Name)
+		Eventually(func() error {
+			foreign.obj.SetResourceVersion("")
+			return harness.K8sClient.Create(ctx, foreign.obj)
+		}, harness.Timeout, harness.Interval).Should(Succeed())
+		before, err := foreign.state(ctx)()
+		Expect(err).NotTo(HaveOccurred())
+		harness.Writes.Reset()
+
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
 			Should(haveNameConflict(corev1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
 
-		// A change of the version replaces the member, which has not become ready (ETCD-064).
+		// A new version and more replicas would replace the member and add two more.
 		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), e)).To(Succeed())
 		e.Spec.Version = ptr.To("3.5.6")
+		e.Spec.Replicas = ptr.To(int32(3))
 		Expect(harness.K8sClient.Update(ctx, e)).To(Succeed())
 
-		Eventually(func() (bool, error) {
-			_, err := harness.GetNodeOf(ctx, namespace, node.Name)
-			if apierrors.IsNotFound(err) {
-				return true, nil
-			}
-			return false, err
-		}, harness.Timeout, harness.Interval).Should(BeTrue(), "the member was not removed")
-		Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
+		Consistently(componentNodes(ctx, e), noProgressFor, harness.Interval).Should(Equal(members))
+		Consistently(foreign.state(ctx), time.Second, harness.Interval).Should(Equal(before))
+	})
+
+	It("[ETCD-103] records an event each time the condition comes to name another object, and no more", func() {
+		name := "etcd-" + namespace
+		first := foreignSecret(namespace, "ca-"+name)
+		first.create(ctx)
+		second := foreignSecret(namespace, "api-client-"+name)
+		second.create(ctx)
+
+		e := harness.NewEtcd(ctx, namespace)
+		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
+			Should(haveNameConflict(corev1.ConditionTrue, naming(first.kind, first.obj.GetName())))
+		Eventually(nameConflictEvents(ctx, e), harness.Timeout, harness.Interval).
+			Should(ConsistOf(naming(first.kind, first.obj.GetName())))
+		// The conflict lasts over several attempts, and is reported once.
+		Consistently(nameConflictEvents(ctx, e), noProgressFor, harness.Interval).
+			Should(ConsistOf(naming(first.kind, first.obj.GetName())))
+
+		// Once the first object is gone, the operator gets as far as the second one.
+		first.remove(ctx)
+		Eventually(harness.EtcdStatus(ctx, e), conflictSettledWithin, harness.Interval).
+			Should(haveNameConflict(corev1.ConditionTrue, naming(second.kind, second.obj.GetName())))
+		Eventually(nameConflictEvents(ctx, e), harness.Timeout, harness.Interval).Should(ConsistOf(
+			naming(first.kind, first.obj.GetName()),
+			naming(second.kind, second.obj.GetName()),
+		))
+		Consistently(nameConflictEvents(ctx, e), noProgressFor, harness.Interval).Should(HaveLen(2))
 	})
 })
