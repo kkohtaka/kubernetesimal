@@ -42,6 +42,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	k8s_endpointslice "github.com/kkohtaka/kubernetesimal/k8s/endpointslice"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -185,4 +186,34 @@ func getIPv4Addresses(vmi *kubevirtv1.VirtualMachineInstance) []string {
 		}
 	}
 	return addresses
+}
+
+// finalizeEndpointSlice deletes the EndpointSlice of an Etcd object, waits until it is gone, and only then clears
+// status.endpointSliceRef. The Etcd object owns the EndpointSlice, but the garbage collector deletes it only after the
+// Etcd object is gone, which would leave the reference in the status until the end. It runs after the cluster Service
+// is gone, when the EndpointSlice serves nothing any more.
+func finalizeEndpointSlice(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	status *kubernetesimalv1alpha1.EtcdStatus,
+) (*kubernetesimalv1alpha1.EtcdStatus, error) {
+	var span trace.Span
+	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeEndpointSlice")
+	defer span.End()
+
+	if err := finalizer.FinalizeObject(
+		ctx,
+		c,
+		obj.GetNamespace(),
+		newEndpointSliceName(obj),
+		&discoveryv1.EndpointSlice{},
+	); err != nil {
+		return status, err
+	}
+	if status.EndpointSliceRef != nil {
+		status.EndpointSliceRef = nil
+		log.FromContext(ctx).Info("The EndpointSlice was finalized.")
+	}
+	return status, nil
 }

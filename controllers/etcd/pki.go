@@ -139,14 +139,13 @@ func finalizeCACertificateSecret(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeCACertificateSecret")
 	defer span.End()
 
-	if status.CACertificateRef == nil {
-		return status, nil
-	}
-	if err := finalizer.FinalizeSecret(ctx, c, obj.GetNamespace(), status.CACertificateRef.Name); err != nil {
+	if finalized, err := finalizeSecretOfReferences(
+		ctx, c, obj.GetNamespace(), &status.CACertificateRef, &status.CAPrivateKeyRef,
+	); err != nil {
 		return status, err
+	} else if finalized {
+		log.FromContext(ctx).Info("CA certificate was finalized.")
 	}
-	status.CACertificateRef = nil
-	log.FromContext(ctx).Info("CA certificate was finalized.")
 	return status, nil
 }
 
@@ -382,14 +381,13 @@ func finalizeClientCertificateSecret(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeClientCertificateSecret")
 	defer span.End()
 
-	if status.ClientCertificateRef == nil {
-		return status, nil
-	}
-	if err := finalizer.FinalizeSecret(ctx, c, obj.GetNamespace(), status.ClientCertificateRef.Name); err != nil {
+	if finalized, err := finalizeSecretOfReferences(
+		ctx, c, obj.GetNamespace(), &status.ClientCertificateRef, &status.ClientPrivateKeyRef,
+	); err != nil {
 		return status, err
+	} else if finalized {
+		log.FromContext(ctx).Info("Client certificate was finalized.")
 	}
-	status.ClientCertificateRef = nil
-	log.FromContext(ctx).Info("Client certificate was finalized.")
 	return status, nil
 }
 
@@ -403,13 +401,38 @@ func finalizePeerCertificateSecret(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizePeerCertificateSecret")
 	defer span.End()
 
-	if status.PeerCertificateRef == nil {
-		return status, nil
-	}
-	if err := finalizer.FinalizeSecret(ctx, c, obj.GetNamespace(), status.PeerCertificateRef.Name); err != nil {
+	if finalized, err := finalizeSecretOfReferences(
+		ctx, c, obj.GetNamespace(), &status.PeerCertificateRef, &status.PeerPrivateKeyRef,
+	); err != nil {
 		return status, err
+	} else if finalized {
+		log.FromContext(ctx).Info("Peer certificate was finalized.")
 	}
-	status.PeerCertificateRef = nil
-	log.FromContext(ctx).Info("Client certificate was finalized.")
 	return status, nil
+}
+
+// finalizeSecretOfReferences deletes the Secrets that references in the status of an Etcd object name, such as the
+// references to the certificate and to the private key of one Secret, and waits until they are gone. Only then does it
+// clear the references, so that the status names no Secret that is gone and every Secret that is not. It reports
+// whether there was a reference to clear: a call whose references are already cleared has nothing left to do.
+func finalizeSecretOfReferences(
+	ctx context.Context,
+	c client.Client,
+	namespace string,
+	refs ...**corev1.SecretKeySelector,
+) (bool, error) {
+	set := false
+	for _, ref := range refs {
+		if *ref == nil {
+			continue
+		}
+		set = true
+		if err := finalizer.FinalizeSecret(ctx, c, namespace, (*ref).Name); err != nil {
+			return false, err
+		}
+	}
+	for _, ref := range refs {
+		*ref = nil
+	}
+	return set, nil
 }
