@@ -25,9 +25,10 @@ SOFTWARE.
 package v1alpha1
 
 import (
-	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -78,7 +79,8 @@ type EtcdNodeSpec struct {
 type EtcdNodeStatus struct {
 	// Phase indicates phase of the etcd node.
 	//+kubebuilder:default=Creating
-	Phase EtcdNodePhase `json:"phase"`
+	//+optional
+	Phase EtcdNodePhase `json:"phase,omitempty"`
 
 	// UserDataRef is a reference to a Secret that contains a userdata used to start a virtual machine instance.
 	UserDataRef *corev1.LocalObjectReference `json:"userDataRef,omitempty"`
@@ -87,8 +89,23 @@ type EtcdNodeStatus struct {
 	// PeerServiceRef is a reference to a Service of an etcd node.
 	PeerServiceRef *corev1.LocalObjectReference `json:"peerServiceRef,omitempty"`
 
+	// Initialization records what has happened to the etcd node at least once.
+	//+optional
+	Initialization *EtcdNodeInitializationStatus `json:"initialization,omitempty"`
+
 	// Conditions is a list of statuses respected to certain conditions.
-	Conditions []EtcdNodeCondition `json:"conditions,omitempty"`
+	//+listType=map
+	//+listMapKey=type
+	//+optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// EtcdNodeInitializationStatus records what has happened to an etcd node at least once. A field of it, once set, is
+// never cleared.
+type EtcdNodeInitializationStatus struct {
+	// BecameReady is true once the condition Ready has been True. It is absent before then.
+	//+optional
+	BecameReady *bool `json:"becameReady,omitempty"`
 }
 
 // EtcdNodePhase is a label for the phase of the etcd cluster at the current time.
@@ -108,36 +125,37 @@ const (
 	EtcdNodePhaseError EtcdNodePhase = "Error"
 )
 
-// EtcdNodeCondition defines a status respected to a certain condition.
-type EtcdNodeCondition struct {
-	// Type is the type of the condition.
-	Type EtcdNodeConditionType `json:"type"`
-	// Status is the status of the condition.
-	Status corev1.ConditionStatus `json:"status"`
-	// Last time we probed the condition.
-	LastProbeTime *metav1.Time `json:"lastProbeTime,omitempty"`
-	// Last time the condition transitioned from one status to another.
-	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
-	// Unique, one-word, CamelCase reason for the condition's last transition.
-	Reason string `json:"reason,omitempty"`
-	// Human-readable message indicating details about last transition.
-	Message string `json:"message,omitempty"`
-}
-
-// EtcdNodeConditionType represents a type of condition.
-// +kubebuilder:validation:Enum=Ready;Provisioned;MemberFinalized;NameConflict
-type EtcdNodeConditionType string
-
+// The types of the conditions of an etcd node.
 const (
 	// EtcdNodeConditionTypeReady is a status respective to a node readiness.
-	EtcdNodeConditionTypeReady EtcdNodeConditionType = "Ready"
+	EtcdNodeConditionTypeReady = "Ready"
 	// EtcdNodeConditionTypeProvisioned is a status respective to a node provisioning.
-	EtcdNodeConditionTypeProvisioned EtcdNodeConditionType = "Provisioned"
+	EtcdNodeConditionTypeProvisioned = "Provisioned"
 	// EtcdNodeConditionTypeMemberFinalized is a status representing a node as an etcd member was left from a cluster.
-	EtcdNodeConditionTypeMemberFinalized EtcdNodeConditionType = "MemberFinalized"
+	EtcdNodeConditionTypeMemberFinalized = "MemberFinalized"
 	// EtcdNodeConditionTypeNameConflict is True while an object that the operator would create for the node under a
 	// fixed name exists and is not owned by the operator. Its message names the object.
-	EtcdNodeConditionTypeNameConflict EtcdNodeConditionType = "NameConflict"
+	EtcdNodeConditionTypeNameConflict = "NameConflict"
+)
+
+// The reasons of the conditions of an etcd node.
+const (
+	// EtcdNodeReasonHealthCheckSucceeded is the reason of Ready when it is True.
+	EtcdNodeReasonHealthCheckSucceeded = "HealthCheckSucceeded"
+	// EtcdNodeReasonHealthCheckFailed is the reason of Ready when it is False.
+	EtcdNodeReasonHealthCheckFailed = "HealthCheckFailed"
+	// EtcdNodeReasonProvisioned is the reason of Provisioned when it is True.
+	EtcdNodeReasonProvisioned = "Provisioned"
+	// EtcdNodeReasonProvisioningFailed is the reason of Provisioned when it is False.
+	EtcdNodeReasonProvisioningFailed = "ProvisioningFailed"
+	// EtcdNodeReasonMemberRemoved is the reason of MemberFinalized when it is True.
+	EtcdNodeReasonMemberRemoved = "MemberRemoved"
+	// EtcdNodeReasonMemberRemovalFailed is the reason of MemberFinalized when it is False.
+	EtcdNodeReasonMemberRemovalFailed = "MemberRemovalFailed"
+	// EtcdNodeReasonObjectNotOwned is the reason of NameConflict when it is True.
+	EtcdNodeReasonObjectNotOwned = "ObjectNotOwned"
+	// EtcdNodeReasonNoConflict is the reason of NameConflict when it is False.
+	EtcdNodeReasonNoConflict = "NoConflict"
 )
 
 //+kubebuilder:object:root=true
@@ -167,171 +185,122 @@ func init() {
 	register(&EtcdNode{}, &EtcdNodeList{})
 }
 
-func (status *EtcdNodeStatus) LastReadyProbeTime() *metav1.Time {
-	for i := range status.Conditions {
-		if status.Conditions[i].Type == EtcdNodeConditionTypeReady {
-			return status.Conditions[i].LastProbeTime
-		}
-	}
-	return nil
-}
-
-func (status *EtcdNodeStatus) IsProvisioned() bool {
-	for i := range status.Conditions {
-		if status.Conditions[i].Type == EtcdNodeConditionTypeProvisioned {
-			return !status.Conditions[i].LastProbeTime.IsZero()
-		}
-	}
-	return false
-}
-
+// IsReady reports whether the condition Ready is True.
 func (status *EtcdNodeStatus) IsReady() bool {
-	for i := range status.Conditions {
-		if status.Conditions[i].Type == EtcdNodeConditionTypeReady {
-			return status.Conditions[i].Status == corev1.ConditionTrue
-		}
-	}
-	return false
+	return meta.IsStatusConditionTrue(status.Conditions, EtcdNodeConditionTypeReady)
 }
 
-func (status *EtcdNodeStatus) IsReadyOnce() bool {
-	for i := range status.Conditions {
-		if status.Conditions[i].Type == EtcdNodeConditionTypeReady {
-			return !status.Conditions[i].LastProbeTime.IsZero()
-		}
-	}
-	return false
+// HasBecomeReady reports whether the condition Ready has been True, now or before.
+func (status *EtcdNodeStatus) HasBecomeReady() bool {
+	return status.Initialization != nil && status.Initialization.BecameReady != nil && *status.Initialization.BecameReady
 }
 
-func (status *EtcdNodeStatus) ReadySinceTime() *metav1.Time {
-	for i := range status.Conditions {
-		if status.Conditions[i].Type == EtcdNodeConditionTypeReady {
-			return status.Conditions[i].LastTransitionTime
-		}
-	}
-	return nil
+// IsProvisioned reports whether the condition Provisioned is True. The operator stops provisioning a member once it
+// is, so it stays True.
+func (status *EtcdNodeStatus) IsProvisioned() bool {
+	return meta.IsStatusConditionTrue(status.Conditions, EtcdNodeConditionTypeProvisioned)
 }
 
+// IsMemberFinalized reports whether the condition MemberFinalized is True. The operator stops removing a member once
+// it is, so it stays True.
 func (status *EtcdNodeStatus) IsMemberFinalized() bool {
-	for i := range status.Conditions {
-		if status.Conditions[i].Type == EtcdNodeConditionTypeMemberFinalized {
-			return !status.Conditions[i].LastProbeTime.IsZero()
+	return meta.IsStatusConditionTrue(status.Conditions, EtcdNodeConditionTypeMemberFinalized)
+}
+
+// WithReady returns the status with the condition Ready set, by a writer that read the given generation of the
+// object. Once Ready is True, initialization.becameReady is true as well, and stays so.
+func (status *EtcdNodeStatus) WithReady(generation int64, ready bool, message string) *EtcdNodeStatus {
+	newStatus := status.withCondition(
+		generation, EtcdNodeConditionTypeReady, ready,
+		EtcdNodeReasonHealthCheckSucceeded, EtcdNodeReasonHealthCheckFailed, message,
+	)
+	if ready && !newStatus.HasBecomeReady() {
+		becameReady := true
+		if newStatus.Initialization == nil {
+			newStatus.Initialization = &EtcdNodeInitializationStatus{}
 		}
+		newStatus.Initialization.BecameReady = &becameReady
 	}
-	return false
-}
-
-func (status *EtcdNodeStatus) WithReady(
-	ready bool,
-	message string,
-) *EtcdNodeStatus {
-	return status.WithStatusCondition(
-		EtcdNodeConditionTypeReady,
-		ready,
-		message,
-	)
-}
-
-func (status *EtcdNodeStatus) WithProvisioned(
-	provisioned bool,
-	message string,
-) *EtcdNodeStatus {
-	return status.WithStatusCondition(
-		EtcdNodeConditionTypeProvisioned,
-		provisioned,
-		message,
-	)
-}
-
-func (status *EtcdNodeStatus) WithMemberFinalized(
-	leftFromCluster bool,
-	message string,
-) *EtcdNodeStatus {
-	return status.WithStatusCondition(
-		EtcdNodeConditionTypeMemberFinalized,
-		leftFromCluster,
-		message,
-	)
-}
-
-func (status *EtcdNodeStatus) WithStatusCondition(
-	conditionType EtcdNodeConditionType,
-	ready bool,
-	message string,
-) *EtcdNodeStatus {
-	newStatus := status.DeepCopy()
-	now := metav1.NewTime(time.Now())
-	condStatus := corev1.ConditionFalse
-	if ready {
-		condStatus = corev1.ConditionTrue
-	}
-	for i := range newStatus.Conditions {
-		if newStatus.Conditions[i].Type == conditionType {
-			if newStatus.Conditions[i].Status != condStatus {
-				newStatus.Conditions[i].LastTransitionTime = &now
-			}
-			if ready {
-				newStatus.Conditions[i].LastProbeTime = &now
-			}
-			newStatus.Conditions[i].Status = condStatus
-			newStatus.Conditions[i].Message = message
-			return newStatus
-		}
-	}
-	var lastProbeTime *metav1.Time
-	if ready {
-		lastProbeTime = &now
-	}
-	newStatus.Conditions = append(
-		newStatus.Conditions,
-		EtcdNodeCondition{
-			Type:               conditionType,
-			Status:             condStatus,
-			LastProbeTime:      lastProbeTime,
-			LastTransitionTime: &now,
-			Message:            message,
-		},
-	)
 	return newStatus
+}
+
+// WithProvisioned returns the status with the condition Provisioned set, by a writer that read the given generation
+// of the object.
+func (status *EtcdNodeStatus) WithProvisioned(generation int64, provisioned bool, message string) *EtcdNodeStatus {
+	return status.withCondition(
+		generation, EtcdNodeConditionTypeProvisioned, provisioned,
+		EtcdNodeReasonProvisioned, EtcdNodeReasonProvisioningFailed, message,
+	)
+}
+
+// WithMemberFinalized returns the status with the condition MemberFinalized set, by a writer that read the given
+// generation of the object.
+func (status *EtcdNodeStatus) WithMemberFinalized(generation int64, finalized bool, message string) *EtcdNodeStatus {
+	return status.withCondition(
+		generation, EtcdNodeConditionTypeMemberFinalized, finalized,
+		EtcdNodeReasonMemberRemoved, EtcdNodeReasonMemberRemovalFailed, message,
+	)
 }
 
 // NameConflict returns the message of the condition NameConflict while it is True, and an empty string otherwise.
 func (status *EtcdNodeStatus) NameConflict() string {
-	for i := range status.Conditions {
-		if status.Conditions[i].Type == EtcdNodeConditionTypeNameConflict &&
-			status.Conditions[i].Status == corev1.ConditionTrue {
-			return status.Conditions[i].Message
-		}
+	if condition := meta.FindStatusCondition(status.Conditions, EtcdNodeConditionTypeNameConflict); condition != nil &&
+		condition.Status == metav1.ConditionTrue {
+		return condition.Message
 	}
 	return ""
 }
 
-// WithNameConflict returns the status with the condition NameConflict set, as EtcdStatus.WithNameConflict does.
-func (status *EtcdNodeStatus) WithNameConflict(message string) *EtcdNodeStatus {
+// WithNameConflict returns the status with the condition NameConflict set, by a writer that read the given generation
+// of the object: True with the message when the message is not empty, and False otherwise. The condition is only
+// added when there is a conflict, so that a node that never had one does not have it.
+func (status *EtcdNodeStatus) WithNameConflict(generation int64, message string) *EtcdNodeStatus {
+	if message == "" && meta.FindStatusCondition(status.Conditions, EtcdNodeConditionTypeNameConflict) == nil {
+		return status.DeepCopy()
+	}
+	return status.withCondition(
+		generation, EtcdNodeConditionTypeNameConflict, message != "",
+		EtcdNodeReasonObjectNotOwned, EtcdNodeReasonNoConflict, message,
+	)
+}
+
+// withCondition returns the status with a condition set to True with the reason ifTrue, or to False with the reason
+// ifFalse. Its lastTransitionTime changes only when its status changes.
+func (status *EtcdNodeStatus) withCondition(
+	generation int64,
+	conditionType string,
+	value bool,
+	ifTrue, ifFalse string,
+	message string,
+) *EtcdNodeStatus {
 	newStatus := status.DeepCopy()
-	condStatus := corev1.ConditionFalse
-	if message != "" {
-		condStatus = corev1.ConditionTrue
+	condition := metav1.Condition{
+		Type:               conditionType,
+		Status:             metav1.ConditionFalse,
+		ObservedGeneration: generation,
+		Reason:             ifFalse,
+		Message:            conditionMessage(message),
 	}
-	now := metav1.NewTime(time.Now())
-	for i := range newStatus.Conditions {
-		if newStatus.Conditions[i].Type == EtcdNodeConditionTypeNameConflict {
-			if newStatus.Conditions[i].Status != condStatus {
-				newStatus.Conditions[i].Status = condStatus
-				newStatus.Conditions[i].LastTransitionTime = &now
-			}
-			newStatus.Conditions[i].Message = message
-			return newStatus
-		}
+	if value {
+		condition.Status = metav1.ConditionTrue
+		condition.Reason = ifTrue
 	}
-	if message == "" {
-		return newStatus
-	}
-	newStatus.Conditions = append(newStatus.Conditions, EtcdNodeCondition{
-		Type:               EtcdNodeConditionTypeNameConflict,
-		Status:             condStatus,
-		LastTransitionTime: &now,
-		Message:            message,
-	})
+	meta.SetStatusCondition(&newStatus.Conditions, condition)
 	return newStatus
+}
+
+// maxConditionMessageLength is the longest message that the schema of a condition accepts.
+const maxConditionMessageLength = 32768
+
+// conditionMessage returns a message that the schema of a condition accepts, cut short when it is too long.
+func conditionMessage(message string) string {
+	if len(message) <= maxConditionMessageLength {
+		return message
+	}
+	const ellipsis = "..."
+	cut := maxConditionMessageLength - len(ellipsis)
+	for cut > 0 && !utf8.RuneStart(message[cut]) {
+		cut--
+	}
+	return message[:cut] + ellipsis
 }

@@ -1,0 +1,3 @@
+kind: Changed
+body: The conditions in the status of the internal EtcdNode objects, one for each etcd member, now have the standard Kubernetes form, with a reason on every condition and without lastProbeTime, and status.initialization.becameReady records that a member has been ready. Etcd clusters that an earlier build of the operator created have to be deleted and created again after upgrading.
+time: 2026-12-15T21:57:29.238437411Z

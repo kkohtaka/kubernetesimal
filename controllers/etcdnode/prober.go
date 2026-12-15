@@ -34,9 +34,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
@@ -122,16 +124,8 @@ func (r *Prober) doReconcile(
 		return status, nil
 	}
 
-	if probeTime := status.LastReadyProbeTime(); probeTime != nil {
-		interval := getProbeInterval(status)
-		if time.Since(probeTime.Time) < interval {
-			return status, errors.NewRequeueError("the object was probed within the last probe interval").
-				WithDelay(interval - time.Since(probeTime.Time))
-		}
-	}
-
 	if probed, err := probeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); err != nil {
-		status.WithReady(false, err.Error()).DeepCopyInto(status)
+		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to probe an etcd member: %w", err)
 	} else {
 		if probed {
@@ -139,7 +133,7 @@ func (r *Prober) doReconcile(
 		} else {
 			logger.V(4).Info("Probing an etcd member was failed.")
 		}
-		status.WithReady(probed, "").DeepCopyInto(status)
+		status.WithReady(obj.GetGeneration(), probed, "").DeepCopyInto(status)
 	}
 	return status, nil
 }
@@ -170,8 +164,16 @@ func (r *Prober) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("etcdnode-prober").
 		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles(r.MaxConcurrentReconciles)}).
-		For(&kubernetesimalv1alpha1.EtcdNode{}).
+		For(&kubernetesimalv1alpha1.EtcdNode{}, builder.WithPredicates(probeTriggers())).
 		Complete(r)
+}
+
+// probeTriggers is what makes the prober probe a member at once, rather than at the end of its interval: a new
+// object, and a change of the spec. A change of the status does not, so that neither the prober's own writes nor
+// those of the reconciler bring the next probe forward. The interval comes from RequeueAfter alone, and after a
+// restart every member is probed once.
+func probeTriggers() predicate.Predicate {
+	return predicate.GenerationChangedPredicate{}
 }
 
 func getProbeInterval(status *kubernetesimalv1alpha1.EtcdNodeStatus) time.Duration {
