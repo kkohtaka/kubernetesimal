@@ -1,0 +1,3 @@
+kind: Fixed
+body: When the operator cannot write the status of an Etcd object, or of one of its internal objects, it now tries again with a growing delay until the write succeeds. Before, the failed write was only logged, and the status could stay out of date until something else changed.
+time: 2026-12-15T20:49:49.494079644Z
