@@ -119,8 +119,8 @@ func TestReconcileEndpointSlice(t *testing.T) {
 			n.Status.VirtualMachineInstanceRef = &corev1.LocalObjectReference{Name: vmi}
 		}
 		if ready {
-			n.Status.Conditions = []kubernetesimalv1alpha1.EtcdNodeCondition{
-				{Type: kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, Status: corev1.ConditionTrue},
+			n.Status.Conditions = []metav1.Condition{
+				{Type: kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, Status: metav1.ConditionTrue},
 			}
 		}
 		if deleted {

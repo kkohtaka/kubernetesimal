@@ -689,7 +689,7 @@ func MakeNotReady(ctx context.Context, m *MemberModel, name string) {
 		if err := K8sClient.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name}, &node); err != nil {
 			return err
 		}
-		node.Status.WithReady(false, "the test made the member stop answering").DeepCopyInto(&node.Status)
+		node.Status.WithReady(node.Generation, false, "the test made the member stop answering").DeepCopyInto(&node.Status)
 		return K8sClient.Status().Update(ctx, &node)
 	}, Timeout, Interval).Should(gomega.Succeed())
 }

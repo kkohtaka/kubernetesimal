@@ -36,6 +36,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -130,7 +131,7 @@ var _ = Describe("The operator in envtest", func() {
 			Expect(status.IsProvisioned()).To(BeFalse())
 			Expect(status.Conditions).To(ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.EtcdNodeConditionTypeProvisioned),
-				HaveField("Status", corev1.ConditionFalse),
+				HaveField("Status", metav1.ConditionFalse),
 				HaveField("Message", "waiting for an SSH port of an etcd member prepared: "+
 					"could not dial: connection refused"),
 			)))
@@ -160,7 +161,7 @@ var _ = Describe("The operator in envtest", func() {
 				harness.Interval,
 			).Should(HaveField("Conditions", ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.EtcdNodeConditionTypeProvisioned),
-				HaveField("Status", corev1.ConditionFalse),
+				HaveField("Status", metav1.ConditionFalse),
 				HaveField("Message", "unable to complete a command: Process exited with status 1"),
 			))))
 		})
@@ -231,7 +232,7 @@ var _ = Describe("The operator in envtest", func() {
 				harness.Interval,
 			).Should(HaveField("Conditions", ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.EtcdNodeConditionTypeReady),
-				HaveField("Status", corev1.ConditionFalse),
+				HaveField("Status", metav1.ConditionFalse),
 			))))
 
 			Eventually(func() []harness.EtcdCall {
