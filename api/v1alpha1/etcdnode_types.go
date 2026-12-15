@@ -125,7 +125,7 @@ type EtcdNodeCondition struct {
 }
 
 // EtcdNodeConditionType represents a type of condition.
-// +kubebuilder:validation:Enum=Ready;Provisioned;MemberFinalized
+// +kubebuilder:validation:Enum=Ready;Provisioned;MemberFinalized;NameConflict
 type EtcdNodeConditionType string
 
 const (
@@ -135,6 +135,9 @@ const (
 	EtcdNodeConditionTypeProvisioned EtcdNodeConditionType = "Provisioned"
 	// EtcdNodeConditionTypeMemberFinalized is a status representing a node as an etcd member was left from a cluster.
 	EtcdNodeConditionTypeMemberFinalized EtcdNodeConditionType = "MemberFinalized"
+	// EtcdNodeConditionTypeNameConflict is True while an object that the operator would create for the node under a
+	// fixed name exists and is not owned by the operator. Its message names the object.
+	EtcdNodeConditionTypeNameConflict EtcdNodeConditionType = "NameConflict"
 )
 
 //+kubebuilder:object:root=true
@@ -289,5 +292,46 @@ func (status *EtcdNodeStatus) WithStatusCondition(
 			Message:            message,
 		},
 	)
+	return newStatus
+}
+
+// NameConflict returns the message of the condition NameConflict while it is True, and an empty string otherwise.
+func (status *EtcdNodeStatus) NameConflict() string {
+	for i := range status.Conditions {
+		if status.Conditions[i].Type == EtcdNodeConditionTypeNameConflict &&
+			status.Conditions[i].Status == corev1.ConditionTrue {
+			return status.Conditions[i].Message
+		}
+	}
+	return ""
+}
+
+// WithNameConflict returns the status with the condition NameConflict set, as EtcdStatus.WithNameConflict does.
+func (status *EtcdNodeStatus) WithNameConflict(message string) *EtcdNodeStatus {
+	newStatus := status.DeepCopy()
+	condStatus := corev1.ConditionFalse
+	if message != "" {
+		condStatus = corev1.ConditionTrue
+	}
+	now := metav1.NewTime(time.Now())
+	for i := range newStatus.Conditions {
+		if newStatus.Conditions[i].Type == EtcdNodeConditionTypeNameConflict {
+			if newStatus.Conditions[i].Status != condStatus {
+				newStatus.Conditions[i].Status = condStatus
+				newStatus.Conditions[i].LastTransitionTime = &now
+			}
+			newStatus.Conditions[i].Message = message
+			return newStatus
+		}
+	}
+	if message == "" {
+		return newStatus
+	}
+	newStatus.Conditions = append(newStatus.Conditions, EtcdNodeCondition{
+		Type:               EtcdNodeConditionTypeNameConflict,
+		Status:             condStatus,
+		LastTransitionTime: &now,
+		Message:            message,
+	})
 	return newStatus
 }

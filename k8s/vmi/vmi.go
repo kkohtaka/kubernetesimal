@@ -33,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -154,8 +155,11 @@ func WithReadinessTCPProbe(tcpAction *corev1.TCPSocketAction) k8s_object.ObjectO
 	}
 }
 
+// CreateOnlyIfNotExist creates a VirtualMachineInstance unless one of its name exists. It returns one that exists only
+// when owner controls it, and a NotOwnedError otherwise.
 func CreateOnlyIfNotExist(
 	ctx context.Context,
+	owner metav1.Object,
 	c client.Client,
 	name, namespace string,
 	opts ...k8s_object.ObjectOption,
@@ -177,6 +181,9 @@ func CreateOnlyIfNotExist(
 		"name", vmi.Name,
 	)
 	logger.V(4).Info("VirtualMachineInstance already exists")
+	if err := k8s_object.CheckOwned("VirtualMachineInstance", &vmi, owner); err != nil {
+		return controllerutil.OperationResultNone, nil, err
+	}
 
 	return controllerutil.OperationResultNone, &vmi, nil
 }

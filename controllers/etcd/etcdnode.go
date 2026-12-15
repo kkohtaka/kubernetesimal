@@ -27,6 +27,7 @@ package etcd
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -54,4 +55,20 @@ func getComponentEtcdNodes(ctx context.Context, c client.Client, e client.Object
 		nodes = append(nodes, &nodeList.Items[i])
 	}
 	return nodes, nil
+}
+
+// getMemberNameConflict returns the message of the condition NameConflict of the first member of an Etcd object, by
+// name, whose condition is True, and an empty string when no member has a conflict.
+func getMemberNameConflict(ctx context.Context, c client.Client, e client.Object) (string, error) {
+	nodes, err := getComponentEtcdNodes(ctx, c, e)
+	if err != nil {
+		return "", err
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
+	for _, node := range nodes {
+		if conflict := node.Status.NameConflict(); conflict != "" {
+			return conflict, nil
+		}
+	}
+	return "", nil
 }

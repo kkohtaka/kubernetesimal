@@ -91,6 +91,9 @@ func CreateOnlyIfNotExist(
 			if err := c.Get(ctx, client.ObjectKeyFromObject(&secret), &secret); err != nil {
 				return nil, err
 			}
+			if err := k8s_object.CheckOwned("Secret", &secret, owner); err != nil {
+				return nil, err
+			}
 			return &secret, nil
 		}
 		return nil, fmt.Errorf("unable to create Secret %s: %w", k8s_object.ObjectName(&secret.ObjectMeta), err)

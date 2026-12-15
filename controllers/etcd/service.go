@@ -93,7 +93,7 @@ func finalizeService(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeService")
 	defer span.End()
 
-	if err := finalizer.FinalizeObject(ctx, c, obj.GetNamespace(), newServiceName(obj), &corev1.Service{}); err != nil {
+	if err := finalizer.FinalizeObject(ctx, c, obj, obj.GetNamespace(), newServiceName(obj), &corev1.Service{}); err != nil {
 		return status, err
 	}
 	status.ServiceRef = nil

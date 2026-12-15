@@ -177,9 +177,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 
 	if err = (&etcd.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("etcd-controller"),
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Tracer:   provider.Tracer("etcd-controller"),
+		Recorder: mgr.GetEventRecorder("etcd-controller"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Etcd")
 		return 1

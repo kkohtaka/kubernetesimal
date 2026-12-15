@@ -205,6 +205,7 @@ func finalizeEndpointSlice(
 	if err := finalizer.FinalizeObject(
 		ctx,
 		c,
+		obj,
 		obj.GetNamespace(),
 		newEndpointSliceName(obj),
 		&discoveryv1.EndpointSlice{},

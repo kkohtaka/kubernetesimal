@@ -35,6 +35,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -47,6 +48,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	"github.com/kkohtaka/kubernetesimal/controllers/membership"
+	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -56,6 +58,9 @@ type Reconciler struct {
 	Scheme *runtime.Scheme
 
 	Tracer trace.Tracer
+
+	// Recorder records the events of Etcd objects. Nil records none.
+	Recorder events.EventRecorder
 
 	// KeySize is the size in bits of the RSA private keys of the certificates and of the SSH key pair that the
 	// reconciler creates. Zero means 4096. The tests use a smaller size, which takes far less time to create.
@@ -73,6 +78,7 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes,verbs=get;list;watch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes/status,verbs=get
 //+kubebuilder:rbac:groups=kubevirt.io,resources=virtualmachineinstances,verbs=get;list;watch
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // waitDelay is how long the reconciler waits before it looks again for something that it waits for and that does not
 // say how long to wait. Some of what it waits for, such as a Secret that the user creates, is not watched, and without
@@ -101,6 +107,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	status, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), e.Status.DeepCopy())
+	r.recordNameConflict(&e, status)
 	if statusUpdateErr := r.updateStatus(ctx, &e, status); statusUpdateErr != nil {
 		logger.Error(statusUpdateErr, "unable to update a status of an object")
 	}
@@ -163,11 +170,26 @@ func (r *Reconciler) doReconcile(
 	}
 
 	if newStatus, err := r.reconcileExternalResources(ctx, obj, spec, status); err != nil {
+		if notOwned := k8s_object.AsNotOwned(err); notOwned != nil {
+			// The object in the way is not one that the reconciler watches, so it looks again after a delay.
+			return newStatus.WithNameConflict(notOwned.Error()),
+				errors.NewRequeueError("waiting for an object that the operator does not own to be gone").Wrap(err)
+		}
 		return newStatus, err
 	} else {
 		status = newStatus
 	}
 	return status, nil
+}
+
+// recordNameConflict records an event for an Etcd object when the condition NameConflict of its new status becomes
+// True, or comes to name another object (ETCD-103).
+func (r *Reconciler) recordNameConflict(e *kubernetesimalv1alpha1.Etcd, status *kubernetesimalv1alpha1.EtcdStatus) {
+	conflict := status.NameConflict()
+	if r.Recorder == nil || conflict == "" || conflict == e.Status.NameConflict() {
+		return
+	}
+	r.Recorder.Eventf(e, nil, corev1.EventTypeWarning, "NameConflict", "Reconcile", "%s", conflict)
 }
 
 func (r *Reconciler) finalizeExternalResources(
@@ -309,6 +331,13 @@ func (r *Reconciler) reconcileExternalResources(
 	} else {
 		status.ReadyReplicas = deployment.Status.ReadyReplicas
 	}
+
+	// Every object of the Etcd object is its own. What is left to report is an object of a member that is not.
+	conflict, err := getMemberNameConflict(ctx, r.Client, obj)
+	if err != nil {
+		return status, err
+	}
+	status.WithNameConflict(conflict).DeepCopyInto(status)
 	return status, nil
 }
 

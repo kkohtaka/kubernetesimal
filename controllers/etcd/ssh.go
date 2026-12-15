@@ -85,6 +85,8 @@ func reconcileSSHKeyPair(
 			if !apierrors.IsNotFound(err) {
 				return nil, nil, fmt.Errorf("unable to get a Secret for an SSH key-pair: %w", err)
 			}
+		} else if err := k8s_object.CheckOwned("Secret", &sshKeyPair, obj); err != nil {
+			return nil, nil, err
 		} else {
 			_, hasPrivateKey := sshKeyPair.Data[status.SSHPrivateKeyRef.Key]
 			_, hasPublicKey := sshKeyPair.Data[status.SSHPublicKeyRef.Key]
@@ -142,7 +144,7 @@ func finalizeSSHKeyPairSecret(
 	defer span.End()
 
 	if finalized, err := finalizeSecretOfReferences(
-		ctx, c, obj.GetNamespace(), &status.SSHPrivateKeyRef, &status.SSHPublicKeyRef,
+		ctx, c, obj, &status.SSHPrivateKeyRef, &status.SSHPublicKeyRef,
 	); err != nil {
 		return status, err
 	} else if finalized {

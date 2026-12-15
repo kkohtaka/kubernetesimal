@@ -38,6 +38,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -409,6 +410,7 @@ func reconcileVirtualMachineInstance(
 
 	if _, vmi, err := k8s_vmi.CreateOnlyIfNotExist(
 		ctx,
+		obj,
 		c,
 		newVirtualMachineInstanceName(obj),
 		obj.GetNamespace(),
@@ -437,6 +439,9 @@ func reconcileVirtualMachineInstance(
 // server rather than the cache. The reconcile before this one may have created the machine just before the EtcdNode
 // was deleted, and the cache may have seen neither the machine nor the status that names it. Going by them would let
 // the EtcdNode go and leave the machine behind.
+//
+// A machine of that name that the EtcdNode does not control is not the operator's (ETCD-104). It is left as it is, and
+// counts as gone.
 func finalizeVirtualMachineInstance(
 	ctx context.Context,
 	reader client.Reader,
@@ -461,6 +466,11 @@ func finalizeVirtualMachineInstance(
 		}
 		status.VirtualMachineInstanceRef = nil
 		logger.Info("VirtualMachineInstance was finalized.")
+		return status, nil
+	}
+	if !metav1.IsControlledBy(&vmi, obj) {
+		status.VirtualMachineInstanceRef = nil
+		logger.Info("VirtualMachineInstance is not owned by the operator, and is left as it is.")
 		return status, nil
 	}
 	if vmi.DeletionTimestamp.IsZero() {
