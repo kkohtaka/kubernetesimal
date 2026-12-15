@@ -48,6 +48,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	"github.com/kkohtaka/kubernetesimal/controllers/membership"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
+	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -185,6 +186,11 @@ func (r *Reconciler) doReconcile(
 	}
 
 	if newStatus, err := r.reconcileExternalResources(ctx, obj, spec, status); err != nil {
+		if notOwned := k8s_object.AsNotOwned(err); notOwned != nil {
+			// The object in the way is not one that the reconciler watches, so it looks again after a delay.
+			return newStatus.WithNameConflict(notOwned.Error()),
+				errors.NewRequeueError("waiting for an object that the operator does not own to be gone").Wrap(err)
+		}
 		return newStatus, err
 	} else {
 		status = newStatus
@@ -274,6 +280,8 @@ func (r *Reconciler) reconcileExternalResources(
 	} else {
 		status.VirtualMachineInstanceRef = vmiRef
 	}
+	// Every object of the member up to its virtual machine is its own.
+	status.WithNameConflict("").DeepCopyInto(status)
 
 	if !status.IsProvisioned() {
 		if err := provisionEtcdMember(ctx, r.Client, r.CommandRunner, obj, spec, status); err != nil {

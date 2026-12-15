@@ -105,6 +105,7 @@ func reconcileEtcdNodeDeployment(
 
 	if _, deployment, err := k8s_etcdnodedeployment.Reconcile(
 		ctx,
+		e,
 		c,
 		newEtcdNodeDeploymentName(e),
 		e.GetNamespace(),
@@ -134,11 +135,12 @@ func finalizeEtcdNodeDeployments(
 
 	if _, _, err := k8s_etcdnodedeployment.Update(
 		ctx,
+		e,
 		c,
 		newEtcdNodeDeploymentName(e),
 		e.GetNamespace(),
 		k8s_etcdnodedeployment.WithReplicas(0),
-	); err != nil && !apierrors.IsNotFound(err) {
+	); err != nil && !apierrors.IsNotFound(err) && k8s_object.AsNotOwned(err) == nil {
 		return fmt.Errorf("unable to scale EtcdNodeDeployment to zero: %w", err)
 	}
 
@@ -153,6 +155,7 @@ func finalizeEtcdNodeDeployments(
 	return finalizer.FinalizeObject(
 		ctx,
 		c,
+		e,
 		e.GetNamespace(),
 		newEtcdNodeDeploymentName(e),
 		&kubernetesimalv1alpha1.EtcdNodeDeployment{},

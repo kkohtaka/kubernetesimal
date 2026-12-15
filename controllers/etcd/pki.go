@@ -87,6 +87,8 @@ func reconcileCACertificate(
 			if !apierrors.IsNotFound(err) {
 				return nil, nil, fmt.Errorf("unable to get a Secret for a CA certificate: %w", err)
 			}
+		} else if err := k8s_object.CheckOwned("Secret", &ca, obj); err != nil {
+			return nil, nil, err
 		} else {
 			_, hasPublicKey := ca.Data[status.CACertificateRef.Key]
 			_, hasPrivateKey := ca.Data[status.CAPrivateKeyRef.Key]
@@ -140,7 +142,7 @@ func finalizeCACertificateSecret(
 	defer span.End()
 
 	if finalized, err := finalizeSecretOfReferences(
-		ctx, c, obj.GetNamespace(), &status.CACertificateRef, &status.CAPrivateKeyRef,
+		ctx, c, obj, &status.CACertificateRef, &status.CAPrivateKeyRef,
 	); err != nil {
 		return status, err
 	} else if finalized {
@@ -191,6 +193,8 @@ func reconcileClientCertificate(
 			if !apierrors.IsNotFound(err) {
 				return nil, nil, fmt.Errorf("unable to get a Secret for a client certificate: %w", err)
 			}
+		} else if err := k8s_object.CheckOwned("Secret", &secret, obj); err != nil {
+			return nil, nil, err
 		} else {
 			_, hasPublicKey := secret.Data[status.ClientCertificateRef.Key]
 			_, hasPrivateKey := secret.Data[status.ClientPrivateKeyRef.Key]
@@ -298,6 +302,8 @@ func reconcilePeerCertificate(
 			if !apierrors.IsNotFound(err) {
 				return nil, nil, fmt.Errorf("unable to get a Secret for a certificate for peer communication: %w", err)
 			}
+		} else if err := k8s_object.CheckOwned("Secret", &secret, obj); err != nil {
+			return nil, nil, err
 		} else {
 			_, hasPublicKey := secret.Data[status.PeerCertificateRef.Key]
 			_, hasPrivateKey := secret.Data[status.PeerPrivateKeyRef.Key]
@@ -382,7 +388,7 @@ func finalizeClientCertificateSecret(
 	defer span.End()
 
 	if finalized, err := finalizeSecretOfReferences(
-		ctx, c, obj.GetNamespace(), &status.ClientCertificateRef, &status.ClientPrivateKeyRef,
+		ctx, c, obj, &status.ClientCertificateRef, &status.ClientPrivateKeyRef,
 	); err != nil {
 		return status, err
 	} else if finalized {
@@ -402,7 +408,7 @@ func finalizePeerCertificateSecret(
 	defer span.End()
 
 	if finalized, err := finalizeSecretOfReferences(
-		ctx, c, obj.GetNamespace(), &status.PeerCertificateRef, &status.PeerPrivateKeyRef,
+		ctx, c, obj, &status.PeerCertificateRef, &status.PeerPrivateKeyRef,
 	); err != nil {
 		return status, err
 	} else if finalized {
@@ -418,7 +424,7 @@ func finalizePeerCertificateSecret(
 func finalizeSecretOfReferences(
 	ctx context.Context,
 	c client.Client,
-	namespace string,
+	owner client.Object,
 	refs ...**corev1.SecretKeySelector,
 ) (bool, error) {
 	set := false
@@ -427,7 +433,7 @@ func finalizeSecretOfReferences(
 			continue
 		}
 		set = true
-		if err := finalizer.FinalizeSecret(ctx, c, namespace, (*ref).Name); err != nil {
+		if err := finalizer.FinalizeSecret(ctx, c, owner, owner.GetNamespace(), (*ref).Name); err != nil {
 			return false, err
 		}
 	}

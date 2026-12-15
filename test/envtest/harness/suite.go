@@ -128,10 +128,11 @@ func startManager() {
 	// The operator creates RSA keys of 4096 bits for every Etcd object, which takes seconds each. The suite creates
 	// so many Etcd objects that it uses keys of 2048 bits, which no test depends on.
 	gomega.ExpectWithOffset(1, (&etcd.Reconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Tracer:  tracer,
-		KeySize: 2048,
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Tracer:   tracer,
+		Recorder: mgr.GetEventRecorder("etcd-controller"),
+		KeySize:  2048,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 	gomega.ExpectWithOffset(1, (&etcd.Prober{
 		Client:     mgr.GetClient(),

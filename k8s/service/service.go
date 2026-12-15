@@ -100,6 +100,12 @@ func Reconcile(
 	service.Name = name
 	service.Namespace = namespace
 	opRes, err := ctrl.CreateOrUpdate(ctx, c, &service, func() error {
+		// A Service that exists already is changed only when it is the owner's.
+		if service.ResourceVersion != "" {
+			if err := k8s_object.CheckOwned("Service", &service, owner); err != nil {
+				return err
+			}
+		}
 		for _, fn := range opts {
 			if err := fn(&service); err != nil {
 				return err

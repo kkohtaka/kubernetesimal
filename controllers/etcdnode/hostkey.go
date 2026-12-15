@@ -36,6 +36,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -98,6 +99,9 @@ func reconcileHostKey(
 	var secret corev1.Secret
 	err := c.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: newHostKeySecretName(obj)}, &secret)
 	if err == nil {
+		if err := k8s_object.CheckOwned("Secret", &secret, obj); err != nil {
+			return nil, err
+		}
 		return hostKeyOfSecret(&secret), nil
 	}
 	if !apierrors.IsNotFound(err) {
@@ -107,6 +111,9 @@ func reconcileHostKey(
 	var userData corev1.Secret
 	err = c.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: newUserDataName(obj)}, &userData)
 	if err == nil {
+		if err := k8s_object.CheckOwned("Secret", &userData, obj); err != nil {
+			return nil, err
+		}
 		log.FromContext(ctx).Info("The member has user data and no Secret of its SSH host key. No new key is created.")
 		return nil, nil
 	}
@@ -148,7 +155,8 @@ func hostKeyOfSecret(secret *corev1.Secret) *hostKey {
 }
 
 // getHostPublicKey returns the public SSH host key of a member, as a line of an authorized_keys file, from its
-// Secret. It returns an error that apierrors.IsNotFound recognizes when the Secret does not exist.
+// Secret. It returns an error that apierrors.IsNotFound recognizes when the Secret does not exist, and a NotOwnedError
+// when the Secret is not the member's.
 func getHostPublicKey(ctx context.Context, c client.Client, obj client.Object) ([]byte, error) {
 	var secret corev1.Secret
 	if err := c.Get(
@@ -158,20 +166,37 @@ func getHostPublicKey(ctx context.Context, c client.Client, obj client.Object) (
 	); err != nil {
 		return nil, err
 	}
+	if err := k8s_object.CheckOwned("Secret", &secret, obj); err != nil {
+		return nil, err
+	}
 	return secret.Data[sshPublicKeyKey], nil
 }
 
 // finalizeHostKey deletes the Secret of the SSH host key of a member. The Secret is owned by the member, and the
 // garbage collector would delete it after the member is gone. It is deleted here, like the virtual machine, so that
-// the member is gone only once its key is.
+// the member is gone only once its key is. A Secret of that name that the member does not control is not the
+// operator's (ETCD-104), and is left as it is.
 func finalizeHostKey(ctx context.Context, c client.Client, obj client.Object) error {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "finalizeHostKey")
 	defer span.End()
 
-	secret := corev1.Secret{}
-	secret.Namespace = obj.GetNamespace()
-	secret.Name = newHostKeySecretName(obj)
+	var secret corev1.Secret
+	if err := c.Get(
+		ctx,
+		types.NamespacedName{Namespace: obj.GetNamespace(), Name: newHostKeySecretName(obj)},
+		&secret,
+	); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("unable to get the Secret of the SSH host key: %w", err)
+	}
+	if !metav1.IsControlledBy(&secret, obj) {
+		log.FromContext(ctx).Info("The Secret of the SSH host key is not owned by the operator, and is left as it is.",
+			"name", secret.Name)
+		return nil
+	}
 	if err := c.Delete(ctx, &secret); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil

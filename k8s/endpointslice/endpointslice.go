@@ -94,6 +94,12 @@ func Reconcile(
 	endpointSlice.Name = name
 	endpointSlice.Namespace = namespace
 	opRes, err := ctrl.CreateOrUpdate(ctx, c, &endpointSlice, func() error {
+		// An EndpointSlice that exists already is changed only when it is the owner's.
+		if endpointSlice.ResourceVersion != "" {
+			if err := k8s_object.CheckOwned("EndpointSlice", &endpointSlice, owner); err != nil {
+				return err
+			}
+		}
 		for _, fn := range opts {
 			if err := fn(&endpointSlice); err != nil {
 				return err

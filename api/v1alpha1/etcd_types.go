@@ -142,7 +142,7 @@ type EtcdCondition struct {
 }
 
 // EtcdConditionType represents a type of condition.
-// +kubebuilder:validation:Enum=Ready;MembersHealthy
+// +kubebuilder:validation:Enum=Ready;MembersHealthy;NameConflict
 type EtcdConditionType string
 
 const (
@@ -151,6 +151,10 @@ const (
 
 	// EtcdConditionTypeMembersHealthy indicates whether all EtcdNodes are registered successfully and healthy.
 	EtcdConditionTypeMembersHealthy EtcdConditionType = "MembersHealthy"
+
+	// EtcdConditionTypeNameConflict is True while an object that the operator would create under a fixed name exists
+	// and is not owned by the operator. Its message names the object.
+	EtcdConditionTypeNameConflict EtcdConditionType = "NameConflict"
 )
 
 //+kubebuilder:object:root=true
@@ -295,5 +299,49 @@ func (status *EtcdStatus) WithStatusCondition(
 			Message:            message,
 		},
 	)
+	return newStatus
+}
+
+// NameConflict returns the message of the condition NameConflict while it is True, and an empty string otherwise.
+func (status *EtcdStatus) NameConflict() string {
+	for i := range status.Conditions {
+		if status.Conditions[i].Type == EtcdConditionTypeNameConflict &&
+			status.Conditions[i].Status == corev1.ConditionTrue {
+			return status.Conditions[i].Message
+		}
+	}
+	return ""
+}
+
+// WithNameConflict returns the status with the condition NameConflict set: True with the message when the message is
+// not empty, and False when it is. A status without the condition is returned as it is when the message is empty, so
+// that the condition appears only once there has been a conflict. The times of the condition change only when its
+// status does, so that a conflict that lasts does not change the status on every pass.
+func (status *EtcdStatus) WithNameConflict(message string) *EtcdStatus {
+	newStatus := status.DeepCopy()
+	condStatus := corev1.ConditionFalse
+	if message != "" {
+		condStatus = corev1.ConditionTrue
+	}
+	now := metav1.NewTime(time.Now())
+	for i := range newStatus.Conditions {
+		if newStatus.Conditions[i].Type == EtcdConditionTypeNameConflict {
+			if newStatus.Conditions[i].Status != condStatus {
+				newStatus.Conditions[i].Status = condStatus
+				newStatus.Conditions[i].LastTransitionTime = &now
+			}
+			newStatus.Conditions[i].Message = message
+			return newStatus
+		}
+	}
+	if message == "" {
+		return newStatus
+	}
+	newStatus.Conditions = append(newStatus.Conditions, EtcdCondition{
+		Type:               EtcdConditionTypeNameConflict,
+		Status:             condStatus,
+		LastTransitionTime: &now,
+		Message:            message,
+	})
 	return newStatus
 }

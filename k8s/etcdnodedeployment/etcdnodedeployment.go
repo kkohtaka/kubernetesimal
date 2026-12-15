@@ -122,6 +122,7 @@ func Create(
 
 func Update(
 	ctx context.Context,
+	owner metav1.Object,
 	c client.Client,
 	name, namespace string,
 	opts ...k8s_object.ObjectOption,
@@ -140,6 +141,9 @@ func Update(
 	deployment.Namespace = namespace
 	if err := c.Get(ctx, client.ObjectKeyFromObject(&deployment), &deployment); err != nil {
 		return controllerutil.OperationResultNone, nil, fmt.Errorf("unable to get EtcdNodeDeployment: %w", err)
+	}
+	if err := k8s_object.CheckOwned("EtcdNodeDeployment", &deployment, owner); err != nil {
+		return controllerutil.OperationResultNone, nil, err
 	}
 
 	existing := deployment.DeepCopyObject()
@@ -162,6 +166,7 @@ func Update(
 
 func Reconcile(
 	ctx context.Context,
+	owner metav1.Object,
 	c client.Client,
 	name, namespace string,
 	opts ...k8s_object.ObjectOption,
@@ -180,6 +185,12 @@ func Reconcile(
 	deployment.Namespace = namespace
 
 	opRes, err := ctrl.CreateOrUpdate(ctx, c, &deployment, func() error {
+		// An EtcdNodeDeployment that exists already is changed only when it is the owner's.
+		if deployment.ResourceVersion != "" {
+			if err := k8s_object.CheckOwned("EtcdNodeDeployment", &deployment, owner); err != nil {
+				return err
+			}
+		}
 		for _, fn := range opts {
 			if err := fn(&deployment); err != nil {
 				return err

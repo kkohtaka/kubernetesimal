@@ -236,6 +236,7 @@ spec:
                       enum:
                       - Ready
                       - MembersHealthy
+                      - NameConflict
                       type: string
                   required:
                   - status
