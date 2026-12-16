@@ -31,7 +31,6 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -299,8 +298,6 @@ func (r *Reconciler) updateStatus(
 	en *kubernetesimalv1alpha1.EtcdNode,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 ) error {
-	logger := log.FromContext(ctx)
-
 	switch {
 	case !en.DeletionTimestamp.IsZero():
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseDeleting
@@ -314,18 +311,7 @@ func (r *Reconciler) updateStatus(
 		status.Phase = kubernetesimalv1alpha1.EtcdNodePhaseCreating
 	}
 
-	if !apiequality.Semantic.DeepEqual(status, &en.Status) {
-		patch := client.MergeFrom(en.DeepCopy())
-		status.DeepCopyInto(&en.Status)
-		if err := r.Client.Status().Patch(ctx, en, patch); err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil
-			}
-			return fmt.Errorf("status couldn't be applied a patch: %w", err)
-		}
-		logger.V(2).Info("Status was updated.")
-	}
-	return nil
+	return applyStatus(ctx, r.Client, en, status, ReconcilerFieldManager, reconcilerStatus)
 }
 
 // SetupWithManager sets up the controller with the Manager.

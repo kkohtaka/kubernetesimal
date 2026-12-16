@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -158,20 +157,7 @@ func (r *Prober) updateStatus(
 	e *kubernetesimalv1alpha1.Etcd,
 	status *kubernetesimalv1alpha1.EtcdStatus,
 ) error {
-	logger := log.FromContext(ctx)
-
-	if !apiequality.Semantic.DeepEqual(status, &e.Status) {
-		patch := client.MergeFrom(e.DeepCopy())
-		status.DeepCopyInto(&e.Status)
-		if err := r.Client.Status().Patch(ctx, e, patch); err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil
-			}
-			return fmt.Errorf("status couldn't be applied a patch: %w", err)
-		}
-		logger.V(2).Info("Status was updated.")
-	}
-	return nil
+	return applyStatus(ctx, r.Client, e, status, ProberFieldManager, proberStatus)
 }
 
 // SetupWithManager sets up the controller with the Manager.
