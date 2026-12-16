@@ -242,7 +242,9 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 	})
 
 	It("[ETCD-111] keep what the other writes when the health check writes Ready of an Etcd object", func() {
-		e, _, _, members := notReadyCluster(ctx, namespace)
+		e, _, address, members := notReadyCluster(ctx, namespace)
+		initial, err := harness.EtcdStatus(ctx, e)()
+		Expect(err).NotTo(HaveOccurred())
 
 		By("holding back the write of the status that makes Ready True")
 		hold := harness.Writes.HoldStatus(namespace, "Etcd",
@@ -250,7 +252,14 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		members.Set(func(m *harness.FakeMembers) { m.ClusterHealthy = true })
 		Eventually(hold.Held, harness.Timeout, harness.Interval).Should(BeClosed())
 
-		By("making the other part write the condition NameConflict meanwhile")
+		By("making the other part write readyReplicas and the phase meanwhile")
+		members.Set(func(m *harness.FakeMembers) { m.HealthyMember = address })
+		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
+			HaveField("ReadyReplicas", int32(1)),
+			HaveField("Phase", Not(Equal(initial.Phase))),
+		))
+
+		By("making the other part write the condition NameConflict as well")
 		disownService(ctx, namespace, e.Name)
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
 			Should(WithTransform((*kubernetesimalv1alpha1.EtcdStatus).NameConflict, naming("Service", e.Name)))
@@ -266,7 +275,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 	})
 
 	It("[ETCD-111] keep what the other writes when the operator writes NameConflict of an Etcd object", func() {
-		e, _, _, members := notReadyCluster(ctx, namespace)
+		e, node, _, members := notReadyCluster(ctx, namespace)
 
 		By("holding back the write of the status that makes NameConflict True")
 		hold := harness.Writes.HoldStatus(namespace, "Etcd",
@@ -274,11 +283,15 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		disownService(ctx, namespace, e.Name)
 		Eventually(hold.Held, harness.Timeout, harness.Interval).Should(BeClosed())
 
-		By("making the health check write Ready meanwhile")
-		members.Set(func(m *harness.FakeMembers) { m.ClusterHealthy = true })
+		By("making the health check write Ready, becameReady, and MembersHealthy meanwhile")
+		members.Set(func(m *harness.FakeMembers) {
+			m.ClusterHealthy = true
+			m.List = harness.Listing(node.Name)
+		})
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
 			WithTransform((*kubernetesimalv1alpha1.EtcdStatus).IsReady, BeTrue()),
 			WithTransform((*kubernetesimalv1alpha1.EtcdStatus).HasBecomeReady, BeTrue()),
+			WithTransform((*kubernetesimalv1alpha1.EtcdStatus).AreMembersHealthy, BeTrue()),
 		))
 		before, err := harness.EtcdStatus(ctx, e)()
 		Expect(err).NotTo(HaveOccurred())
