@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # etcd clusters
@@ -368,13 +368,7 @@ which is what server-side apply uses.
 
 ## Differences from the current behavior
 
-The requirements above describe the intended behavior. The code does not meet these today:
-
-| Requirement | Today |
-|---|---|
-| ETCD-111 | Every write is a merge patch of the whole list of conditions without a resource version. A writer that works from a stale copy can write back the other writer's conditions as it last saw them, such as an older `Ready` or `NameConflict`. |
-
-Every other requirement is met, and is claimed by a test that passes.
+The code meets every requirement above, and each of them is claimed by a test that passes.
 
 The table of differences was last checked against the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on
 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of ETCD-090 and ETCD-091 were removed on 2026-12-10, when the
@@ -390,7 +384,8 @@ ETCD-048 was added on 2026-12-15, when the owner decided for issue #384 how the 
 fails or two parts of the operator write it, together with the rows of the table above. The row of ETCD-110 was
 removed on 2026-12-15, when the reconcilers came to fail a reconciliation whose status they could not write. The
 rows of ETCD-045 and ETCD-112 to ETCD-114 were removed, and the note under ETCD-080 was added, on 2026-12-15, when
-the conditions of the `Etcd` kind came to have the standard form.
+the conditions of the `Etcd` kind came to have the standard form. The row of ETCD-111 was removed on 2026-12-16, when
+the two writers of the status came to write it with server-side apply, each with a field manager of its own.
 
 ## Known limitations
 

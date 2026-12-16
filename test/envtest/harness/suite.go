@@ -110,6 +110,8 @@ func startManager() {
 		// controller-runtime refuses a controller whose name a controller of any earlier manager of the process
 		// used, and a test may restart the operator.
 		Controller: config.Controller{SkipNameValidation: ptr.To(true)},
+		// As main.go sets it.
+		Client: client.Options{Cache: &client.CacheOptions{EnableReadYourWritesConsistency: ptr.To(true)}},
 		NewClient: func(config *rest.Config, options client.Options) (client.Client, error) {
 			c, err := client.NewWithWatch(config, options)
 			if err != nil {

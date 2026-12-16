@@ -1,0 +1,3 @@
+kind: Fixed
+body: The two parts of the operator that write the status of an Etcd object, the one that manages its objects and the one that checks the health of etcd, no longer overwrite each other's fields. Conditions such as Ready and NameConflict no longer flip back to an older value for a moment when both write at the same time. The status is now written with server-side apply, so metadata.managedFields names the field managers kubernetesimal-etcd-reconciler and kubernetesimal-etcd-prober.
+time: 2026-12-16T01:22:49.743581802Z

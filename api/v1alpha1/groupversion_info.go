@@ -24,6 +24,7 @@ SOFTWARE.
 
 // Package v1alpha1 contains API Schema definitions for the kubernetesimal v1alpha1 API group
 // +kubebuilder:object:generate=true
+// +kubebuilder:ac:generate=true
 // +groupName=kubernetesimal.kkohtaka.org
 package v1alpha1
 
@@ -36,6 +37,9 @@ import (
 var (
 	// GroupVersion is group version used to register these objects
 	GroupVersion = schema.GroupVersion{Group: "kubernetesimal.kkohtaka.org", Version: "v1alpha1"}
+
+	// SchemeGroupVersion is GroupVersion, under the name that the generated apply configurations use.
+	SchemeGroupVersion = GroupVersion
 
 	// SchemeBuilder is used to add go types to the GroupVersionKind scheme
 	SchemeBuilder runtime.SchemeBuilder

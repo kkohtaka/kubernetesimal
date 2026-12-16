@@ -41,6 +41,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -148,6 +149,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		HealthProbeBindAddress: s.probeAddr,
 		LeaderElection:         s.enableLeaderElection,
 		LeaderElectionID:       "b197ccb6.kkohtaka.org",
+		// A writer of a status computes it from the object in the cache. The cache shows a writer's own last write
+		// before the writer reads the object again, so that a server-side apply never sends a field of its own as
+		// it was before that write, and a field that is set once, such as initialization.becameReady, stays set.
+		Client: client.Options{Cache: &client.CacheOptions{EnableReadYourWritesConsistency: ptr.To(true)}},
 		// A panic in a reconciler is logged and the object is tried again, instead of ending the operator for
 		// every object.
 		//
