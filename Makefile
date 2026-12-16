@@ -67,7 +67,7 @@ lint: golangci-lint ## Run golangci-lint and report every issue.
 # COVERAGE_MIN is the percentage of changed statements that tests have to cover.
 COVERAGE_MIN ?= 80
 # Generated code and the wiring in main.go are not judged.
-COVERAGE_EXCLUDE ?= (^|/)zz_generated\.|^main\.go$$
+COVERAGE_EXCLUDE ?= (^|/)zz_generated\.|^api/v1alpha1/applyconfiguration/|^main\.go$$
 
 # Files that Git does not track yet count as changed too, as diffs against an empty file. git diff --no-index exits
 # with 1 when the files differ, which they always do here.
