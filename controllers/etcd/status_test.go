@@ -304,6 +304,8 @@ func TestProberRecordsThatTheClusterBecameReady(t *testing.T) {
 		if !newStatus.HasBecomeReady() {
 			t.Error("becameReady was cleared during the deletion")
 		}
+		// The prober wrote becameReady before the deletion, and the reconciler's write of the phase keeps it.
+		deleting.Status = *ready.DeepCopy()
 		reconciler := &Reconciler{Client: fakeEtcdClient(t, deleting)}
 		if err := reconciler.updateStatus(ctx, deleting, newStatus.DeepCopy()); err != nil {
 			t.Fatal(err)
