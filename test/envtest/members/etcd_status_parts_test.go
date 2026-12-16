@@ -26,7 +26,9 @@ package members
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
@@ -111,6 +113,84 @@ func disownService(ctx context.Context, namespace, name string) {
 		service.OwnerReferences = nil
 		return harness.K8sClient.Update(ctx, &service)
 	}, harness.Timeout, harness.Interval).Should(Succeed())
+}
+
+// statusManagers returns, for each field manager that applies the status of an object, the fields of the status that
+// it owns, each as the path of metadata.managedFields, such as `f:status/f:phase`.
+func statusManagers(obj client.Object) (map[string][]string, error) {
+	managers := map[string][]string{}
+	for _, entry := range obj.GetManagedFields() {
+		if entry.Subresource != "status" || entry.FieldsV1 == nil {
+			continue
+		}
+		if entry.Operation != metav1.ManagedFieldsOperationApply {
+			return nil, fmt.Errorf("%s writes the status with %s, not with an apply", entry.Manager, entry.Operation)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(entry.FieldsV1.GetRawBytes(), &fields); err != nil {
+			return nil, err
+		}
+		paths := ownedPaths("", fields)
+		sort.Strings(paths)
+		managers[entry.Manager] = append(managers[entry.Manager], paths...)
+	}
+	return managers, nil
+}
+
+// ownedPaths returns the paths of the fields that a tree of metadata.managedFields owns. A field is owned when its
+// node is empty, or has the member ".", as a list item does.
+func ownedPaths(prefix string, tree map[string]any) []string {
+	var paths []string
+	for key, child := range tree {
+		if key == "." {
+			paths = append(paths, prefix)
+			continue
+		}
+		path := key
+		if prefix != "" {
+			path = prefix + "/" + key
+		}
+		subtree, _ := child.(map[string]any)
+		if len(subtree) == 0 {
+			paths = append(paths, path)
+			continue
+		}
+		paths = append(paths, ownedPaths(path, subtree)...)
+	}
+	return paths
+}
+
+// expectStatusOwners checks that the status of an object is applied by exactly two field managers, that each owns
+// the fields that want says, among others of the same parent, and that no field is owned by both.
+func expectStatusOwners(obj client.Object, want map[string][]string) {
+	managers, err := statusManagers(obj)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	names := make([]string, 0, len(want))
+	for name := range want {
+		names = append(names, name)
+	}
+	ExpectWithOffset(1, managers).To(HaveLen(len(want)), "the managers of the status: %v", managers)
+	for _, name := range names {
+		ExpectWithOffset(1, managers).To(HaveKey(name))
+		for _, prefix := range want[name] {
+			ExpectWithOffset(1, managers[name]).To(ContainElement(HavePrefix(prefix)),
+				"%s does not own %s: %v", name, prefix, managers[name])
+		}
+	}
+	owners := map[string]string{}
+	for name, paths := range managers {
+		for _, path := range paths {
+			if other, ok := owners[path]; ok {
+				Fail(fmt.Sprintf("%s and %s both own %s", other, name, path))
+			}
+			owners[path] = name
+		}
+	}
+}
+
+// conditionPath is the path of metadata.managedFields of a condition of a type.
+func conditionPath(conditionType string) string {
+	return fmt.Sprintf(`f:status/f:conditions/k:{"type":"%s"}`, conditionType)
 }
 
 // releaseHold lets a held write through, and waits until the API server has answered it.
@@ -209,6 +289,49 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		Expect(written.Status.NameConflict()).To(naming("Service", e.Name))
 		Expect(etcdProberPart(&written.Status)).To(Equal(etcdProberPart(before)))
 	})
+
+	It("[ETCD-111] are two field managers that own fields of their own, for an Etcd object and an EtcdNode object",
+		func() {
+			e, node, address, members := notReadyCluster(ctx, namespace)
+			members.Set(func(m *harness.FakeMembers) {
+				m.ClusterHealthy = true
+				m.HealthyMember = address
+			})
+			disownService(ctx, namespace, e.Name)
+			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
+				WithTransform((*kubernetesimalv1alpha1.EtcdStatus).IsReady, BeTrue()),
+				WithTransform((*kubernetesimalv1alpha1.EtcdStatus).NameConflict, Not(BeEmpty())),
+			))
+			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
+				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
+
+			var current kubernetesimalv1alpha1.Etcd
+			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current)).To(Succeed())
+			expectStatusOwners(&current, map[string][]string{
+				"kubernetesimal-etcd-reconciler": {
+					"f:status/f:phase", "f:status/f:replicas", "f:status/f:readyReplicas", "f:status/f:serviceRef",
+					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeNameConflict),
+				},
+				"kubernetesimal-etcd-prober": {
+					"f:status/f:initialization/f:becameReady",
+					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeReady),
+					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
+				},
+			})
+
+			var currentNode kubernetesimalv1alpha1.EtcdNode
+			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(node), &currentNode)).To(Succeed())
+			expectStatusOwners(&currentNode, map[string][]string{
+				"kubernetesimal-etcdnode-reconciler": {
+					"f:status/f:phase", "f:status/f:peerServiceRef",
+					conditionPath(kubernetesimalv1alpha1.EtcdNodeConditionTypeProvisioned),
+				},
+				"kubernetesimal-etcdnode-prober": {
+					"f:status/f:initialization/f:becameReady",
+					conditionPath(kubernetesimalv1alpha1.EtcdNodeConditionTypeReady),
+				},
+			})
+		})
 
 	// The specification speaks about the Etcd kind only. The internal EtcdNode kind has two writers as well, and
 	// behaves the same, which these tests show without claiming a requirement.
