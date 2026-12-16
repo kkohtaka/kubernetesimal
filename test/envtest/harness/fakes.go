@@ -27,6 +27,7 @@ package harness
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -35,6 +36,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -561,6 +563,8 @@ type FakeWriteFailures struct {
 	statusAttempts map[string]int
 	// beforeDelete is told about every object that the operator deletes, before the object is deleted.
 	beforeDelete func(client.Object)
+	// holds are the writes of the status that tests hold back, until they are released.
+	holds []*StatusWriteHold
 }
 
 func newFakeWriteFailures() *FakeWriteFailures {
@@ -613,6 +617,10 @@ func (w *FakeWriteFailures) Reset() {
 	w.failing = map[string]bool{}
 	w.failingStatus = map[string]bool{}
 	w.beforeDelete = nil
+	for _, hold := range w.holds {
+		hold.Release()
+	}
+	w.holds = nil
 }
 
 // BeforeDelete tells a function about every object that the operator deletes from now on, before the object is
@@ -623,8 +631,13 @@ func (w *FakeWriteFailures) BeforeDelete(beforeDelete func(client.Object)) {
 	w.beforeDelete = beforeDelete
 }
 
+// kindOf returns the kind of an object, the name of its Go type.
+func kindOf(obj client.Object) string {
+	return reflect.TypeOf(obj).Elem().Name()
+}
+
 func (w *FakeWriteFailures) check(obj client.Object) error {
-	kind := reflect.TypeOf(obj).Elem().Name()
+	kind := kindOf(obj)
 	key := writeKey(obj.GetNamespace(), kind)
 
 	w.mu.Lock()
@@ -636,12 +649,11 @@ func (w *FakeWriteFailures) check(obj client.Object) error {
 	return apierrors.NewInternalError(fmt.Errorf("the test makes writes of %s objects fail", kind))
 }
 
-func (w *FakeWriteFailures) checkStatus(subResource string, obj client.Object) error {
+func (w *FakeWriteFailures) checkStatus(subResource, namespace, kind string) error {
 	if subResource != "status" {
 		return nil
 	}
-	kind := reflect.TypeOf(obj).Elem().Name()
-	key := writeKey(obj.GetNamespace(), kind)
+	key := writeKey(namespace, kind)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -650,6 +662,31 @@ func (w *FakeWriteFailures) checkStatus(subResource string, obj client.Object) e
 	}
 	w.statusAttempts[key]++
 	return apierrors.NewInternalError(fmt.Errorf("the test makes writes of the status of %s objects fail", kind))
+}
+
+// writeStatus writes a status through write, unless it fails as checkStatus says, or a test holds it back.
+func (w *FakeWriteFailures) writeStatus(
+	ctx context.Context,
+	subResource, namespace, kind string,
+	body func() ([]byte, error),
+	written func() any,
+	write func() error,
+) error {
+	if err := w.checkStatus(subResource, namespace, kind); err != nil {
+		return err
+	}
+	if subResource != "status" {
+		return write()
+	}
+	data, err := body()
+	if err != nil {
+		return err
+	}
+	hold := w.takeHold(namespace, kind, writtenConditions(data))
+	if hold == nil {
+		return write()
+	}
+	return hold.hold(ctx, written, write)
 }
 
 // Funcs returns what the client of the operator calls instead of writing.
@@ -686,10 +723,10 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			obj client.Object,
 			opts ...client.SubResourceUpdateOption,
 		) error {
-			if err := w.checkStatus(subResource, obj); err != nil {
-				return err
-			}
-			return c.SubResource(subResource).Update(ctx, obj, opts...)
+			return w.writeStatus(ctx, subResource, obj.GetNamespace(), kindOf(obj),
+				func() ([]byte, error) { return json.Marshal(obj) },
+				func() any { return obj },
+				func() error { return c.SubResource(subResource).Update(ctx, obj, opts...) })
 		},
 		SubResourcePatch: func(
 			ctx context.Context,
@@ -699,10 +736,26 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			patch client.Patch,
 			opts ...client.SubResourcePatchOption,
 		) error {
-			if err := w.checkStatus(subResource, obj); err != nil {
+			return w.writeStatus(ctx, subResource, obj.GetNamespace(), kindOf(obj),
+				func() ([]byte, error) { return patch.Data(obj) },
+				func() any { return obj },
+				func() error { return c.SubResource(subResource).Patch(ctx, obj, patch, opts...) })
+		},
+		SubResourceApply: func(
+			ctx context.Context,
+			c client.Client,
+			subResource string,
+			obj runtime.ApplyConfiguration,
+			opts ...client.SubResourceApplyOption,
+		) error {
+			namespace, kind, err := applyTarget(obj)
+			if err != nil {
 				return err
 			}
-			return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
+			return w.writeStatus(ctx, subResource, namespace, kind,
+				func() ([]byte, error) { return json.Marshal(obj) },
+				func() any { return obj },
+				func() error { return c.SubResource(subResource).Apply(ctx, obj, opts...) })
 		},
 		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 			w.mu.Lock()
