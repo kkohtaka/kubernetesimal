@@ -1,3 +1,0 @@
-kind: Changed
-body: 'The conditions in the status of an Etcd object now have the standard Kubernetes form: every condition has a reason that says why it has its value (HealthCheckSucceeded or HealthCheckFailed for Ready; MembersHealthy, MemberListUnavailable, MemberUnexpected, MemberNotAnswering, or MemberMissing for MembersHealthy; ObjectNotOwned or NoConflict for NameConflict) and the generation of the object that the operator had read, and lastProbeTime is gone. The new field status.initialization.becameReady is true once the cluster has been ready. Etcd clusters that an earlier build of the operator created have to be deleted and created again after upgrading.'
-time: 2026-12-15T23:29:41.505929698Z

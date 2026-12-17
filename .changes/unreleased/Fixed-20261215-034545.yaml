@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'While an Etcd object is being deleted, its status no longer names objects that are gone: each reference in the status, the private key references and endpointSliceRef included, is cleared once the object it names has been deleted, and stays while that object is still there. The operator now deletes the EndpointSlice of the cluster itself, right after the cluster Service, instead of leaving it to the garbage collector after the Etcd object is gone.'
-time: 2026-12-15T03:45:45.849654201Z
