@@ -107,10 +107,10 @@ spec-check: ## Check that the requirements in docs/specs are traceable to tests.
 ci-local: ## Optional: run the checks of CI on a pull request locally. See hack/ci-local.sh.
 	@hack/ci-local.sh
 
-# e2e-local is an optional helper that runs the end-to-end tests as the "main" workflow does, in a kind cluster that
-# is kept between runs and reset before each one, one run at a time.
+# e2e-local is an optional helper that runs the end-to-end tests as the "main" workflow does, in a throwaway virtual
+# machine of its own that e2e-vm makes for each run, so that runs can go at the same time.
 .PHONY: e2e-local
-e2e-local: ## Optional: run the end-to-end tests of CI locally, in a kind cluster that is reused. See hack/e2e/local.sh.
+e2e-local: ## Optional: run the end-to-end tests of CI locally, in a throwaway VM made with e2e-vm. See hack/e2e/local.sh.
 	@hack/e2e/local.sh
 
 .PHONY: test

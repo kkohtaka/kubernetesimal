@@ -29,8 +29,15 @@ fi
 kubectl -n cdi wait cdi cdi --for=condition=Available --timeout=15m
 installed=$(kubectl get cdi cdi -o jsonpath='{.status.observedVersion}')
 if [ "${installed}" != "${CDI_VERSION}" ]; then
-  echo "The cluster has the Containerized Data Importer ${installed}, not ${CDI_VERSION}. Delete the cluster to" \
-    "create it again: kind delete cluster --name ${CLUSTER_NAME:-e2e}" >&2
+  # In a run of e2e-vm, the cluster comes from the golden image of the virtual machine. See hack/e2e/cluster.sh.
+  if [ -n "${E2E_VM_RUN:-}" ]; then
+    echo "The cluster has the Containerized Data Importer ${installed}, not ${CDI_VERSION}. It comes from the golden" \
+      "image of the e2e-vm run ${E2E_VM_RUN}; build that again from this checkout and rerun:" \
+      "e2e-vm golden build kubernetesimal --checkout ${PWD}" >&2
+  else
+    echo "The cluster has the Containerized Data Importer ${installed}, not ${CDI_VERSION}. Delete the cluster to" \
+      "create it again: kind delete cluster --name ${CLUSTER_NAME:-e2e}" >&2
+  fi
   exit 1
 fi
 
