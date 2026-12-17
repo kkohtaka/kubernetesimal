@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
-# Runs the end-to-end tests on a development machine, the way the main workflow runs them, in a kind cluster that
-# stays between runs instead of a new one each time. Run it with 'make e2e-local'.
+# Runs the end-to-end tests on a development machine, the way the main workflow runs them. Run it with
+# 'make e2e-local'.
+#
+# By default each run gets a throwaway virtual machine of its own, made with e2e-vm, a tool of the owner's machines
+# that is not part of this repository: the virtual machine boots from a golden image that holds Docker and a kind
+# cluster made with hack/e2e/cluster.sh and image.sh, and e2e-vm removes it when the run ends. Runs share nothing, so
+# several can go at the same time, from any checkout or worktree. This script finds e2e-vm on PATH, or at E2E_VM, and
+# runs itself again through 'e2e-vm run kubernetesimal', which sets E2E_VM_RUN, DOCKER_HOST, and KUBECONFIG for the
+# virtual machine. Inside the run:
+#
+#  1. It reuses the kind cluster of the virtual machine, which must have the pinned versions, and loads the operator
+#     image built from this checkout: see hack/e2e/cluster.sh. When the versions differ, it fails and says to build
+#     the golden image again (e2e-vm golden build kubernetesimal --checkout .).
+#  2. It runs the steps of the e2e job of .github/workflows/main.yaml in the same order.
+#
+# A failed run removes the virtual machine, unless E2E_KEEP=1: then e2e-vm keeps it to be looked at, and prints how
+# to reach it and how to remove it.
+#
+# Without e2e-vm, set E2E_LOCAL_KIND=1 to run in a kind cluster of the machine's own Docker instead, which stays
+# between runs:
 #
 #  1. It waits until no other run on the machine holds the lock, from any checkout or worktree, since they share the
 #     cluster.
@@ -9,26 +27,44 @@
 #     operator image built from this checkout: see hack/e2e/cluster.sh.
 #  4. It runs the steps of the e2e job of .github/workflows/main.yaml in the same order.
 #
-# A failed run leaves the cluster as it is, to be looked at. The next run resets it.
-#
-# The kubeconfig of the cluster is kept in a file of its own, so the current context of ~/.kube/config is neither
-# used nor changed. To look at the cluster: KUBECONFIG=~/.cache/kubernetesimal/e2e.kubeconfig kubectl ...
+# There, a failed run leaves the cluster as it is, to be looked at, and the next run resets it. The kubeconfig of the
+# cluster is kept in a file of its own, so the current context of ~/.kube/config is neither used nor changed. To look
+# at the cluster: KUBECONFIG=~/.cache/kubernetesimal/e2e.kubeconfig kubectl ...
 #
 # Usage: local.sh
 #
 # Environment:
-#   CLUSTER_NAME    the name of the kind cluster (default: e2e)
-#   E2E_STATE_DIR   where the lock and the kubeconfig are kept (default: ~/.cache/kubernetesimal)
+#   E2E_VM          the path of e2e-vm (default: e2e-vm on PATH)
+#   E2E_KEEP        1 to keep the virtual machine of a failed run
+#   E2E_LOCAL_KIND  1 to use a kind cluster of the machine's own Docker instead of e2e-vm
+#   CLUSTER_NAME    with E2E_LOCAL_KIND, the name of the kind cluster (default: e2e)
+#   E2E_STATE_DIR   with E2E_LOCAL_KIND, where the lock and the kubeconfig are kept (default: ~/.cache/kubernetesimal)
 #
-# Needs docker, kubectl, curl, flock, and Go. A user who was added to the docker group after the session started is
-# switched to it with sg.
+# Needs docker, kubectl, curl, and Go; with e2e-vm, also e2e-vm and what it needs; with E2E_LOCAL_KIND, also flock
+# and a Docker daemon. A user who was added to the docker group after the session started is switched to it with sg.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
+if [ -z "${E2E_VM_RUN:-}" ] && [ "${E2E_LOCAL_KIND:-}" != 1 ]; then
+  e2e_vm=${E2E_VM:-$(command -v e2e-vm || true)}
+  if [ -z "${e2e_vm}" ] || [ ! -x "${e2e_vm}" ]; then
+    echo "e2e-vm was not found${E2E_VM:+ at ${E2E_VM}}. 'make e2e-local' runs the end-to-end tests in a throwaway" \
+      "virtual machine made with e2e-vm: put it on PATH or set E2E_VM to its path. To use a kind cluster of this" \
+      "machine's own Docker instead, set E2E_LOCAL_KIND=1. See hack/e2e/local.sh." >&2
+    exit 1
+  fi
+  keep=()
+  if [ "${E2E_KEEP:-}" = 1 ]; then
+    keep=(--keep)
+  fi
+  # The golden image is chosen by the versions that this checkout pins, so a run never starts from another cluster.
+  exec "${e2e_vm}" run kubernetesimal --checkout . "${keep[@]}" -- hack/e2e/local.sh
+fi
+
 # Docker is needed to build and load the operator image, and by the tests themselves.
 if ! docker info >/dev/null 2>&1; then
-  if [ -z "${E2E_LOCAL_SG:-}" ] && command -v sg >/dev/null 2>&1 \
+  if [ -z "${E2E_VM_RUN:-}" ] && [ -z "${E2E_LOCAL_SG:-}" ] && command -v sg >/dev/null 2>&1 \
     && getent group docker | cut -d: -f4 | tr ',' '\n' | grep -qx "$(id -un)"; then
     echo "Docker is not reachable from this session. Running again in the docker group."
     export E2E_LOCAL_SG=1
@@ -38,27 +74,33 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-export CLUSTER_NAME=${CLUSTER_NAME:-e2e}
-state_dir=${E2E_STATE_DIR:-${HOME}/.cache/kubernetesimal}
-mkdir -p "${state_dir}"
+if [ -n "${E2E_VM_RUN:-}" ]; then
+  # The kind cluster that the golden image holds, and the kubeconfig that e2e-vm wrote for it. Nothing else uses the
+  # virtual machine, so there is no lock, and it is new, so there is nothing to reset.
+  export CLUSTER_NAME=e2e
+else
+  export CLUSTER_NAME=${CLUSTER_NAME:-e2e}
+  state_dir=${E2E_STATE_DIR:-${HOME}/.cache/kubernetesimal}
+  mkdir -p "${state_dir}"
 
-# Only one run at a time uses the cluster. The lock is released when this script exits, however it exits.
-lock="${state_dir}/${CLUSTER_NAME}.lock"
-exec 9>>"${lock}"
-if ! flock --nonblock 9; then
-  echo "Another end-to-end run holds ${lock}:"
-  sed 's/^/  /' "${lock}.owner" 2>/dev/null || true
-  echo "Waiting for it to finish."
-  waited=0
-  until flock --wait 60 9; do
-    waited=$((waited + 1))
-    echo "Still waiting for the other end-to-end run to finish (${waited} min)."
-  done
+  # Only one run at a time uses the cluster. The lock is released when this script exits, however it exits.
+  lock="${state_dir}/${CLUSTER_NAME}.lock"
+  exec 9>>"${lock}"
+  if ! flock --nonblock 9; then
+    echo "Another end-to-end run holds ${lock}:"
+    sed 's/^/  /' "${lock}.owner" 2>/dev/null || true
+    echo "Waiting for it to finish."
+    waited=0
+    until flock --wait 60 9; do
+      waited=$((waited + 1))
+      echo "Still waiting for the other end-to-end run to finish (${waited} min)."
+    done
+  fi
+  printf 'pid %s, started %s\ncheckout %s, branch %s\n' "$$" "$(date -u +%FT%TZ)" "${PWD}" \
+    "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)" >"${lock}.owner"
+
+  export KUBECONFIG="${state_dir}/${CLUSTER_NAME}.kubeconfig"
 fi
-printf 'pid %s, started %s\ncheckout %s, branch %s\n' "$$" "$(date -u +%FT%TZ)" "${PWD}" \
-  "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)" >"${lock}.owner"
-
-export KUBECONFIG="${state_dir}/${CLUSTER_NAME}.kubeconfig"
 # The Go version of go.mod, as actions/setup-go uses it in CI.
 export GOTOOLCHAIN=${GOTOOLCHAIN:-go$(go list -m -f '{{.GoVersion}}')}
 
@@ -72,7 +114,13 @@ step() {
   if ! "$@"; then
     summary+=("FAIL  ${name} ($((SECONDS - began))s)")
     report
-    echo "The cluster is left as it is. To look at it: KUBECONFIG=${KUBECONFIG} kubectl ..." >&2
+    if [ -n "${E2E_VM_RUN:-}" ]; then
+      if [ "${E2E_KEEP:-}" != 1 ]; then
+        echo "e2e-vm removes the virtual machine ${E2E_VM_RUN}. To keep a failed run, run again with E2E_KEEP=1." >&2
+      fi
+    else
+      echo "The cluster is left as it is. To look at it: KUBECONFIG=${KUBECONFIG} kubectl ..." >&2
+    fi
     exit 1
   fi
   summary+=("PASS  ${name} ($((SECONDS - began))s)")
@@ -83,10 +131,12 @@ report() {
   printf '%s\n' "${summary[@]}"
 }
 
-kind=$(hack/e2e/kind.sh)
-if "${kind}" get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
-  "${kind}" export kubeconfig --name "${CLUSTER_NAME}" >/dev/null
-  step "Reset the cluster" hack/e2e/reset.sh
+if [ -z "${E2E_VM_RUN:-}" ]; then
+  kind=$(hack/e2e/kind.sh)
+  if "${kind}" get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+    "${kind}" export kubeconfig --name "${CLUSTER_NAME}" >/dev/null
+    step "Reset the cluster" hack/e2e/reset.sh
+  fi
 fi
 step "Create or reuse a cluster with KubeVirt" hack/e2e/cluster.sh
 step "Install the operator" make e2e E2E_RUN='^TestInstall$'

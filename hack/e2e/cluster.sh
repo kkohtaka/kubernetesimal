@@ -7,9 +7,15 @@
 # and is deleted and created again when it does not. Either way the operator image is built and loaded again. This
 # is for a development machine, see hack/e2e/local.sh. CI always starts without a cluster.
 #
+# In a run of e2e-vm (E2E_VM_RUN is set), Docker and the kind cluster are those of the run's virtual machine, reached
+# through DOCKER_HOST, and the kubeconfig is the one that e2e-vm wrote, with the API server at a forwarded port. The
+# cluster was made with this script when the golden image of the virtual machine was built, so it is reused, never
+# created: when it is missing or differs from the pinned versions, the script fails and says to build the golden
+# image again. See hack/e2e/local.sh.
+#
 # Usage: cluster.sh
 #
-# Needs docker, kubectl, and curl. Downloads kind into bin/, see hack/e2e/kind.sh.
+# Needs docker, kubectl, and curl. Downloads kind into bin/, see hack/e2e/kind.sh. In a run of e2e-vm, also ssh.
 set -euo pipefail
 
 # The versions are pinned, and updated like other dependencies. The Kubernetes version is that of the node image.
@@ -21,8 +27,16 @@ CLUSTER_NAME=${CLUSTER_NAME:-e2e}
 
 cd "$(dirname "$0")/../.."
 
-# Virtual machines are never emulated: that is an order of magnitude slower, and fails somewhere else.
-if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+# Virtual machines are never emulated: that is an order of magnitude slower, and fails somewhere else. KVM is needed
+# where the kind nodes run: in a run of e2e-vm, that is its virtual machine, which e2e-vm's ssh reaches by name.
+if [ -n "${E2E_VM_RUN:-}" ]; then
+  if ! ssh "${E2E_VM_SSH_HOST:?E2E_VM_RUN is set but E2E_VM_SSH_HOST is not}" \
+    'test -r /dev/kvm && test -w /dev/kvm'; then
+    echo "/dev/kvm is missing or not usable in the virtual machine of the e2e-vm run ${E2E_VM_RUN}. The end-to-end" \
+      "tests need hardware virtualization: the virtual machine needs nested virtualization." >&2
+    exit 1
+  fi
+elif [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
   echo "/dev/kvm is missing or not usable by $(id -un). The end-to-end tests need hardware virtualization." >&2
   exit 1
 fi
@@ -54,8 +68,29 @@ mismatch() {
   fi
 }
 
+# rebuild_golden fails, saying why the cluster of an e2e-vm run cannot be used and how to build the golden image again.
+rebuild_golden() {
+  echo "The kind cluster ${CLUSTER_NAME} of the e2e-vm run ${E2E_VM_RUN} cannot be reused: $1. It comes from the" \
+    "golden image of the virtual machine, so build that again from this checkout and rerun:" \
+    "e2e-vm golden build kubernetesimal --checkout ${PWD}" >&2
+  exit 1
+}
+
 reuse=false
-if "${kind}" get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+if [ -n "${E2E_VM_RUN:-}" ]; then
+  # The kubeconfig of the run reaches the API server through a forwarded port. 'kind export kubeconfig' would
+  # replace it with the port inside the virtual machine.
+  if ! "${kind}" get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+    rebuild_golden "the virtual machine has no such cluster"
+  fi
+  reason=$(mismatch)
+  if [ -n "${reason}" ]; then
+    rebuild_golden "${reason}"
+  fi
+  echo "Reusing the kind cluster ${CLUSTER_NAME} of the e2e-vm run ${E2E_VM_RUN}: it has the pinned node image," \
+    "Calico, and KubeVirt."
+  reuse=true
+elif "${kind}" get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
   "${kind}" export kubeconfig --name "${CLUSTER_NAME}"
   reason=$(mismatch)
   if [ -z "${reason}" ]; then
