@@ -1,3 +1,0 @@
-kind: Security
-body: The operator no longer uses, changes, or deletes a Secret, Service, EndpointSlice, or virtual machine that it did not create but that has the name it expects. Such an object used to be taken over, so that whoever could create it first chose, for example, the cloud-init data that a member boots with. The operator now leaves it alone, waits until it is gone, and reports it in the new condition NameConflict of the Etcd object and in a Warning event with the reason NameConflict. Deleting the Etcd object leaves such an object in place.
-time: 2026-12-15T09:12:58.166760361Z

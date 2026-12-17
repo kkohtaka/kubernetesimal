@@ -1,3 +1,0 @@
-kind: Removed
-body: 'The internal kinds `EtcdNodeDeployment` and `EtcdNodeSet` no longer have `spec.selector`. The operator never evaluated it: owner references decide which objects belong together. Users have nothing to do.'
-time: 2026-12-15T17:03:19.168436339Z
