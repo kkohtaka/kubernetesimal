@@ -73,8 +73,14 @@ jobs:
           DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
         run: |
           make --no-print-directory -s release-manifest VERSION="${VERSION}" > install.yaml
-          # A run that pushed the tag but failed before the release left the tag behind; reuse it.
-          if ! git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" > /dev/null; then
+          # A run that pushed the tag but failed before the release left the tag behind. Reuse it only when it points
+          # at this commit: the manifest and the image were built from this commit, not from the one the tag names.
+          tagged=$(git ls-remote --tags origin "refs/tags/${VERSION}" "refs/tags/${VERSION}^{}" | sort -k2 | tail -n 1 | cut -f1)
+          if [ -n "${tagged}" ] && [ "${tagged}" != "${GITHUB_SHA}" ]; then
+            echo "::error::The tag ${VERSION} points at ${tagged}, not at ${GITHUB_SHA}. Release from that commit, or have the owner delete the tag."
+            exit 1
+          fi
+          if [ -z "${tagged}" ]; then
             key="${RUNNER_TEMP}/release-deploy-key"
             install -m 600 /dev/null "${key}"
             printf '%s\n' "${DEPLOY_KEY}" > "${key}"
