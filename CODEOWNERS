@@ -18,6 +18,7 @@
 /.github/ @kkohtaka
 /.claude/ @kkohtaka
 /CLAUDE.md @kkohtaka
+/REVIEW.md @kkohtaka
 /CODEOWNERS @kkohtaka
 /.golangci.yml @kkohtaka
 /hack/speccheck/ @kkohtaka
