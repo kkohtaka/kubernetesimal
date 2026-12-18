@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -421,6 +422,13 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&kubernetesimalv1alpha1.EtcdNode{},
 			handler.EnqueueRequestsFromMapFunc(etcdOfNode),
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
+		// The EndpointSlice of the cluster Service lists the addresses that the VirtualMachineInstances of the
+		// members report, which change without a change to their EtcdNodes (ETCD-035).
+		Watches(
+			&kubevirtv1.VirtualMachineInstance{},
+			handler.EnqueueRequestsFromMapFunc(etcdOfMachine(mgr.GetClient())),
+			builder.WithPredicates(machineAddressChanged),
 		).
 		Complete(r)
 }

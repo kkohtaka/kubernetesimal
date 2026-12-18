@@ -26,6 +26,7 @@ package etcd
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -33,10 +34,15 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
@@ -209,5 +215,152 @@ func TestReconcileEndpointSlice(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got the endpoints\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestEtcdOfMachine pins how a VirtualMachineInstance is mapped to the Etcd object whose member it runs (ETCD-035).
+// The envtest of the requirement reaches only a machine of a member that exists.
+func TestEtcdOfMachine(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		clientgoscheme.AddToScheme, kubernetesimalv1alpha1.AddToScheme, kubevirtv1.AddToScheme,
+	} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const namespace = "test"
+	e := &kubernetesimalv1alpha1.Etcd{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd", UID: "etcd-uid"}}
+	node := &kubernetesimalv1alpha1.EtcdNode{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: "node", UID: "node-uid", Labels: newEtcdNodeTemplateSpecLabels(e),
+		},
+	}
+	unlabeled := &kubernetesimalv1alpha1.EtcdNode{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "unlabeled", UID: "unlabeled-uid"},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(node, unlabeled).Build()
+
+	ownedBy := func(apiVersion, kind, name, uid string) *kubevirtv1.VirtualMachineInstance {
+		vmi := &kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "vmi"}}
+		if kind != "" {
+			vmi.OwnerReferences = []metav1.OwnerReference{{
+				APIVersion: apiVersion, Kind: kind, Name: name, UID: types.UID(uid), Controller: ptr.To(true),
+			}}
+		}
+		return vmi
+	}
+	groupVersion := kubernetesimalv1alpha1.GroupVersion.String()
+
+	for _, tc := range []struct {
+		name string
+		vmi  *kubevirtv1.VirtualMachineInstance
+		want []reconcile.Request
+	}{
+		{
+			name: "the machine of a member maps to its Etcd object",
+			vmi:  ownedBy(groupVersion, "EtcdNode", "node", "node-uid"),
+			want: []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: namespace, Name: "etcd"}}},
+		},
+		{name: "a machine without a controller owner maps to nothing", vmi: ownedBy("", "", "", "")},
+		{
+			name: "a machine owned by another kind maps to nothing",
+			vmi:  ownedBy("v1", "Pod", "node", "node-uid"),
+		},
+		{
+			name: "a machine owned by a kind of the same name in another group maps to nothing",
+			vmi:  ownedBy("example.com/v1", "EtcdNode", "node", "node-uid"),
+		},
+		{
+			name: "a machine whose EtcdNode is gone maps to nothing",
+			vmi:  ownedBy(groupVersion, "EtcdNode", "gone", "gone-uid"),
+		},
+		{
+			name: "a machine whose EtcdNode was replaced by another one of the same name maps to nothing",
+			vmi:  ownedBy(groupVersion, "EtcdNode", "node", "old-uid"),
+		},
+		{
+			name: "a machine whose EtcdNode is not a member maps to nothing",
+			vmi:  ownedBy(groupVersion, "EtcdNode", "unlabeled", "unlabeled-uid"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := etcdOfMachine(c)(context.Background(), tc.vmi); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("a machine whose EtcdNode cannot be read maps to nothing", func(t *testing.T) {
+		failing := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+				return errors.New("the API server does not answer")
+			},
+		}).Build()
+		vmi := ownedBy(groupVersion, "EtcdNode", "node", "node-uid")
+		if got := etcdOfMachine(failing)(context.Background(), vmi); got != nil {
+			t.Errorf("got %v, want nothing", got)
+		}
+	})
+}
+
+// TestMachineAddressChanged pins which events of a VirtualMachineInstance make the reconciler build the EndpointSlice
+// again (ETCD-035).
+func TestMachineAddressChanged(t *testing.T) {
+	machine := func(deleted bool, addresses ...string) *kubevirtv1.VirtualMachineInstance {
+		vmi := &kubevirtv1.VirtualMachineInstance{}
+		if deleted {
+			now := metav1.Now()
+			vmi.DeletionTimestamp = &now
+		}
+		if len(addresses) > 0 {
+			vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{
+				{Name: "default", IP: addresses[0], IPs: addresses},
+			}
+		}
+		return vmi
+	}
+	phaseChanged := machine(false, "10.244.0.5")
+	phaseChanged.Status.Phase = kubevirtv1.Running
+
+	for _, tc := range []struct {
+		name     string
+		old, new client.Object
+		want     bool
+	}{
+		{name: "an address appears", old: machine(false), new: machine(false, "10.244.0.5"), want: true},
+		{name: "the address goes", old: machine(false, "10.244.0.5"), new: machine(false), want: true},
+		{
+			name: "the address changes",
+			old:  machine(false, "10.244.0.5"), new: machine(false, "10.244.0.6"), want: true,
+		},
+		{
+			name: "deletion is requested",
+			old:  machine(false, "10.244.0.5"), new: machine(true, "10.244.0.5"), want: true,
+		},
+		{
+			name: "only an IPv6 address changes",
+			old:  machine(false, "10.244.0.5", "fd00::5"), new: machine(false, "10.244.0.5", "fd00::6"),
+		},
+		{name: "something else changes", old: machine(false, "10.244.0.5"), new: phaseChanged},
+		{name: "the old object is not a machine", old: &corev1.Pod{}, new: machine(false, "10.244.0.5")},
+		{name: "the new object is not a machine", old: machine(false), new: &corev1.Pod{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := machineAddressChanged.Update(event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.new}); got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	if !machineAddressChanged.Create(event.CreateEvent{Object: machine(false)}) {
+		t.Error("a creation is not let through")
+	}
+	if !machineAddressChanged.Delete(event.DeleteEvent{Object: machine(false)}) {
+		t.Error("a deletion is not let through")
+	}
+	if machineAddressChanged.Generic(event.GenericEvent{Object: machine(false)}) {
+		t.Error("a generic event is let through")
 	}
 }

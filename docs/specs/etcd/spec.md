@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # etcd clusters
@@ -374,11 +374,7 @@ which is what server-side apply uses.
 
 ## Differences from the current behavior
 
-The code meets every requirement above except ETCD-035, and each of the others is claimed by a test that passes.
-
-| Requirement | Today |
-|---|---|
-| ETCD-035 | The operator builds the EndpointSlice when something else makes it reconcile the `Etcd` object. It does not watch VirtualMachineInstances, and does not try again while a member has no address. When the address of a ready member's VirtualMachineInstance goes away and comes back, which KubeVirt does for a moment while a virtual machine starts, the member can stay missing from the EndpointSlice until the next unrelated change, which can be many minutes later (issue #436). Touching the `Etcd` object or restarting the operator repairs it. |
+The code meets every requirement above, and each of them is claimed by a test that passes.
 
 The table of differences was last checked against the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on
 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of ETCD-090 and ETCD-091 were removed on 2026-12-10, when the
@@ -398,7 +394,8 @@ the conditions of the `Etcd` kind came to have the standard form. The row of ETC
 the two writers of the status came to write it with server-side apply, each with a field manager of its own. ETCD-035
 was added on 2026-12-18, when the owner decided for issue #436 how quickly a ready member is listed in the
 EndpointSlice, and that a member whose address is missing for a moment is removed from it and listed again once the
-address is back, together with the row of the table above.
+address is back, together with the row of the table above. The row of ETCD-035 was removed on 2026-12-18, when the
+operator came to watch the VirtualMachineInstances of the members.
 
 ## Known limitations
 
