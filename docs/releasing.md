@@ -73,7 +73,9 @@ workflow opens with the repository's own token do not trigger CI.
 ### If publishing fails
 
 The `release` workflow skips a version that already has a GitHub release, reuses a tag that a failed run left
-behind, and publishes the image before it creates either. Running it again after a failure is therefore safe: re-run the failed run from the Actions tab.
+behind when it points at the same commit, and publishes the image before it creates either. Running it again after a failure is therefore safe: re-run the failed run from the Actions tab. If main has moved on and the leftover tag points at an older commit, the workflow fails instead of
+releasing the old commit with a manifest and an image built from the new one; the owner deletes the tag (only the
+owner can) and the next run tags the current commit.
 
 ## Installing a release
 
