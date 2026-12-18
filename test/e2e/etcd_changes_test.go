@@ -38,6 +38,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/readiness"
 )
 
 const (
@@ -205,40 +207,53 @@ func readMemberListAt(p clientPod, to target, clientSecret string) ([]listedMemb
 	return members, nil
 }
 
-// readiness is what the members of a member list answered when they were asked whether they are ready.
-type readiness struct {
+// memberReadiness is what the members of a member list answered when they were asked whether they are ready.
+type memberReadiness struct {
 	// ready is the number of members whose own etcd answered that it is healthy.
 	ready int
+	// healthy holds, for each member, whether its own etcd answered that it is healthy.
+	healthy []bool
 	// answers holds, for each member, what it answered to the health check, and which member it takes to be the
 	// leader, by ID.
 	answers []string
+	// asked is when the members were asked, and answered when the last of them had answered.
+	asked, answered time.Time
+}
+
+// clientHost returns the host of the client URL that a member advertises, or nothing if the member cannot be asked,
+// because it has not started or advertises no client URL that can be read.
+func clientHost(m listedMember) string {
+	u, err := url.Parse(m.ClientURL)
+	if m.Name == "" || m.ClientURL == "" || err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // countReady asks each member of a member list of the Etcd object etcd, at the client URL that the member
 // advertises, whether its own etcd is healthy, and which member it takes to be the leader. A member that cannot be
 // asked, because it has not started or advertises no client URL that can be read, counts as not ready.
-func countReady(p clientPod, etcd string, members []listedMember, clientSecret string) (readiness, error) {
+func countReady(p clientPod, etcd string, members []listedMember, clientSecret string) (memberReadiness, error) {
 	var script strings.Builder
 	hosts := make([]string, len(members))
 	for i, m := range members {
-		u, err := url.Parse(m.ClientURL)
-		if m.Name == "" || m.ClientURL == "" || err != nil || u.Hostname() == "" {
+		if hosts[i] = clientHost(m); hosts[i] == "" {
 			continue
 		}
-		hosts[i] = u.Hostname()
 		script.WriteString(curlCommand(fmt.Sprintf("HEALTH %d", i),
 			memberTarget(etcd, m.Name, hosts[i], "/health"), clientSecret))
 		script.WriteString(curlPostCommand(fmt.Sprintf("STATUS %d", i),
 			memberTarget(etcd, m.Name, hosts[i], "/v3/maintenance/status"), clientSecret, "{}"))
 	}
+	r := memberReadiness{healthy: make([]bool, len(members)), asked: time.Now()}
 	out := ""
 	if script.Len() > 0 {
 		var err error
 		if out, err = p.run(script.String()); err != nil {
-			return readiness{}, err
+			return memberReadiness{}, err
 		}
 	}
-	var r readiness
+	r.answered = time.Now()
 	for i, m := range members {
 		member := fmt.Sprintf("%s (ID %s)", m.Name, m.ID)
 		if hosts[i] == "" {
@@ -253,6 +268,7 @@ func countReady(p clientPod, etcd string, members []listedMember, clientSecret s
 		healthy := ok && json.Unmarshal([]byte(response), &health) == nil && health.Health == "true"
 		if healthy {
 			r.ready++
+			r.healthy[i] = true
 		}
 		leader := "unknown"
 		if ok, status, _ := findResponse(out, fmt.Sprintf("STATUS %d", i)); ok {
@@ -291,6 +307,9 @@ type changeRecord struct {
 	// readinessDips holds the observations of a replacement in which fewer than replicas members were ready, with
 	// what each member answered. ETCD-061 does not allow that.
 	readinessDips []string
+	// outOfDate is how many observations with fewer than replicas ready members were not recorded in readinessDips,
+	// because the member list that they asked was already out of date. See checkReadiness.
+	outOfDate int
 	// observations is how many times the members were looked at, and unreadable how many of those times the member
 	// list could not be read.
 	observations, unreadable int
@@ -313,8 +332,9 @@ type changeFollower struct {
 	removalRequested map[string]time.Time
 	seenNodes        map[string]bool
 	seenMachines     map[string]bool
-	// lastListed is the last member list that could be read.
-	lastListed []listedMember
+	// lastListed is the last member list that could be read, and lastListAsked when it was asked for.
+	lastListed    []listedMember
+	lastListAsked time.Time
 }
 
 // observation is what one look at the members found.
@@ -339,7 +359,8 @@ type observation struct {
 //     was still in the member list. See startedWhileListed.
 //   - ETCD-052: a member was in the member list while its virtual machine was being deleted or was gone.
 //   - ETCD-061, when c.checkReplacement is set: more than c.replicas plus one members were in the member list.
-//     Fewer than c.replicas ready members are recorded in readinessDips.
+//     Fewer than c.replicas ready members are recorded in readinessDips, unless the member list that was asked
+//     turns out to have been out of date. See checkReadiness.
 func followChange(t *testing.T, name string, p clientPod, c change) changeRecord {
 	t.Helper()
 	f := &changeFollower{
@@ -370,16 +391,17 @@ func followChange(t *testing.T, name string, p clientPod, c change) changeRecord
 				// Neither the cluster Service nor any member answers a linearizable member list, which is what a
 				// cluster without a leader does. The members of the last member list are asked whether they are
 				// ready, so that such a moment is counted and not skipped.
-				f.checkReadiness(o, f.lastListed, "no member answered with the member list, and the members of the "+
-					"last member list that could be read were asked")
+				f.checkReadiness(o, f.lastListed, f.lastListAsked, "no member answered with the member list, and "+
+					"the members of the last member list that could be read were asked")
 			}
 		} else {
 			f.check(o)
-			f.lastListed = o.members
+			f.lastListed, f.lastListAsked = o.members, o.listAsked
 		}
 		if f.done(o) {
 			t.Logf("the Etcd object %s has changed to %d members after %d observations, of which %d could not "+
-				"read the member list: %s", name, c.replicas, f.record.observations, f.record.unreadable, o.state)
+				"read the member list and %d were out of date: %s", name, c.replicas, f.record.observations,
+				f.record.unreadable, f.record.outOfDate, o.state)
 			return f.record
 		}
 		if time.Since(report) >= time.Minute {
@@ -534,24 +556,88 @@ func (f *changeFollower) checkReplacement(o observation) {
 	if len(o.listed) > replicas+1 {
 		f.note(o, "ETCD-061", "061 too many", fmt.Sprintf("the member list has more than %d members", replicas+1))
 	}
-	f.checkReadiness(o, o.members, "the members of the member list were asked")
+	f.checkReadiness(o, o.members, o.listAsked, "the members of the member list were asked")
 }
 
-// checkReadiness asks the members of a member list whether they are ready, and records whether fewer than replicas
-// were. Every member of the list counts, the member that is being removed included, as long as it is in the list:
-// a member that cannot be asked, or does not answer, is not ready.
-func (f *changeFollower) checkReadiness(o observation, members []listedMember, asked string) {
+// checkReadiness asks the members of a member list, which was asked for at listAsked, whether they are ready, and
+// records whether fewer than replicas were. Every member of the list counts, the member that is being removed
+// included, as long as it is in the list: a member that cannot be asked, or does not answer, is not ready.
+//
+// Before it records that fewer than replicas members were ready, it reads the member list again, because the list may
+// have been out of date by the time its members were asked: a new member may have become ready, and an old one been
+// removed and stopped, in between. The observation is not recorded only if the list read again shows that, as
+// readiness.OutOfDate decides.
+func (f *changeFollower) checkReadiness(o observation, members []listedMember, listAsked time.Time, asked string) {
 	replicas := f.change.replicas
 	r, err := countReady(f.pod, f.name, members, f.clientSecret)
 	switch {
 	case err != nil:
 		f.t.Logf("the health of the members of the Etcd object %s cannot be read: %v", f.name, err)
 	case r.ready < replicas:
-		dip := fmt.Sprintf("only %d members were ready, fewer than %d; %s: %s; %s", r.ready, replicas, asked,
-			strings.Join(r.answers, ", "), o.state)
+		dip := fmt.Sprintf("only %d members were ready, fewer than %d; %s: %s; the member list was asked for at "+
+			"%s, and its members were asked at %s and had answered at %s; %s", r.ready, replicas, asked,
+			strings.Join(r.answers, ", "), timeOf(listAsked), timeOf(r.asked), timeOf(r.answered), o.state)
+		if again, ok := f.outOfDate(members, r); ok {
+			f.record.outOfDate++
+			f.t.Logf("not recorded, because the member list was out of date: %s; %s", dip, again)
+			return
+		} else {
+			dip += "; " + again
+		}
 		f.t.Log(dip)
 		f.record.readinessDips = append(f.record.readinessDips, dip)
 	}
+}
+
+// outOfDate reads the member list again after the members of members answered as r says, asks the members that have
+// started since whether they are ready, and reports whether the observation is out of date, as readiness.OutOfDate
+// decides, with what it saw.
+func (f *changeFollower) outOfDate(members []listedMember, r memberReadiness) (string, bool) {
+	earlier := make([]readiness.Member, len(members))
+	for i, m := range members {
+		earlier[i] = readiness.Member{ID: m.ID, Started: clientHost(m) != "", Ready: r.healthy[i]}
+	}
+	listAsked := time.Now()
+	listed, err := readMemberList(f.pod, f.name, f.clientSecret)
+	if err != nil {
+		return fmt.Sprintf("the member list asked for again at %s cannot be read: %v", timeOf(listAsked), err), false
+	}
+	later := make([]readiness.Member, len(listed))
+	for i, m := range listed {
+		later[i] = readiness.Member{ID: m.ID, Started: clientHost(m) != ""}
+	}
+	again := fmt.Sprintf("the member list asked for again at %s has the members %q", timeOf(listAsked),
+		memberNames(listed))
+	if ids := readiness.ToAskAgain(earlier, later); len(ids) > 0 {
+		toAsk := map[string]bool{}
+		for _, id := range ids {
+			toAsk[id] = true
+		}
+		var started []listedMember
+		var at []int
+		for i, m := range listed {
+			if toAsk[m.ID] {
+				started = append(started, m)
+				at = append(at, i)
+			}
+		}
+		rr, err := countReady(f.pod, f.name, started, f.clientSecret)
+		if err != nil {
+			return fmt.Sprintf("%s, and the members that have started since cannot be asked: %v", again, err), false
+		}
+		for j, i := range at {
+			later[i].Ready = rr.healthy[j]
+		}
+		again += fmt.Sprintf(", and the members that have started since were asked at %s and had answered at %s: %s",
+			timeOf(rr.asked), timeOf(rr.answered), strings.Join(rr.answers, ", "))
+	}
+	return again, readiness.OutOfDate(f.change.replicas, earlier, later)
+}
+
+// timeOf formats a time to the millisecond, in UTC, so that what the tests log can be ordered with the logs of the
+// operator.
+func timeOf(t time.Time) string {
+	return t.UTC().Format("15:04:05.000")
 }
 
 // done reports whether an observation shows the change to be over: no member that is replaced is left, the cluster
