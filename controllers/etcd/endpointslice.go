@@ -28,17 +28,23 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
@@ -217,4 +223,49 @@ func finalizeEndpointSlice(
 		log.FromContext(ctx).Info("The EndpointSlice was finalized.")
 	}
 	return status, nil
+}
+
+// etcdOfMachine returns a function that maps a VirtualMachineInstance to the Etcd object whose member it runs,
+// through the EtcdNode that is its controller owner. It maps a VirtualMachineInstance without such an owner, or whose
+// EtcdNode is gone, to nothing.
+func etcdOfMachine(c client.Reader) handler.MapFunc {
+	return func(ctx context.Context, vmi client.Object) []reconcile.Request {
+		owner := metav1.GetControllerOf(vmi)
+		if owner == nil ||
+			owner.Kind != "EtcdNode" ||
+			owner.APIVersion != kubernetesimalv1alpha1.GroupVersion.String() {
+			return nil
+		}
+		var node kubernetesimalv1alpha1.EtcdNode
+		if err := c.Get(ctx, types.NamespacedName{Namespace: vmi.GetNamespace(), Name: owner.Name}, &node); err != nil {
+			if !apierrors.IsNotFound(err) {
+				log.FromContext(ctx).Error(err, "Unable to get the EtcdNode of a VirtualMachineInstance.",
+					"virtualmachineinstance", client.ObjectKeyFromObject(vmi))
+			}
+			return nil
+		}
+		if node.UID != owner.UID {
+			return nil
+		}
+		return etcdOfNode(ctx, &node)
+	}
+}
+
+// machineAddressChanged lets through the events of a VirtualMachineInstance that can change the EndpointSlice of the
+// cluster Service: its creation and deletion, and an update of its IPv4 addresses or of its deletion timestamp
+// (ETCD-035).
+var machineAddressChanged = predicate.Funcs{
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		oldVMI, ok := e.ObjectOld.(*kubevirtv1.VirtualMachineInstance)
+		if !ok {
+			return false
+		}
+		newVMI, ok := e.ObjectNew.(*kubevirtv1.VirtualMachineInstance)
+		if !ok {
+			return false
+		}
+		return !slices.Equal(getIPv4Addresses(oldVMI), getIPv4Addresses(newVMI)) ||
+			oldVMI.DeletionTimestamp.IsZero() != newVMI.DeletionTimestamp.IsZero()
+	},
+	GenericFunc: func(event.GenericEvent) bool { return false },
 }
