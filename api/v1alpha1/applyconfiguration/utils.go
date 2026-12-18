@@ -39,6 +39,16 @@ import (
 func ForKind(kind schema.GroupVersionKind) interface{} {
 	switch kind {
 	// Group=kubernetesimal.kkohtaka.org, Version=v1alpha1
+	case v1alpha1.SchemeGroupVersion.WithKind("APIEndpoint"):
+		return &apiv1alpha1.APIEndpointApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlane"):
+		return &apiv1alpha1.ControlPlaneApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneInitializationStatus"):
+		return &apiv1alpha1.ControlPlaneInitializationStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneSpec"):
+		return &apiv1alpha1.ControlPlaneSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneStatus"):
+		return &apiv1alpha1.ControlPlaneStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("Etcd"):
 		return &apiv1alpha1.EtcdApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("EtcdInitializationStatus"):
@@ -69,6 +79,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.EtcdSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("EtcdStatus"):
 		return &apiv1alpha1.EtcdStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("LocalEtcdReference"):
+		return &apiv1alpha1.LocalEtcdReferenceApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("LocalPersistentVolumeClaimReference"):
 		return &apiv1alpha1.LocalPersistentVolumeClaimReferenceApplyConfiguration{}
 
