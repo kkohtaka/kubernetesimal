@@ -38,6 +38,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -192,6 +193,42 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 			Should(WithTransform(readyAddresses, Not(ContainElement(vmAddress))))
 	})
 
+	It("[ETCD-035] lists a ready member again, by itself, once its virtual machine reports an address again", func() {
+		e := harness.NewEtcd(ctx, namespace)
+		node, peerAddress := harness.WaitForNode(ctx, namespace)
+		vmAddress := machineAddress(ctx, node)
+
+		By("listing the member as a ready endpoint within 30 seconds after it becomes ready")
+		harness.AnswerForMember(fmt.Sprintf("%s:2379", peerAddress))
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
+			Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
+		Eventually(clusterEndpoints(ctx, e), endpointListedWithin, time.Second).
+			Should(ConsistOf(endpoint{Address: vmAddress, Port: 2379, Ready: true}))
+
+		// From here on, only the status of the VirtualMachineInstance changes. The test checks that neither the Etcd
+		// object nor the EtcdNode changes meanwhile, so that no event of theirs can explain the updates.
+		versions, err := resourceVersions(ctx, e, node)()
+		Expect(err).NotTo(HaveOccurred())
+		Consistently(resourceVersions(ctx, e, node), 3*time.Second, time.Second).Should(Equal(versions))
+
+		By("removing the member while its virtual machine reports no address")
+		setMachineAddress(ctx, node, "")
+		Eventually(clusterEndpoints(ctx, e), endpointListedWithin, time.Second).Should(BeEmpty())
+
+		By("listing the member again within 30 seconds once the address is back")
+		setMachineAddress(ctx, node, vmAddress)
+		Eventually(clusterEndpoints(ctx, e), endpointListedWithin, time.Second).
+			Should(ConsistOf(endpoint{Address: vmAddress, Port: 2379, Ready: true}))
+
+		By("listing the member with a different address within 30 seconds")
+		const otherAddress = "10.245.0.1"
+		setMachineAddress(ctx, node, otherAddress)
+		Eventually(clusterEndpoints(ctx, e), endpointListedWithin, time.Second).
+			Should(ConsistOf(endpoint{Address: otherAddress, Port: 2379, Ready: true}))
+
+		Expect(resourceVersions(ctx, e, node)()).To(Equal(versions))
+	})
+
 	It("[ETCD-034] reaches only its own members, and describes only them, when another namespace has its name", func() {
 		const name = "etcd"
 		other := harness.NewNamespace(ctx)
@@ -287,4 +324,43 @@ func answerForClusters(answers map[string]clusterAnswer) {
 		}
 		return errors.New("the fake member does not answer")
 	})
+}
+
+// endpointListedWithin is how soon the EndpointSlice of the cluster Service lists a ready member, as ETCD-035
+// requires.
+const endpointListedWithin = 30 * time.Second
+
+// resourceVersions returns the resource versions of an Etcd object and of an EtcdNode, in this order.
+func resourceVersions(
+	ctx context.Context,
+	e *kubernetesimalv1alpha1.Etcd,
+	node *kubernetesimalv1alpha1.EtcdNode,
+) func() ([]string, error) {
+	return func() ([]string, error) {
+		var (
+			currentEtcd kubernetesimalv1alpha1.Etcd
+			currentNode kubernetesimalv1alpha1.EtcdNode
+		)
+		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &currentEtcd); err != nil {
+			return nil, err
+		}
+		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(node), &currentNode); err != nil {
+			return nil, err
+		}
+		return []string{currentEtcd.ResourceVersion, currentNode.ResourceVersion}, nil
+	}
+}
+
+// setMachineAddress makes the VirtualMachineInstance of an EtcdNode report one IPv4 address, as KubeVirt does, or
+// none when the address is empty.
+func setMachineAddress(ctx context.Context, node *kubernetesimalv1alpha1.EtcdNode, address string) {
+	EventuallyWithOffset(1, func() error {
+		vmi := harness.GetVirtualMachine(ctx, node)
+		iface := kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "default"}
+		if address != "" {
+			iface.IP, iface.IPs = address, []string{address}
+		}
+		vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{iface}
+		return harness.K8sClient.Update(ctx, vmi)
+	}, harness.Timeout, harness.Interval).Should(Succeed())
 }
