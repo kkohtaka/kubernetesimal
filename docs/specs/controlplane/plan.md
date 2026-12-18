@@ -228,7 +228,7 @@ Issue #440 adds what the control plane needs, without changing what the function
 - a key pair without a certificate, as a private key and a public key in PEM,
 - a kubeconfig from a server URL, the certificate of an authority, and a client certificate and key.
 
-Keys are RSA with 2048 bits, as the package issues them today.
+Keys are RSA with 4096 bits, the default of the package (`DefaultKeySize`), as the package issues them today.
 
 ### The reconciler (`controllers/controlplane`)
 
