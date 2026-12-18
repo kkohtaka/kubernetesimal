@@ -5,8 +5,12 @@ name: claude-review
 #
 # ADR 0005 decides how the review shows on the pull request. Every finding is a review thread, which the author
 # answers and the review settles on its next run, or the owner settles. The commit status "Review result" fails while
-# a finding waits for the author. The agent only judges: it returns a structured result, and hack/review, run from the
-# base branch, writes the comments and the status.
+# a finding waits for the author. The agent only judges: it returns a structured result, and the review tool writes the
+# comments and the status.
+#
+# The review tool is kkohtaka/spec-review (it was hack/review of this repository), built at the commit pinned below,
+# which is part of what this workflow trusts. To take a fix of the tool, change the commit here, in a pull request
+# that the owner reviews.
 
 on:
   pull_request:
@@ -18,6 +22,11 @@ on:
 concurrency:
   group: claude-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+
+env:
+  # kkohtaka/spec-review at main.
+  REVIEW_TOOL_REPOSITORY: kkohtaka/spec-review
+  REVIEW_TOOL_COMMIT: da18a08cfa8923739471ba88513575bddfc0a6fd
 
 jobs:
   review:
@@ -38,7 +47,7 @@ jobs:
     # - A pull request from a fork gets no secrets, so its review is skipped.
     # - Only a job that names the environment gets the token, and a pull request can only change such a job by
     #   changing a workflow. The GitHub App that opens the pull requests of this project may not change workflows.
-    # - This job runs nothing from the pull request: hack/review comes from the base branch, and the step that
+    # - This job runs nothing from the pull request: the review tool comes from its pinned commit, and the step that
     #   restores the instructions keeps the agent from loading any of the pull request's.
     #
     # Someone with the owner's credentials can change a workflow and read the token. An approval would not stop
@@ -65,27 +74,24 @@ jobs:
       BASE: origin/${{ github.event.pull_request.base.ref }}
 
     steps:
-      # The tool that writes the comments and the status comes from the base branch, like the instructions, so that a
-      # pull request cannot change what it does with the job's token.
+      # The tool that writes the comments and the status comes from its pinned commit, so that a pull request cannot
+      # change what it does with the job's token.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.ref }}
+          repository: ${{ env.REVIEW_TOOL_REPOSITORY }}
+          ref: ${{ env.REVIEW_TOOL_COMMIT }}
           path: review-tool
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: review-tool/go.mod
           cache: false
-      - name: Build the tool of the base branch
+      - name: Build the review tool
         id: tool
         run: |
           set -euo pipefail
-          if [ -d review-tool/hack/review ]; then
-            (cd review-tool && go build -o "${RUNNER_TEMP}/review" ./hack/review)
-            echo "available=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "::notice::The base branch has no hack/review yet, so the review sets no status."
-            echo "available=false" >> "${GITHUB_OUTPUT}"
-          fi
+          (cd review-tool && go build -o "${RUNNER_TEMP}/review" .)
+          echo "available=true" >> "${GITHUB_OUTPUT}"
           rm -rf review-tool
       - name: Mark the review as running
         if: ${{ steps.tool.outputs.available == 'true' }}
@@ -271,8 +277,8 @@ jobs:
 
     # GitHub refuses resolveReviewThread and unresolveReviewThread ("Resource not accessible by integration") to a
     # token without contents: write, though they change no file. This job gets that permission, and the job above,
-    # which runs the agent, does not. This job runs no agent and nothing from the pull request: only hack/review of
-    # the base branch, which reads the state and the result as data.
+    # which runs the agent, does not. This job runs no agent and nothing from the pull request: only the review tool
+    # at its pinned commit, which reads the state and the result as data.
     permissions:
       contents: write
       pull-requests: write
@@ -288,17 +294,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.ref }}
+          repository: ${{ env.REVIEW_TOOL_REPOSITORY }}
+          ref: ${{ env.REVIEW_TOOL_COMMIT }}
           path: review-tool
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: review-tool/go.mod
           cache: false
-      - name: Build the tool of the base branch
+      - name: Build the review tool
         run: |
           set -euo pipefail
-          (cd review-tool && go build -o "${RUNNER_TEMP}/review" ./hack/review)
+          (cd review-tool && go build -o "${RUNNER_TEMP}/review" .)
           rm -rf review-tool
       - uses: actions/download-artifact@v8
         with:
