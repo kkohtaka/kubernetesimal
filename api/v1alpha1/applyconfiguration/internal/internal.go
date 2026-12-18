@@ -46,6 +46,78 @@ func Parser() *typed.Parser {
 var parserOnce sync.Once
 var parser *typed.Parser
 var schemaYAML = typed.YAMLObject(`types:
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.APIEndpoint
+  map:
+    fields:
+    - name: host
+      type:
+        scalar: string
+    - name: port
+      type:
+        scalar: numeric
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlane
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneSpec
+    - name: status
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneStatus
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneInitializationStatus
+  map:
+    fields:
+    - name: controlPlaneInitialized
+      type:
+        scalar: boolean
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneSpec
+  map:
+    fields:
+    - name: controlPlaneEndpoint
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.APIEndpoint
+    - name: etcdRef
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalEtcdReference
+    - name: replicas
+      type:
+        scalar: numeric
+      default: 1
+    - name: serviceCIDR
+      type:
+        scalar: string
+    - name: version
+      type:
+        scalar: string
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneStatus
+  map:
+    fields:
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: initialization
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneInitializationStatus
+    - name: readyReplicas
+      type:
+        scalar: numeric
+    - name: version
+      type:
+        scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.Etcd
   map:
     fields:
@@ -350,6 +422,13 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sshPublicKeyRef
       type:
         namedType: io.k8s.api.core.v1.SecretKeySelector
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalEtcdReference
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+    elementRelationship: atomic
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalPersistentVolumeClaimReference
   map:
     fields:

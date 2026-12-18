@@ -1,0 +1,3 @@
+kind: Added
+body: 'The ControlPlane kind is installed with the operator. A ControlPlane object names an Etcd object, a Kubernetes version, a number of replicas, and a Service range, and the API server rejects invalid values and changes to the version, the Etcd object, and the Service range. The operator does nothing with ControlPlane objects yet: no control plane is run for them.'
+time: 2026-12-18T17:04:35.867659619Z
