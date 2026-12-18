@@ -25,11 +25,13 @@ SOFTWARE.
 package v1alpha1
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -81,17 +83,39 @@ func controlPlaneSpecWith(field string, value any) map[string]any {
 	return spec
 }
 
+// immutableFieldMessage is the end of the message of the rules of CP-006.
+const immutableFieldMessage = "cannot be changed"
+
+// expectRejectedByValueRule expects that a request was refused as invalid, with a cause on the given field that is
+// not the rule of CP-006. An update that changes spec.version, spec.etcdRef, or spec.serviceCIDR is rejected by that
+// rule whatever the new value is, so only such a cause shows that the value itself was rejected.
+func expectRejectedByValueRule(err error, field string) {
+	ExpectWithOffset(1, err).To(HaveOccurred(), "the request was accepted")
+	ExpectWithOffset(1, apierrors.IsInvalid(err)).To(BeTrue(), "the request failed for another reason: %v", err)
+	var status apierrors.APIStatus
+	ExpectWithOffset(1, errors.As(err, &status)).To(BeTrue(), "the error has no status: %v", err)
+	details := status.Status().Details
+	ExpectWithOffset(1, details).NotTo(BeNil(), "the error has no details: %v", err)
+	var causes []string
+	for _, cause := range details.Causes {
+		if cause.Field == field && !strings.Contains(cause.Message, immutableFieldMessage) {
+			causes = append(causes, cause.Message)
+		}
+	}
+	ExpectWithOffset(1, causes).NotTo(BeEmpty(), "no cause on %s other than the rule of CP-006: %v", field, err)
+}
+
 // expectControlPlaneRejectedOnCreateAndUpdate expects that a ControlPlane object with the given spec can neither be
-// created, nor be the result of updating a valid object.
+// created, nor be the result of updating a valid object, because of a rule on the value of the given field.
 func expectControlPlaneRejectedOnCreateAndUpdate(spec map[string]any, field string) {
 	By("creating the object")
-	expectRejected(k8sClient.Create(ctx, newControlPlaneObject(spec)), field)
+	expectRejectedByValueRule(k8sClient.Create(ctx, newControlPlaneObject(spec)), field)
 
 	By("updating an object to it")
 	object := newControlPlaneObject(validControlPlaneSpec())
 	ExpectWithOffset(1, k8sClient.Create(ctx, object)).To(Succeed())
 	object.Object["spec"] = spec
-	expectRejected(k8sClient.Update(ctx, object), field)
+	expectRejectedByValueRule(k8sClient.Update(ctx, object), field)
 }
 
 // getControlPlaneSpec reads the stored spec of an object.
@@ -243,7 +267,9 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 				Expect(k8sClient.Create(ctx, object)).To(Succeed())
 
 				object.Object["spec"] = controlPlaneSpecWith(change.field, change.value)
-				expectRejected(k8sClient.Update(ctx, object), "spec."+change.field)
+				err := k8sClient.Update(ctx, object)
+				expectRejected(err, "spec."+change.field)
+				Expect(err.Error()).To(ContainSubstring("spec." + change.field + " " + immutableFieldMessage))
 			})
 		}
 
