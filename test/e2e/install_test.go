@@ -92,13 +92,29 @@ func kubectl(args ...string) *exec.Cmd {
 	return command("kubectl", args...)
 }
 
-// ensureScratchNamespace creates the namespace for what the tests create, unless it exists.
+// serviceAccountTimeout bounds the wait for the default ServiceAccount of a new namespace.
+const serviceAccountTimeout = time.Minute
+
+// ensureScratchNamespace creates the namespace for what the tests create, unless it exists, and waits until it can
+// hold Pods. The ServiceAccount controller creates the default ServiceAccount of a namespace a moment after the
+// namespace, and the API server refuses a Pod that names no ServiceAccount until it exists.
 func ensureScratchNamespace(t *testing.T) {
 	t.Helper()
-	if _, err := output(kubectl("get", "namespace", scratchNamespace)); err == nil {
-		return
+	if _, err := output(kubectl("get", "namespace", scratchNamespace)); err != nil {
+		mustOutput(t, kubectl("create", "namespace", scratchNamespace))
 	}
-	mustOutput(t, kubectl("create", "namespace", scratchNamespace))
+	deadline := time.Now().Add(serviceAccountTimeout)
+	for {
+		out, err := output(kubectl("-n", scratchNamespace, "get", "serviceaccount", "default"))
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("namespace %s has no default ServiceAccount after %s: %v\n%s",
+				scratchNamespace, serviceAccountTimeout, err, out)
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // operatorLog returns everything the operator has logged, including what a container logged before a restart.
