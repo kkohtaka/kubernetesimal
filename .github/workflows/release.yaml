@@ -2,7 +2,8 @@ name: release
 
 # Step two of a release: when a new version appears in the changelog on the main branch, publish it. That is the
 # container image, the install manifests, a tag, and a GitHub release with the notes of that version. A version that
-# already has a tag is left alone, so the workflow is safe to run again. See docs/releasing.md.
+# already has a release is left alone, and a tag left by a failed run is reused, so the workflow is safe to run again.
+# See docs/releasing.md.
 
 on:
   push:
@@ -22,6 +23,11 @@ jobs:
 
     runs-on: ubuntu-24.04
 
+    # The tag is pushed with the release deploy key. The tag ruleset lets only the owner and deploy keys create a v*
+    # tag, and this key is the only deploy key of the repository, so an agent cannot create a release tag. The key is a
+    # secret of this environment, which only the main branch can use, so no pull request can read it.
+    environment: release
+
     permissions:
       contents: write
       packages: write
@@ -40,7 +46,7 @@ jobs:
             echo "The changelog has no version yet."
             exit 0
           fi
-          if gh release view "${version}" > /dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/${version}" > /dev/null; then
+          if gh release view "${version}" > /dev/null 2>&1; then
             echo "${version} is already released."
             exit 0
           fi
@@ -64,9 +70,21 @@ jobs:
         if: ${{ steps.version.outputs.version != '' }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
         run: |
           make --no-print-directory -s release-manifest VERSION="${VERSION}" > install.yaml
+          # A run that pushed the tag but failed before the release left the tag behind; reuse it.
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" > /dev/null; then
+            key="${RUNNER_TEMP}/release-deploy-key"
+            install -m 600 /dev/null "${key}"
+            printf '%s\n' "${DEPLOY_KEY}" > "${key}"
+            curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "${RUNNER_TEMP}/known_hosts"
+            git tag "${VERSION}" "${GITHUB_SHA}"
+            GIT_SSH_COMMAND="ssh -i ${key} -o IdentitiesOnly=yes -o UserKnownHostsFile=${RUNNER_TEMP}/known_hosts -o StrictHostKeyChecking=yes" \
+              git push "git@github.com:${GITHUB_REPOSITORY}.git" "refs/tags/${VERSION}"
+            rm -f "${key}"
+          fi
           gh release create "${VERSION}" install.yaml \
-            --target "${GITHUB_SHA}" \
+            --verify-tag \
             --title "${VERSION}" \
             --notes-file ".changes/${VERSION}.md"

@@ -54,6 +54,11 @@ says so. The owner exempts such a pull request by putting the `skip-changelog` l
    the image as `ghcr.io/kkohtaka/kubernetesimal/kubernetesimal:<version>` and as `latest`, and creates the tag and
    the GitHub release with `install.yaml` attached.
 
+   The tag is pushed with the release deploy key, the only deploy key of the repository. The tag ruleset lets only
+   the owner and deploy keys create a `v*` tag, so an agent cannot create one by mistake. The private key is the
+   secret `RELEASE_DEPLOY_KEY` of the environment `release`, which only the main branch can use. Tags cannot be moved,
+   and releases are immutable once published.
+
 The same preparation works from a checkout, which is how an agent does it:
 
 ```bash
@@ -67,8 +72,8 @@ workflow opens with the repository's own token do not trigger CI.
 
 ### If publishing fails
 
-The `release` workflow skips a version that already has a tag or a GitHub release, and publishes the image before it
-creates either. Running it again after a failure is therefore safe: re-run the failed run from the Actions tab.
+The `release` workflow skips a version that already has a GitHub release, reuses a tag that a failed run left
+behind, and publishes the image before it creates either. Running it again after a failure is therefore safe: re-run the failed run from the Actions tab.
 
 ## Installing a release
 
