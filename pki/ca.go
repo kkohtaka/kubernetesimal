@@ -42,7 +42,29 @@ const DefaultKeySize = 4096
 type Option func(*options)
 
 type options struct {
-	keySize int
+	keySize  int
+	validity time.Duration
+	now      func() time.Time
+}
+
+// WithValidity makes a certificate valid for a duration from the time it is created. A duration of zero or less means
+// the default, ten years.
+func WithValidity(d time.Duration) Option {
+	return func(o *options) {
+		if d > 0 {
+			o.validity = d
+		}
+	}
+}
+
+// WithClock makes a certificate valid from the time that now returns instead of the current time. A nil function means
+// the current time.
+func WithClock(now func() time.Time) Option {
+	return func(o *options) {
+		if now != nil {
+			o.now = now
+		}
+	}
 }
 
 // WithKeySize makes the RSA private key have a size in bits. A size of zero means DefaultKeySize.
@@ -54,8 +76,18 @@ func WithKeySize(bits int) Option {
 	}
 }
 
+// window returns when a certificate becomes valid and when it stops being valid: from the time of the clock, for the
+// validity, or for ten years by default.
+func (o *options) window() (time.Time, time.Time) {
+	notBefore := o.now()
+	if o.validity > 0 {
+		return notBefore, notBefore.Add(o.validity)
+	}
+	return notBefore, notBefore.AddDate(10, 0, 0)
+}
+
 func newOptions(opts []Option) *options {
-	o := &options{keySize: DefaultKeySize}
+	o := &options{keySize: DefaultKeySize, now: time.Now}
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -65,6 +97,8 @@ func newOptions(opts []Option) *options {
 // CreateCACertificateAndPrivateKey creates a pair of self-signed certificate and private key for certificate authority
 // with the specified common name.
 func CreateCACertificateAndPrivateKey(name string, opts ...Option) ([]byte, []byte, error) {
+	o := newOptions(opts)
+	notBefore, notAfter := o.window()
 	ca := &x509.Certificate{
 		SerialNumber: big.NewInt(2019),
 		Subject: pkix.Name{
@@ -73,15 +107,15 @@ func CreateCACertificateAndPrivateKey(name string, opts ...Option) ([]byte, []by
 		Issuer: pkix.Name{
 			CommonName: name,
 		},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().AddDate(10, 0, 0),
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
 		IsCA:                  true,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
 	}
 
-	caPrivKey, err := rsa.GenerateKey(rand.Reader, newOptions(opts).keySize)
+	caPrivKey, err := rsa.GenerateKey(rand.Reader, o.keySize)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,6 +151,8 @@ func CreateClientCertificateAndPrivateKey(
 	caPrivKey *rsa.PrivateKey,
 	opts ...Option,
 ) ([]byte, []byte, error) {
+	o := newOptions(opts)
+	notBefore, notAfter := o.window()
 	cert := &x509.Certificate{
 		SerialNumber: big.NewInt(2019),
 		Subject: pkix.Name{
@@ -125,15 +161,15 @@ func CreateClientCertificateAndPrivateKey(
 		Issuer: pkix.Name{
 			CommonName: name,
 		},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().AddDate(10, 0, 0),
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
 		IsCA:                  false,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
 	}
 
-	certPrivKey, err := rsa.GenerateKey(rand.Reader, newOptions(opts).keySize)
+	certPrivKey, err := rsa.GenerateKey(rand.Reader, o.keySize)
 	if err != nil {
 		return nil, nil, err
 	}
