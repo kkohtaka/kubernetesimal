@@ -295,7 +295,7 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 		for _, name := range []string{
 			"a",
 			"a1",
-			"control-plane-1",
+			"my-control-plane-1",
 			"a" + strings.Repeat("b", 52),
 		} {
 			It(fmt.Sprintf("[CP-008] [CP-007] is accepted with the name %q", name), func() {
