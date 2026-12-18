@@ -134,6 +134,12 @@ the owner's to overrule before the specification is approved.
        the fields that a writer owns, which the Go types cannot express: a field without `omitempty`, such as
        `phase`, is always sent.
 
+17. **A ready member is listed in the EndpointSlice within 30 seconds, also after its address comes back
+    (ETCD-035).** Decided by the owner on 2026-12-18 for issue #436: the bound is 30 seconds, the same as ETCD-047. A
+    member whose VirtualMachineInstance reports no address for a moment is removed from the EndpointSlice, as today,
+    rather than kept with the address it last had, and it is listed again as soon as the address is back, which the
+    bound guarantees.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -166,6 +172,25 @@ hand-written EndpointSlice. It makes readiness follow the readiness probe of the
 and not etcd, so it would send clients to members where etcd is not running. It is not chosen.
 
 The same lookup of members, restricted to the namespace, is used by the probe of ETCD-042.
+
+#### When the address of a member changes (ETCD-035)
+
+The `Etcd` reconciler builds the EndpointSlice from objects it reads on every pass, but a pass runs only when the
+`Etcd` object, an object it owns, or an `EtcdNode` changes. The address of a member lives in the status of its
+VirtualMachineInstance, which none of these watches sees. When the address disappears just as the member becomes
+ready, the pass that the readiness causes leaves the member out, and nothing causes another (issue #436).
+
+The reconciler gets a watch on VirtualMachineInstances. A VirtualMachineInstance is mapped to its `Etcd` object
+through the `EtcdNode` that is its controller owner: the handler reads that `EtcdNode` from the cache and maps it with
+the labels that `etcdOfNode` already reads. A VirtualMachineInstance without such an owner, or whose `EtcdNode` is
+gone, maps to nothing. A predicate lets through creations, deletions, and updates where the IPv4 addresses that
+`getIPv4Addresses` returns differ between the old and the new object, so that the frequent other updates of a
+VirtualMachineInstance's status do not cause passes. The deletion timestamp, which the EndpointSlice also reads, is
+let through as well.
+
+The watch alone meets ETCD-035, so the reconciler does not requeue while a member has no address: the address coming
+back is an update that the watch sees. The operator already has the verbs `get`, `list`, and `watch` on
+VirtualMachineInstances for the `EtcdNode` controller, so neither the permissions nor the API change.
 
 ### Reconciling when members change (ETCD-047, ETCD-048)
 
@@ -548,6 +573,7 @@ writing the status of the objects the operator creates.
 | ETCD-030, ETCD-032, ETCD-033 | envtest | Checks the Service and the endpoints. |
 | ETCD-031 | end-to-end | Connects from a Pod. |
 | ETCD-034 | envtest | Two objects with one name in two namespaces. |
+| ETCD-035 | envtest | Makes a member ready and waits for its ready endpoint, then removes the IPv4 address from the status of the fake VirtualMachineInstance and checks that the endpoint goes, then puts the address back, and then a different one, and checks that the endpoint is listed with it within 30 seconds. Between the steps it checks that the `Etcd` object and the `EtcdNode` have not changed, so that only the watch of the VirtualMachineInstance can explain the update. Written first, the test fails before the change. |
 | ETCD-040 to ETCD-048 | envtest | The fake etcd client decides what the probes see. The time limits are checked with the real intervals. |
 | ETCD-049 | envtest | The fake etcd client records the deadline of each request for the member list, and the suite records the errors that the operator logs. |
 | ETCD-050 to ETCD-052 | envtest and end-to-end | envtest checks the order of calls. End-to-end checks the member list. |
@@ -617,6 +643,10 @@ specification stays `approved` until the last of them sets it to `implemented`:
 Steps 2 and 3 put the list markers in place but do not close the race yet: a merge patch replaces a list as a whole
 whatever its markers say. Until step 4 merges, the prober can overwrite `NameConflict` with an older list. The
 reconciler writes it again on its next pass, so it comes back, but it can flicker.
+
+The decision of issue #436 (decision 17) is implemented in one more pull request: the test of ETCD-035, committed
+first, the watch of VirtualMachineInstances in the `Etcd` reconciler, and a change file of the kind `Fixed`. It sets
+the specification to `implemented` again.
 
 ## Risks
 
