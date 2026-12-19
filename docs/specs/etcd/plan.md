@@ -150,9 +150,9 @@ the owner's to overrule before the specification is approved.
 19. **An upgrade keeps the earlier members, and the operator logs in to them as `fedora` (ETCD-123 to ETCD-125).**
     Decided by the owner on 2026-12-19 for issue #473, as it was recommended: running members are kept and not
     replaced, the operator logs in to each member as the user that its own cloud-config set up, an existing cluster
-    moves off `fedora` by any change that replaces its members, and the release notes say so. v0.1.0 has been released, so clusters with earlier
-    members exist. Replacing every member at the upgrade would roll every cluster at a time that nobody chose, which
-    is what [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) rejects for images, and asking users to
+    moves off `fedora` by any change that replaces its members, and the release notes say so. v0.1.0 has been
+    released, so clusters with earlier members exist. Replacing every member at the upgrade would roll every cluster
+    at a time that nobody chose, which is what [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) rejects for images, and asking users to
     delete their clusters loses their data. Keeping the members needs no work in them: the operator logs in to a
     member only to set it up and to run the best-effort leave script, and an earlier member that is set up is never
     logged in to again except for that script. The cost is that the operator keeps knowing the user `fedora` for
@@ -641,7 +641,17 @@ states the requirements on an image, and the reference image is what CI tests ag
   rename.
 
 **Whether the operator works on Ubuntu 26.04.** Issue #473 asked this before the specification is approved, because
-the operator had only run on Fedora and etcdadm is no longer maintained. RESULT_PLACEHOLDER
+the operator had only run on Fedora and etcdadm is no longer maintained. It does, and the answer does not depend on
+what replaces etcdadm. On 2026-12-19 the end-to-end tests ran on the local dev machine against
+`quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a`, with
+`main` changed in two lines that were not kept: the boot image, and the user in `ssh/session.go` set to `ubuntu`, the
+default user of that image. Every test of three members passed: forming the cluster, client certificates, host
+keys, adding members one at a time, the replacement after a change of `spec.version` with the data kept, removing
+members, a member whose virtual machine does not answer, and deletion. So did every test of one member but one,
+ETCD-015, whose client Pod could not pull its image from Docker Hub because the network of the machine failed at the
+time; the same check passed for each of the three members. etcdadm, its download of etcd, systemd, cloud-init with
+the host keys, and the OpenSSH 10.2 server of the image worked as they do on Fedora. Step 2 below repeats this with
+the login user, in CI.
 
 ### Seams for tests
 
