@@ -1,0 +1,3 @@
+kind: Added
+body: 'A ControlPlane object waits for the Etcd object that it names to exist and be ready, and then gets the etcd client certificate of its API server in the Secret <name>-apiserver-etcd-client, signed by the authority of the Etcd object, which is not changed. Only the oldest ControlPlane object on an Etcd object gets it: the others wait with the condition Available False and the reason EtcdInUse, and the next one goes on once it is gone. While a control plane waits for its Etcd object, Available is False with the reason WaitingForEtcd. No component of the control plane is run yet.'
+time: 2026-12-19T09:25:36.696299934Z

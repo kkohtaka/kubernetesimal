@@ -30,6 +30,9 @@ import (
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -40,10 +43,34 @@ import (
 // ReconcilerFieldManager is the field manager under which the reconciler writes the status of a ControlPlane object.
 const ReconcilerFieldManager = "kubernetesimal-controlplane-reconciler"
 
-// ownedStatus returns the fields of a status that the reconciler writes. It writes none yet: the readiness, the
-// version, the initialization, and the conditions come with the parts of the control plane that they report on.
-func ownedStatus(_ *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
-	return ac.ControlPlaneStatus()
+// ownedStatus returns the fields of a status that the reconciler writes: the condition Available. The readiness, the
+// version, and the initialization come with the parts of the control plane that they report on.
+func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
+	owned := ac.ControlPlaneStatus()
+	if condition := meta.FindStatusCondition(
+		status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
+	); condition != nil {
+		owned.WithConditions(metav1ac.Condition().
+			WithType(condition.Type).
+			WithStatus(condition.Status).
+			WithObservedGeneration(condition.ObservedGeneration).
+			WithLastTransitionTime(condition.LastTransitionTime).
+			WithReason(condition.Reason).
+			WithMessage(condition.Message))
+	}
+	return owned
+}
+
+// withAvailable sets the condition Available of a status to False, with a reason and a message. Its last transition
+// time changes only when its value does.
+func withAvailable(status *kubernetesimalv1alpha1.ControlPlaneStatus, generation int64, reason, message string) {
+	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
+		Type:               kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
+		Status:             metav1.ConditionFalse,
+		ObservedGeneration: generation,
+		Reason:             reason,
+		Message:            message,
+	})
 }
 
 // updateStatus writes the fields of a status that the reconciler owns.

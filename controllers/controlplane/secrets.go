@@ -260,17 +260,24 @@ func tlsData(certificate, key []byte, err error) (map[string][]byte, error) {
 
 // authorityOf parses the certificate and the private key of the Secret of an authority.
 func authorityOf(secret *corev1.Secret) (*x509.Certificate, *rsa.PrivateKey, error) {
-	keyPair, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
+	return parseAuthority(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey],
+		"the authority in the Secret "+secret.Name)
+}
+
+// parseAuthority parses the certificate and the private key of an authority in PEM. what names the authority in an
+// error.
+func parseAuthority(certificatePEM, keyPEM []byte, what string) (*x509.Certificate, *rsa.PrivateKey, error) {
+	keyPair, err := tls.X509KeyPair(certificatePEM, keyPEM)
 	if err != nil {
-		return nil, nil, fmt.Errorf("unable to read the authority in the Secret %s: %w", secret.Name, err)
+		return nil, nil, fmt.Errorf("unable to read %s: %w", what, err)
 	}
 	certificate, err := x509.ParseCertificate(keyPair.Certificate[0])
 	if err != nil {
-		return nil, nil, fmt.Errorf("unable to read the authority in the Secret %s: %w", secret.Name, err)
+		return nil, nil, fmt.Errorf("unable to read %s: %w", what, err)
 	}
 	key, ok := keyPair.PrivateKey.(*rsa.PrivateKey)
 	if !ok {
-		return nil, nil, errors.New("the key of the authority in the Secret " + secret.Name + " is not an RSA key")
+		return nil, nil, errors.New("the key of " + what + " is not an RSA key")
 	}
 	return certificate, key, nil
 }
