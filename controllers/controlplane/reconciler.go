@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +45,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
@@ -65,6 +67,8 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes/finalizers,verbs=update
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch
 //+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 
 // waitDelay is how long the reconciler waits before it looks again for something that it waits for, such as an
 // object that is in the way and that the reconciler does not watch.
@@ -125,6 +129,11 @@ func (r *Reconciler) doReconcile(
 		return status, notOwnedAsRequeue(err)
 	}
 
+	// The endpoint does not wait for the etcd cluster or for a replica of the API server (CP-051).
+	if err := r.reconcileEndpoint(ctx, obj, spec); err != nil {
+		return status, notOwnedAsRequeue(err)
+	}
+
 	// Only one control plane gets the etcd cluster of an Etcd object (CP-023).
 	holder, err := r.etcdHolder(ctx, obj, spec)
 	if err != nil {
@@ -137,23 +146,42 @@ func (r *Reconciler) doReconcile(
 		return status, errors.NewRequeueError("waiting for the etcd cluster").WithDelay(waitDelay)
 	}
 
-	// Nothing that needs the etcd cluster is created before the Etcd object is ready (CP-020).
-	authority, waiting, err := r.readyEtcd(ctx, obj, spec)
+	// Once the API server has been started, it is neither stopped nor changed because of the Etcd object (CP-020):
+	// the Deployment keeps the authority of the etcd cluster that it was started with.
+	deployment, err := k8s_deployment.Get(ctx, r.Client, obj, obj.GetName()+apiServerServiceSuffix,
+		obj.GetNamespace())
 	if err != nil {
-		return status, err
+		return status, notOwnedAsRequeue(err)
 	}
-	if authority == nil {
-		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd, waiting)
-		return status, errors.NewRequeueError(waiting).WithDelay(waitDelay)
+	var etcdAuthority *corev1.SecretKeySelector
+	if deployment != nil {
+		etcdAuthority = etcdAuthorityOfDeployment(deployment)
+	}
+	if etcdAuthority == nil {
+		// Nothing that needs the etcd cluster is created before the Etcd object is ready (CP-020).
+		authority, waiting, err := r.readyEtcd(ctx, obj, spec)
+		if err != nil {
+			return status, err
+		}
+		if authority == nil {
+			withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd,
+				waiting)
+			return status, errors.NewRequeueError(waiting).WithDelay(waitDelay)
+		}
+		etcdAuthority = authority.certificate
 	}
 
-	if err := r.reconcileEtcdClient(ctx, obj, authority); err != nil {
+	if err := r.reconcileEtcdClient(ctx, obj, spec); err != nil {
 		return status, notOwnedAsRequeue(err)
 	}
 
-	// The API server is not started yet, so it does not answer.
+	if err := r.reconcileAPIServer(ctx, obj, spec, etcdAuthority); err != nil {
+		return status, notOwnedAsRequeue(err)
+	}
+
+	// Whether the API server answers is not asked yet.
 	withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady,
-		"the API server has not been started")
+		"the API server has not been asked whether it is ready")
 	return status, nil
 }
 
@@ -183,6 +211,14 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		).
 		Owns(
 			&corev1.Secret{},
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
+		Owns(
+			&corev1.Service{},
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
+		Owns(
+			&appsv1.Deployment{},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
 		// The others on the same Etcd object, for the one that goes on when the one that has it is gone (CP-023).
