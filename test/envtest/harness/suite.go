@@ -68,6 +68,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/expectations"
+	"github.com/kkohtaka/kubernetesimal/controllers/controlplane"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcd"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
@@ -167,6 +168,14 @@ func startManager() {
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 		Tracer: tracer,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+
+	// For the same reason, the control planes have keys of 2048 bits.
+	gomega.ExpectWithOffset(1, (&controlplane.Reconciler{
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Tracer:  tracer,
+		KeySize: 2048,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
 	ctx, cancel := context.WithCancel(suiteCtx)
