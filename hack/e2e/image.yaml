@@ -1,5 +1,6 @@
-# The boot image of the etcd virtual machines in the end-to-end tests: the Fedora cloud image that the operator was
-# developed against, imported by the Containerized Data Importer. hack/e2e/image.sh applies this.
+# The boot image of the etcd virtual machines in the end-to-end tests: a Fedora cloud image, imported by the
+# Containerized Data Importer from a containerDisk of the KubeVirt project. hack/e2e/image.sh applies this, with
+# BOOT_IMAGE replaced by the image of hack/e2e/boot-image/Dockerfile, where the image is pinned.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -15,8 +16,8 @@ metadata:
     cdi.kubevirt.io/storage.bind.immediate.requested: "true"
 spec:
   source:
-    http:
-      url: https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/37/Cloud/x86_64/images/Fedora-Cloud-Base-37-1.7.x86_64.qcow2
+    registry:
+      url: docker://BOOT_IMAGE
   pvc:
     accessModes:
       - ReadWriteOnce

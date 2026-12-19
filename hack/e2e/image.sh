@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Installs the Containerized Data Importer into the cluster of the current kubeconfig, and imports the boot image of
 # the etcd virtual machines into the namespace where the end-to-end tests of docs/specs/etcd create Etcd objects. See
-# hack/e2e/image.yaml for the image, and the preconditions in docs/specs/etcd/spec.md for what it has to be.
+# hack/e2e/boot-image/Dockerfile for the image, hack/e2e/image.yaml for how it is imported, and the preconditions in
+# docs/specs/etcd/spec.md for what it has to be.
 #
 # It runs after the operator is installed: the operator does not need the importer, see INST-002, only the Etcd
 # objects that the tests create need an image.
 #
-# It can run again on a cluster that has the importer and the image already.
+# It can run again on a cluster that has the importer and the image already. When the image of the cluster is not the
+# one pinned, it is imported again.
 #
 # Usage: image.sh
 #
@@ -41,9 +43,33 @@ if [ "${installed}" != "${CDI_VERSION}" ]; then
   exit 1
 fi
 
+# The image of the FROM line, which Dependabot keeps up to date.
+boot_image=$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*$/\1/p' hack/e2e/boot-image/Dockerfile)
+if [ -z "${boot_image}" ]; then
+  echo "hack/e2e/boot-image/Dockerfile names no image." >&2
+  exit 1
+fi
+# The importer does not take a reference with both a tag and a digest. The tag only tells Dependabot the version.
+if [[ "${boot_image}" == *@* ]]; then
+  name=${boot_image%@*}
+  if [[ "${name##*/}" == *:* ]]; then
+    name=${name%:*}
+  fi
+  boot_image=${name}@${boot_image#*@}
+fi
+manifest=$(sed "s|BOOT_IMAGE|${boot_image}|" hack/e2e/image.yaml)
+
+# The source of a DataVolume cannot be changed, so a reused cluster with another image imports the pinned one again.
+imported=$(kubectl -n e2e-etcd get datavolume fedora -o jsonpath='{.spec.source.registry.url}' 2>/dev/null || true)
+if kubectl -n e2e-etcd get datavolume fedora >/dev/null 2>&1 && [ "${imported}" != "docker://${boot_image}" ]; then
+  echo "The cluster has another boot image${imported:+ (${imported})}. Importing ${boot_image} again."
+  kubectl -n e2e-etcd delete datavolume fedora --timeout=5m
+  kubectl -n e2e-etcd wait persistentvolumeclaim fedora --for=delete --timeout=5m
+fi
+
 # The webhook of the importer can refuse requests for a moment after it reports that it is available.
 for attempt in $(seq 1 12); do
-  if kubectl apply -f hack/e2e/image.yaml; then
+  if kubectl apply -f - <<<"${manifest}"; then
     break
   fi
   if [ "${attempt}" -eq 12 ]; then
