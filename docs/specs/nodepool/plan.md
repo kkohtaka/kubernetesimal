@@ -106,8 +106,10 @@ The internal kinds of node pools carry the `BootImage` down to the internal node
 `WithEphemeralVolumeSource`, and the node controller picks one by the source. A containerDisk volume is ephemeral
 by nature, and a PersistentVolumeClaim is used as an ephemeral volume, which gives NP-011 and NP-012. A missing
 claim is detected before the virtual machine is created, and the controller watches PersistentVolumeClaims, mapped
-to the node pools that name them, for NP-013. Because the virtual machine never mounts the claim itself (an
-ephemeral volume reads it at start-up), NP-014 holds as it does for etcd; the test makes sure of it.
+to the node pools that name them, for NP-013. An ephemeral volume keeps reading the claim as the backing image
+of its overlay while the virtual machine runs, so the claim is in use by the Pod of the virtual machine, and the
+protection of claims in use by Kubernetes keeps a deleted claim in `Terminating` until the last such Pod is gone.
+That gives NP-014; the end-to-end test makes sure of it.
 
 ### Checking the image (NP-020 to NP-022)
 
