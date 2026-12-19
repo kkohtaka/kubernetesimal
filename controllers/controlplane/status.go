@@ -1,0 +1,73 @@
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+package controlplane
+
+import (
+	"context"
+	"fmt"
+
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
+)
+
+// ReconcilerFieldManager is the field manager under which the reconciler writes the status of a ControlPlane object.
+const ReconcilerFieldManager = "kubernetesimal-controlplane-reconciler"
+
+// ownedStatus returns the fields of a status that the reconciler writes. It writes none yet: the readiness, the
+// version, the initialization, and the conditions come with the parts of the control plane that they report on.
+func ownedStatus(_ *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
+	return ac.ControlPlaneStatus()
+}
+
+// updateStatus applies the fields of a status that the reconciler owns, unless they are as the object that was read
+// already has them. A status of an object that is gone is not written, and is no error.
+func (r *Reconciler) updateStatus(
+	ctx context.Context,
+	cp *kubernetesimalv1alpha1.ControlPlane,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+) error {
+	want := ownedStatus(status)
+	if apiequality.Semantic.DeepEqual(want, ownedStatus(&cp.Status)) {
+		return nil
+	}
+	if err := r.Status().Apply(
+		ctx,
+		ac.ControlPlane(cp.Name, cp.Namespace).WithStatus(want),
+		client.FieldOwner(ReconcilerFieldManager),
+		client.ForceOwnership,
+	); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("unable to apply the status: %w", err)
+	}
+	log.FromContext(ctx).V(2).Info("Status was updated.")
+	return nil
+}

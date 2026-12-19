@@ -39,6 +39,38 @@ rules:
 - apiGroups:
   - kubernetesimal.kkohtaka.org
   resources:
+  - controlplanes
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - kubernetesimal.kkohtaka.org
+  resources:
+  - controlplanes/finalizers
+  - etcdnodedeployments/finalizers
+  - etcdnodes/finalizers
+  - etcdnodesets/finalizers
+  - etcds/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - kubernetesimal.kkohtaka.org
+  resources:
+  - controlplanes/status
+  - etcdnodedeployments/status
+  - etcdnodes/status
+  - etcdnodesets/status
+  - etcds/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - kubernetesimal.kkohtaka.org
+  resources:
   - etcdnodedeployments
   - etcdnodes
   - etcdnodesets
@@ -51,26 +83,6 @@ rules:
   - patch
   - update
   - watch
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodedeployments/finalizers
-  - etcdnodes/finalizers
-  - etcdnodesets/finalizers
-  - etcds/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodedeployments/status
-  - etcdnodes/status
-  - etcdnodesets/status
-  - etcds/status
-  verbs:
-  - get
-  - patch
-  - update
 - apiGroups:
   - kubevirt.io
   resources:
