@@ -40,12 +40,9 @@ const ControlPlaneVersion = "v1.37.0"
 
 // NewControlPlane creates a ControlPlane object that names an Etcd object of its namespace and has the service
 // network serviceCIDR.
-//
-// Each change is applied to the object before it is created.
 func NewControlPlane(
 	ctx context.Context,
 	namespace, name, etcdName, serviceCIDR string,
-	changes ...func(*kubernetesimalv1alpha1.ControlPlane),
 ) *kubernetesimalv1alpha1.ControlPlane {
 	cp := kubernetesimalv1alpha1.ControlPlane{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
@@ -54,9 +51,6 @@ func NewControlPlane(
 			EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: etcdName},
 			ServiceCIDR: serviceCIDR,
 		},
-	}
-	for _, change := range changes {
-		change(&cp)
 	}
 	gomega.ExpectWithOffset(1, K8sClient.Create(ctx, &cp)).To(gomega.Succeed())
 	return &cp

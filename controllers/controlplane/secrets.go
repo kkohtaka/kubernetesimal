@@ -131,26 +131,11 @@ func (r *Reconciler) reconcileSecrets(
 
 	name := obj.GetName()
 
-	clusterAuthority, err := r.ensureSecret(ctx, obj, name+clusterAuthoritySuffix, corev1.SecretTypeTLS,
-		func() (map[string][]byte, error) {
-			return tlsData(pki.CreateCertificateAuthority(clusterAuthorityName, r.keyOptions()...))
-		})
+	clusterAuthority, caCert, caKey, err := r.ensureAuthority(ctx, obj, name+clusterAuthoritySuffix, clusterAuthorityName)
 	if err != nil {
 		return err
 	}
-	caCert, caKey, err := authorityOf(clusterAuthority)
-	if err != nil {
-		return err
-	}
-
-	frontProxyAuthority, err := r.ensureSecret(ctx, obj, name+frontProxyAuthoritySuffix, corev1.SecretTypeTLS,
-		func() (map[string][]byte, error) {
-			return tlsData(pki.CreateCertificateAuthority(frontProxyAuthorityName, r.keyOptions()...))
-		})
-	if err != nil {
-		return err
-	}
-	proxyCert, proxyKey, err := authorityOf(frontProxyAuthority)
+	_, proxyCert, proxyKey, err := r.ensureAuthority(ctx, obj, name+frontProxyAuthoritySuffix, frontProxyAuthorityName)
 	if err != nil {
 		return err
 	}
@@ -209,6 +194,26 @@ func (r *Reconciler) reconcileSecrets(
 		}
 	}
 	return nil
+}
+
+// ensureAuthority returns the Secret of an authority of a control plane, which it creates as ensureSecret does, with
+// the certificate and the private key of the authority.
+func (r *Reconciler) ensureAuthority(
+	ctx context.Context,
+	obj client.Object,
+	name, commonName string,
+) (*corev1.Secret, *x509.Certificate, *rsa.PrivateKey, error) {
+	secret, err := r.ensureSecret(ctx, obj, name, corev1.SecretTypeTLS, func() (map[string][]byte, error) {
+		return tlsData(pki.CreateCertificateAuthority(commonName, r.keyOptions()...))
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	certificate, key, err := authorityOf(secret)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return secret, certificate, key, nil
 }
 
 // ensureSecret returns the Secret of a control plane with a name. When there is none, it creates one with the type and
