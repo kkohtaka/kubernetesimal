@@ -34,15 +34,14 @@ Done:
   compatibility, and vulnerability checks. See [ADR 0001](adr/0001-specification-driven-development.md).
 - The release process, built on [Changie](https://changie.dev): change files, the check that requires them, and the
   workflows that publish a version. See [ADR 0002](adr/0002-releases.md) and [Releasing](releasing.md).
+- The dependencies updated: Kubernetes libraries, controller-runtime, KubeVirt, OpenTelemetry, Ginkgo v2, and Go
+  itself ([#287](https://github.com/kkohtaka/kubernetesimal/issues/287)). Dependabot proposes every update again, with
+  the families grouped. See [ADR 0008](adr/0008-dependency-updates-after-the-planned-update.md).
 
 Remaining:
 
-- Update the dependencies: Kubernetes libraries, controller-runtime, KubeVirt, OpenTelemetry, Ginkgo v2, and Go
-  itself. **This waits for the tests of M1**, which are the safety net for it.
-  [ADR 0004](adr/0004-dependency-updates-and-vulnerability-alerts.md) says what happens to Dependabot's pull requests
-  and alerts in the meantime, and which exceptions in its configuration this update removes.
 - Write a README that explains what the project is and how to try it.
-- Cut the first release. This waits for M1 as well: the install manifests do not work as they are, and on a stock
+- Cut the first release. This waits for M1: the install manifests do not work as they are, and on a stock
   cluster the `Etcd` object never becomes ready.
 
 **Exit criteria:**

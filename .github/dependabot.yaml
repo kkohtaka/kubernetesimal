@@ -1,5 +1,5 @@
 # What Dependabot proposes, and what is done with its pull requests and alerts, is decided in
-# docs/adr/0004-dependency-updates-and-vulnerability-alerts.md.
+# docs/adr/0008-dependency-updates-after-the-planned-update.md.
 version: 2
 updates:
   - package-ecosystem: github-actions
