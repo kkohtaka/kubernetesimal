@@ -140,6 +140,23 @@ the owner's to overrule before the specification is approved.
     rather than kept with the address it last had, and it is listed again as soon as the address is back, which the
     bound guarantees.
 
+18. **The login user is `kubernetesimal` (ETCD-120).** Chosen while drafting for issue #473, and put to the owner.
+    It names the operator, it cannot clash with the system user `etcd` that etcdadm and the packages of
+    distributions create, and the node pools of M4 can use the same user. The alternatives were `etcd`, which clashes,
+    and a shorter name. The name is fixed, not a field of the API, as
+    [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) decides. The cloud-config sets up no other user:
+    the default user of the image is not created at all (ETCD-122), so the key of the cluster and the console password
+    of ETCD-023 belong to one user on every image.
+19. **An upgrade keeps the earlier members, and the operator logs in to them as `fedora` (ETCD-123 to ETCD-125).**
+    Chosen while drafting for issue #473, and put to the owner. v0.1.0 has been released, so clusters with earlier
+    members exist. Replacing every member at the upgrade would roll every cluster at a time that nobody chose, which
+    is what [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) rejects for images, and asking users to
+    delete their clusters loses their data. Keeping the members needs no work in them: the operator logs in to a
+    member only to set it up and to run the best-effort leave script, and an earlier member that is set up is never
+    logged in to again except for that script. The cost is that the operator keeps knowing the user `fedora` for
+    earlier members, until they are all gone. Removing that knowledge is a change of this specification of its own,
+    after a release whose notes say that earlier members have to be replaced first.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -542,6 +559,88 @@ The added `initialization` field and the optional `phase` are not incompatible.
 - The errors that are swallowed in the two rollout controllers are returned.
 - Each controller that talks to virtual machines gets more than one worker.
 
+### The login user (ETCD-023, ETCD-120 to ETCD-125)
+
+Today the cloud-config of a member lists no users. cloud-init then creates the default user of the image, gives it
+the top-level `ssh_authorized_keys` and the top-level `password`, and the operator logs in as `fedora`, the name
+fixed in `ssh/session.go`. The user data of a member is the Secret `userdata-<member>`, which is created once and
+never updated, and the virtual machine is always created from it, also when it is created again.
+
+**The cloud-config.** `controllers/etcdnode/templates/cloud-init.tmpl` lists one user and drops the top-level
+`password` and `ssh_authorized_keys`:
+
+```yaml
+#cloud-config
+users:
+- name: kubernetesimal
+  shell: /bin/bash
+  sudo: ALL=(ALL) NOPASSWD:ALL
+  lock_passwd: true
+  ssh_authorized_keys:
+  - ssh-rsa AAAA...
+chpasswd:
+  expire: false
+  users:                 # only when spec.loginPasswordSecretKeySelector is set
+  - name: kubernetesimal
+    password: "..."
+    type: text
+ssh_pwauth: false
+```
+
+`users` without the entry `default` keeps cloud-init from creating the default user of the image (ETCD-122). Without
+the top-level `ssh_authorized_keys`, and with `disable_root` left at its default, cloud-init gives `root` no key
+that runs a command. `lock_passwd: true` locks the password when the user is created, in the module `users-groups`,
+and `chpasswd` sets the password later, in the module `set-passwords`, which replaces the locked entry. The password
+is quoted as it is today. The name of the user is a constant of the package `controllers/etcdnode`, and so is the
+name `fedora` of decision 19.
+
+**Which user the operator logs in as.** The `EtcdNode` controller writes the name of the login user into the
+annotation `kubernetesimal.kkohtaka.org/login-user` of the Secret `userdata-<member>` when it creates it. Before it
+runs a script on a member, it reads the annotation from that Secret: a Secret without it was created by an earlier
+version, and the user is `fedora` (ETCD-124). The annotation is not an API: it is read only by the operator, from a
+Secret that the operator owns, and the specification does not mention it. It is used instead of parsing the
+cloud-config because it says what the operator meant, not what a template happened to render. A Secret that the
+operator does not own is not read, as ETCD-101 already says.
+
+**SSH.** `ssh.StartSSHConnection` and `ssh.Runner.Run` take the user as a parameter, next to the login key and the
+host key, and `CommandRunner` in `controllers/etcdnode/reconciler.go` with them. `provisionEtcdMember` and
+`runLeaveScript` pass the user that they read. The fake command runner of the envtest harness records the user of
+each call, as it records the host key.
+
+**Members that exist when the operator is upgraded (ETCD-123).** Nothing in the template of the `EtcdNodeDeployment`
+changes, so the upgrade starts no replacement. The user data of a member is not updated, so an earlier member keeps
+the cloud-config that it booted from, and a virtual machine that is created again for it boots from that one too.
+Members that are added later get a new Secret, with the login user and the annotation (ETCD-125).
+
+**The scripts.** `start-cluster.sh`, `join-cluster.sh`, and `leave-cluster.sh` are run with `sudo` as today, and do
+not depend on the user. They use `bash`, `curl`, and systemd, which the requirements on an image name.
+
+### The reference image
+
+The reference image for etcd members is Ubuntu 26.04 LTS, from the containerDisks of the KubeVirt project
+(`quay.io/containerdisks/ubuntu:26.04`), pinned by digest, as
+[ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) decides. The specification does not name it: it
+states the requirements on an image, and the reference image is what CI tests against them.
+
+- `hack/e2e/boot-image/Dockerfile` names it in its `FROM` line, with the tag `26.04` and the digest, and the
+  `docker` entry of `.github/dependabot.yaml` for that directory proposes new digests as it does for Fedora today.
+  Whether Dependabot refreshes a digest under an unchanged tag is one of the open points of ADR 0009: the first
+  republished image shows it. If it does not, a scheduled workflow that compares digests and opens an issue is
+  proposed in an issue of its own, since it is a change of `.github/`.
+- `hack/e2e/image.yaml`, `hack/e2e/image.sh`, `hack/e2e/reset.sh`, and `test/e2e/etcd_test.go` rename the
+  DataVolume and the PersistentVolumeClaim of the boot image from `fedora` to `boot-image`, so that the name does not
+  depend on the distribution. `image.sh` already imports the image again when the source of a reused cluster
+  differs; it also deletes a DataVolume named `fedora` that a reused cluster still has.
+- `config/samples/kubernetesimal_v1alpha1_etcd.yaml` imports the same image, by digest, under the name
+  `ubuntu-26-04`, and its comment on the password no longer mentions `fedora`.
+- `README.md` describes the image by the requirements on an image and names the reference image, instead of "such
+  as a Fedora Cloud image".
+- The control plane probe of `hack/e2e/controlplane-probe.sh` uses the boot image of `image.sh` and follows the
+  rename.
+
+**Whether the operator works on Ubuntu 26.04.** Issue #473 asked this before the specification is approved, because
+the operator had only run on Fedora and etcdadm is no longer maintained. RESULT_PLACEHOLDER
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -567,7 +666,7 @@ writing the status of the objects the operator creates.
 | ETCD-019 | envtest | A certificate from an authority that the suite makes the operating system trust is refused, through the cluster Service and for a single member. |
 | ETCD-020, ETCD-021 | end-to-end | Reads the member list and the version from the cluster. |
 | ETCD-022 | envtest | Checks how the virtual machine references the claim. |
-| ETCD-023, ETCD-024 | envtest | Checks the cloud-init data that the virtual machine is given. For ETCD-023 that is the password of the default user, which the preconditions of the specification say is `fedora`. Logging in is not tested. |
+| ETCD-024 | envtest | Checks the cloud-init data that the virtual machine is given. ETCD-023 has a row of its own below. |
 | ETCD-025 | envtest and end-to-end | envtest controls when a fake member becomes ready and counts the members. |
 | ETCD-026 | envtest and unit test | envtest creates the Secret late, and in a second case creates it without the key and adds the key late. The `k8s/secret` package tests the error for a missing key. |
 | ETCD-030, ETCD-032, ETCD-033 | envtest | Checks the Service and the endpoints. |
@@ -597,9 +696,22 @@ writing the status of the objects the operator creates.
 | ETCD-111 | envtest | With the operator running against the real API server, the fake client between them holds back the write of one writer once it has been computed, the test makes the other writer write a field of its own meanwhile, and then lets the held write through: what the API server answers it with still shows the other writer's fields. Once for the prober writing `Ready` while the reconciler writes `NameConflict`, and once the reverse. Each held writer changes a condition of its own, otherwise a merge patch passes the test too. A second test reads `metadata.managedFields` and checks the names of the two managers, some of the fields of each, and that they own disjoint fields. Two cases without a claim do the same for `EtcdNode`. Written first, the tests fail before the change. |
 | ETCD-112, ETCD-113 | envtest | A schema test in `api/v1alpha1` rejects a condition without a reason. The existing cases of ETCD-017, ETCD-018, ETCD-041, ETCD-042, ETCD-049, and ETCD-103 also check the reason, `lastTransitionTime`, and `observedGeneration`. |
 | ETCD-114, ETCD-045 | envtest | The existing tests of the phases, and a case where `Ready` goes back to `False` and the field stays `true`. |
+| ETCD-023 | envtest and end-to-end | envtest checks the cloud-config: `chpasswd.users` sets the password of the login user in plain text and does not expire it, and without the Secret no password is set anywhere in the cloud-config, which is today's second test. End to end logs in to a member as the login user over SSH from a Pod, reads the entry of the login user in `/etc/shadow` with `sudo`, and checks it against the password with the salt that it contains, for an `Etcd` object with the Secret and one without, where the entry is locked. Logging in on the console is not tested, as before. |
+| ETCD-120, ETCD-122 | envtest and end-to-end | envtest parses the cloud-config: `users` has exactly one entry, the login user, without `default`, with the public key of ETCD-012 as its only key, `sudo` without a password, and `/bin/bash`, and there is no top-level `ssh_authorized_keys` or `password`. End to end runs from a Pod with the private key of ETCD-012: as the login user, `sudo -n true` succeeds and `getent passwd kubernetesimal` names `/bin/bash`, and the authorized keys of the user hold one key; as `root` and as the default user of the reference image, `ubuntu`, no command runs, and `getent passwd ubuntu` finds no user. |
+| ETCD-121 | envtest and unit test | The fake command runner records the user of every call, for setting up and for the leave script. The `ssh` package tests that its test server sees the user that it is given. |
+| ETCD-123 | envtest | Builds a cluster of three members, stops the manager, removes the annotation of the login user from the user data Secrets, so that the members look like earlier members, and starts the manager again. Checks that the UIDs of the virtual machines and of the `EtcdNode` objects stay the same, and that no member is added or removed, for longer than a reconciliation takes. |
+| ETCD-124 | envtest | As ETCD-123, but one member is not set up yet when the manager stops: the fake KubeVirt keeps its virtual machine from running. After the restart it is set up with the user `fedora`, and becomes ready. Then `spec.replicas` is decreased, and the leave script of an earlier member is run as `fedora`. |
+| ETCD-125 | envtest | Continues the test of ETCD-123: `spec.replicas` is increased, and the new member has a cloud-config as in ETCD-120 and ETCD-122 and is set up as the login user. A second case changes `spec.version`, and every new member is set up as the login user. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
-login and the preconditions under "Background" are not verified automatically.
+login on the console and the preconditions under "Background" are not verified automatically. The requirements on
+an image are verified by the end-to-end tests for the reference image only; ETCD-120 to ETCD-122 check the parts
+that the operator relies on.
+
+An upgrade from v0.1.0 is not an end-to-end test, since it would need a second boot image whose default user is
+`fedora` in every run. The tests of ETCD-123 to ETCD-125 make earlier members by removing the annotation, which is
+the only thing that tells the operator apart. The pull request that implements them also upgrades a cluster from the
+released v0.1.0 once by hand on the local dev machine, on Fedora 45, and records the result in its description.
 
 ## Order of work
 
@@ -648,6 +760,27 @@ The decision of issue #436 (decision 17) is implemented in one more pull request
 first, the watch of VirtualMachineInstances in the `Etcd` reconciler, and a change file of the kind `Fixed`. It sets
 the specification to `implemented` again.
 
+The decisions of issue #473 (decisions 18 and 19) are implemented in two more pull requests, after this
+specification. The specification stays `approved` until the second of them sets it to `implemented`:
+
+1. **The login user.** The tests of ETCD-023 (envtest), ETCD-120 to ETCD-125, and of the `ssh` package, committed
+   first. Then the cloud-config, the annotation, the user as a parameter of the command runner and of the `ssh`
+   package, and the manual upgrade from v0.1.0. The end-to-end tests still boot Fedora 45, where the operator no longer
+   uses the user `fedora`, which shows that nothing else depends on it. No API or permission change. A change file
+   of the kind `Changed` that says which user the operator logs in as, that the default user of the image is no
+   longer created, that the console password belongs to `kubernetesimal`, and that existing members keep `fedora`
+   until a change of the version, the image, or the password Secret replaces them.
+2. **The reference image.** The move of the end-to-end tests and the sample to Ubuntu 26.04 by digest, the rename of
+   the boot image, the `README.md`, and the end-to-end tests of ETCD-023, ETCD-120, and ETCD-122. A change file of
+   the kind `Changed` that names the reference image in the sample. Sets the specification to `implemented`.
+
+Step 2 depends on step 1, because the operator cannot log in to an Ubuntu image before it creates its own user.
+
+After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
+which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue
+of its own for the owner to request. Fedora 45, which the end-to-end tests use today, is the natural second
+distribution.
+
 ## Risks
 
 - **etcdadm.** Whether it sets up client certificate authentication, what addresses it advertises, and how its
@@ -663,3 +796,7 @@ the specification to `implemented` again.
   correctness. The precondition in the specification says that the image does not do this.
 - **The size of step 8.** It rewrites the core of two controllers. It is also where most of the code that was
   copied from upstream and never exercised goes away.
+- **cloud-init on the images.** That `users` without `default` creates no default user, that `chpasswd.users`
+  replaces the password that `lock_passwd` locked, and that `root` gets no usable key are known from the
+  documentation of cloud-init. The end-to-end tests of step 2 check all three on the reference image, and step 1
+  shows the first and the login on Fedora 45.

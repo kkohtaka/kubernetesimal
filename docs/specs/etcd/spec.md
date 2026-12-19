@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: draft
 ---
 
 # etcd clusters
@@ -39,12 +39,28 @@ These are preconditions, not requirements. When one does not hold, the behavior 
   network with KubeVirt's bridge binding. Not every plugin does, see
   [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md).
 - `spec.imagePersistentVolumeClaimRef` names a PersistentVolumeClaim in the namespace of the `Etcd` object that holds
-  a bootable disk image for the `amd64` architecture. The image runs cloud-init and an SSH server, and has systemd
-  and `curl`. Its default user, the one that cloud-init sets up and whose password and SSH keys a cloud-config sets
-  when it names no user, is `fedora`, and that user may use `sudo` without a password.
-- The SSH server of the image supports Ed25519 host keys, and it starts accepting connections only after cloud-init
-  has installed the host keys that the cloud-config gives it.
+  a disk image that meets the [requirements on an image](#requirements-on-an-image).
 - The virtual machines can download from `github.com`.
+
+### Requirements on an image
+
+These are preconditions too: the operator relies on them, and does not check them. They name no distribution, as
+[ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) directs. The reference image, which the end-to-end
+tests and the sample use, is named in the [plan](plan.md#the-reference-image), not here.
+
+- The image boots on the `amd64` architecture as a KubeVirt virtual machine whose disks are virtio disks, and runs
+  systemd.
+- The image runs cloud-init, which reads the cloud-config of the virtual machine from the NoCloud data source, and
+  supports in it: `users` with `name`, `ssh_authorized_keys`, `sudo`, `shell`, and `lock_passwd`; `chpasswd` with
+  `expire` and `users`, where a password is given in plain text; `ssh_pwauth`; `ssh_keys` and `ssh_deletekeys`; and
+  `write_files`. cloud-init 22.3 or later does.
+- The image has no user named `kubernetesimal`, the login user of ETCD-120.
+- The image has an SSH server that supports Ed25519 host keys, and starts accepting connections only after
+  cloud-init has installed the host keys that the cloud-config gives it.
+- The image has `sudo`, `bash`, and `curl`.
+
+An earlier member (see [Terms](#terms)) booted from an image that met the preconditions of the version that created
+it, which included a default user `fedora` that may use `sudo` without a password. ETCD-124 relies on that.
 
 ### Terms
 
@@ -61,6 +77,11 @@ These are preconditions, not requirements. When one does not hold, the behavior 
   virtual machine (the VirtualMachineInstance `<member>`), the Secret `userdata-<member>` that holds its cloud-init
   data, the Secret `ssh-host-keypair-<member>`, and the Service `<member>`, where `<member>` is the name of the
   member. The objects of the internal kinds are not among them, see [Out of scope](#out-of-scope).
+- The **login user** is the user `kubernetesimal` that the operator creates in the virtual machine of a member, see
+  ETCD-120.
+- An **earlier member** is a member whose virtual machine was created by a version of the operator that did not
+  create the login user, which is v0.1.0 and every version before it. Such a version logged in as the user `fedora`,
+  the default user of the images it supported.
 - An object is **owned by the operator** when its `metadata.ownerReferences` has an entry with `controller: true`
   that names the `Etcd` object, for the objects whose names are derived from the name of the `Etcd` object, or the
   internal object of the member, for the objects of a member. These are the entries that the operator sets when it
@@ -124,8 +145,9 @@ objects are in the namespace of that object.
 - **ETCD-022**: The virtual machine of a member boots from a copy of the image in the PersistentVolumeClaim of
   `spec.imagePersistentVolumeClaimRef`. The operator does not write to that PersistentVolumeClaim, and several
   members use it at the same time.
-- **ETCD-023**: When `spec.loginPasswordSecretKeySelector` is set, the user `fedora` can log in on the console of a
-  member's virtual machine with the password in that Secret key. When it is not set, no password is set.
+- **ETCD-023**: When `spec.loginPasswordSecretKeySelector` is set, the login user of ETCD-120 can log in on the
+  console of a member's virtual machine with the password in that Secret key. When it is not set, the operator sets
+  no password for any user.
 - **ETCD-024**: The SSH server of a member's virtual machine does not accept passwords, whether or not
   `spec.loginPasswordSecretKeySelector` is set.
 - **ETCD-025**: Members are added to the cluster one at a time. The operator starts adding the next member only after
@@ -329,6 +351,33 @@ specification could not be replaced, not even after the user fixes the specifica
   an expected name that it does not own. The deletion or the removal completes while that object is still there, and
   the object stays as it is.
 
+### The login user
+
+The operator does not rely on the default user of an image, which differs between distributions. It creates a user
+of its own, as [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) decides.
+
+- **ETCD-120**: The virtual machine of every member that the operator creates has the login user, `kubernetesimal`,
+  which cloud-init creates from the cloud-config that the operator gives the virtual machine. The public key of
+  ETCD-012 is the only key in the authorized keys of the login user, the login user can run any command as `root`
+  with `sudo` without being asked for a password, and its login shell is `/bin/bash`.
+- **ETCD-121**: The operator logs in over SSH to the virtual machine of a member that is not an earlier member as the
+  login user, and as no other user.
+- **ETCD-122**: The cloud-config of a member that the operator creates sets up no user other than the login user. The
+  default user of the image, the one that cloud-init creates when a cloud-config does not list its users, is not
+  created, and with the private key of ETCD-012 no user other than the login user can run a command over SSH.
+- **ETCD-123**: When the operator is upgraded from a version that did not create the login user, the earlier members
+  are kept. No member is replaced or removed, and no virtual machine is created again, because of the upgrade.
+- **ETCD-124**: The operator logs in over SSH to an earlier member as the user `fedora`, as the version that created
+  it did. An earlier member that had not been set up when the operator was upgraded is set up, and becomes ready.
+- **ETCD-125**: Every member that the operator adds after the upgrade, because `spec.replicas` is increased or
+  because members are replaced (ETCD-060), satisfies ETCD-120 to ETCD-122, also in a cluster whose other members are
+  earlier members.
+
+Note: the operator does not replace earlier members by itself, by ETCD-123, so a cluster that was created before the
+upgrade keeps relying on the user `fedora` until its members are replaced. Any change of ETCD-060 replaces them all,
+for example the move from a Fedora image to the reference image of the [plan](plan.md#the-reference-image). A
+cluster that is created after the upgrade has no earlier members.
+
 ## API changes
 
 - `spec.replicas` gets the minimum 1 in the schema. It was 0. An object with zero replicas is no longer accepted.
@@ -357,6 +406,9 @@ specification could not be replaced, not even after the user fixes the specifica
   sets it on an `Etcd` object. It becomes optional so that the part of the operator that checks health can write its
   own fields without the phase, which it does not own (ETCD-111).
 
+ETCD-120 to ETCD-125 change no API: the login user is created through the cloud-config that the operator already
+gives each virtual machine, and its name is fixed.
+
 ETCD-090 to ETCD-094 change no API: the Secret of ETCD-091 has a name that is derived from the name of the member, and
 no status field names it.
 
@@ -372,9 +424,24 @@ ETCD-103 needs the operator to record events. It gets the permission to create a
 ETCD-110 to ETCD-114 need no new permission: the operator already has the verb `patch` on the status of every kind,
 which is what server-side apply uses.
 
+ETCD-120 to ETCD-125 need no new permission: the operator already creates and reads the Secret that holds the
+cloud-init data of a member.
+
 ## Differences from the current behavior
 
-The code meets every requirement above, and each of them is claimed by a test that passes.
+The code meets every requirement above except the ones in the table below, and each requirement that it meets is
+claimed by a test that passes.
+
+| Requirement | Today |
+|---|---|
+| ETCD-023 | The password is set for the default user of the image, through the top-level `password` of the cloud-config. |
+| ETCD-120, ETCD-122 | The cloud-config lists no users, so cloud-init creates the default user of the image and gives it the public key of ETCD-012. No user `kubernetesimal` exists. |
+| ETCD-121 | The operator logs in as `fedora` to every member: the user is fixed in `ssh/session.go`. |
+| ETCD-123, ETCD-124 | Hold, since nothing changes for any member and every member is logged in to as `fedora`, but no test claims them. |
+| ETCD-125 | A member that is added after an upgrade is set up like every other member: as in the rows of ETCD-120 to ETCD-122. |
+
+The rows of ETCD-023 and ETCD-120 to ETCD-125 were added on 2026-12-19 for issue #473, when the owner decided in
+[ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) that the operator creates its own login user.
 
 The table of differences was last checked against the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on
 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of ETCD-090 and ETCD-091 were removed on 2026-12-10, when the
@@ -434,5 +501,11 @@ on them staying this way.
 
 ## Open questions
 
-None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
+- **The name of the login user (ETCD-120).** `kubernetesimal` was chosen while drafting, see decision 18 of the
+  [plan](plan.md#decisions). The owner has been asked.
+- **What an upgrade does to an existing cluster (ETCD-123 to ETCD-125).** Keeping the earlier members, and logging
+  in to them as `fedora` until they are replaced, was chosen while drafting, see decision 19 of the
+  [plan](plan.md#decisions). The owner has been asked.
+
+Otherwise none. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
 overruled.
