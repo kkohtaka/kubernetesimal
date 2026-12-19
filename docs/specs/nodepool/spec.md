@@ -101,14 +101,15 @@ unspecified, except for what the check of NP-020 detects. The contract names no 
 
 ### The boot image of etcd members
 
-The issue that asked for this specification also asked whether `Etcd` gets the same boot source. It does, as a
-revision of the [etcd specification](../etcd/spec.md) in M2, together with the revision that replaces the user
-`fedora` with a user that the operator creates (ADR 0009). That revision adds `spec.bootImage` of the same type to
-`Etcd`, next to `spec.imagePersistentVolumeClaimRef`. The base image that etcd members boot is a containerDisk of
+The issue that asked for this specification also asked whether `Etcd` gets the same boot source. The owner decided
+on 2026-12-19 that it does, as a revision of the [etcd specification](../etcd/spec.md) in M2, together with the
+revision that replaces the user `fedora` with a user that the operator creates (ADR 0009,
+[#473](https://github.com/kkohtaka/kubernetesimal/issues/473)). That revision adds `spec.bootImage` of the same type
+to `Etcd`, next to `spec.imagePersistentVolumeClaimRef`, which is kept until the API is promoted to `v1beta1`. The base image that etcd members boot is a containerDisk of
 `quay.io/containerdisks` (ADR 0009), which the end-to-end tests and the sample today import into a
 PersistentVolumeClaim first. With a containerDisk as the boot source that step goes away. Doing it in M2, not here,
 keeps this specification free of changes to an implemented specification, and keeps the move of etcd members to the
-Ubuntu base image a single change. The [plan](plan.md#decisions) records the options.
+Ubuntu base image a single change. The [plan](plan.md#decided-by-the-owner) records the options.
 
 ### Terms
 

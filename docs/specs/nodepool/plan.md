@@ -8,68 +8,75 @@ drain. It is based on [ADR 0009](../../adr/0009-os-images-of-the-virtual-machine
 
 ## Decisions
 
-These were decided while drafting. Each one is a choice between behaviors that a user can observe, so each one is
-the owner's to overrule before the specification is approved.
+### Decided by the owner
 
-1. **A new specification, written in parts.** The issue asks for this part in the specification of node pools,
-   which did not exist yet. Writing the whole of node pools first would hold up the boot image, which the experiment
+1. **A new specification, written in parts.** Decided by the owner on 2026-12-19, as proposed. The issue asks for
+   this part in the specification of node pools, which did not exist yet. Writing the whole of node pools first would hold up the boot image, which the experiment
    of [#476](https://github.com/kkohtaka/kubernetesimal/issues/476) and the image pipeline of
    [#477](https://github.com/kkohtaka/kubernetesimal/issues/477) depend on. So `docs/specs/nodepool/spec.md` starts
    with the boot image, and the rest of node pools is added to it by later revisions, with requirements numbered
    after these. The kind is called `NodePool`, after the words of the roadmap. Like `Etcd`, it is the only kind that
    users create; the Deployment, Set, and Node kinds under it are internal.
-2. **One field, `spec.bootImage`, with exactly one of two sources (NP-001).** A union rather than two optional
+2. **`Etcd` gets the same boot source, in a revision of the etcd specification in M2.** Decided by the owner on
+   2026-12-19: option A, added by the revision of the etcd specification that replaces the user `fedora`
+   ([#473](https://github.com/kkohtaka/kubernetesimal/issues/473)), and `spec.imagePersistentVolumeClaimRef` is kept
+   until `v1beta1`. The issue asked to decide whether `Etcd` gets it. The options were:
+   - **(A, decided) Yes, in M2.** The revision that replaces the user `fedora` (ADR 0009) adds `spec.bootImage` of
+     the same type to `Etcd`. `spec.imagePersistentVolumeClaimRef` stays, as the other way to say the same, and the
+     two are mutually exclusive, until the promotion to `v1beta1` in M6 removes it. The base image of etcd members
+     is the Ubuntu containerDisk of `quay.io/containerdisks`, pinned by digest, so the import into a
+     PersistentVolumeClaim that the end-to-end tests and the sample do today goes away. The change is one
+     revision, and the end-to-end tests move to the Ubuntu base image once.
+   - **(B, rejected) Yes, in this specification.** It would revise an implemented specification and change the
+     `Etcd` API in a pull request about node pools, and the end-to-end tests would switch their boot source now and
+     their base image again in M2.
+   - **(C, rejected) No.** `Etcd` keeps only the PersistentVolumeClaim, and every user of an etcd cluster keeps
+     importing the containerDisk first. Two ways to name an image in one API.
+
+### Decided while drafting
+
+These were decided while drafting. Each one is a choice between behaviors that a user can observe, so each one is
+the owner's to overrule before the specification is approved.
+
+3. **One field, `spec.bootImage`, with exactly one of two sources (NP-001).** A union rather than two optional
    fields at the top level, so that a third source, such as a DataVolume or an image of an immutable operating
    system, can be added without a new top-level field. `bootImage` rather than `image`, so that it is not mistaken
    for a container image of a component. The names inside follow KubeVirt (`containerDisk.image`) and this API
    (`persistentVolumeClaim.name`, the existing `LocalPersistentVolumeClaimReference`).
-3. **A containerDisk only by digest (NP-002).** ADR 0009 says that images are immutable and that a containerDisk is
+4. **A containerDisk only by digest (NP-002).** ADR 0009 says that images are immutable and that a containerDisk is
    referenced by digest. A tag in front of the digest is allowed, because it tells a reader which version the digest
    is, and Dependabot can update a reference of the form `name:tag@sha256:...`. The container runtime pulls by the
    digest and ignores the tag.
-4. **The reference may change, including its kind (NP-004).** "Immutable" is about the image behind a reference,
+5. **The reference may change, including its kind (NP-004).** "Immutable" is about the image behind a reference,
    not about the field: changing the field is how a user rolls out a new image.
-5. **A PersistentVolumeClaim keeps working as it does for etcd (NP-011).** The virtual machine boots from an
+6. **A PersistentVolumeClaim keeps working as it does for etcd (NP-011).** The virtual machine boots from an
    ephemeral volume on top of the claim, as ETCD-022 does. No DataVolume, and no copy that outlives the node.
-6. **The operator checks the image before a node joins (NP-020 to NP-022).** ADR 0009 warns that a contract and a
+7. **The operator checks the image before a node joins (NP-020 to NP-022).** ADR 0009 warns that a contract and a
    reference image drift apart unless something tests the contract. The check makes the core of the contract
    visible where it matters, on the image the user actually chose: a node with the wrong kubelet does not join, and
    the condition says why, instead of a `Node` that never becomes ready. It checks only what is cheap to check over
    SSH and is the most likely mistake: cgroup v2, containerd, and the versions of the kubelet and kubeadm.
-7. **The kubelet and kubeadm match the version of the control plane exactly.** The issue says "of the Kubernetes
+8. **The kubelet and kubeadm match the version of the control plane exactly.** The issue says "of the Kubernetes
    version of the cluster". `spec.version` of a control plane cannot change before M6 (CP-006), so an exact match
    cannot strand a running node pool. M6, which upgrades the control plane first and the node image afterwards, has
    to relax the check to the version skew that Kubernetes allows. That is a revision of NP-020 in M6.
-8. **A failed node is kept, and no second one is made from the same image (NP-021, NP-022).** It can be inspected,
+9. **A failed node is kept, and no second one is made from the same image (NP-021, NP-022).** It can be inspected,
    and a broken image does not fill the management cluster with virtual machines.
-9. **Replacement adds before it removes, one node at a time (NP-031).** Surge one, unavailable zero, as ETCD-061
-   does for etcd and as the defaults of a Deployment nearly do. A replacement then never lowers the capacity of the
-   workload cluster, and a broken image stops at one node (NP-032), which ADR 0009 asks for. A faster rollout with a
-   configurable surge can be added later.
-10. **Draining evicts through the Eviction API, waits without a time limit, and skips DaemonSet and static Pods
+10. **Replacement adds before it removes, one node at a time (NP-031).** Surge one, unavailable zero, as ETCD-061
+    does for etcd and as the defaults of a Deployment nearly do. A replacement then never lowers the capacity of the
+    workload cluster, and a broken image stops at one node (NP-032), which ADR 0009 asks for. A faster rollout with a
+    configurable surge can be added later.
+11. **Draining evicts through the Eviction API, waits without a time limit, and skips DaemonSet and static Pods
     (NP-040 to NP-042).** This is what `kubectl drain --ignore-daemonsets --delete-emptydir-data` does, and the
     default of Cluster API, whose `nodeDrainTimeout` is unset by default. Pods that no controller owns are evicted
     too: they would be lost with the node anyway. A time limit trades a stuck rollout for a broken
     PodDisruptionBudget, which is the user's to decide, so it can be added as a field when someone asks for it.
-11. **A node that is not ready is not waited on (NP-041).** Its kubelet may never confirm that a Pod has stopped,
+12. **A node that is not ready is not waited on (NP-041).** Its kubelet may never confirm that a Pod has stopped,
     so waiting for Pods to terminate would stop the replacement of exactly the node that most needs it. Evicting it
     still respects PodDisruptionBudgets. This is what Cluster API does for unreachable nodes.
-12. **One condition, `BootImageUpToDate` (NP-050).** It says whether the pool runs the image the user asked for, and
+13. **One condition, `BootImageUpToDate` (NP-050).** It says whether the pool runs the image the user asked for, and
     if not, why. The rest of the status of a node pool comes with the revisions that add the rest of the kind. The
     condition follows the shape of the conditions of the control plane (CP-064).
-13. **`Etcd` gets the same boot source, in a revision of the etcd specification in M2.** The issue asks to decide
-    whether `Etcd` gets it. The options were:
-    - **(A, chosen) Yes, in M2.** The revision that replaces the user `fedora` (ADR 0009) adds `spec.bootImage` of
-      the same type to `Etcd`. `spec.imagePersistentVolumeClaimRef` stays, as the other way to say the same, and the
-      two are mutually exclusive, until the promotion to `v1beta1` in M6 removes it. The base image of etcd members
-      is the Ubuntu containerDisk of `quay.io/containerdisks`, pinned by digest, so the import into a
-      PersistentVolumeClaim that the end-to-end tests and the sample do today goes away. The change is one
-      revision, and the end-to-end tests move to the Ubuntu base image once.
-    - **(B) Yes, in this specification.** It would revise an implemented specification and change the `Etcd` API
-      in a pull request about node pools, and the end-to-end tests would switch their boot source now and their
-      base image again in M2.
-    - **(C) No.** `Etcd` keeps only the PersistentVolumeClaim, and every user of an etcd cluster keeps importing the
-      containerDisk first. Two ways to name an image in one API.
 
 ## Design
 
@@ -183,7 +190,7 @@ the next revision of this specification. The order is:
 4. Implement both together, test first: the `BootImage` type and its validation (NP-001 to NP-005) first, since
    they are self-contained, then the internal kinds and the booting, the check, the replacement, and the drain,
    each step leaving the tests passing.
-5. The revision of the etcd specification in M2 adds `spec.bootImage` to `Etcd` (decision 13).
+5. The revision of the etcd specification in M2 adds `spec.bootImage` to `Etcd` (decision 2).
 
 ## Risks
 
