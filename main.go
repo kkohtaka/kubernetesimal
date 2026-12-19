@@ -51,6 +51,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/expectations"
+	"github.com/kkohtaka/kubernetesimal/controllers/controlplane"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcd"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
@@ -238,6 +239,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		Tracer: provider.Tracer("etcdnodedeployment-reconciler"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EtcdNodeDeployment")
+		return 1
+	}
+	if err = (&controlplane.Reconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Tracer: provider.Tracer("controlplane-controller"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")
 		return 1
 	}
 	//+kubebuilder:scaffold:builder
