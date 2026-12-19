@@ -131,11 +131,11 @@ func availableOf(ctx context.Context, namespace, name string) func() (*metav1.Co
 	}
 }
 
-// haveCondition matches a condition with a status and a reason.
-func haveCondition(status metav1.ConditionStatus, reason string) OmegaMatcher {
+// haveFalse matches a condition whose status is False, with a reason.
+func haveFalse(reason string) OmegaMatcher {
 	return And(
 		Not(BeNil()),
-		HaveField("Status", status),
+		HaveField("Status", metav1.ConditionFalse),
 		HaveField("Reason", reason),
 	)
 }
@@ -230,7 +230,7 @@ func handshakeWithClientAuthentication(
 		return err
 	}
 	var netErr net.Error
-	if readErr != nil && !errors.Is(readErr, io.EOF) && !(errors.As(readErr, &netErr) && netErr.Timeout()) {
+	if readErr != nil && !errors.Is(readErr, io.EOF) && (!errors.As(readErr, &netErr) || !netErr.Timeout()) {
 		return fmt.Errorf("the client failed: %w", readErr)
 	}
 	return nil
@@ -315,7 +315,7 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 
 		By("waiting while the Etcd object does not exist")
 		Eventually(availableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-			Should(haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+			Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 		By("creating the Secrets that do not wait for the Etcd object")
 		for _, suffix := range suffixes {
 			harness.WaitForSecret(ctx, namespace, "first"+suffix)
@@ -332,14 +332,14 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 		))
 		Consistently(noEtcdClient, 5*time.Second, harness.Interval).Should(BeFalse())
 		Expect(availableOf(ctx, namespace, "first")()).
-			To(haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+			To(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 
 		By("making the Etcd object ready")
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		waitForEtcdReady(ctx, e)
 		Eventually(noEtcdClient, time.Minute, harness.Interval).Should(BeTrue())
 		Expect(availableOf(ctx, namespace, "first")()).NotTo(
-			haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 
 		By("checking that nothing changed the ControlPlane object")
 		var current kubernetesimalv1alpha1.ControlPlane
@@ -363,7 +363,7 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 
 		By("reading the condition of the younger one")
 		Eventually(availableOf(ctx, namespace, "alpha"), harness.Timeout, harness.Interval).Should(And(
-			haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
+			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
 			HaveField("Message", ContainSubstring("zeta")),
 		))
 		By("checking that the younger one gets no etcd client certificate and the older one is not affected")
@@ -372,7 +372,7 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 		}, 5*time.Second, harness.Interval).Should(BeFalse())
 		Expect(harness.WaitForSecret(ctx, namespace, "zeta"+etcdClientSuffix).Data).To(Equal(holderClient.Data))
 		Expect(availableOf(ctx, namespace, "zeta")()).NotTo(
-			haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
+			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
 
 		By("deleting the older one")
 		Expect(harness.K8sClient.Delete(ctx, &kubernetesimalv1alpha1.ControlPlane{
@@ -386,7 +386,7 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 			return secretExists(ctx, namespace, "alpha"+etcdClientSuffix)
 		}, time.Minute, harness.Interval).Should(BeTrue())
 		Expect(availableOf(ctx, namespace, "alpha")()).NotTo(
-			haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
+			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
 	})
 
 	It("[CP-023] gives the etcd cluster to the ControlPlane object whose name comes first in byte order, among "+
@@ -404,12 +404,12 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 			}
 
 			Eventually(availableOf(ctx, ns, "zeta"), harness.Timeout, harness.Interval).Should(And(
-				haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
+				haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
 				HaveField("Message", ContainSubstring("alpha")),
 			))
 			// The Etcd object does not exist, so the one that has the etcd cluster waits for it.
 			Eventually(availableOf(ctx, ns, "alpha"), harness.Timeout, harness.Interval).
-				Should(haveCondition(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+				Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 			return
 		}
 	})
