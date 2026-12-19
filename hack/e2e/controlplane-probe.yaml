@@ -1,0 +1,286 @@
+# A control plane started by hand, for the measurement of issue #438: kube-apiserver, kube-controller-manager, and
+# kube-scheduler as Deployments of two replicas each, on the Etcd object "probe", with the names, Secrets, and
+# arguments of the plan of docs/specs/controlplane. hack/e2e/controlplane-probe.sh creates the Secrets and applies
+# this file with KUBERNETES_VERSION replaced. It is not a test and not what the operator is going to create: no
+# operator code reads it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: probe-apiserver
+  namespace: e2e-etcd
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: probe
+    app.kubernetes.io/component: apiserver
+  ports:
+    - name: https
+      port: 6443
+      targetPort: 6443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: probe-apiserver
+  namespace: e2e-etcd
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: probe
+      app.kubernetes.io/component: apiserver
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: probe
+        app.kubernetes.io/component: apiserver
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: probe
+                    app.kubernetes.io/component: apiserver
+      containers:
+        - name: kube-apiserver
+          image: registry.k8s.io/kube-apiserver:KUBERNETES_VERSION
+          command:
+            - kube-apiserver
+            - --advertise-address=$(POD_IP)
+            - --secure-port=6443
+            - --etcd-servers=https://probe.e2e-etcd.svc:2379
+            - --etcd-cafile=/etc/kubernetes/etcd-ca/tls.crt
+            - --etcd-certfile=/etc/kubernetes/etcd-client/tls.crt
+            - --etcd-keyfile=/etc/kubernetes/etcd-client/tls.key
+            - --tls-cert-file=/etc/kubernetes/tls/tls.crt
+            - --tls-private-key-file=/etc/kubernetes/tls/tls.key
+            - --client-ca-file=/etc/kubernetes/ca/tls.crt
+            - --service-account-key-file=/etc/kubernetes/sa/tls.crt
+            - --service-account-signing-key-file=/etc/kubernetes/sa/tls.key
+            - --service-account-issuer=https://kubernetes.default.svc.cluster.local
+            - --requestheader-client-ca-file=/etc/kubernetes/proxy-ca/tls.crt
+            - --requestheader-allowed-names=front-proxy-client
+            - --requestheader-username-headers=X-Remote-User
+            - --requestheader-group-headers=X-Remote-Group
+            - --requestheader-extra-headers-prefix=X-Remote-Extra-
+            - --proxy-client-cert-file=/etc/kubernetes/front-proxy-client/tls.crt
+            - --proxy-client-key-file=/etc/kubernetes/front-proxy-client/tls.key
+            - --service-cluster-ip-range=10.96.0.0/16
+            - --authorization-mode=Node,RBAC
+            - --enable-admission-plugins=NodeRestriction
+            - --allow-privileged=true
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          ports:
+            - name: https
+              containerPort: 6443
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /readyz
+              port: 6443
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            # The binary of kube-apiserver in its image has the file capability CAP_NET_BIND_SERVICE. Without that
+            # capability in the bounding set, it cannot be executed at all: "exec /usr/local/bin/kube-apiserver:
+            # operation not permitted". Port 6443 does not need it, but the exec does.
+            capabilities:
+              drop: [ALL]
+              add: [NET_BIND_SERVICE]
+          volumeMounts:
+            - { name: etcd-ca, mountPath: /etc/kubernetes/etcd-ca, readOnly: true }
+            - { name: etcd-client, mountPath: /etc/kubernetes/etcd-client, readOnly: true }
+            - { name: tls, mountPath: /etc/kubernetes/tls, readOnly: true }
+            - { name: ca, mountPath: /etc/kubernetes/ca, readOnly: true }
+            - { name: sa, mountPath: /etc/kubernetes/sa, readOnly: true }
+            - { name: proxy-ca, mountPath: /etc/kubernetes/proxy-ca, readOnly: true }
+            - { name: front-proxy-client, mountPath: /etc/kubernetes/front-proxy-client, readOnly: true }
+      volumes:
+        # The certificates of the authorities are mounted without their private keys.
+        - name: etcd-ca
+          secret: { secretName: ca-probe, defaultMode: 0440, items: [{ key: tls.crt, path: tls.crt }] }
+        - name: etcd-client
+          secret: { secretName: probe-apiserver-etcd-client, defaultMode: 0440 }
+        - name: tls
+          secret: { secretName: probe-apiserver-tls, defaultMode: 0440 }
+        - name: ca
+          secret: { secretName: probe-ca, defaultMode: 0440, items: [{ key: tls.crt, path: tls.crt }] }
+        - name: sa
+          secret: { secretName: probe-sa, defaultMode: 0440 }
+        - name: proxy-ca
+          secret: { secretName: probe-proxy, defaultMode: 0440, items: [{ key: tls.crt, path: tls.crt }] }
+        - name: front-proxy-client
+          secret: { secretName: probe-front-proxy-client, defaultMode: 0440 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: probe-controller-manager
+  namespace: e2e-etcd
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: probe
+      app.kubernetes.io/component: controller-manager
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: probe
+        app.kubernetes.io/component: controller-manager
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: probe
+                    app.kubernetes.io/component: controller-manager
+      containers:
+        - name: kube-controller-manager
+          image: registry.k8s.io/kube-controller-manager:KUBERNETES_VERSION
+          command:
+            - kube-controller-manager
+            - --kubeconfig=/etc/kubernetes/kubeconfig/value
+            - --authentication-kubeconfig=/etc/kubernetes/kubeconfig/value
+            - --authorization-kubeconfig=/etc/kubernetes/kubeconfig/value
+            - --root-ca-file=/etc/kubernetes/ca/tls.crt
+            - --leader-elect=true
+            - --use-service-account-credentials=true
+            - --cert-dir=/var/run/kubernetes
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: 10257
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: kubeconfig, mountPath: /etc/kubernetes/kubeconfig, readOnly: true }
+            - { name: ca, mountPath: /etc/kubernetes/ca, readOnly: true }
+            - { name: cert-dir, mountPath: /var/run/kubernetes }
+      volumes:
+        - name: kubeconfig
+          secret: { secretName: probe-controller-manager, defaultMode: 0440 }
+        - name: ca
+          secret: { secretName: probe-ca, defaultMode: 0440, items: [{ key: tls.crt, path: tls.crt }] }
+        - name: cert-dir
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: probe-scheduler
+  namespace: e2e-etcd
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: probe
+      app.kubernetes.io/component: scheduler
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: probe
+        app.kubernetes.io/component: scheduler
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: probe
+                    app.kubernetes.io/component: scheduler
+      containers:
+        - name: kube-scheduler
+          image: registry.k8s.io/kube-scheduler:KUBERNETES_VERSION
+          command:
+            - kube-scheduler
+            - --kubeconfig=/etc/kubernetes/kubeconfig/value
+            - --authentication-kubeconfig=/etc/kubernetes/kubeconfig/value
+            - --authorization-kubeconfig=/etc/kubernetes/kubeconfig/value
+            - --leader-elect=true
+            - --cert-dir=/var/run/kubernetes
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: 10259
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: kubeconfig, mountPath: /etc/kubernetes/kubeconfig, readOnly: true }
+            - { name: cert-dir, mountPath: /var/run/kubernetes }
+      volumes:
+        - name: kubeconfig
+          secret: { secretName: probe-scheduler, defaultMode: 0440 }
+        - name: cert-dir
+          emptyDir: {}
