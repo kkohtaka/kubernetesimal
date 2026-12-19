@@ -309,7 +309,7 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 	It("[CP-020] waits for the Etcd object to exist and to be ready before it issues the etcd client certificate, "+
 		"and goes on within one minute without a change to the ControlPlane object", func() {
 		etcdName := "etcd-" + namespace // The name that harness.NewEtcd gives the Etcd object.
-		cp := harness.NewControlPlane(ctx, namespace, "first", etcdName, serviceCIDR)
+		harness.NewControlPlane(ctx, namespace, "first", etcdName, serviceCIDR)
 		etcdClientName := "first" + etcdClientSuffix
 		noEtcdClient := func() (bool, error) { return secretExists(ctx, namespace, etcdClientName) }
 
@@ -321,6 +321,15 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 			harness.WaitForSecret(ctx, namespace, "first"+suffix)
 		}
 		Consistently(noEtcdClient, 5*time.Second, harness.Interval).Should(BeFalse())
+
+		// The operator writes spec.controlPlaneEndpoint without waiting for the Etcd object (CP-051), so the object
+		// that nothing may change is the one that waits, with the endpoint written.
+		By("reading the ControlPlane object while it waits")
+		var cp kubernetesimalv1alpha1.ControlPlane
+		Eventually(func() (*kubernetesimalv1alpha1.APIEndpoint, error) {
+			err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "first"}, &cp)
+			return cp.Spec.ControlPlaneEndpoint, err
+		}, harness.Timeout, harness.Interval).ShouldNot(BeNil())
 
 		By("waiting while the Etcd object exists, names its authority, and is not ready")
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
@@ -343,7 +352,7 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 
 		By("checking that nothing changed the ControlPlane object")
 		var current kubernetesimalv1alpha1.ControlPlane
-		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cp), &current)).To(Succeed())
+		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(&cp), &current)).To(Succeed())
 		Expect(current.Generation).To(Equal(cp.Generation))
 		Expect(current.Spec).To(Equal(cp.Spec))
 		Expect(current.Annotations).To(Equal(cp.Annotations))
