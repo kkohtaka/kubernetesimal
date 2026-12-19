@@ -136,8 +136,9 @@ func fileSource(template *corev1.PodTemplateSpec, container *corev1.Container, f
 	return key
 }
 
-// apiServerService returns a function that reads the Service of CP-050.
-func apiServerService(ctx context.Context, namespace, name string) func() (*corev1.Service, error) {
+// apiServerService returns a function that reads the Service of CP-050 of the ControlPlane object "first".
+func apiServerService(ctx context.Context, namespace string) func() (*corev1.Service, error) {
+	const name = "first"
 	return func() (*corev1.Service, error) {
 		var service corev1.Service
 		err := harness.K8sClient.Get(
@@ -146,8 +147,9 @@ func apiServerService(ctx context.Context, namespace, name string) func() (*core
 	}
 }
 
-// endpointOf returns a function that reads spec.controlPlaneEndpoint of a ControlPlane object.
-func endpointOf(ctx context.Context, namespace, name string) func() (*kubernetesimalv1alpha1.APIEndpoint, error) {
+// endpointOf returns a function that reads spec.controlPlaneEndpoint of the ControlPlane object "first".
+func endpointOf(ctx context.Context, namespace string) func() (*kubernetesimalv1alpha1.APIEndpoint, error) {
+	const name = "first"
 	return func() (*kubernetesimalv1alpha1.APIEndpoint, error) {
 		var cp kubernetesimalv1alpha1.ControlPlane
 		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &cp); err != nil {
@@ -259,7 +261,7 @@ var _ = Describe("The API server of a control plane", func() {
 
 		It("[CP-050] creates the Service <name>-apiserver of the type ClusterIP with the port https on 6443, without "+
 			"a node port or an external address", func() {
-			Eventually(apiServerService(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(And(
+			Eventually(apiServerService(ctx, namespace), harness.Timeout, harness.Interval).Should(And(
 				HaveField("Spec.Type", corev1.ServiceTypeClusterIP),
 				HaveField("Spec.Ports", ConsistOf(And(
 					HaveField("Name", "https"),
@@ -275,9 +277,9 @@ var _ = Describe("The API server of a control plane", func() {
 
 		It("[CP-051] writes spec.controlPlaneEndpoint once it has created the Service, without a ready replica of "+
 			"the API server", func() {
-			Eventually(endpointOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(Equal(
+			Eventually(endpointOf(ctx, namespace), harness.Timeout, harness.Interval).Should(Equal(
 				&kubernetesimalv1alpha1.APIEndpoint{Host: "first-apiserver." + namespace + ".svc", Port: 6443}))
-			_, err := apiServerService(ctx, namespace, "first")()
+			_, err := apiServerService(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred(), "the endpoint was written before the Service was created")
 			By("checking that no replica of the API server exists to be ready")
 			var deployment appsv1.Deployment
@@ -289,7 +291,7 @@ var _ = Describe("The API server of a control plane", func() {
 		It("[CP-055] writes the endpoint again when something else changes or removes it, and creates the Service "+
 			"again when it is deleted, without changing the endpoint, the certificates, or the kubeconfigs", func() {
 			want := &kubernetesimalv1alpha1.APIEndpoint{Host: "first-apiserver." + namespace + ".svc", Port: 6443}
-			Eventually(endpointOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(Equal(want))
+			Eventually(endpointOf(ctx, namespace), harness.Timeout, harness.Interval).Should(Equal(want))
 			for _, suffix := range suffixes {
 				harness.WaitForSecret(ctx, namespace, "first"+suffix)
 			}
@@ -302,20 +304,20 @@ var _ = Describe("The API server of a control plane", func() {
 			patch := client.MergeFrom(cp.DeepCopy())
 			cp.Spec.ControlPlaneEndpoint = &kubernetesimalv1alpha1.APIEndpoint{Host: "elsewhere.example.com", Port: 443}
 			Expect(harness.K8sClient.Patch(ctx, &cp, patch)).To(Succeed())
-			Eventually(endpointOf(ctx, namespace, "first"), time.Minute, harness.Interval).Should(Equal(want))
+			Eventually(endpointOf(ctx, namespace), time.Minute, harness.Interval).Should(Equal(want))
 
 			By("removing the endpoint")
 			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(&cp), &cp)).To(Succeed())
 			cp.Spec.ControlPlaneEndpoint = nil
 			Expect(harness.K8sClient.Update(ctx, &cp)).To(Succeed())
-			Eventually(endpointOf(ctx, namespace, "first"), time.Minute, harness.Interval).Should(Equal(want))
+			Eventually(endpointOf(ctx, namespace), time.Minute, harness.Interval).Should(Equal(want))
 
 			By("deleting the Service")
-			old, err := apiServerService(ctx, namespace, "first")()
+			old, err := apiServerService(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(harness.K8sClient.Delete(ctx, old)).To(Succeed())
 			Eventually(func() (types.UID, error) {
-				service, err := apiServerService(ctx, namespace, "first")()
+				service, err := apiServerService(ctx, namespace)()
 				if apierrors.IsNotFound(err) {
 					return "", nil
 				}
@@ -323,7 +325,7 @@ var _ = Describe("The API server of a control plane", func() {
 			}, time.Minute, harness.Interval).Should(And(Not(BeEmpty()), Not(Equal(old.UID))))
 
 			By("checking that the endpoint, the certificates, and the kubeconfigs stayed as they were")
-			Consistently(endpointOf(ctx, namespace, "first"), 5*time.Second, harness.Interval).Should(Equal(want))
+			Consistently(endpointOf(ctx, namespace), 5*time.Second, harness.Interval).Should(Equal(want))
 			Expect(secretsOf(ctx, namespace)).To(Equal(secrets))
 		})
 	})
