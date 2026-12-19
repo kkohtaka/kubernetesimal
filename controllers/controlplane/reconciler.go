@@ -28,6 +28,7 @@ package controlplane
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -37,6 +38,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -61,6 +63,7 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;update;patch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes/finalizers,verbs=update
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch
 //+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
 
 // waitDelay is how long the reconciler waits before it looks again for something that it waits for, such as an
@@ -119,18 +122,59 @@ func (r *Reconciler) doReconcile(
 	}
 
 	if err := r.reconcileSecrets(ctx, obj, spec); err != nil {
-		if k8s_object.AsNotOwned(err) != nil {
-			// The object in the way is not one that the reconciler watches, so it looks again after a delay.
-			return status, errors.NewRequeueError("waiting for an object that the operator does not own to be gone").
-				Wrap(err).WithDelay(waitDelay)
-		}
+		return status, notOwnedAsRequeue(err)
+	}
+
+	// Only one control plane gets the etcd cluster of an Etcd object (CP-023).
+	holder, err := r.etcdHolder(ctx, obj, spec)
+	if err != nil {
 		return status, err
 	}
+	if holder != obj.GetName() {
+		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse,
+			fmt.Sprintf("the ControlPlane object %s has the etcd cluster of the Etcd object %s", holder,
+				spec.EtcdRef.Name))
+		return status, errors.NewRequeueError("waiting for the etcd cluster").WithDelay(waitDelay)
+	}
+
+	// Nothing that needs the etcd cluster is created before the Etcd object is ready (CP-020).
+	authority, waiting, err := r.readyEtcd(ctx, obj, spec)
+	if err != nil {
+		return status, err
+	}
+	if authority == nil {
+		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd, waiting)
+		return status, errors.NewRequeueError(waiting).WithDelay(waitDelay)
+	}
+
+	if err := r.reconcileEtcdClient(ctx, obj, authority); err != nil {
+		return status, notOwnedAsRequeue(err)
+	}
+
+	// The API server is not started yet, so it does not answer.
+	withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady,
+		"the API server has not been started")
 	return status, nil
+}
+
+// notOwnedAsRequeue turns an error about an object in the way that the ControlPlane object does not own into a
+// RequeueError, because the reconciler does not watch that object and has to look again after a delay. Any other
+// error is returned as it is.
+func notOwnedAsRequeue(err error) error {
+	if k8s_object.AsNotOwned(err) != nil {
+		return errors.NewRequeueError("waiting for an object that the operator does not own to be gone").
+			Wrap(err).WithDelay(waitDelay)
+	}
+	return err
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(
+		context.Background(), &kubernetesimalv1alpha1.ControlPlane{}, etcdRefIndex, etcdRefOf,
+	); err != nil {
+		return err
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("controlplane-reconciler").
 		For(
@@ -139,6 +183,16 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		).
 		Owns(
 			&corev1.Secret{},
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
+		// The others on the same Etcd object, for the one that goes on when the one that has it is gone (CP-023).
+		Watches(
+			&kubernetesimalv1alpha1.ControlPlane{},
+			handler.EnqueueRequestsFromMapFunc(r.controlPlanesOfSameEtcd),
+		).
+		Watches(
+			&kubernetesimalv1alpha1.Etcd{},
+			handler.EnqueueRequestsFromMapFunc(r.controlPlanesOfEtcd),
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
 		Complete(r)

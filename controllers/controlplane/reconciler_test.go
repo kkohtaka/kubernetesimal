@@ -95,6 +95,7 @@ func newReconciler(t *testing.T, funcs interceptor.Funcs, objs ...client.Object)
 		WithScheme(scheme).
 		WithObjects(objs...).
 		WithStatusSubresource(&kubernetesimalv1alpha1.ControlPlane{}).
+		WithIndex(&kubernetesimalv1alpha1.ControlPlane{}, etcdRefIndex, etcdRefOf).
 		WithInterceptorFuncs(funcs).
 		Build()
 	return &Reconciler{Client: c, Scheme: scheme, Tracer: noop.NewTracerProvider().Tracer("test"), KeySize: testKeySize}
@@ -123,7 +124,8 @@ func secretNames(t *testing.T, c client.Client) []string {
 
 func TestReconcileCreatesTheSecrets(t *testing.T) {
 	r := newReconciler(t, interceptor.Funcs{}, newControlPlane())
-	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{}) {
+	// Without an Etcd object, the reconciler creates the Secrets that do not wait for it, and waits.
+	if result, err := reconcile(t, r); err != nil || result.RequeueAfter != waitDelay {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
 	if names := secretNames(t, r.Client); len(names) != 7 {
