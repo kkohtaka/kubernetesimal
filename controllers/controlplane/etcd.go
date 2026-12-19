@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 	"github.com/kkohtaka/kubernetesimal/pki"
 )
@@ -161,14 +162,26 @@ func (r *Reconciler) readyEtcd(
 }
 
 // reconcileEtcdClient creates the Secret with the etcd client certificate of the API server, signed by the authority
-// of the Etcd object (CP-015). The Secrets of the Etcd object are only read.
-func (r *Reconciler) reconcileEtcdClient(ctx context.Context, obj client.Object, authority *etcdAuthority) error {
+// of the Etcd object (CP-015). The Etcd object is read only when the Secret has to be created, and the Secrets of the
+// Etcd object are only read.
+func (r *Reconciler) reconcileEtcdClient(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+) error {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileEtcdClient")
 	defer span.End()
 
 	_, err := r.ensureSecret(ctx, obj, obj.GetName()+etcdClientSuffix, corev1.SecretTypeTLS,
 		func() (map[string][]byte, error) {
+			authority, waiting, err := r.readyEtcd(ctx, obj, spec)
+			if err != nil {
+				return nil, err
+			}
+			if authority == nil {
+				return nil, errors.NewRequeueError(waiting).WithDelay(waitDelay)
+			}
 			certificate, key, err := r.readAuthority(ctx, obj.GetNamespace(), authority)
 			if err != nil {
 				return nil, err
