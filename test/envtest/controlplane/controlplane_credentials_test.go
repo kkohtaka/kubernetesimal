@@ -361,29 +361,30 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		Expect(verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
 	})
 
-	for _, component := range []struct {
-		requirement, suffix, commonName string
-	}{
-		{"CP-016", "-controller-manager", "system:kube-controller-manager"},
-		{"CP-017", "-scheduler", "system:kube-scheduler"},
-	} {
-		It(fmt.Sprintf("[%s] creates the kubeconfig of %s in the Secret <name>%s",
-			component.requirement, component.commonName, component.suffix), func() {
-			from := time.Now()
-			harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
-			kubeconfig := secret("first" + component.suffix)
-			to := time.Now()
-			ca := secret("first-ca")
-			authority, _ := keyPairOf(ca)
+	// expectComponentKubeconfig checks the kubeconfig of a component in the Secret first<suffix>.
+	expectComponentKubeconfig := func(suffix, commonName string) {
+		from := time.Now()
+		harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
+		kubeconfig := secret("first" + suffix)
+		to := time.Now()
+		ca := secret("first-ca")
+		authority, _ := keyPairOf(ca)
 
-			server, authorityPEM, certificate := kubeconfigOf(kubeconfig)
-			Expect(server).To(Equal(fmt.Sprintf("https://first-apiserver.%s.svc:6443", namespace)))
-			Expect(authorityPEM).To(Equal(ca.Data[corev1.TLSCertKey]))
-			Expect(certificate.Subject.CommonName).To(Equal(component.commonName))
-			expectValidForTenYears(certificate, from, to)
-			Expect(verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
-		})
+		server, authorityPEM, certificate := kubeconfigOf(kubeconfig)
+		Expect(server).To(Equal(fmt.Sprintf("https://first-apiserver.%s.svc:6443", namespace)))
+		Expect(authorityPEM).To(Equal(ca.Data[corev1.TLSCertKey]))
+		Expect(certificate.Subject.CommonName).To(Equal(commonName))
+		expectValidForTenYears(certificate, from, to)
+		Expect(verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
 	}
+
+	It("[CP-016] creates the kubeconfig of the controller manager in the Secret <name>-controller-manager", func() {
+		expectComponentKubeconfig("-controller-manager", "system:kube-controller-manager")
+	})
+
+	It("[CP-017] creates the kubeconfig of the scheduler in the Secret <name>-scheduler", func() {
+		expectComponentKubeconfig("-scheduler", "system:kube-scheduler")
+	})
 
 	It("[CP-018] gives every certificate of two control planes a serial number of its own", func() {
 		harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
