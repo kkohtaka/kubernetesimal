@@ -3,8 +3,9 @@
 This plan belongs to the [specification of control planes](spec.md). It says how the requirements are going to be
 met and tested. It is based on [ADR 0006](../../adr/0006-control-plane-as-pods-in-the-management-cluster.md),
 [ADR 0007](../../adr/0007-cluster-api-conformance.md), the breakdown of milestone M3 into the issues #437 to #452,
-and a reading of the etcd layer. No control plane was run for it: the measurements of issue #438 were not available
-when it was written, see [What a control plane costs on the runner](#what-a-control-plane-costs-on-the-runner).
+and a reading of the etcd layer. No control plane was run when it was written. Issue #438 ran the components by
+hand afterwards, with the arguments of this plan, and its results are in
+[What a control plane costs on the runner](#what-a-control-plane-costs-on-the-runner).
 
 ## Decisions
 
@@ -41,7 +42,9 @@ repeated here with what follows from them in the specification.
 10. **D10: the Service is of the type `ClusterIP` only** (CP-050).
 11. **D11: the keys in the etcd cluster are left when a `ControlPlane` object is deleted** (CP-092), which is a known
     limitation, and CP-023 keeps two control planes off one `Etcd` object.
-12. **D12: the end-to-end test uses an `Etcd` object of one member,** unless issue #438 shows room for three.
+12. **D12: the end-to-end test uses an `Etcd` object of one member,** unless issue #438 shows room for three. It
+    does, so the end-to-end test uses three members, see
+    [What a control plane costs on the runner](#what-a-control-plane-costs-on-the-runner).
 13. **D13: the labels `specification` and `needs-owner` exist.** Nothing in the specification follows from it.
 
 ### Decided while drafting
@@ -279,7 +282,11 @@ replicas, owned by the `ControlPlane` object. Their names are not part of the sp
 - has a readiness probe on the component's own health endpoint (`/readyz` on port 6443 for the API server, `/healthz`
   on 10257 for the controller manager and on 10259 for the scheduler),
 - does not mount a service account token of the management cluster, runs as a user that is not root with a read-only
-  root file system and no capabilities, and gets requests for CPU and memory from the measurement of issue #438.
+  root file system, drops all capabilities, and gets the requests for CPU and memory of
+  [What a control plane costs on the runner](#what-a-control-plane-costs-on-the-runner). The API server adds back
+  `NET_BIND_SERVICE`: its binary in the image carries that file capability, and without it in the bounding set the
+  binary cannot be executed at all (`exec /usr/local/bin/kube-apiserver: operation not permitted`), although port
+  6443 does not need it. The Secrets are mounted with mode `0440` and an `fsGroup`, so that the user can read them.
 
 **kube-apiserver** gets, among the arguments that every API server needs:
 
@@ -371,8 +378,9 @@ stops everything after it: a conflict on a Secret of step 2 means no Deployment 
 
 "envtest" is a test that runs the reconciler against the API server of envtest with the seams above. "end-to-end" is
 `TestControlPlane` in `test/e2e`, on the kind cluster with KubeVirt of
-[ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md), with an `Etcd` object of one member and a
-`ControlPlane` object with two replicas and the version `v1.37.0`. Where both are named, each has a claiming test.
+[ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md), with an `Etcd` object of three members and the
+etcd version `3.7.5` (D12, [What a control plane costs on the runner](#what-a-control-plane-costs-on-the-runner)) and
+a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both are named, each has a claiming test.
 
 | Requirements | Test | Notes |
 |---|---|---|
@@ -436,25 +444,80 @@ kind is not ready for use.
 
 ## What a control plane costs on the runner
 
-Issue #438 measures, on a hosted runner with one etcd member, the memory and CPU of the three components with two
-replicas each, the time until `kubectl get namespaces` succeeds, and which etcd version Kubernetes `v1.37.0` needs.
-Its numbers were not available when this plan was written. That issue adds them here, with the requests of the
-Deployments, the etcd version that the end-to-end test sets on its `Etcd` object, and whether the end-to-end job
-stays under its 60 minutes. Until then the plan assumes D12: one etcd member.
+Issue #438 started the three components by hand, with two replicas each, as Deployments with the names, the
+Secrets, the arguments, the probes, and the security settings of this plan, on the cluster of the end-to-end job:
+`hack/e2e/controlplane-probe.sh` and `hack/e2e/controlplane-probe.yaml`, run by the workflow `control-plane-probe`.
+The numbers are from its run of 2026-12-19 on `ubuntu-24.04` hosted runners (4 CPUs, 16 GB), one job per row.
+Memory is the working set and CPU the usage in cores, as the kubelet reports them, sampled every five seconds.
+
+| etcd | Members | `Etcd` ready | `kubectl get namespaces` succeeds | All six replicas ready | Whole job |
+|---|---|---|---|---|---|
+| `3.7.5` | 1 | 47 s | 8 s | 15 s | 14 min |
+| `3.7.5` | 3 | 42 s | 7 s | 15 s | 13 min |
+| `3.5.1` | 1 | 41 s | 11 s | 19 s | 15 min |
+
+The times of the control plane count from the apply of the Deployments, with the images not yet pulled. The client
+is a Pod with only the administrator's kubeconfig. The whole job includes two minutes of waiting and four minutes of
+sampling.
+
+A running control plane, for three minutes from 30 seconds after all replicas were ready (etcd `3.7.5`, one member;
+the other two jobs differ by less than 7 MiB per component):
+
+| Pods | Memory, sum of the replicas | Memory, largest replica | CPU, sum of the replicas | CPU, largest replica |
+|---|---|---|---|---|
+| kube-apiserver (2) | 382 MiB | 195 MiB | 0.03 | 0.02 |
+| kube-controller-manager (2) | 60 MiB | 45 MiB | 0.01 | 0.01 |
+| kube-scheduler (2) | 38 MiB | 20 MiB | 0.00 | 0.00 |
+| etcd virtual machines, one member | 646 MiB | | 0.05 | |
+| etcd virtual machines, three members | 1936 MiB | 675 MiB | 0.20 | 0.09 |
+| Whole node, one member | 3.7 GiB, 11.8 GiB available | | 0.37 | |
+| Whole node, three members | 5.2 GiB, 10.1 GiB available | | 0.51 | |
+
+While the replicas start, the node uses up to 2.2 cores, for less than 20 seconds. The samples are too far apart to
+show the peak of a single component.
+
+What follows from the numbers:
+
+- **The requests of the Deployments** are, per replica, `100m` of CPU and `256Mi` of memory for the API server, `20m`
+  and `64Mi` for the controller manager, and `10m` and `32Mi` for the scheduler: the largest replica of a running
+  control plane, rounded up with room. The start uses more CPU for a few seconds, which the node has. There are no limits: a limit on memory would end an API server that holds a
+  larger watch cache, and the plan has no requirement that needs one.
+- **The etcd version.** Kubernetes `v1.37.0` is released with etcd `3.7.0` (`build/dependencies.yaml`, and
+  `DefaultEtcdVersion` of kubeadm), and the oldest etcd that its kubeadm accepts is `3.5.24`
+  (`MinExternalEtcdVersion`). The etcd layer, with etcdadm `0.1.5`, installs `3.7.5`: the member answers `/version`
+  with `"etcdserver":"3.7.5"`, with one member and with three. The default of `spec.version`, `3.5.1`, is older than
+  what Kubernetes supports. The API server still starts on it and passes the checks above, but it logs about 300
+  times in three minutes that it cannot serve a read that must be consistent (`Too large resource version`), which it
+  does not on `3.7.5`. The end-to-end test sets `3.7.5`, and the default of `spec.version` stays as it is: changing
+  it is a change of the etcd layer, which D1 leaves alone.
+- **The end-to-end job stays under its 60 minutes.** It takes 23 to 25 minutes today, and the cluster, the operator,
+  and the boot image are already there for the new test. Its `Etcd` object is ready in less than a minute, and
+  settled after the 90 seconds that the tests of etcd wait. Its control plane is ready in less than half a minute.
+  With the replacement of all Pods for CP-022, the losses of CP-070 and CP-071, and the deletion, the test is
+  estimated at 10 minutes, so the job takes about 35 minutes.
+- **The test uses three etcd members (D12).** Three members cost 1.3 GiB more memory than one and no time, and leave
+  more than 10 GiB of the runner free. The tests of etcd clusters have finished and deleted their clusters before the
+  test of the control plane starts, so the two do not add up.
+- **The controller manager restarts twice when the Deployments start together.** It exits while the API server does
+  not answer yet (`unable to load configmap based request-header-client-ca-file`), and the restarts of its Pods are
+  what it takes until all replicas are ready. The scheduler waits without exiting. Nothing in the specification
+  depends on it, and the operator creates the three Deployments in the same pass, as planned.
 
 ## Risks
 
-- **Nothing here was run.** The arguments of the components, and what they do without the keys that decision 27
-  withholds, are known from the documentation of Kubernetes. Issue #438 starts the components by hand first, and
-  should use the arguments of this plan, so that a wrong one shows before the operator is written.
-- **The etcd version.** `Etcd` objects default to `3.5.1`. If Kubernetes `v1.37.0` needs a newer etcd and the etcd
-  layer cannot install it, M3 cannot meet its exit criteria on the etcd layer as it is, and D1 has to be revisited.
+- **Only a part was run.** Issue #438 ran the components with the arguments of this plan, and without the keys
+  that decision 27 withholds, and checked what `kubectl get namespaces`, the ServiceAccount `default`, the ConfigMap
+  `kube-root-ca.crt`, the Service `kubernetes`, and the Leases show. The other requirements are known from the
+  documentation of Kubernetes until their tests run.
+- **The etcd version.** `Etcd` objects default to `3.5.1`, which Kubernetes `v1.37.0` does not support. A user who
+  keeps the default gets a control plane that starts, with the degraded reads that issue #438 saw. The specification
+  has no requirement on the etcd version, so this is a known limitation until the etcd layer changes its default.
 - **The losses of CP-070.** The bound of 30 seconds assumes that the management cluster takes a deleted Pod out of
   the Service quickly and that clients reconnect. If the end-to-end test of #448 shows longer gaps, the requirement
   is reported, not loosened in passing.
 - **The status 403 of CP-032.** It relies on requests without credentials being treated as `system:anonymous`, which
   is the default of the tested version. A version that changes the default answers 401.
-- **Components that do not run as root.** The images of Kubernetes are built to allow it, and it was not tried with
-  mounted Secrets. If it fails, the Pods fall back to the defaults of the images, and the plan is updated.
+- **Components that do not run as root.** Issue #438 ran all three as the user 65534, with mounted Secrets and a
+  read-only root file system. The API server needs the one capability of [the components](#the-components).
 - **CEL on the name and the CIDR.** The rules use `self.metadata.name` at the root and the CIDR library. Both exist
   in the Kubernetes version of envtest. The schema tests of step 1 show it first.
