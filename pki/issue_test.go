@@ -292,3 +292,52 @@ func TestCreateKeyPair(t *testing.T) {
 		t.Error("a key pair of a negative size was created")
 	}
 }
+
+func TestCreateCertificateAuthority(t *testing.T) {
+	now := time.Date(2026, 12, 19, 9, 30, 0, 0, time.UTC)
+	seen := map[string]bool{}
+	for i := 0; i < 4; i++ {
+		certPEM, keyPEM, err := CreateCertificateAuthority(
+			"kubernetes", WithKeySize(testKeySize), WithClock(func() time.Time { return now }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, key := parseCA(t, certPEM, keyPEM)
+		if cert.Subject.CommonName != "kubernetes" {
+			t.Errorf("the common name is %q, want %q", cert.Subject.CommonName, "kubernetes")
+		}
+		if !cert.IsCA || !cert.BasicConstraintsValid || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
+			t.Error("the certificate is not a certificate authority")
+		}
+		if err := cert.CheckSignatureFrom(cert); err != nil {
+			t.Errorf("the certificate is not self-signed: %v", err)
+		}
+		if !key.PublicKey.Equal(cert.PublicKey) {
+			t.Error("the private key does not belong to the certificate")
+		}
+		if !cert.NotBefore.Equal(now) || !cert.NotAfter.Equal(now.AddDate(10, 0, 0)) {
+			t.Errorf("the certificate is valid from %v until %v, want ten years from %v", cert.NotBefore, cert.NotAfter, now)
+		}
+
+		// The authority signs certificates that verify against it.
+		leafPEM, leafKeyPEM, err := IssueClientCertificate(
+			"c", nil, cert, key, WithKeySize(testKeySize), WithClock(func() time.Time { return now }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		verify(t, parseCertificate(t, leafPEM), parsePrivateKey(t, leafKeyPEM), cert, x509.ExtKeyUsageClientAuth, "")
+
+		serial := cert.SerialNumber
+		if serial.Sign() <= 0 || serial.BitLen() > 128 {
+			t.Errorf("the serial number %v is not a positive number of up to 128 bits", serial)
+		}
+		if seen[serial.String()] {
+			t.Errorf("the serial number %v was issued twice", serial)
+		}
+		seen[serial.String()] = true
+	}
+
+	if _, _, err := CreateCertificateAuthority("kubernetes", WithKeySize(-1)); err == nil {
+		t.Error("an authority with a key of a negative size was created")
+	}
+}

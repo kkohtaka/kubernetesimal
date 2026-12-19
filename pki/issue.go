@@ -51,6 +51,36 @@ func newSerialNumber() (*big.Int, error) {
 	}
 }
 
+// CreateCertificateAuthority creates a self-signed certificate authority with the common name, and its private key.
+// Unlike CreateCACertificateAndPrivateKey, it gives the certificate a random serial number. The certificate and the
+// key are returned in PEM.
+func CreateCertificateAuthority(commonName string, opts ...Option) ([]byte, []byte, error) {
+	o := newOptions(opts)
+	serialNumber, err := newSerialNumber()
+	if err != nil {
+		return nil, nil, err
+	}
+	notBefore, notAfter := o.window()
+	template := &x509.Certificate{
+		SerialNumber:          serialNumber,
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+	}
+	privKey, err := rsa.GenerateKey(rand.Reader, o.keySize)
+	if err != nil {
+		return nil, nil, err
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, &privKey.PublicKey, privKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	return encodePEM("CERTIFICATE", certBytes), encodePEM("RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(privKey)), nil
+}
+
 // IssueServerCertificate creates a serving certificate and its private key, signed by the certificate authority. The
 // certificate has the common name, and is valid for the DNS names and the IP addresses. It has a random serial number.
 // The certificate and the key are returned in PEM.
