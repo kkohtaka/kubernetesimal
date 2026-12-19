@@ -89,6 +89,10 @@ what the code does before anything changes it.
 - Rotate certificates before they expire.
 - Keep etcd data on persistent disks, so that a member survives its virtual machine.
 - Report status with the standard `metav1.Condition` type.
+- Stop relying on the default user `fedora` of the image: the operator creates its own login user through
+  cloud-init, which starts with a revision of the etcd specification. The end-to-end tests and the sample then move
+  to the reference image, Ubuntu 26.04 LTS pinned by digest, and a scheduled job runs the etcd end-to-end tests
+  against a second distribution. See [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md).
 
 **Exit criteria:**
 
@@ -121,6 +125,12 @@ what the code does before anything changes it.
 
 - Node pools of virtual machines, reusing the Deployment, Set, and Node structure of the etcd layer.
 - Nodes that join the cluster by themselves.
+- The node image, as [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md) decides: the requirements on it in
+  the specification of node pools, a boot source that can be a containerDisk next to a PersistentVolumeClaim, and a
+  workflow of this repository that builds the image weekly, signs it, and publishes it to `ghcr.io`. An experiment
+  measures pulling and booting it on a hosted runner first. The end-to-end and conformance tests run on the
+  published image.
+- Replacing the nodes of a node pool when its image changes, with drain.
 - A network plugin, so that nodes become ready.
 - A tunnel from the API server into the cluster it serves, such as konnectivity, which the conformance tests need when
   the control plane runs as Pods in the management cluster (ADR 0006).
@@ -156,7 +166,9 @@ what the code does before anything changes it.
 **Goal:** Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to
 `v1beta1`.
 
-- Upgrades of the Kubernetes version, in the order the components require.
+- Upgrades of the Kubernetes version, in the order the components require: the control plane, then the node image
+  of the new version, which replaces the nodes as in M4 (ADR 0009).
+- A table of the image versions that each release of the operator was tested with.
 - Backup and restore of etcd.
 - Rotation of the certificates of the control plane.
 - Promotion of the API from `v1alpha1` to `v1beta1`, with conversion.
@@ -176,6 +188,8 @@ This is stage 1 of self-hosting ([#403](https://github.com/kkohtaka/kubernetesim
   virtual machines.
 - The control plane runs where the management cluster can host it.
 - KubeVirt runs on the managed cluster.
+- The requirements on a physical machine, published from the contract of the node image, with the script that
+  installs what a node needs (ADR 0009).
 
 **Exit criteria:**
 
@@ -190,7 +204,8 @@ move back to a management cluster. This is stage 2 of self-hosting
 ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)).
 
 - Moving kubernetesimal and its resources into the cluster it manages, and back to a management cluster.
-- Starting the cluster again after all of its machines lose power.
+- Starting the cluster again after all of its machines lose power. Nothing is downloaded at boot: etcd is part of
+  an image for etcd members, and the images are available inside the cluster (ADR 0009).
 
 **Exit criteria:**
 
@@ -201,7 +216,7 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| What replaces etcdadm | Start of M2 | An ADR |
+| What replaces etcdadm, and what the guest must contain for it (ADR 0009) | Start of M2 | An ADR |
 | Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io), after the experiment that [ADR 0007](adr/0007-cluster-api-conformance.md) asks for | Start of M4 | An ADR |
 | Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
 | The self-hosted runner for the scheduled full conformance run, next to ADR 0003 | During M4 | An ADR |
@@ -213,6 +228,8 @@ release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
 cluster while etcd stays in virtual machines
 ([ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md)), that kubernetesimal does not become a
 Cluster API provider in M2 or M3 but takes over its conventions where they cost nothing
-([ADR 0007](adr/0007-cluster-api-conformance.md)), and that virtual machines keep KubeVirt's bridge binding in M1,
+([ADR 0007](adr/0007-cluster-api-conformance.md)), that virtual machines keep KubeVirt's bridge binding in M1,
 which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md), approved in
-[#300](https://github.com/kkohtaka/kubernetesimal/pull/300)).
+[#300](https://github.com/kkohtaka/kubernetesimal/pull/300)), and that the requirements on the OS image of a
+virtual machine are a contract, with reference images that this repository names, tests, and, for nodes, builds and
+publishes ([ADR 0009](adr/0009-os-images-of-the-virtual-machines.md)).
