@@ -146,8 +146,9 @@ objects are in the namespace of that object.
   `spec.imagePersistentVolumeClaimRef`. The operator does not write to that PersistentVolumeClaim, and several
   members use it at the same time.
 - **ETCD-023**: When `spec.loginPasswordSecretKeySelector` is set, the login user of ETCD-120 can log in on the
-  console of a member's virtual machine with the password in that Secret key. When it is not set, the operator sets
-  no password for any user.
+  console of the virtual machine of a member that is not an earlier member with the password in that Secret key.
+  When it is not set, the operator sets no password for any user of such a member. An earlier member keeps the
+  password that the version that created it set, for the user `fedora`, see the note under ETCD-125.
 - **ETCD-024**: The SSH server of a member's virtual machine does not accept passwords, whether or not
   `spec.loginPasswordSecretKeySelector` is set.
 - **ETCD-025**: Members are added to the cluster one at a time. The operator starts adding the next member only after
@@ -375,8 +376,10 @@ of its own, as [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) d
 
 Note: the operator does not replace earlier members by itself, by ETCD-123, so a cluster that was created before the
 upgrade keeps relying on the user `fedora` until its members are replaced. Any change of ETCD-060 replaces them all,
-for example the move from a Fedora image to the reference image of the [plan](plan.md#the-reference-image). A
-cluster that is created after the upgrade has no earlier members.
+for example the move from a Fedora image to the reference image of the [plan](plan.md#the-reference-image). Until
+then, the console password of an earlier member, if `spec.loginPasswordSecretKeySelector` was set when it was
+created, belongs to the user `fedora`, because its cloud-config is not changed. A cluster that is created after the
+upgrade has no earlier members.
 
 ## API changes
 
