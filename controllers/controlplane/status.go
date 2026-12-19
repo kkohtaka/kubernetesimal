@@ -46,18 +46,29 @@ func ownedStatus(_ *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneS
 	return ac.ControlPlaneStatus()
 }
 
-// updateStatus applies the fields of a status that the reconciler owns, unless they are as the object that was read
-// already has them. A status of an object that is gone is not written, and is no error.
+// updateStatus writes the fields of a status that the reconciler owns.
 func (r *Reconciler) updateStatus(
 	ctx context.Context,
 	cp *kubernetesimalv1alpha1.ControlPlane,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
 ) error {
-	want := ownedStatus(status)
-	if apiequality.Semantic.DeepEqual(want, ownedStatus(&cp.Status)) {
+	return applyStatus(ctx, r.Client, cp, status, ownedStatus)
+}
+
+// applyStatus applies the fields of a status that owned returns, unless they are as the object that was read already
+// has them. A status of an object that is gone is not written, and is no error.
+func applyStatus(
+	ctx context.Context,
+	c client.Client,
+	cp *kubernetesimalv1alpha1.ControlPlane,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+	owned func(*kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration,
+) error {
+	want := owned(status)
+	if apiequality.Semantic.DeepEqual(want, owned(&cp.Status)) {
 		return nil
 	}
-	if err := r.Status().Apply(
+	if err := c.Status().Apply(
 		ctx,
 		ac.ControlPlane(cp.Name, cp.Namespace).WithStatus(want),
 		client.FieldOwner(ReconcilerFieldManager),
