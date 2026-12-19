@@ -38,3 +38,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  # The boot image of the etcd virtual machines in the end-to-end tests, pinned by digest. Dependabot proposes a new
+  # Fedora release as a new tag, and a rebuilt image under the same tag as a new digest. hack/e2e/image.sh imports
+  # whatever the Dockerfile names, so the end-to-end tests of the pull request run on the proposed image.
+  - package-ecosystem: docker
+    directory: /hack/e2e/boot-image
+    schedule:
+      interval: weekly
