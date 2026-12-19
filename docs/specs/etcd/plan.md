@@ -140,15 +140,17 @@ the owner's to overrule before the specification is approved.
     rather than kept with the address it last had, and it is listed again as soon as the address is back, which the
     bound guarantees.
 
-18. **The login user is `kubernetesimal` (ETCD-120).** Chosen while drafting for issue #473, and put to the owner.
-    It names the operator, it cannot clash with the system user `etcd` that etcdadm and the packages of
+18. **The login user is `kubernetesimal` (ETCD-120).** Decided by the owner on 2026-12-19 for issue #473, as it was
+    recommended. It names the operator, it cannot clash with the system user `etcd` that etcdadm and the packages of
     distributions create, and the node pools of M4 can use the same user. The alternatives were `etcd`, which clashes,
     and a shorter name. The name is fixed, not a field of the API, as
-    [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) decides. The cloud-config sets up no other user:
-    the default user of the image is not created at all (ETCD-122), so the key of the cluster and the console password
-    of ETCD-023 belong to one user on every image.
+    [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) decides. The owner also decided that the
+    cloud-config sets up no other user: the default user of the image is not created at all (ETCD-122), so the key of
+    the cluster and the console password of ETCD-023 belong to one user on every image.
 19. **An upgrade keeps the earlier members, and the operator logs in to them as `fedora` (ETCD-123 to ETCD-125).**
-    Chosen while drafting for issue #473, and put to the owner. v0.1.0 has been released, so clusters with earlier
+    Decided by the owner on 2026-12-19 for issue #473, as it was recommended: running members are kept and not
+    replaced, the operator logs in to each member as the user that its own cloud-config set up, an existing cluster
+    moves off `fedora` by any change that replaces its members, and the release notes say so. v0.1.0 has been released, so clusters with earlier
     members exist. Replacing every member at the upgrade would roll every cluster at a time that nobody chose, which
     is what [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) rejects for images, and asking users to
     delete their clusters loses their data. Keeping the members needs no work in them: the operator logs in to a
@@ -775,6 +777,11 @@ specification. The specification stays `approved` until the second of them sets 
    the kind `Changed` that names the reference image in the sample. Sets the specification to `implemented`.
 
 Step 2 depends on step 1, because the operator cannot log in to an Ubuntu image before it creates its own user.
+
+Also in M2, the owner decided on issue #475 that `Etcd` gets the same type of boot source as the node pools,
+`spec.bootImage`, in a revision of this specification that comes together with the login user, and that
+`spec.imagePersistentVolumeClaimRef` stays until `v1beta1`. That is an API change, so it is a revision of its own and
+not part of this one. The requirements on an image above are written for any boot source, and do not change with it.
 
 After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
 which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue

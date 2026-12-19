@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 ---
 
 # etcd clusters
@@ -441,7 +441,8 @@ claimed by a test that passes.
 | ETCD-125 | A member that is added after an upgrade is set up like every other member: as in the rows of ETCD-120 to ETCD-122. |
 
 The rows of ETCD-023 and ETCD-120 to ETCD-125 were added on 2026-12-19 for issue #473, when the owner decided in
-[ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) that the operator creates its own login user.
+[ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) that the operator creates its own login user, and
+decided its name and what an upgrade does to an existing cluster.
 
 The table of differences was last checked against the code on 2026-12-07, the rows of ETCD-090 to ETCD-093 on
 2026-12-09, and the rows of ETCD-017 to ETCD-019 and of ETCD-090 and ETCD-091 were removed on 2026-12-10, when the
@@ -501,11 +502,6 @@ on them staying this way.
 
 ## Open questions
 
-- **The name of the login user (ETCD-120).** `kubernetesimal` was chosen while drafting, see decision 18 of the
-  [plan](plan.md#decisions). The owner has been asked.
-- **What an upgrade does to an existing cluster (ETCD-123 to ETCD-125).** Keeping the earlier members, and logging
-  in to them as `fedora` until they are replaced, was chosen while drafting, see decision 19 of the
-  [plan](plan.md#decisions). The owner has been asked.
-
-Otherwise none. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
-overruled.
+None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
+overruled. The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
+default user of the image is not created, on 2026-12-19 for issue #473 (decisions 18 and 19).
