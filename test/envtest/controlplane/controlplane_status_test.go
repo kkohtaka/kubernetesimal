@@ -765,6 +765,23 @@ var _ = Describe("The status of a control plane", func() {
 		readyControlPlane(ctx, namespace, 2)
 		before, err := secretsAndEndpointOf(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
+		deployments, err := deploymentsOf(ctx, namespace)()
+		Expect(err).NotTo(HaveOccurred())
+
+		// expectOnlyReplicasChanged checks that the Deployments are the same objects as before with the same
+		// specification apart from spec.replicas. The Pod template and the rolling update stay as they are, so the
+		// management cluster scales the replicas that run instead of replacing them: the ready ones are kept when the
+		// number grows, and only the surplus is stopped when it shrinks.
+		expectOnlyReplicasChanged := func() {
+			current, err := deploymentsOf(ctx, namespace)()
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			for _, c := range components {
+				was, is := deployments[c.suffix], current[c.suffix]
+				ExpectWithOffset(1, is.UID).To(Equal(was.UID), "first%s was replaced", c.suffix)
+				was.Spec.Replicas, is.Spec.Replicas = nil, nil
+				ExpectWithOffset(1, is.Spec).To(Equal(was.Spec), "more than spec.replicas of first%s changed", c.suffix)
+			}
+		}
 
 		// stillAvailable fails the test as soon as the condition Available is not True.
 		stillAvailable := func() {
@@ -784,6 +801,7 @@ var _ = Describe("The status of a control plane", func() {
 					return replicasOf(ctx, namespace, "first"+c.suffix)()
 				}, harness.Timeout, harness.Interval).Should(HaveValue(Equal(replicas)), "first%s", c.suffix)
 			}
+			expectOnlyReplicasChanged()
 			for _, c := range components {
 				setReadyReplicas(ctx, namespace, "first"+c.suffix, replicas)
 			}
@@ -801,6 +819,7 @@ var _ = Describe("The status of a control plane", func() {
 			Eventually(replicasOf(ctx, namespace, "first"+c.suffix), harness.Timeout, harness.Interval).
 				Should(HaveValue(Equal(int32(1))), "first%s", c.suffix)
 		}
+		expectOnlyReplicasChanged()
 
 		Expect(secretsAndEndpointOf(ctx, namespace)()).To(Equal(before))
 	})
