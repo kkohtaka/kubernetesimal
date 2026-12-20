@@ -29,7 +29,19 @@ package apiserverclient
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	nethttp "net/http"
+	"time"
+
+	"github.com/kkohtaka/kubernetesimal/net/http"
 )
+
+// requestTimeout is how long a request to an API server may take, so that one that does not answer does not hold up
+// the operator.
+const requestTimeout = 5 * time.Second
 
 // Interface is what the operator asks of the API server of a control plane. Each request is made to a server URL,
 // such as https://host:6443, with a TLS configuration that says which server is accepted and how the operator
@@ -42,4 +54,52 @@ type Interface interface {
 	// Version returns the gitVersion that a request for /version at the server is answered with. It returns an
 	// error when the server does not answer with a version.
 	Version(ctx context.Context, server string, tlsConfig *tls.Config) (string, error)
+}
+
+// Client talks to API servers over the network.
+type Client struct{}
+
+var _ Interface = (*Client)(nil)
+
+// New returns a Client.
+func New() *Client {
+	return &Client{}
+}
+
+func (c *Client) Ready(ctx context.Context, server string, tlsConfig *tls.Config) (bool, error) {
+	return http.NewProber(
+		server+"/readyz",
+		http.WithTLSConfig(tlsConfig),
+		http.WithTimeout(requestTimeout),
+	).Once(ctx)
+}
+
+func (c *Client) Version(ctx context.Context, server string, tlsConfig *tls.Config) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodGet, server+"/version", nil)
+	if err != nil {
+		return "", err
+	}
+	// A transport of its own is used for one request only, so it keeps no connection open afterwards.
+	transport := &nethttp.Transport{TLSClientConfig: tlsConfig, DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	resp, err := (&nethttp.Client{Transport: transport}).Do(req)
+	if err != nil {
+		return "", fmt.Errorf("unable to ask %s for its version: %w", server, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != nethttp.StatusOK {
+		return "", fmt.Errorf("%s answered a request for its version with the HTTP status %d", server, resp.StatusCode)
+	}
+	var version struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&version); err != nil {
+		return "", fmt.Errorf("unable to read the version that %s answered with: %w", server, err)
+	}
+	if version.GitVersion == "" {
+		return "", errors.New(server + " answered a request for its version without a gitVersion")
+	}
+	return version.GitVersion, nil
 }

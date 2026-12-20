@@ -44,7 +44,7 @@ import (
 
 func TestReconcileStartsTheControllerManagerAndTheScheduler(t *testing.T) {
 	r := newReconciler(t, interceptor.Funcs{}, newControlPlane(), newReadyEtcd(), newEtcdAuthority(t))
-	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{}) {
+	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
 	for _, name := range []string{"cp-controller-manager", "cp-scheduler"} {

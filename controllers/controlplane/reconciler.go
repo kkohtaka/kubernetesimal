@@ -39,6 +39,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -74,9 +75,19 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 
-// waitDelay is how long the reconciler waits before it looks again for something that it waits for, such as an
-// object that is in the way and that the reconciler does not watch.
-const waitDelay = 5 * time.Second
+const (
+	// waitDelay is how long the reconciler waits before it looks again for something that it waits for, such as an
+	// object that is in the way and that the reconciler does not watch.
+	waitDelay = 5 * time.Second
+
+	// observeInterval is how long the reconciler waits after a pass before the next one, which asks the API server
+	// again whether it is ready and for its version (CP-065).
+	observeInterval = 10 * time.Second
+
+	// maxConcurrentReconciles is how many control planes are reconciled at the same time, so that an API server that
+	// does not answer does not hold up the others.
+	maxConcurrentReconciles = 4
+)
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -110,7 +121,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{}, nil
+	if !cp.GetDeletionTimestamp().IsZero() {
+		return ctrl.Result{}, nil
+	}
+	return ctrl.Result{RequeueAfter: observeInterval}, nil
 }
 
 // doReconcile takes a copy of the specification and of the status of a ControlPlane object, and returns its new
@@ -126,28 +140,56 @@ func (r *Reconciler) doReconcile(
 
 	// Nothing is created for an object that is being deleted. What it owns is deleted with it.
 	if !obj.GetDeletionTimestamp().IsZero() {
-		return status, nil
+		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonDeleting,
+			"the ControlPlane object is being deleted")
+		return status, r.observeReplicas(ctx, obj, status)
 	}
 
+	waiting, err := r.reconcileParts(ctx, obj, spec, status)
+	if replicasErr := r.observeReplicas(ctx, obj, status); err == nil {
+		err = replicasErr
+	}
+	// While the control plane waits for the etcd cluster, the condition Available says so, whatever the API server
+	// answers (CP-062).
+	if !waiting {
+		r.observeAPIServer(ctx, obj, spec, status)
+	}
+	return status, err
+}
+
+// reconcileParts creates or updates the objects of a control plane in order, and stops at the first one that cannot
+// be. It returns true when the control plane waits for the etcd cluster, which it has then set the condition
+// Available for.
+func (r *Reconciler) reconcileParts(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+) (bool, error) {
 	if err := r.reconcileSecrets(ctx, obj, spec); err != nil {
-		return status, notOwnedAsRequeue(err)
+		return false, notOwnedAsRequeue(err)
 	}
 
 	// The endpoint does not wait for the etcd cluster or for a replica of the API server (CP-051).
 	if err := r.reconcileEndpoint(ctx, obj, spec); err != nil {
-		return status, notOwnedAsRequeue(err)
+		return false, notOwnedAsRequeue(err)
+	}
+
+	// The administrator's kubeconfig needs the endpoint and nothing else (CP-052).
+	if err := r.reconcileAdminKubeconfig(ctx, obj, spec); err != nil {
+		return false, notOwnedAsRequeue(err)
 	}
 
 	// Only one control plane gets the etcd cluster of an Etcd object (CP-023).
 	holder, err := r.etcdHolder(ctx, obj, spec)
 	if err != nil {
-		return status, err
+		return false, err
 	}
 	if holder != obj.GetName() {
 		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse,
 			fmt.Sprintf("the ControlPlane object %s has the etcd cluster of the Etcd object %s", holder,
 				spec.EtcdRef.Name))
-		return status, errors.NewRequeueError("waiting for the etcd cluster").WithDelay(waitDelay)
+		return true, errors.NewRequeueError("waiting for the etcd cluster").WithDelay(waitDelay)
 	}
 
 	// Once the API server has been started, it is neither stopped nor changed because of the Etcd object (CP-020):
@@ -155,7 +197,7 @@ func (r *Reconciler) doReconcile(
 	deployment, err := k8s_deployment.Get(ctx, r.Client, obj, obj.GetName()+apiServerServiceSuffix,
 		obj.GetNamespace())
 	if err != nil {
-		return status, notOwnedAsRequeue(err)
+		return false, notOwnedAsRequeue(err)
 	}
 	var etcdAuthority *corev1.SecretKeySelector
 	if deployment != nil {
@@ -165,31 +207,27 @@ func (r *Reconciler) doReconcile(
 		// Nothing that needs the etcd cluster is created before the Etcd object is ready (CP-020).
 		authority, waiting, err := r.readyEtcd(ctx, obj, spec)
 		if err != nil {
-			return status, err
+			return false, err
 		}
 		if authority == nil {
 			withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd,
 				waiting)
-			return status, errors.NewRequeueError(waiting).WithDelay(waitDelay)
+			return true, errors.NewRequeueError(waiting).WithDelay(waitDelay)
 		}
 		etcdAuthority = authority.certificate
 	}
 
 	if err := r.reconcileEtcdClient(ctx, obj, spec); err != nil {
-		return status, notOwnedAsRequeue(err)
+		return false, notOwnedAsRequeue(err)
 	}
 
 	if err := r.reconcileAPIServer(ctx, obj, spec, etcdAuthority); err != nil {
-		return status, notOwnedAsRequeue(err)
+		return false, notOwnedAsRequeue(err)
 	}
 	if err := r.reconcileControllerManagerAndScheduler(ctx, obj, spec); err != nil {
-		return status, notOwnedAsRequeue(err)
+		return false, notOwnedAsRequeue(err)
 	}
-
-	// Whether the API server answers is not asked yet.
-	withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady,
-		"the API server has not been asked whether it is ready")
-	return status, nil
+	return false, nil
 }
 
 // notOwnedAsRequeue turns an error about an object in the way that the ControlPlane object does not own into a
@@ -212,6 +250,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("controlplane-reconciler").
+		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
 		For(
 			&kubernetesimalv1alpha1.ControlPlane{},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),

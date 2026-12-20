@@ -1,0 +1,126 @@
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+package apiserverclient
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+// newServer starts an HTTPS server that answers /readyz with a status and /version with a body, and returns it with a
+// TLS configuration that trusts it.
+func newServer(t *testing.T, readyStatus, versionStatus int, versionBody string) (*httptest.Server, *tls.Config) {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/readyz":
+			w.WriteHeader(readyStatus)
+		case "/version":
+			w.WriteHeader(versionStatus)
+			_, _ = fmt.Fprint(w, versionBody)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	return server, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+}
+
+func TestReady(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   bool
+	}{
+		{name: "200 is ready", status: http.StatusOK, want: true},
+		{name: "500 is not ready", status: http.StatusInternalServerError, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, config := newServer(t, tc.status, http.StatusOK, "{}")
+			got, err := New().Ready(ctx, server.URL, config)
+			if err != nil || got != tc.want {
+				t.Errorf("Ready returned %v, %v, want %v", got, err, tc.want)
+			}
+		})
+	}
+
+	t.Run("a server that is not trusted is not ready", func(t *testing.T) {
+		server, _ := newServer(t, http.StatusOK, http.StatusOK, "{}")
+		got, err := New().Ready(ctx, server.URL, &tls.Config{MinVersion: tls.VersionTLS12})
+		if err != nil || got {
+			t.Errorf("Ready returned %v, %v", got, err)
+		}
+	})
+}
+
+func TestVersion(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns the gitVersion", func(t *testing.T) {
+		server, config := newServer(t, http.StatusOK, http.StatusOK, `{"major":"1","gitVersion":"v1.37.0"}`)
+		got, err := New().Version(ctx, server.URL, config)
+		if err != nil || got != "v1.37.0" {
+			t.Errorf("Version returned %q, %v", got, err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "fails on a status other than 200", status: http.StatusForbidden, body: `{"gitVersion":"v1.37.0"}`},
+		{name: "fails on a body that is not JSON", status: http.StatusOK, body: "not json"},
+		{name: "fails on a body without a gitVersion", status: http.StatusOK, body: `{"major":"1"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, config := newServer(t, http.StatusOK, tc.status, tc.body)
+			if got, err := New().Version(ctx, server.URL, config); err == nil {
+				t.Errorf("Version returned %q without an error", got)
+			}
+		})
+	}
+
+	t.Run("fails on a server that is not trusted", func(t *testing.T) {
+		server, _ := newServer(t, http.StatusOK, http.StatusOK, `{"gitVersion":"v1.37.0"}`)
+		if got, err := New().Version(ctx, server.URL, &tls.Config{MinVersion: tls.VersionTLS12}); err == nil {
+			t.Errorf("Version returned %q without an error", got)
+		}
+	})
+
+	t.Run("fails on a URL that cannot be requested", func(t *testing.T) {
+		if got, err := New().Version(ctx, "://", nil); err == nil {
+			t.Errorf("Version returned %q without an error", got)
+		}
+	})
+}
