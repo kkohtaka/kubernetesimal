@@ -292,7 +292,9 @@ var _ = Describe("The API server of a control plane", func() {
 			"again when it is deleted, without changing the endpoint, the certificates, or the kubeconfigs", func() {
 			want := &kubernetesimalv1alpha1.APIEndpoint{Host: "first-apiserver." + namespace + ".svc", Port: 6443}
 			Eventually(endpointOf(ctx, namespace), harness.Timeout, harness.Interval).Should(Equal(want))
-			for _, suffix := range suffixes {
+			// The administrator's kubeconfig is created after the endpoint is written, so it is waited for too, before
+			// the Secrets are read.
+			for _, suffix := range append(suffixes, "-kubeconfig") {
 				harness.WaitForSecret(ctx, namespace, "first"+suffix)
 			}
 			secrets := secretsOf(ctx, namespace)
