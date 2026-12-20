@@ -543,6 +543,7 @@ func ResetFakes() {
 	EtcdCluster.StopPresenting()
 	APIServers.reset()
 	GarbageCollector.reset()
+	Clock.reset()
 }
 
 // StopPresenting makes no server present a certificate from now on.

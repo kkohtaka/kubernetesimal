@@ -37,7 +37,8 @@ SOFTWARE.
 //
 // A fifth fake, Writes, sits between the operator and the API server and lets a test make the operator's writes
 // fail. A sixth, GarbageCollector, finishes the deletions of Deployments in the foreground, which the garbage collector
-// of Kubernetes would finish once their Pods are gone.
+// of Kubernetes would finish once their Pods are gone. A seventh, Clock, is the clock that the control plane reconciler
+// is given. It runs as the real clock does, until a test moves it forward.
 //
 // What the fakes cannot show, such as a virtual machine that boots and an etcd that forms a cluster, is left to the
 // end-to-end tests.
@@ -94,6 +95,8 @@ var (
 	Writes      *FakeWriteFailures
 	// GarbageCollector finishes the deletions of Deployments in the foreground.
 	GarbageCollector *FakeGarbageCollector
+	// Clock is the clock of the control plane reconciler, which a test may move forward.
+	Clock *FakeClock
 
 	// OperatorErrors records the errors that the operator logs.
 	OperatorErrors = &ErrorRecorder{}
@@ -186,6 +189,7 @@ func startManager() {
 		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
 		KeySize:         2048,
 		APIServerClient: APIServers,
+		Clock:           Clock,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
 	ctx, cancel := context.WithCancel(suiteCtx)
@@ -274,6 +278,7 @@ func setUp() {
 	Machines = newFakeCommandRunner()
 	EtcdCluster = newFakeEtcdClient()
 	APIServers = newFakeAPIServer()
+	Clock = newFakeClock()
 	KubeVirt = newFakeKubeVirt()
 	GarbageCollector = newFakeGarbageCollector()
 

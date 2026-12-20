@@ -39,6 +39,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -77,6 +78,10 @@ type Reconciler struct {
 
 	// APIServerClient asks the API server of a control plane whether it is ready and for its version.
 	APIServerClient apiserverclient.Interface
+
+	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still
+	// valid, and that it issues a new one from. nil means the real clock.
+	Clock clock.PassiveClock
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;update;patch
