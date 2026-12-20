@@ -67,9 +67,9 @@ const (
 	holdFinalizer = "test.kubernetesimal.kkohtaka.org/hold"
 )
 
-// serverOf returns the URL of the endpoint of a control plane, as CP-051 writes it.
-func serverOf(namespace, name string) string {
-	return fmt.Sprintf("https://%s-apiserver.%s.svc:6443", name, namespace)
+// serverOf returns the URL of the endpoint of the control plane "first", as CP-051 writes it.
+func serverOf(namespace string) string {
+	return fmt.Sprintf("https://first-apiserver.%s.svc:6443", namespace)
 }
 
 // controlPlaneOf returns a function that reads a ControlPlane object.
@@ -167,7 +167,7 @@ func servingCertificateOf(ctx context.Context, namespace string) tls.Certificate
 // answer makes the fake API server of the control plane "first" present the certificate of CP-031, answer that it is
 // ready, and answer answeredVersion.
 func answer(ctx context.Context, namespace string) {
-	server := serverOf(namespace, "first")
+	server := serverOf(namespace)
 	harness.APIServers.Present(server, servingCertificateOf(ctx, namespace))
 	harness.APIServers.AnswerReady(func(s string) bool { return s == server })
 	harness.APIServers.AnswerVersion(func(s string) (string, error) {
@@ -363,7 +363,7 @@ var _ = Describe("The status of a control plane", func() {
 		ctx = context.Background()
 		harness.ResetFakes()
 		namespace = harness.NewNamespace(ctx)
-		server = serverOf(namespace, "first")
+		server = serverOf(namespace)
 	})
 
 	AfterEach(func() {

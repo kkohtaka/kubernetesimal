@@ -542,6 +542,7 @@ func ResetFakes() {
 	EtcdCluster.AnswerMoveLeader(nil)
 	EtcdCluster.StopPresenting()
 	APIServers.reset()
+	GarbageCollector.reset()
 }
 
 // StopPresenting makes no server present a certificate from now on.
@@ -581,7 +582,7 @@ func writeKey(namespace, kind string) string {
 	return namespace + "/" + kind
 }
 
-// Fail makes every creation and update of objects of a kind in a namespace fail, until Reset is called. The kind is
+// Fail makes every creation, update, and server-side apply of objects of a kind in a namespace fail, until Reset is called. The kind is
 // the name of the Go type, such as "Service".
 func (w *FakeWriteFailures) Fail(namespace, kind string) {
 	w.mu.Lock()
@@ -638,8 +639,11 @@ func kindOf(obj client.Object) string {
 }
 
 func (w *FakeWriteFailures) check(obj client.Object) error {
-	kind := kindOf(obj)
-	key := writeKey(obj.GetNamespace(), kind)
+	return w.checkKind(obj.GetNamespace(), kindOf(obj))
+}
+
+func (w *FakeWriteFailures) checkKind(namespace, kind string) error {
+	key := writeKey(namespace, kind)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -716,6 +720,21 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 				return err
 			}
 			return c.Patch(ctx, obj, patch, opts...)
+		},
+		Apply: func(
+			ctx context.Context,
+			c client.WithWatch,
+			obj runtime.ApplyConfiguration,
+			opts ...client.ApplyOption,
+		) error {
+			namespace, kind, err := applyTarget(obj)
+			if err != nil {
+				return err
+			}
+			if err := w.checkKind(namespace, kind); err != nil {
+				return err
+			}
+			return c.Apply(ctx, obj, opts...)
 		},
 		SubResourceUpdate: func(
 			ctx context.Context,
