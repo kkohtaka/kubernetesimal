@@ -178,6 +178,9 @@ func (r *Reconciler) doReconcile(
 	if err := r.reconcileAPIServer(ctx, obj, spec, etcdAuthority); err != nil {
 		return status, notOwnedAsRequeue(err)
 	}
+	if err := r.reconcileControllerManagerAndScheduler(ctx, obj, spec); err != nil {
+		return status, notOwnedAsRequeue(err)
+	}
 
 	// Whether the API server answers is not asked yet.
 	withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady,
