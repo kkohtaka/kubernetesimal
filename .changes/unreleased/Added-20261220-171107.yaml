@@ -1,0 +1,3 @@
+kind: Added
+body: 'The operator renews the client certificate of the administrator''s kubeconfig of a ControlPlane object: within ten minutes after it has fewer than 180 days left, or has expired, the Secret <name>-kubeconfig gets a kubeconfig with a new certificate and key, valid for 365 days. Nothing else changes for it: no replica is restarted, and the other Secrets keep their contents. A certificate that was replaced is still accepted by the API server until it expires; it cannot be revoked.'
+time: 2026-12-20T17:11:07.196323359Z
