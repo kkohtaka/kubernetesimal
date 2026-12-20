@@ -183,6 +183,7 @@ func startManager() {
 		Client:          mgr.GetClient(),
 		Scheme:          mgr.GetScheme(),
 		Tracer:          tracer,
+		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
 		KeySize:         2048,
 		APIServerClient: APIServers,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
