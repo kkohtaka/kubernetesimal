@@ -541,6 +541,7 @@ func ResetFakes() {
 	EtcdCluster.AnswerLeader(nil)
 	EtcdCluster.AnswerMoveLeader(nil)
 	EtcdCluster.StopPresenting()
+	APIServers.reset()
 }
 
 // StopPresenting makes no server present a certificate from now on.

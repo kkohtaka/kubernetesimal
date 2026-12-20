@@ -25,14 +25,17 @@ SOFTWARE.
 // Package harness runs every controller of the operator against the API server of envtest, wired as main.go wires
 // them, for the envtest suites under test/envtest.
 //
-// envtest has no KubeVirt, no virtual machines, and no etcd. Three fakes stand in for them:
+// envtest has no KubeVirt, no virtual machines, no etcd, and no API server of a control plane. Four fakes stand in
+// for them:
 //
 //   - KubeVirt plays the part of KubeVirt: it reports the VirtualMachineInstance objects that the operator creates
 //     as running.
 //   - Machines is the command runner that the operator is given instead of SSH. It records the commands.
 //   - EtcdCluster is the etcd client that the operator is given. Tests decide what it answers.
+//   - APIServers is the client of the API servers of control planes that the operator is given. Tests decide what
+//     it answers.
 //
-// A fourth fake, Writes, sits between the operator and the API server and lets a test make the operator's writes
+// A fifth fake, Writes, sits between the operator and the API server and lets a test make the operator's writes
 // fail.
 //
 // What the fakes cannot show, such as a virtual machine that boots and an etcd that forms a cluster, is left to the
@@ -86,6 +89,7 @@ var (
 	KubeVirt    *FakeKubeVirt
 	Machines    *FakeCommandRunner
 	EtcdCluster *FakeEtcdClient
+	APIServers  *FakeAPIServer
 	Writes      *FakeWriteFailures
 
 	// OperatorErrors records the errors that the operator logs.
@@ -172,10 +176,11 @@ func startManager() {
 
 	// For the same reason, the control planes have keys of 2048 bits.
 	gomega.ExpectWithOffset(1, (&controlplane.Reconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Tracer:  tracer,
-		KeySize: 2048,
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		Tracer:          tracer,
+		KeySize:         2048,
+		APIServerClient: APIServers,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
 	ctx, cancel := context.WithCancel(suiteCtx)
@@ -263,6 +268,7 @@ func setUp() {
 	Writes = newFakeWriteFailures()
 	Machines = newFakeCommandRunner()
 	EtcdCluster = newFakeEtcdClient()
+	APIServers = newFakeAPIServer()
 	KubeVirt = newFakeKubeVirt()
 
 	startManager()
