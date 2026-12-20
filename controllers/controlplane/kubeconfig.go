@@ -28,6 +28,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"time"
@@ -38,6 +39,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
@@ -55,6 +57,9 @@ const (
 	adminGroup = "system:masters"
 	// adminValidity is how long the administrator's client certificate is valid.
 	adminValidity = 365 * 24 * time.Hour
+	// adminRenewBefore is how much of the validity of the administrator's client certificate is left when the
+	// operator replaces it (CP-054).
+	adminRenewBefore = 180 * 24 * time.Hour
 )
 
 // endpointURL returns the URL of an endpoint.
@@ -63,7 +68,10 @@ func endpointURL(endpoint *kubernetesimalv1alpha1.APIEndpoint) string {
 }
 
 // reconcileAdminKubeconfig creates the Secret with the administrator's kubeconfig of a control plane once its endpoint
-// is written (CP-052). A Secret that exists is left as it is.
+// is written (CP-052). When the client certificate of a Secret that exists has fewer than 180 days left on the clock of
+// the reconciler, it replaces the kubeconfig with one with a new certificate and key (CP-054). Nothing else of the
+// control plane changes for it. A kubeconfig whose client certificate cannot be read is left as it is, as it was
+// before the operator renewed certificates.
 func (r *Reconciler) reconcileAdminKubeconfig(
 	ctx context.Context,
 	obj client.Object,
@@ -82,22 +90,81 @@ func (r *Reconciler) reconcileAdminKubeconfig(
 	if err != nil {
 		return err
 	}
-	_, err = r.ensureSecret(ctx, obj, name+adminKubeconfigSuffix, corev1.SecretTypeOpaque,
+	newKubeconfig := func() ([]byte, error) {
+		opts := append(r.keyOptions(), pki.WithValidity(adminValidity), pki.WithClock(r.now))
+		certificate, key, err := pki.IssueClientCertificate(adminName, []string{adminGroup}, caCert, caKey, opts...)
+		if err != nil {
+			return nil, err
+		}
+		return pki.CreateKubeconfig(name, adminName, endpointURL(spec.ControlPlaneEndpoint),
+			clusterAuthority.Data[corev1.TLSCertKey], certificate, key)
+	}
+	secret, err := r.ensureSecret(ctx, obj, name+adminKubeconfigSuffix, corev1.SecretTypeOpaque,
 		func() (map[string][]byte, error) {
-			opts := append(r.keyOptions(), pki.WithValidity(adminValidity))
-			certificate, key, err := pki.IssueClientCertificate(adminName, []string{adminGroup}, caCert, caKey,
-				opts...)
-			if err != nil {
-				return nil, err
-			}
-			kubeconfig, err := pki.CreateKubeconfig(name, adminName, endpointURL(spec.ControlPlaneEndpoint),
-				clusterAuthority.Data[corev1.TLSCertKey], certificate, key)
+			kubeconfig, err := newKubeconfig()
 			if err != nil {
 				return nil, err
 			}
 			return map[string][]byte{kubeconfigKey: kubeconfig}, nil
 		})
-	return err
+	if err != nil {
+		return err
+	}
+
+	certificate, err := clientCertificateOfKubeconfig(secret.Data[kubeconfigKey])
+	if err != nil {
+		log.FromContext(ctx).Info("The client certificate of the administrator's kubeconfig is not renewed.",
+			"secret", secret.Name, "reason", err.Error())
+		return nil
+	}
+	if certificate.NotAfter.Sub(r.now()) >= adminRenewBefore {
+		return nil
+	}
+	kubeconfig, err := newKubeconfig()
+	if err != nil {
+		return fmt.Errorf("unable to create the contents of the Secret %s: %w", secret.Name, err)
+	}
+	renewed := secret.DeepCopy()
+	renewed.Data[kubeconfigKey] = kubeconfig
+	if err := r.Update(ctx, renewed); err != nil {
+		return fmt.Errorf("unable to update the Secret %s: %w", secret.Name, err)
+	}
+	log.FromContext(ctx).Info("The client certificate of the administrator's kubeconfig was replaced.",
+		"secret", secret.Name, "notAfter", certificate.NotAfter)
+	return nil
+}
+
+// now returns the current time on the clock of the reconciler.
+func (r *Reconciler) now() time.Time {
+	if r.Clock == nil {
+		return time.Now()
+	}
+	return r.Clock.Now()
+}
+
+// clientCertificateOfKubeconfig parses the client certificate of the current context of a kubeconfig.
+func clientCertificateOfKubeconfig(kubeconfig []byte) (*x509.Certificate, error) {
+	config, err := clientcmd.Load(kubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read the administrator's kubeconfig: %w", err)
+	}
+	current, ok := config.Contexts[config.CurrentContext]
+	if !ok {
+		return nil, errors.New("the administrator's kubeconfig has no current context")
+	}
+	user, ok := config.AuthInfos[current.AuthInfo]
+	if !ok {
+		return nil, errors.New("the administrator's kubeconfig has no user for its current context")
+	}
+	block, _ := pem.Decode(user.ClientCertificateData)
+	if block == nil {
+		return nil, errors.New("the administrator's kubeconfig has no client certificate")
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read the client certificate of the administrator's kubeconfig: %w", err)
+	}
+	return certificate, nil
 }
 
 // adminTLSConfig returns the TLS configuration of a request to the endpoint of a control plane with the credentials of

@@ -39,6 +39,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -248,6 +249,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		Tracer:          provider.Tracer("controlplane-controller"),
 		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
 		APIServerClient: apiserverclient.New(),
+		Clock:           clock.RealClock{},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")
 		return 1
