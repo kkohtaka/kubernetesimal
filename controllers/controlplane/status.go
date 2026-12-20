@@ -28,25 +28,37 @@ import (
 	"context"
 	"fmt"
 
+	"go.opentelemetry.io/otel/trace"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
+	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
+	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
+	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
 // ReconcilerFieldManager is the field manager under which the reconciler writes the status of a ControlPlane object.
 const ReconcilerFieldManager = "kubernetesimal-controlplane-reconciler"
 
-// ownedStatus returns the fields of a status that the reconciler writes: the condition Available. The readiness, the
-// version, and the initialization come with the parts of the control plane that they report on.
+// ownedStatus returns the fields of a status that the reconciler writes: the number of ready replicas, the version,
+// the initialization, and the condition Available. Every field that has been set once is sent again on every write,
+// so that a write never removes it (CP-063).
 func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
-	owned := ac.ControlPlaneStatus()
+	owned := ac.ControlPlaneStatus().WithReadyReplicas(status.ReadyReplicas)
+	if status.Version != nil {
+		owned.WithVersion(*status.Version)
+	}
+	if status.Initialization != nil && ptr.Deref(status.Initialization.ControlPlaneInitialized, false) {
+		owned.WithInitialization(ac.ControlPlaneInitializationStatus().WithControlPlaneInitialized(true))
+	}
 	if condition := meta.FindStatusCondition(
 		status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
 	); condition != nil {
@@ -61,16 +73,104 @@ func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlP
 	return owned
 }
 
-// withAvailable sets the condition Available of a status to False, with a reason and a message. Its last transition
-// time changes only when its value does.
+// withAvailable sets the condition Available of a status to False, with a reason and a message.
 func withAvailable(status *kubernetesimalv1alpha1.ControlPlaneStatus, generation int64, reason, message string) {
+	setAvailable(status, generation, metav1.ConditionFalse, reason, message)
+}
+
+// setAvailable sets the condition Available of a status, with a reason and a message. Its last transition time changes
+// only when its status does (CP-064). Once it is True, the control plane is recorded as initialized (CP-063).
+func setAvailable(
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+	generation int64,
+	conditionStatus metav1.ConditionStatus,
+	reason, message string,
+) {
 	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
 		Type:               kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
-		Status:             metav1.ConditionFalse,
+		Status:             conditionStatus,
 		ObservedGeneration: generation,
 		Reason:             reason,
 		Message:            message,
 	})
+	if conditionStatus == metav1.ConditionTrue {
+		if status.Initialization == nil {
+			status.Initialization = &kubernetesimalv1alpha1.ControlPlaneInitializationStatus{}
+		}
+		status.Initialization.ControlPlaneInitialized = ptr.To(true)
+	}
+}
+
+// observeReplicas sets status.readyReplicas to the smallest number of ready replicas of the three components. A
+// component whose Deployment does not exist, or is not owned by the ControlPlane object, has none (CP-060, CP-101).
+func (r *Reconciler) observeReplicas(
+	ctx context.Context,
+	obj client.Object,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+) error {
+	var ready *int32
+	for _, component := range []string{apiServerComponent, controllerManagerComponent, schedulerComponent} {
+		deployment, err := k8s_deployment.Get(ctx, r.Client, obj, obj.GetName()+"-"+component, obj.GetNamespace())
+		if err != nil && k8s_object.AsNotOwned(err) == nil {
+			return err
+		}
+		n := int32(0)
+		if deployment != nil {
+			n = deployment.Status.ReadyReplicas
+		}
+		if ready == nil || n < *ready {
+			ready = &n
+		}
+	}
+	status.ReadyReplicas = *ready
+	return nil
+}
+
+// observeAPIServer asks the API server of a control plane at its endpoint, with the credentials of the
+// administrator's kubeconfig, whether it is ready and for its version, and sets the condition Available and
+// status.version from the answers (CP-061, CP-062).
+func (r *Reconciler) observeAPIServer(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+) {
+	var span trace.Span
+	ctx, span = tracing.FromContext(ctx).Start(ctx, "observeAPIServer")
+	defer span.End()
+
+	notReady := func(message string) {
+		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady, message)
+	}
+	endpoint := spec.ControlPlaneEndpoint
+	if endpoint == nil {
+		notReady("spec.controlPlaneEndpoint has not been written")
+		return
+	}
+	tlsConfig, err := r.adminTLSConfig(ctx, obj, endpoint)
+	if err != nil {
+		notReady(fmt.Sprintf("the API server cannot be asked: %v", err))
+		return
+	}
+	server := endpointURL(endpoint)
+
+	if version, err := r.APIServerClient.Version(ctx, server, tlsConfig); err == nil {
+		status.Version = &version
+	} else {
+		log.FromContext(ctx).V(2).Info("The API server did not answer with its version.", "reason", err)
+	}
+
+	ready, err := r.APIServerClient.Ready(ctx, server, tlsConfig)
+	switch {
+	case err != nil:
+		notReady(fmt.Sprintf("the request for /readyz at %s failed: %v", server, err))
+	case !ready:
+		notReady(fmt.Sprintf("%s does not answer /readyz with the HTTP status 200", server))
+	default:
+		setAvailable(status, obj.GetGeneration(), metav1.ConditionTrue,
+			kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady,
+			fmt.Sprintf("%s answers /readyz with the HTTP status 200", server))
+	}
 }
 
 // updateStatus writes the fields of a status that the reconciler owns.

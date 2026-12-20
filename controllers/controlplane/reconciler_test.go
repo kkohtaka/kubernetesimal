@@ -98,7 +98,13 @@ func newReconciler(t *testing.T, funcs interceptor.Funcs, objs ...client.Object)
 		WithIndex(&kubernetesimalv1alpha1.ControlPlane{}, etcdRefIndex, etcdRefOf).
 		WithInterceptorFuncs(funcs).
 		Build()
-	return &Reconciler{Client: c, Scheme: scheme, Tracer: noop.NewTracerProvider().Tracer("test"), KeySize: testKeySize}
+	return &Reconciler{
+		Client:          c,
+		Scheme:          scheme,
+		Tracer:          noop.NewTracerProvider().Tracer("test"),
+		KeySize:         testKeySize,
+		APIServerClient: &fakeAPIServer{},
+	}
 }
 
 func reconcile(t *testing.T, r *Reconciler) (ctrl.Result, error) {
@@ -124,12 +130,13 @@ func secretNames(t *testing.T, c client.Client) []string {
 
 func TestReconcileCreatesTheSecrets(t *testing.T) {
 	r := newReconciler(t, interceptor.Funcs{}, newControlPlane())
-	// Without an Etcd object, the reconciler creates the Secrets that do not wait for it, and waits.
+	// Without an Etcd object, the reconciler creates the Secrets that do not wait for it, the administrator's
+	// kubeconfig among them, and waits.
 	if result, err := reconcile(t, r); err != nil || result.RequeueAfter != waitDelay {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
-	if names := secretNames(t, r.Client); len(names) != 7 {
-		t.Errorf("the Secrets are %v, want seven", names)
+	if names := secretNames(t, r.Client); len(names) != 8 {
+		t.Errorf("the Secrets are %v, want eight", names)
 	}
 }
 

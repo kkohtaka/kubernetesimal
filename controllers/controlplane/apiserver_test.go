@@ -54,7 +54,7 @@ func getDeployment(t *testing.T, c client.Client) (*appsv1.Deployment, error) {
 
 func TestReconcileStartsTheAPIServer(t *testing.T) {
 	r := newReconciler(t, interceptor.Funcs{}, newControlPlane(), newReadyEtcd(), newEtcdAuthority(t))
-	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{}) {
+	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
 	deployment, err := getDeployment(t, r.Client)
@@ -92,7 +92,7 @@ func TestReconcileKeepsTheAPIServerWithoutTheEtcdObject(t *testing.T) {
 	if err := r.Update(ctx, cp); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{}) {
+	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
 	deployment, err := getDeployment(t, r.Client)
