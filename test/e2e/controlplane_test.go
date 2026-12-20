@@ -1,0 +1,1148 @@
+//go:build e2e
+
+/*
+MIT License
+
+Copyright (c) 2026 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// The tests of this file verify the specification in docs/specs/controlplane end to end: a real control plane on a
+// real etcd cluster of three members, reached from Pods of the management cluster. They need the operator, which
+// TestInstall installs, and the boot image in etcdNamespace, which hack/e2e/image.sh imports.
+package e2e
+
+import (
+	"crypto"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	// controlPlaneName is the name of the ControlPlane object of the test.
+	controlPlaneName = "cp"
+	// controlPlaneEtcd is the name of the Etcd object that the control plane keeps its state in.
+	controlPlaneEtcd = "cp-etcd"
+	// controlPlaneEtcdVersion is the etcd version of that Etcd object. Kubernetes v1.37.0 supports it, while the
+	// default of spec.version is older than what Kubernetes supports: see the plan of docs/specs/controlplane.
+	controlPlaneEtcdVersion = "3.7.5"
+	// controlPlaneEtcdReplicas is the number of members of that etcd cluster (decision D12 of the plan).
+	controlPlaneEtcdReplicas = 3
+	// controlPlaneVersion is spec.version of the ControlPlane object, the Kubernetes version that the operator is
+	// tested with.
+	controlPlaneVersion = "v1.37.0"
+	// controlPlaneReplicas is spec.replicas of the ControlPlane object (decision D9 of the plan).
+	controlPlaneReplicas = 2
+	// controlPlaneServiceCIDR is spec.serviceCIDR of the ControlPlane object. It does not overlap with the Services
+	// (10.96.0.0/12), the Pods (192.168.0.0/16), or the nodes of the kind cluster of the tests.
+	controlPlaneServiceCIDR = "10.128.0.0/16"
+	// controlPlaneServiceAddress is the first address of controlPlaneServiceCIDR after the network address.
+	controlPlaneServiceAddress = "10.128.0.1"
+	// controlPlaneWorkloadImage is the image of a Pod of the workload cluster. The workload cluster has no nodes, so
+	// it is never pulled.
+	controlPlaneWorkloadImage = "registry.k8s.io/pause:3.10"
+
+	// controlPlaneAvailableTimeout is how long the control plane may take to become available once its etcd cluster
+	// has settled. Issue #438 measured less than half a minute on a hosted runner, with the images not yet pulled.
+	controlPlaneAvailableTimeout = 10 * time.Minute
+	// controlPlaneReplaceTimeout is how long replacing every Pod of the control plane may take.
+	controlPlaneReplaceTimeout = 5 * time.Minute
+	// controlPlaneWithin is the time within which CP-040 and CP-041 say that something happens.
+	controlPlaneWithin = time.Minute
+
+	// The labels of the Pods of a control plane. The specification does not name them, since the objects that run
+	// the components are not an interface; the test uses them only to find the Pods.
+	controlPlaneInstanceLabel  = "app.kubernetes.io/instance"
+	controlPlaneComponentLabel = "app.kubernetes.io/component"
+)
+
+// controlPlaneComponents are the values of controlPlaneComponentLabel of the three components.
+var controlPlaneComponents = []string{"apiserver", "controller-manager", "scheduler"}
+
+// controlPlaneHost is the endpoint name, <name>-apiserver.<namespace>.svc.
+var controlPlaneHost = fmt.Sprintf("%s-apiserver.%s.svc", controlPlaneName, etcdNamespace)
+
+// controlPlaneServer is the URL of the endpoint.
+var controlPlaneServer = fmt.Sprintf("https://%s:6443", controlPlaneHost)
+
+// controlPlaneStatus is what the test reads from the status of a ControlPlane object.
+type controlPlaneStatus struct {
+	ReadyReplicas int    `json:"readyReplicas"`
+	Version       string `json:"version"`
+	Conditions    []struct {
+		Type               string    `json:"type"`
+		Status             string    `json:"status"`
+		Reason             string    `json:"reason"`
+		Message            string    `json:"message"`
+		LastTransitionTime time.Time `json:"lastTransitionTime"`
+	} `json:"conditions"`
+}
+
+// available returns the status of the condition Available, its reason, and when it last changed.
+func (s controlPlaneStatus) available() (string, string, time.Time) {
+	for _, c := range s.Conditions {
+		if c.Type == "Available" {
+			return c.Status, c.Reason, c.LastTransitionTime
+		}
+	}
+	return "", "", time.Time{}
+}
+
+// createControlPlane creates the ControlPlane object of the test on the Etcd object controlPlaneEtcd.
+func createControlPlane(t *testing.T) {
+	t.Helper()
+	object := fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "ControlPlane",
+		"metadata": {"name": %q, "namespace": %q},
+		"spec": {"version": %q, "replicas": %d, "etcdRef": {"name": %q}, "serviceCIDR": %q}}`,
+		controlPlaneName, etcdNamespace, controlPlaneVersion, controlPlaneReplicas, controlPlaneEtcd,
+		controlPlaneServiceCIDR)
+	apply := kubectl("apply", "-f", "-")
+	apply.Stdin = strings.NewReader(object)
+	mustOutput(t, apply)
+}
+
+// readControlPlaneStatus reads the status of the ControlPlane object of the test.
+func readControlPlaneStatus(t *testing.T) controlPlaneStatus {
+	t.Helper()
+	var status controlPlaneStatus
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "controlplane", controlPlaneName,
+		"-o", "jsonpath={.status}"))
+	if strings.TrimSpace(raw) == "" {
+		return status
+	}
+	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+		t.Fatalf("the status of the ControlPlane object %s cannot be read: %v\n%s", controlPlaneName, err, raw)
+	}
+	return status
+}
+
+// waitUntilAvailable waits until the ControlPlane object of the test has the condition Available True and all its
+// replicas are ready, and returns its status.
+func waitUntilAvailable(t *testing.T, timeout time.Duration) controlPlaneStatus {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var report time.Time
+	for {
+		status := readControlPlaneStatus(t)
+		available, reason, _ := status.available()
+		state := fmt.Sprintf("condition Available %q (%s), %d ready replicas, version %q",
+			available, reason, status.ReadyReplicas, status.Version)
+		if available == "True" && status.ReadyReplicas == controlPlaneReplicas {
+			t.Logf("the ControlPlane object %s is available: %s", controlPlaneName, state)
+			return status
+		}
+		if time.Since(report) >= time.Minute {
+			report = time.Now()
+			t.Logf("waiting for the ControlPlane object %s to become available: %s", controlPlaneName, state)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the ControlPlane object %s did not become available within %v: %s",
+				controlPlaneName, timeout, state)
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// componentPod is a Pod of the management cluster that runs a replica of a component of the control plane.
+type componentPod struct {
+	Name      string
+	Component string
+	Address   string
+	Running   bool
+	Ready     bool
+	Deleting  bool
+}
+
+// componentPods lists the Pods of the component of the control plane of the test, or of all its components when
+// component is empty.
+func componentPods(t *testing.T, component string) []componentPod {
+	t.Helper()
+	selector := controlPlaneInstanceLabel + "=" + controlPlaneName
+	if component != "" {
+		selector += "," + controlPlaneComponentLabel + "=" + component
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name              string            `json:"name"`
+				Labels            map[string]string `json:"labels"`
+				DeletionTimestamp string            `json:"deletionTimestamp"`
+			} `json:"metadata"`
+			Status struct {
+				Phase      string `json:"phase"`
+				PodIP      string `json:"podIP"`
+				Conditions []struct {
+					Type   string `json:"type"`
+					Status string `json:"status"`
+				} `json:"conditions"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "pods", "-l", selector, "-o", "json"))
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		t.Fatal(err)
+	}
+	var result []componentPod
+	for _, item := range list.Items {
+		p := componentPod{
+			Name:      item.Metadata.Name,
+			Component: item.Metadata.Labels[controlPlaneComponentLabel],
+			Address:   item.Status.PodIP,
+			Running:   item.Status.Phase == "Running",
+			Deleting:  item.Metadata.DeletionTimestamp != "",
+		}
+		for _, c := range item.Status.Conditions {
+			if c.Type == "Ready" {
+				p.Ready = c.Status == "True"
+			}
+		}
+		result = append(result, p)
+	}
+	return result
+}
+
+// readyAPIServers returns the Pods of the API server that are ready, and fails unless there are spec.replicas of them.
+func readyAPIServers(t *testing.T) []componentPod {
+	t.Helper()
+	var ready []componentPod
+	for _, p := range componentPods(t, "apiserver") {
+		if p.Ready && !p.Deleting && p.Address != "" {
+			ready = append(ready, p)
+		}
+	}
+	if len(ready) != controlPlaneReplicas {
+		t.Fatalf("the API server has the ready Pods %v, want %d", ready, controlPlaneReplicas)
+	}
+	return ready
+}
+
+// startAdminClient starts the client of CP-053: a Pod of the management cluster that has nothing but the
+// administrator's kubeconfig. It mounts the Secret <name>-kubeconfig and nothing else, gets no token of the
+// management cluster and no environment variables of its Services, and downloads kubectl of controlPlaneVersion
+// before it becomes ready. kubectl in it uses the kubeconfig by default. It also writes the parts of the kubeconfig
+// to files, for curl: the server to /tmp/server, the certificate authority to /tmp/ca.crt, and the client certificate
+// and its key to /tmp/admin.crt and /tmp/admin.key.
+func startAdminClient(t *testing.T) clientPod {
+	t.Helper()
+	name := fmt.Sprintf("cp-admin-%d", time.Now().UnixNano())
+	script := `set -e
+case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+mkdir -p /tmp/bin
+curl -fsSL --retry 5 -o /tmp/bin/kubectl "https://dl.k8s.io/release/` + controlPlaneVersion +
+		`/bin/linux/${arch}/kubectl"
+chmod +x /tmp/bin/kubectl
+kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}' >/tmp/server
+kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
+  | base64 -d >/tmp/ca.crt
+kubectl config view --minify --raw -o jsonpath='{.users[0].user.client-certificate-data}' | base64 -d >/tmp/admin.crt
+kubectl config view --minify --raw -o jsonpath='{.users[0].user.client-key-data}' | base64 -d >/tmp/admin.key
+touch /tmp/ready
+exec sleep 7200`
+	encodedScript, err := json.Marshal(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubeconfigSecret := controlPlaneName + "-kubeconfig"
+	pod := fmt.Sprintf(`{"apiVersion": "v1", "kind": "Pod",
+		"metadata": {"name": %q, "namespace": %q},
+		"spec": {"restartPolicy": "Never", "terminationGracePeriodSeconds": 0,
+			"automountServiceAccountToken": false, "enableServiceLinks": false,
+			"containers": [{"name": "client", "image": %q, "command": ["sh", "-c", %s],
+				"env": [{"name": "KUBECONFIG", "value": "/kubeconfig/value"}, {"name": "HOME", "value": "/tmp"},
+					{"name": "PATH", "value": "/tmp/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}],
+				"readinessProbe": {"exec": {"command": ["test", "-e", "/tmp/ready"]}, "periodSeconds": 2},
+				"volumeMounts": [{"name": "kubeconfig", "mountPath": "/kubeconfig", "readOnly": true}]}],
+			"volumes": [{"name": "kubeconfig", "secret": {"secretName": %q}}]}}`,
+		name, etcdNamespace, etcdClientImage, encodedScript, kubeconfigSecret)
+	apply := kubectl("apply", "-f", "-")
+	apply.Stdin = strings.NewReader(pod)
+	mustOutput(t, apply)
+	t.Cleanup(func() {
+		_, _ = output(kubectl("-n", etcdNamespace, "delete", "pod", name, "--wait=false"))
+	})
+	if out, err := output(kubectl("-n", etcdNamespace, "wait", "pod", name, "--for=condition=Ready",
+		"--timeout=5m")); err != nil {
+		log, _ := output(kubectl("-n", etcdNamespace, "logs", name, "--tail=-1"))
+		t.Fatalf("the client with the administrator's kubeconfig did not become ready: %v\n%s\n%s", err, out, log)
+	}
+	return clientPod{name: name}
+}
+
+// httpCommand is a request with curl that prints one line: the label, the HTTP status, and the body on one line; or
+// the label, FAILED, and the error. url may refer to variables of the shell, and must not contain a double quote.
+func httpCommand(label, options, url string) string {
+	return fmt.Sprintf(`if code=$(curl -sS --max-time 10 -o /tmp/body -w '%%{http_code}' %s "%s" 2>/tmp/error); then `+
+		`echo "%s ${code} $(tr -d '\n' </tmp/body)"; else echo "%s FAILED $(tr -d '\n' </tmp/error)"; fi`+"\n",
+		options, url, label, label)
+}
+
+// httpResponseOf finds the line that an httpCommand with the label printed, and returns the HTTP status, or FAILED,
+// and the body, or the error.
+func httpResponseOf(t *testing.T, out, label string) (string, string) {
+	t.Helper()
+	for _, line := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(line, label+" "); ok {
+			code, body, _ := strings.Cut(rest, " ")
+			return code, body
+		}
+	}
+	t.Fatalf("the client printed nothing for %s:\n%s", label, out)
+	return "", ""
+}
+
+// resolveTo is the option of curl that connects to the endpoint name at the address of one Pod.
+func resolveTo(p componentPod) string {
+	return fmt.Sprintf("--resolve %s:6443:%s ", controlPlaneHost, p.Address)
+}
+
+// selfSubjectReview is the option of curl that posts a SelfSubjectReview, which tells who the API server takes the
+// client for. Every authenticated user may create one.
+const selfSubjectReview = `-X POST -H 'Content-Type: application/json' ` +
+	`--data '{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"}' `
+
+// selfSubjectReviewPath is the path at which a SelfSubjectReview is created.
+const selfSubjectReviewPath = "/apis/authentication.k8s.io/v1/selfsubjectreviews"
+
+// reviewedUser reads the user and the groups from the answer to a SelfSubjectReview.
+func reviewedUser(t *testing.T, body string) (string, []string) {
+	t.Helper()
+	var review struct {
+		Status struct {
+			UserInfo struct {
+				Username string   `json:"username"`
+				Groups   []string `json:"groups"`
+			} `json:"userInfo"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(body), &review); err != nil {
+		t.Fatalf("the answer to a SelfSubjectReview cannot be read: %v\n%s", err, body)
+	}
+	return review.Status.UserInfo.Username, review.Status.UserInfo.Groups
+}
+
+// readSecretData reads one key of a Secret in etcdNamespace from the management cluster.
+func readSecretData(t *testing.T, secret, key string) []byte {
+	t.Helper()
+	encoded := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", secret,
+		"-o", "jsonpath={.data."+strings.ReplaceAll(key, ".", `\.`)+"}"))
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil {
+		t.Fatalf("the key %s of the Secret %s cannot be read: %v", key, secret, err)
+	}
+	if len(raw) == 0 {
+		t.Fatalf("the Secret %s has nothing under %s", secret, key)
+	}
+	return raw
+}
+
+// parseCertificatePEM parses the first certificate in PEM.
+func parseCertificatePEM(t *testing.T, what string, data []byte) *x509.Certificate {
+	t.Helper()
+	for {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			t.Fatalf("%s holds no certificate in PEM", what)
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			t.Fatalf("the certificate of %s cannot be parsed: %v", what, err)
+		}
+		return cert
+	}
+}
+
+// secretCertificate reads the certificate tls.crt of a Secret in etcdNamespace.
+func secretCertificate(t *testing.T, secret string) *x509.Certificate {
+	t.Helper()
+	return parseCertificatePEM(t, "the Secret "+secret, readSecretData(t, secret, "tls.crt"))
+}
+
+// runWorkload runs a script with kubectl against the workload cluster in the client with the administrator's
+// kubeconfig, which the test cannot go on without.
+func runWorkload(t *testing.T, admin clientPod, script string) string {
+	t.Helper()
+	return admin.mustRun(t, "set -e\n"+script)
+}
+
+// workloadCreationTime reads metadata.creationTimestamp of an object of the workload cluster, and whether the object
+// exists.
+func workloadCreationTime(t *testing.T, admin clientPod, args ...string) (time.Time, bool) {
+	t.Helper()
+	out, err := admin.run("kubectl get " + strings.Join(args, " ") +
+		" --ignore-not-found -o jsonpath='{.metadata.creationTimestamp}'")
+	if err != nil {
+		t.Fatalf("kubectl get %s failed in the workload cluster: %v", strings.Join(args, " "), err)
+	}
+	if strings.TrimSpace(out) == "" {
+		return time.Time{}, false
+	}
+	created, err := time.Parse(time.RFC3339, strings.TrimSpace(out))
+	if err != nil {
+		t.Fatalf("the creation time of %s cannot be read: %v", strings.Join(args, " "), err)
+	}
+	return created, true
+}
+
+// waitForWorkloadObject waits up to timeout until an object of the workload cluster exists, and returns its creation
+// time. It fails the test when the object does not appear.
+func waitForWorkloadObject(t *testing.T, admin clientPod, timeout time.Duration, args ...string) time.Time {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if created, ok := workloadCreationTime(t, admin, args...); ok {
+			return created
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s does not exist in the workload cluster after %v", strings.Join(args, " "), timeout)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// verifyRootCA checks that the ConfigMap kube-root-ca.crt of a namespace of the workload cluster holds the
+// certificate of the cluster authority under ca.crt.
+func verifyRootCA(t *testing.T, admin clientPod, namespace string, clusterCA *x509.Certificate) {
+	t.Helper()
+	out := runWorkload(t, admin, fmt.Sprintf(`kubectl -n %s get configmap kube-root-ca.crt -o jsonpath='{.data.ca\.crt}'`,
+		namespace))
+	got := parseCertificatePEM(t, "the ConfigMap kube-root-ca.crt of the namespace "+namespace, []byte(out))
+	if !got.Equal(clusterCA) {
+		t.Errorf("the ConfigMap kube-root-ca.crt of the namespace %s holds the certificate of %q, not the one of the "+
+			"cluster authority", namespace, got.Subject)
+	}
+}
+
+// lease is what the test reads of a Lease of the workload cluster.
+type lease struct {
+	Holder    string
+	RenewTime time.Time
+}
+
+// readLease reads a Lease of the namespace kube-system of the workload cluster.
+func readLease(t *testing.T, admin clientPod, name string) lease {
+	t.Helper()
+	var object struct {
+		Spec struct {
+			HolderIdentity string `json:"holderIdentity"`
+			RenewTime      string `json:"renewTime"`
+		} `json:"spec"`
+	}
+	raw := runWorkload(t, admin, "kubectl -n kube-system get lease "+name+" -o json")
+	if err := json.Unmarshal([]byte(raw), &object); err != nil {
+		t.Fatalf("the Lease %s cannot be read: %v\n%s", name, err, raw)
+	}
+	renewed, err := time.Parse(time.RFC3339Nano, object.Spec.RenewTime)
+	if err != nil {
+		t.Fatalf("the Lease %s has no renewal time that can be read: %v\n%s", name, err, raw)
+	}
+	return lease{Holder: object.Spec.HolderIdentity, RenewTime: renewed}
+}
+
+// verifyServiceAccountToken checks that a token is a JSON Web Token signed with RS256 by the private key of the
+// public key in PEM, and returns its issuer and its subject.
+func verifyServiceAccountToken(t *testing.T, token string, publicKeyPEM []byte) (string, string) {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("the token is not a JSON Web Token of three parts: %q", token)
+	}
+	decode := func(part, what string) []byte {
+		raw, err := base64.RawURLEncoding.DecodeString(part)
+		if err != nil {
+			t.Fatalf("the %s of the token cannot be decoded: %v", what, err)
+		}
+		return raw
+	}
+	var header struct {
+		Algorithm string `json:"alg"`
+	}
+	if err := json.Unmarshal(decode(parts[0], "header"), &header); err != nil {
+		t.Fatalf("the header of the token cannot be read: %v", err)
+	}
+	var claims struct {
+		Issuer  string `json:"iss"`
+		Subject string `json:"sub"`
+	}
+	if err := json.Unmarshal(decode(parts[1], "payload"), &claims); err != nil {
+		t.Fatalf("the payload of the token cannot be read: %v", err)
+	}
+	block, _ := pem.Decode(publicKeyPEM)
+	if block == nil {
+		t.Fatal("the public key of the Secret <name>-sa is not in PEM")
+	}
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		t.Fatalf("the public key of the Secret <name>-sa cannot be parsed: %v", err)
+	}
+	publicKey, ok := parsed.(*rsa.PublicKey)
+	if !ok {
+		t.Fatalf("the public key of the Secret <name>-sa is a %T, not an RSA key", parsed)
+	}
+	if header.Algorithm != "RS256" {
+		t.Fatalf("the token is signed with %q, not with RS256 as an RSA key signs", header.Algorithm)
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(publicKey, crypto.SHA256, digest[:], decode(parts[2], "signature")); err != nil {
+		t.Errorf("the token does not verify with the public key of the Secret <name>-sa: %v", err)
+	}
+	return claims.Issuer, claims.Subject
+}
+
+// collectControlPlaneDiagnostics logs the ControlPlane object, the objects that run its components, and the logs of
+// their Pods, including those of a container before its restart.
+func collectControlPlaneDiagnostics(t *testing.T) {
+	t.Helper()
+	selector := controlPlaneInstanceLabel + "=" + controlPlaneName
+	for _, args := range [][]string{
+		{"get", "controlplane", controlPlaneName, "-o", "yaml"},
+		{"get", "deployments,pods,services,endpointslices", "-l", selector, "-o", "wide"},
+		{"describe", "pods", "-l", selector},
+	} {
+		out, _ := output(kubectl(append([]string{"-n", etcdNamespace}, args...)...))
+		t.Logf("kubectl %s:\n%s", strings.Join(args, " "), out)
+	}
+	for _, p := range componentPods(t, "") {
+		previous, err := output(kubectl("-n", etcdNamespace, "logs", p.Name, "--all-containers", "--previous",
+			"--tail=200"))
+		if err == nil {
+			t.Logf("the log of the Pod %s before its last restart:\n%s", p.Name, previous)
+		}
+		current, _ := output(kubectl("-n", etcdNamespace, "logs", p.Name, "--all-containers", "--tail=300"))
+		t.Logf("the log of the Pod %s:\n%s", p.Name, current)
+	}
+}
+
+// controlPlaneClients are the clients of the control plane of TestControlPlane, and what they share.
+type controlPlaneClients struct {
+	// admin is the client of CP-053, with nothing but the administrator's kubeconfig: see startAdminClient.
+	admin clientPod
+	// other is a client with what the administrator's kubeconfig does not hold, under /secrets/<name>: the
+	// certificate of the front proxy, a certificate of another authority, the cluster authority, and the client
+	// certificate of the Etcd object with its authority.
+	other clientPod
+	// otherCA is the option of curl in other that trusts the cluster authority only.
+	otherCA string
+	// foreignSecret is the Secret with the client certificate of another authority.
+	foreignSecret string
+	// proxySecret is the Secret with the client certificate of the front proxy.
+	proxySecret string
+	// clusterCA is the certificate of the cluster authority.
+	clusterCA *x509.Certificate
+	// availableSince is when the control plane became available, by its condition Available.
+	availableSince time.Time
+}
+
+// TestControlPlane creates an etcd cluster of three members and a control plane of two replicas on it, and verifies
+// from Pods of the management cluster what the API server, the controller manager, and the scheduler do.
+func TestControlPlane(t *testing.T) {
+	t.Cleanup(func() {
+		// The control plane goes first, so that its API server does not lose the etcd cluster while it runs.
+		if out, err := output(kubectl("-n", etcdNamespace, "delete", "controlplane", controlPlaneName,
+			"--ignore-not-found", "--timeout=5m")); err != nil {
+			t.Logf("the ControlPlane object %s could not be deleted: %v\n%s", controlPlaneName, err, out)
+		}
+		if out, err := output(kubectl("-n", etcdNamespace, "delete", "etcd", controlPlaneEtcd,
+			"--ignore-not-found", "--timeout=10m")); err != nil {
+			t.Logf("the Etcd object %s could not be deleted: %v\n%s", controlPlaneEtcd, err, out)
+		}
+	})
+	// Registered after the deletion, so that it runs before it.
+	t.Cleanup(func() {
+		if t.Failed() {
+			collectControlPlaneDiagnostics(t)
+		}
+	})
+
+	// The ControlPlane object is created right after the Etcd object, while the etcd cluster is not ready yet: the
+	// operator waits for it (CP-020).
+	createEtcdOfVersion(t, controlPlaneEtcd, controlPlaneEtcdVersion, controlPlaneEtcdReplicas)
+	createControlPlane(t)
+	waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
+	status := waitUntilAvailable(t, controlPlaneAvailableTimeout)
+	_, _, availableSince := status.available()
+
+	c := controlPlaneClients{admin: startAdminClient(t), availableSince: availableSince}
+	c.clusterCA = secretCertificate(t, controlPlaneName+"-ca")
+	server := strings.TrimSpace(c.admin.mustRun(t, "cat /tmp/server"))
+	if server != controlPlaneServer {
+		t.Fatalf("the administrator's kubeconfig names the server %q, want %q", server, controlPlaneServer)
+	}
+	c.foreignSecret = controlPlaneName + "-foreign-client"
+	createForeignClientSecret(t, c.foreignSecret)
+	c.proxySecret = controlPlaneName + "-front-proxy-client"
+	c.other = startClientPod(t, controlPlaneName+"-ca", c.proxySecret, c.foreignSecret,
+		caSecretOf(controlPlaneEtcd), "api-client-"+controlPlaneEtcd)
+	c.otherCA = fmt.Sprintf("--cacert /secrets/%s-ca/tls.crt ", controlPlaneName)
+
+	t.Run("[CP-053] a client in a Pod with nothing but the administrator's kubeconfig lists the namespaces, and may "+
+		"create, change, and delete any object", func(t *testing.T) {
+		verifyAdminClient(t, c)
+	})
+
+	t.Run("[CP-030] every replica of the API server answers /version with spec.version", func(t *testing.T) {
+		verifyVersion(t, c)
+	})
+
+	t.Run("[CP-031] a client that trusts only the cluster authority accepts the certificate of <name>-apiserver-tls "+
+		"under the endpoint name", func(t *testing.T) {
+		verifyServingCertificate(t, c)
+	})
+
+	t.Run("[CP-021] every replica of the API server reaches the etcd cluster, and keeps the objects of the workload "+
+		"cluster in it", func(t *testing.T) {
+		verifyEtcdStorage(t, c)
+	})
+
+	t.Run("[CP-032] the API server answers 403 without credentials, 401 to a certificate of another authority, and "+
+		"403 to a ServiceAccount without bindings", func(t *testing.T) {
+		verifyAccessControl(t, c)
+	})
+
+	t.Run("[CP-033] a token of the TokenRequest API has the issuer of the workload cluster, verifies with the public "+
+		"key of <name>-sa, and is accepted by every replica", func(t *testing.T) {
+		verifyServiceAccountTokens(t, c)
+	})
+
+	t.Run("[CP-034] the API server authenticates a front proxy with the front proxy authority and other clients "+
+		"with the cluster authority, and publishes both in extension-apiserver-authentication", func(t *testing.T) {
+		verifyFrontProxy(t, c)
+	})
+
+	t.Run("[CP-035] the Service kubernetes has the first address of spec.serviceCIDR, which the certificate names, "+
+		"and Services get addresses from spec.serviceCIDR", func(t *testing.T) {
+		verifyServiceAddresses(t, c)
+	})
+
+	t.Run("[CP-040] the controller manager gives every namespace the ServiceAccount default and the ConfigMap "+
+		"kube-root-ca.crt within one minute", func(t *testing.T) {
+		verifyControllerManager(t, c)
+	})
+
+	t.Run("[CP-041] the scheduler marks a Pod of a workload cluster without nodes Unschedulable within one minute",
+		func(t *testing.T) {
+			verifyScheduler(t, c)
+		})
+
+	t.Run("[CP-042] the Leases kube-controller-manager and kube-scheduler each name one running replica, and are "+
+		"renewed", func(t *testing.T) {
+		verifyLeases(t, c)
+	})
+
+	t.Run("[CP-022] an object created through the API server is in the etcd cluster under /registry/, and is still "+
+		"served after every replica of every component was replaced", func(t *testing.T) {
+		verifyStateInEtcd(t, c)
+	})
+}
+
+// verifyAdminClient verifies CP-053.
+func verifyAdminClient(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	out := runWorkload(t, c.admin, `kubectl get namespaces -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'`)
+	namespaces := strings.Fields(out)
+	for _, want := range []string{"default", "kube-system", "kube-public", "kube-node-lease"} {
+		if !slices.Contains(namespaces, want) {
+			t.Errorf("kubectl get namespaces lists %v, without %s", namespaces, want)
+		}
+	}
+
+	out = runWorkload(t, c.admin, `kubectl auth can-i '*' '*' --all-namespaces`)
+	if strings.TrimSpace(out) != "yes" {
+		t.Errorf("kubectl auth can-i '*' '*' --all-namespaces answers %q, want yes", out)
+	}
+
+	out = runWorkload(t, c.admin, `
+kubectl create namespace e2e-cp053
+kubectl -n e2e-cp053 create configmap settings --from-literal=key=created
+kubectl -n e2e-cp053 patch configmap settings --type=merge -p '{"data": {"key": "changed"}}'
+echo "VALUE $(kubectl -n e2e-cp053 get configmap settings -o jsonpath='{.data.key}')"
+kubectl -n e2e-cp053 delete configmap settings --wait
+echo "LEFT $(kubectl -n e2e-cp053 get configmaps --field-selector metadata.name=settings -o name)"
+kubectl create clusterrole e2e-cp053 --verb=get --resource=pods
+kubectl patch clusterrole e2e-cp053 --type=json -p '[{"op": "add", "path": "/rules/0/verbs/-", "value": "list"}]'
+echo "VERBS $(kubectl get clusterrole e2e-cp053 -o jsonpath='{.rules[0].verbs}')"
+kubectl delete clusterrole e2e-cp053 --wait
+echo "LEFT-ROLE $(kubectl get clusterroles --field-selector metadata.name=e2e-cp053 -o name)"
+kubectl delete namespace e2e-cp053 --wait=false
+`)
+	for _, want := range []string{"VALUE changed", `VERBS ["get","list"]`, "LEFT \n", "LEFT-ROLE \n"} {
+		if !strings.Contains(out+"\n", want) {
+			t.Errorf("creating, changing, and deleting a ConfigMap and a ClusterRole did not print %q:\n%s",
+				want, out)
+		}
+	}
+}
+
+// verifyVersion verifies CP-030.
+func verifyVersion(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	out := runWorkload(t, c.admin, "kubectl get --raw /version")
+	var version struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	if err := json.Unmarshal([]byte(out), &version); err != nil {
+		t.Fatalf("the answer to /version cannot be read: %v\n%s", err, out)
+	}
+	if version.GitVersion != controlPlaneVersion {
+		t.Errorf("the API server answers /version with %q, want %q", version.GitVersion, controlPlaneVersion)
+	}
+
+	pods := readyAPIServers(t)
+	var script strings.Builder
+	for i, p := range pods {
+		script.WriteString(httpCommand(fmt.Sprintf("VERSION-%d", i),
+			"--cacert /tmp/ca.crt "+resolveTo(p), "${SERVER}/version"))
+	}
+	out = c.admin.mustRun(t, "SERVER=$(cat /tmp/server)\n"+script.String())
+	for i, p := range pods {
+		code, body := httpResponseOf(t, out, fmt.Sprintf("VERSION-%d", i))
+		var replicaVersion struct {
+			GitVersion string `json:"gitVersion"`
+		}
+		if code != "200" || json.Unmarshal([]byte(body), &replicaVersion) != nil ||
+			replicaVersion.GitVersion != controlPlaneVersion {
+			t.Errorf("the replica %s answers /version with %s %s, want 200 and %s",
+				p.Name, code, body, controlPlaneVersion)
+		}
+	}
+}
+
+// verifyServingCertificate verifies CP-031.
+func verifyServingCertificate(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	const label = "CERTIFICATE"
+	out := c.admin.mustRun(t, fmt.Sprintf(`SERVER=$(cat /tmp/server)
+echo "%[1]s BEGIN"; curl -sS --max-time 10 --cacert /tmp/ca.crt -o /dev/null -w '%%{certs}' "${SERVER}/version" 2>&1
+echo; echo "%[1]s END"
+`, label))
+	presented, err := presentedCertificate(out, label)
+	if err != nil {
+		t.Fatalf("the client trusting only the cluster authority did not accept the server: %v\n%s", err, out)
+	}
+	if want := secretCertificate(t, controlPlaneName+"-apiserver-tls"); !presented.Equal(want) {
+		t.Errorf("the API server presents the certificate of %q with the serial number %s, not the one of the "+
+			"Secret %s-apiserver-tls", presented.Subject, presented.SerialNumber, controlPlaneName)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(c.clusterCA)
+	if _, err := presented.Verify(x509.VerifyOptions{
+		DNSName:   controlPlaneHost,
+		Roots:     roots,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}); err != nil {
+		t.Errorf("the presented certificate does not verify against the cluster authority for %s: %v",
+			controlPlaneHost, err)
+	}
+}
+
+// verifyEtcdStorage verifies CP-021.
+func verifyEtcdStorage(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	pods := readyAPIServers(t)
+	var script strings.Builder
+	for i, p := range pods {
+		script.WriteString(httpCommand(fmt.Sprintf("READY-%d", i),
+			"--cacert /tmp/ca.crt "+resolveTo(p), "${SERVER}/readyz?verbose"))
+	}
+	out := c.admin.mustRun(t, "SERVER=$(cat /tmp/server)\n"+script.String())
+	for i, p := range pods {
+		code, body := httpResponseOf(t, out, fmt.Sprintf("READY-%d", i))
+		if code != "200" || !strings.Contains(body, "[+]etcd ok") {
+			t.Errorf("the replica %s answers /readyz?verbose with %s %s, want 200 and [+]etcd ok",
+				p.Name, code, body)
+		}
+	}
+
+	runWorkload(t, c.admin, "kubectl create namespace e2e-cp021")
+	// The cluster Service of the Etcd object, verified with its authority only, for the name
+	// <etcd>.<namespace>.svc.
+	value, found := getKey(t, c.other, controlPlaneEtcd, "/registry/namespaces/e2e-cp021")
+	if !found {
+		t.Fatalf("the etcd cluster of the Etcd object %s has no key /registry/namespaces/e2e-cp021 for the "+
+			"namespace that was created through the API server", controlPlaneEtcd)
+	}
+	if !strings.Contains(value, "e2e-cp021") {
+		t.Errorf("the key /registry/namespaces/e2e-cp021 does not hold the namespace: %q", value)
+	}
+}
+
+// verifyAccessControl verifies CP-032.
+func verifyAccessControl(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	out := c.admin.mustRun(t, `set -e
+SERVER=$(cat /tmp/server)
+kubectl create namespace e2e-cp032 >/dev/null
+kubectl -n e2e-cp032 create serviceaccount unbound >/dev/null
+TOKEN=$(kubectl -n e2e-cp032 create token unbound)
+echo "BINDINGS $(kubectl get rolebindings,clusterrolebindings -A -o json | grep -c '"name": "unbound"' || true)"
+`+httpCommand("NONE", "--cacert /tmp/ca.crt", "${SERVER}/api/v1/namespaces")+
+		httpCommand("TOKEN", `--cacert /tmp/ca.crt -H "Authorization: Bearer ${TOKEN}"`,
+			"${SERVER}/api/v1/namespaces/e2e-cp032/secrets"))
+	if !strings.Contains(out, "BINDINGS 0\n") {
+		t.Fatalf("a RoleBinding or a ClusterRoleBinding names the ServiceAccount unbound:\n%s", out)
+	}
+	if code, body := httpResponseOf(t, out, "NONE"); code != "403" {
+		t.Errorf("a request for the Namespaces without credentials is answered with %s %s, want 403", code, body)
+	}
+	if code, body := httpResponseOf(t, out, "TOKEN"); code != "403" {
+		t.Errorf("a request of a ServiceAccount without bindings for the Secrets of its namespace is answered "+
+			"with %s %s, want 403", code, body)
+	}
+
+	out = c.other.mustRun(t, httpCommand("FOREIGN",
+		c.otherCA+fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key", c.foreignSecret),
+		controlPlaneServer+"/api/v1/namespaces"))
+	if code, body := httpResponseOf(t, out, "FOREIGN"); code != "401" {
+		t.Errorf("a request with a client certificate of another authority is answered with %s %s, want 401",
+			code, body)
+	}
+}
+
+// verifyServiceAccountTokens verifies CP-033.
+func verifyServiceAccountTokens(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	pods := readyAPIServers(t)
+	var script strings.Builder
+	script.WriteString(`set -e
+SERVER=$(cat /tmp/server)
+kubectl create namespace e2e-cp033 >/dev/null
+kubectl -n e2e-cp033 create serviceaccount checker >/dev/null
+TOKEN=$(kubectl -n e2e-cp033 create token checker)
+echo "TOKEN ${TOKEN}"
+`)
+	for i, p := range pods {
+		script.WriteString(httpCommand(fmt.Sprintf("REVIEW-%d", i),
+			`--cacert /tmp/ca.crt -H "Authorization: Bearer ${TOKEN}" `+selfSubjectReview+resolveTo(p),
+			"${SERVER}"+selfSubjectReviewPath))
+	}
+	out := c.admin.mustRun(t, script.String())
+	var token string
+	for _, line := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(line, "TOKEN "); ok {
+			token = rest
+		}
+	}
+	const subject = "system:serviceaccount:e2e-cp033:checker"
+	issuer, tokenSubject := verifyServiceAccountToken(t, token,
+		readSecretData(t, controlPlaneName+"-sa", "tls.crt"))
+	if issuer != "https://kubernetes.default.svc.cluster.local" {
+		t.Errorf("the token has the issuer %q, want https://kubernetes.default.svc.cluster.local", issuer)
+	}
+	if tokenSubject != subject {
+		t.Errorf("the token has the subject %q, want %q", tokenSubject, subject)
+	}
+	for i, p := range pods {
+		code, body := httpResponseOf(t, out, fmt.Sprintf("REVIEW-%d", i))
+		if code != "201" {
+			t.Errorf("the replica %s answers the token with %s %s, want 201", p.Name, code, body)
+			continue
+		}
+		if user, _ := reviewedUser(t, body); user != subject {
+			t.Errorf("the replica %s takes the token for %q, want %q", p.Name, user, subject)
+		}
+	}
+}
+
+// verifyFrontProxy verifies CP-034.
+func verifyFrontProxy(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	raw := runWorkload(t, c.admin, "kubectl -n kube-system get configmap extension-apiserver-authentication -o json")
+	var configMap struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &configMap); err != nil {
+		t.Fatalf("the ConfigMap extension-apiserver-authentication cannot be read: %v\n%s", err, raw)
+	}
+	if got := parseCertificatePEM(t, "client-ca-file", []byte(configMap.Data["client-ca-file"])); !got.Equal(
+		c.clusterCA) {
+		t.Errorf("client-ca-file holds the certificate of %q, not the one of the cluster authority", got.Subject)
+	}
+	proxyCA := secretCertificate(t, controlPlaneName+"-proxy")
+	if got := parseCertificatePEM(t, "requestheader-client-ca-file",
+		[]byte(configMap.Data["requestheader-client-ca-file"])); !got.Equal(proxyCA) {
+		t.Errorf("requestheader-client-ca-file holds the certificate of %q, not the one of the front proxy "+
+			"authority", got.Subject)
+	}
+	var allowed []string
+	if err := json.Unmarshal([]byte(configMap.Data["requestheader-allowed-names"]), &allowed); err != nil ||
+		!slices.Equal(allowed, []string{"front-proxy-client"}) {
+		t.Errorf("requestheader-allowed-names is %q, want [\"front-proxy-client\"]",
+			configMap.Data["requestheader-allowed-names"])
+	}
+
+	const headers = `-H 'X-Remote-User: e2e-proxied-user' -H 'X-Remote-Group: e2e-proxied-group' `
+	proxyCert := fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key ", c.proxySecret)
+	out := c.other.mustRun(t,
+		httpCommand("PROXY", c.otherCA+proxyCert+headers+selfSubjectReview, controlPlaneServer+selfSubjectReviewPath)+
+			httpCommand("PROXY-ALONE", c.otherCA+proxyCert+selfSubjectReview,
+				controlPlaneServer+selfSubjectReviewPath))
+	if code, body := httpResponseOf(t, out, "PROXY"); code != "201" {
+		t.Errorf("a request of the front proxy for a user is answered with %s %s, want 201", code, body)
+	} else if user, groups := reviewedUser(t, body); user != "e2e-proxied-user" ||
+		!slices.Contains(groups, "e2e-proxied-group") {
+		t.Errorf("a request of the front proxy for e2e-proxied-user in e2e-proxied-group is taken for %q in %v",
+			user, groups)
+	}
+	// The certificate of the front proxy is not one of the cluster authority, so it does not authenticate a
+	// client by itself.
+	if code, body := httpResponseOf(t, out, "PROXY-ALONE"); code != "401" {
+		t.Errorf("a request with the certificate of the front proxy and no user is answered with %s %s, want 401",
+			code, body)
+	}
+
+	// A client of the cluster authority is not a front proxy: the headers do not change who it is.
+	out = c.admin.mustRun(t, "SERVER=$(cat /tmp/server)\n"+httpCommand("ADMIN",
+		"--cacert /tmp/ca.crt --cert /tmp/admin.crt --key /tmp/admin.key "+headers+selfSubjectReview,
+		"${SERVER}"+selfSubjectReviewPath))
+	if code, body := httpResponseOf(t, out, "ADMIN"); code != "201" {
+		t.Errorf("a request with the administrator's certificate is answered with %s %s, want 201", code, body)
+	} else if user, _ := reviewedUser(t, body); user != "kubernetes-admin" {
+		t.Errorf("a request with the administrator's certificate and the headers of a front proxy is taken for "+
+			"%q, want kubernetes-admin", user)
+	}
+}
+
+// verifyServiceAddresses verifies CP-035.
+func verifyServiceAddresses(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	out := runWorkload(t, c.admin, `
+kubectl -n default get service kubernetes -o jsonpath='{.spec.clusterIP}{"\n"}'
+kubectl create namespace e2e-cp035 >/dev/null
+kubectl -n e2e-cp035 create service clusterip e2e --tcp=80:8080 >/dev/null
+kubectl -n e2e-cp035 get service e2e -o jsonpath='{.spec.clusterIP}{"\n"}'
+`)
+	addresses := strings.Fields(out)
+	if len(addresses) != 2 {
+		t.Fatalf("the addresses of the Services cannot be read: %q", out)
+	}
+	if addresses[0] != controlPlaneServiceAddress {
+		t.Errorf("the Service kubernetes has the address %s, want %s", addresses[0], controlPlaneServiceAddress)
+	}
+	_, network, err := net.ParseCIDR(controlPlaneServiceCIDR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if address := net.ParseIP(addresses[1]); address == nil || !network.Contains(address) {
+		t.Errorf("a new Service has the address %s, outside %s", addresses[1], controlPlaneServiceCIDR)
+	}
+	serving := secretCertificate(t, controlPlaneName+"-apiserver-tls")
+	if !slices.ContainsFunc(serving.IPAddresses, func(ip net.IP) bool {
+		return ip.Equal(net.ParseIP(controlPlaneServiceAddress))
+	}) {
+		t.Errorf("the certificate of the API server names the addresses %v, without %s",
+			serving.IPAddresses, controlPlaneServiceAddress)
+	}
+}
+
+// verifyControllerManager verifies CP-040.
+func verifyControllerManager(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	for _, namespace := range []string{"default", "kube-system"} {
+		for _, object := range []string{"serviceaccount default", "configmap kube-root-ca.crt"} {
+			created := waitForWorkloadObject(t, c.admin, controlPlaneWithin, "-n", namespace, object)
+			if created.After(c.availableSince.Add(controlPlaneWithin)) {
+				t.Errorf("the %s of the namespace %s was created at %v, more than %v after the control plane "+
+					"became available at %v", object, namespace, created, controlPlaneWithin, c.availableSince)
+			}
+		}
+		verifyRootCA(t, c.admin, namespace, c.clusterCA)
+	}
+
+	runWorkload(t, c.admin, "kubectl create namespace e2e-cp040")
+	namespaceCreated := waitForWorkloadObject(t, c.admin, 0, "namespace", "e2e-cp040")
+	for _, object := range []string{"serviceaccount default", "configmap kube-root-ca.crt"} {
+		created := waitForWorkloadObject(t, c.admin, controlPlaneWithin+10*time.Second, "-n", "e2e-cp040", object)
+		if created.Sub(namespaceCreated) > controlPlaneWithin {
+			t.Errorf("the %s of a new namespace was created %v after the namespace, more than %v",
+				object, created.Sub(namespaceCreated), controlPlaneWithin)
+		}
+	}
+	verifyRootCA(t, c.admin, "e2e-cp040", c.clusterCA)
+}
+
+// verifyScheduler verifies CP-041.
+func verifyScheduler(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	runWorkload(t, c.admin, "kubectl create namespace e2e-cp041")
+	// The API server refuses a Pod until the ServiceAccount of its namespace exists.
+	waitForWorkloadObject(t, c.admin, controlPlaneWithin+10*time.Second, "-n", "e2e-cp041",
+		"serviceaccount default")
+	runWorkload(t, c.admin, "kubectl -n e2e-cp041 run pending --restart=Never --image="+controlPlaneWorkloadImage)
+	var pod struct {
+		Metadata struct {
+			CreationTimestamp time.Time `json:"creationTimestamp"`
+		} `json:"metadata"`
+		Status struct {
+			Conditions []struct {
+				Type               string    `json:"type"`
+				Status             string    `json:"status"`
+				Reason             string    `json:"reason"`
+				LastTransitionTime time.Time `json:"lastTransitionTime"`
+			} `json:"conditions"`
+		} `json:"status"`
+	}
+	deadline := time.Now().Add(controlPlaneWithin + 10*time.Second)
+	for {
+		raw := runWorkload(t, c.admin, "kubectl -n e2e-cp041 get pod pending -o json")
+		if err := json.Unmarshal([]byte(raw), &pod); err != nil {
+			t.Fatalf("the Pod cannot be read: %v\n%s", err, raw)
+		}
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type != "PodScheduled" {
+				continue
+			}
+			if condition.Status != "False" || condition.Reason != "Unschedulable" {
+				t.Fatalf("the Pod has the condition PodScheduled %s with the reason %q, want False and "+
+					"Unschedulable", condition.Status, condition.Reason)
+			}
+			if after := condition.LastTransitionTime.Sub(pod.Metadata.CreationTimestamp); after > controlPlaneWithin {
+				t.Errorf("the Pod became Unschedulable %v after it was created, more than %v",
+					after, controlPlaneWithin)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Pod has no condition PodScheduled %v after it was created: %s",
+				controlPlaneWithin, raw)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// verifyLeases verifies CP-042.
+func verifyLeases(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	components := map[string]string{"kube-controller-manager": "controller-manager", "kube-scheduler": "scheduler"}
+	first := map[string]lease{}
+	for name, component := range components {
+		first[name] = readLease(t, c.admin, name)
+		holder, _, _ := strings.Cut(first[name].Holder, "_")
+		var running []string
+		for _, p := range componentPods(t, component) {
+			if p.Running && !p.Deleting {
+				running = append(running, p.Name)
+			}
+		}
+		if !slices.Contains(running, holder) {
+			t.Errorf("the Lease %s is held by %q, which is none of the running replicas %v of the %s",
+				name, first[name].Holder, running, component)
+		}
+	}
+	// The components renew their Leases every two seconds by default.
+	time.Sleep(15 * time.Second)
+	for name := range components {
+		second := readLease(t, c.admin, name)
+		if !second.RenewTime.After(first[name].RenewTime) {
+			t.Errorf("the Lease %s was not renewed in 15 seconds: renewed at %v, then at %v",
+				name, first[name].RenewTime, second.RenewTime)
+		}
+		if second.Holder != first[name].Holder {
+			t.Errorf("the Lease %s changed its holder from %q to %q while every replica ran",
+				name, first[name].Holder, second.Holder)
+		}
+	}
+}
+
+// verifyStateInEtcd verifies CP-022.
+func verifyStateInEtcd(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	runWorkload(t, c.admin, `
+kubectl create namespace e2e-cp022
+kubectl -n e2e-cp022 create configmap kept --from-literal=key=before-the-loss
+`)
+	value, found := getKey(t, c.other, controlPlaneEtcd, "/registry/configmaps/e2e-cp022/kept")
+	if !found || !strings.Contains(value, "before-the-loss") {
+		t.Fatalf("the etcd cluster has no key /registry/configmaps/e2e-cp022/kept with the ConfigMap "+
+			"(found %v): %q", found, value)
+	}
+
+	var old []string
+	for _, p := range componentPods(t, "") {
+		old = append(old, p.Name)
+	}
+	sort.Strings(old)
+	if len(old) != len(controlPlaneComponents)*controlPlaneReplicas {
+		t.Fatalf("the control plane has the Pods %v, want %d", old,
+			len(controlPlaneComponents)*controlPlaneReplicas)
+	}
+	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "pods", "--wait=false", "--grace-period=0",
+		"-l", controlPlaneInstanceLabel+"="+controlPlaneName))
+	t.Logf("deleted every Pod of the control plane: %v", old)
+
+	deadline := time.Now().Add(controlPlaneReplaceTimeout)
+	for {
+		pods := componentPods(t, "")
+		counts := map[string]int{}
+		replaced := true
+		for _, p := range pods {
+			if slices.Contains(old, p.Name) {
+				replaced = false
+				continue
+			}
+			if p.Ready && !p.Deleting {
+				counts[p.Component]++
+			}
+		}
+		for _, component := range controlPlaneComponents {
+			replaced = replaced && counts[component] == controlPlaneReplicas
+		}
+		if replaced {
+			t.Logf("every Pod of the control plane was replaced: %v", pods)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Pods of the control plane were not replaced within %v: %v",
+				controlPlaneReplaceTimeout, pods)
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	// The Service may take a moment to send connections to the new replicas only.
+	var out string
+	var err error
+	for range 30 {
+		out, err = c.admin.run("kubectl -n e2e-cp022 get configmap kept -o jsonpath='{.data.key}'")
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if err != nil {
+		t.Fatalf("the API server does not serve the ConfigMap after every replica was replaced: %v\n%s", err, out)
+	}
+	if out != "before-the-loss" {
+		t.Errorf("the API server serves the ConfigMap with %q after every replica was replaced, want "+
+			"before-the-loss", out)
+	}
+}

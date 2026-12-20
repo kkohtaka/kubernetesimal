@@ -142,5 +142,6 @@ step "Create or reuse a cluster with KubeVirt" hack/e2e/cluster.sh
 step "Install the operator" make e2e E2E_RUN='^TestInstall$'
 step "Import the boot image of the etcd virtual machines" hack/e2e/image.sh
 step "Run the tests of etcd clusters" make e2e E2E_RUN='^TestEtcd'
+step "Run the tests of control planes" make e2e E2E_RUN='^TestControlPlane$'
 step "Check what the operator did" make e2e E2E_RUN='^(TestMetricsAreNotExposed|TestNoTraces)$'
 report
