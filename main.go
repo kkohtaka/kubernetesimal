@@ -246,6 +246,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		Client:          mgr.GetClient(),
 		Scheme:          mgr.GetScheme(),
 		Tracer:          provider.Tracer("controlplane-controller"),
+		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
 		APIServerClient: apiserverclient.New(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")

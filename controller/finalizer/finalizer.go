@@ -73,14 +73,16 @@ func FinalizeSecret(
 	return FinalizeObject(ctx, client, owner, namespace, name, &corev1.Secret{})
 }
 
-// FinalizeObject deletes the object of a name, and returns a RequeueError until it is gone. An object that owner does
-// not control is not the operator's (ETCD-104): it is left as it is, and counts as gone.
+// FinalizeObject deletes the object of a name with opts, such as a propagation policy, and returns a RequeueError until
+// it is gone. An object that owner does not control is not the operator's (ETCD-104): it is left as it is, and counts
+// as gone.
 func FinalizeObject(
 	ctx context.Context,
 	c client.Client,
 	owner metav1.Object,
 	namespace, name string,
 	obj client.Object,
+	opts ...client.DeleteOption,
 ) error {
 	logger := log.FromContext(ctx)
 
@@ -99,7 +101,7 @@ func FinalizeObject(
 		return nil
 	}
 	if obj.GetDeletionTimestamp().IsZero() {
-		if err := c.Delete(ctx, obj, &client.DeleteOptions{}); err != nil {
+		if err := c.Delete(ctx, obj, opts...); err != nil {
 			if apierrors.IsNotFound(err) {
 				return nil
 			}

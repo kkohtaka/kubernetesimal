@@ -29,6 +29,7 @@ package controlplane
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -36,6 +37,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -47,6 +50,7 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/apiserverclient"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -58,6 +62,14 @@ type Reconciler struct {
 	Scheme *runtime.Scheme
 
 	Tracer trace.Tracer
+
+	// Recorder records the events of ControlPlane objects. Nil records none.
+	Recorder events.EventRecorder
+
+	// reported holds, for each ControlPlane object, the conflict that the last event was recorded for. The status says
+	// the same, but the reconciler may read a status from its cache that is older than the one that it wrote last.
+	reportedMu sync.Mutex
+	reported   map[types.NamespacedName]reportedConflict
 
 	// KeySize is the size in bits of the RSA private keys that the reconciler creates. Zero means the default of
 	// the pki package, 4096. The tests use a smaller size, which takes far less time to create.
@@ -74,6 +86,7 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 const (
 	// waitDelay is how long the reconciler waits before it looks again for something that it waits for, such as an
@@ -102,12 +115,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var cp kubernetesimalv1alpha1.ControlPlane
 	if err := r.Get(ctx, req.NamespacedName, &cp); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.forgetNameConflict(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
 	}
 
 	status, err := r.doReconcile(ctx, &cp, cp.Spec.DeepCopy(), cp.Status.DeepCopy())
+	r.recordNameConflict(&cp, status)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
 	err = errors.WithStatusError(err, r.updateStatus(ctx, &cp, status))
 	if err != nil {
@@ -138,14 +153,43 @@ func (r *Reconciler) doReconcile(
 	ctx, span := tracing.FromContext(ctx).Start(ctx, "doReconcile")
 	defer span.End()
 
-	// Nothing is created for an object that is being deleted. What it owns is deleted with it.
+	// The condition NameConflict says whether an object with an expected name is in the way, wherever the pass stops
+	// (CP-103).
+	conflict, err := r.findNameConflict(ctx, obj)
+	if err != nil {
+		return status, err
+	}
+	setNameConflict(status, obj.GetGeneration(), conflict)
+
+	// Nothing is created for an object that is being deleted. What it owns is deleted before it goes (CP-090).
 	if !obj.GetDeletionTimestamp().IsZero() {
 		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonDeleting,
 			"the ControlPlane object is being deleted")
-		return status, r.observeReplicas(ctx, obj, status)
+		if finalizer.HasFinalizer(obj) {
+			err = r.finalize(ctx, obj)
+			if err == nil {
+				if unsetErr := finalizer.UnsetFinalizer(ctx, r.Client, obj); unsetErr != nil &&
+					!apierrors.IsNotFound(unsetErr) {
+					err = fmt.Errorf("unable to unset the finalizer: %w", unsetErr)
+				}
+			}
+		}
+		if replicasErr := r.observeReplicas(ctx, obj, status); err == nil {
+			err = replicasErr
+		}
+		return status, err
 	}
 
-	waiting, err := r.reconcileParts(ctx, obj, spec, status)
+	if !finalizer.HasFinalizer(obj) {
+		if err := finalizer.SetFinalizer(ctx, r.Client, obj); err != nil {
+			if apierrors.IsNotFound(err) {
+				return status, nil
+			}
+			return status, fmt.Errorf("unable to set the finalizer: %w", err)
+		}
+	}
+
+	waiting, err := r.reconcileParts(ctx, obj, spec, status, conflict)
 	if replicasErr := r.observeReplicas(ctx, obj, status); err == nil {
 		err = replicasErr
 	}
@@ -165,6 +209,7 @@ func (r *Reconciler) reconcileParts(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+	conflict *k8s_object.NotOwnedError,
 ) (bool, error) {
 	if err := r.reconcileSecrets(ctx, obj, spec); err != nil {
 		return false, notOwnedAsRequeue(err)
@@ -178,6 +223,11 @@ func (r *Reconciler) reconcileParts(
 	// The administrator's kubeconfig needs the endpoint and nothing else (CP-052).
 	if err := r.reconcileAdminKubeconfig(ctx, obj, spec); err != nil {
 		return false, notOwnedAsRequeue(err)
+	}
+
+	// While an object with an expected name is in the way, no replica is started or changed (CP-102).
+	if conflict != nil {
+		return false, notOwnedAsRequeue(conflict)
 	}
 
 	// Only one control plane gets the etcd cluster of an Etcd object (CP-023).
