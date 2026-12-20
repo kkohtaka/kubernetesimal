@@ -44,6 +44,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/apiserverclient"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
@@ -60,6 +61,9 @@ type Reconciler struct {
 	// KeySize is the size in bits of the RSA private keys that the reconciler creates. Zero means the default of
 	// the pki package, 4096. The tests use a smaller size, which takes far less time to create.
 	KeySize int
+
+	// APIServerClient asks the API server of a control plane whether it is ready and for its version.
+	APIServerClient apiserverclient.Interface
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;update;patch
