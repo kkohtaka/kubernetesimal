@@ -36,7 +36,8 @@ SOFTWARE.
 //     it answers.
 //
 // A fifth fake, Writes, sits between the operator and the API server and lets a test make the operator's writes
-// fail.
+// fail. A sixth, GarbageCollector, finishes the deletions of Deployments in the foreground, which the garbage collector
+// of Kubernetes would finish once their Pods are gone.
 //
 // What the fakes cannot show, such as a virtual machine that boots and an etcd that forms a cluster, is left to the
 // end-to-end tests.
@@ -91,6 +92,8 @@ var (
 	EtcdCluster *FakeEtcdClient
 	APIServers  *FakeAPIServer
 	Writes      *FakeWriteFailures
+	// GarbageCollector finishes the deletions of Deployments in the foreground.
+	GarbageCollector *FakeGarbageCollector
 
 	// OperatorErrors records the errors that the operator logs.
 	OperatorErrors = &ErrorRecorder{}
@@ -129,6 +132,7 @@ func startManager() {
 
 	KubeVirt.SetClient(mgr.GetClient())
 	gomega.ExpectWithOffset(1, KubeVirt.SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, GarbageCollector.SetupWithManager(mgr)).To(gomega.Succeed())
 
 	tracer := noop.NewTracerProvider().Tracer("test")
 
@@ -270,6 +274,7 @@ func setUp() {
 	EtcdCluster = newFakeEtcdClient()
 	APIServers = newFakeAPIServer()
 	KubeVirt = newFakeKubeVirt()
+	GarbageCollector = newFakeGarbageCollector()
 
 	startManager()
 }
