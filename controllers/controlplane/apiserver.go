@@ -36,7 +36,6 @@ import (
 	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -254,45 +253,8 @@ func apiServerDeployment(
 				WithDrop("ALL").
 				WithAdd("NET_BIND_SERVICE")))
 
-	podSpec := corev1ac.PodSpec().
-		WithAutomountServiceAccountToken(false).
-		WithEnableServiceLinks(false).
-		WithSecurityContext(corev1ac.PodSecurityContext().
-			WithRunAsNonRoot(true).
-			WithRunAsUser(nonRootID).
-			WithRunAsGroup(nonRootID).
-			WithFSGroup(nonRootID).
-			WithSeccompProfile(corev1ac.SeccompProfile().WithType(corev1.SeccompProfileTypeRuntimeDefault))).
-		WithAffinity(corev1ac.Affinity().WithPodAntiAffinity(corev1ac.PodAntiAffinity().
-			WithPreferredDuringSchedulingIgnoredDuringExecution(corev1ac.WeightedPodAffinityTerm().
-				WithWeight(100).
-				WithPodAffinityTerm(corev1ac.PodAffinityTerm().
-					WithTopologyKey(corev1.LabelHostname).
-					WithLabelSelector(metav1ac.LabelSelector().
-						WithMatchLabels(componentLabels(obj, apiServerComponent)))))))
-	// The certificates of the authorities are mounted without their private keys.
-	for _, v := range []secretVolume{etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient} {
-		volume, mount := v.apply()
-		podSpec.WithVolumes(volume)
-		container.WithVolumeMounts(mount)
-	}
-	podSpec.WithContainers(container)
-
-	labels := componentLabels(obj, apiServerComponent)
-	return appsv1ac.Deployment(name+apiServerServiceSuffix, obj.GetNamespace()).
-		WithOwnerReferences(ownerReference(obj)).
-		WithLabels(labels).
-		WithSpec(appsv1ac.DeploymentSpec().
-			WithReplicas(ptr.Deref(spec.Replicas, 1)).
-			WithSelector(metav1ac.LabelSelector().WithMatchLabels(labels)).
-			WithStrategy(appsv1ac.DeploymentStrategy().
-				WithType(appsv1.RollingUpdateDeploymentStrategyType).
-				WithRollingUpdate(appsv1ac.RollingUpdateDeployment().
-					WithMaxSurge(intstr.FromInt32(1)).
-					WithMaxUnavailable(intstr.FromInt32(0)))).
-			WithTemplate(corev1ac.PodTemplateSpec().
-				WithLabels(labels).
-				WithSpec(podSpec)))
+	return componentDeployment(obj, spec, apiServerComponent, container,
+		etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient)
 }
 
 // reconcileAPIServer creates or updates the Deployment of the API server of a control plane.
