@@ -205,6 +205,12 @@ func etcdNodes(t *testing.T, name string) []etcdNode {
 // createEtcd creates an Etcd object in etcdNamespace, with the boot image and a login password.
 func createEtcd(t *testing.T, name string, replicas int) {
 	t.Helper()
+	createEtcdOfVersion(t, name, etcdVersion, replicas)
+}
+
+// createEtcdOfVersion is createEtcd with the given etcd version instead of etcdVersion.
+func createEtcdOfVersion(t *testing.T, name, version string, replicas int) {
+	t.Helper()
 	password := fmt.Sprintf(`{"apiVersion": "v1", "kind": "Secret",
 		"metadata": {"name": "%s-password", "namespace": %q},
 		"stringData": {"password": "fedora"}}`, name, etcdNamespace)
@@ -213,7 +219,7 @@ func createEtcd(t *testing.T, name string, replicas int) {
 		"spec": {"version": %q, "replicas": %d,
 			"imagePersistentVolumeClaimRef": {"name": %q},
 			"loginPasswordSecretKeySelector": {"name": "%s-password", "key": "password"}}}`,
-		name, etcdNamespace, etcdVersion, replicas, bootImageClaim, name)
+		name, etcdNamespace, version, replicas, bootImageClaim, name)
 	for _, object := range []string{password, etcd} {
 		apply := kubectl("apply", "-f", "-")
 		apply.Stdin = strings.NewReader(object)
