@@ -99,10 +99,15 @@ func (s *FakeAPIServer) record(method, server string, tlsConfig *tls.Config) err
 	return refused
 }
 
+// accepted records a request as record does, and returns whether the operator accepted the server.
+func (s *FakeAPIServer) accepted(method, server string, tlsConfig *tls.Config) bool {
+	return s.record(method, server, tlsConfig) == nil
+}
+
 // Ready answers whether the server is ready, as AnswerReady decides.
 func (s *FakeAPIServer) Ready(_ context.Context, server string, tlsConfig *tls.Config) (bool, error) {
-	if err := s.record(APIServerMethodReady, server, tlsConfig); err != nil {
-		// A server whose certificate is refused does not answer, which is not an error of Ready.
+	// A server whose certificate is refused does not answer, which is not an error of Ready.
+	if !s.accepted(APIServerMethodReady, server, tlsConfig) {
 		return false, nil
 	}
 	s.mu.Lock()

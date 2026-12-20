@@ -112,10 +112,10 @@ func notBeInitialized() OmegaMatcher {
 	)
 }
 
-// setReplicas sets spec.replicas of a ControlPlane object.
-func setReplicas(ctx context.Context, namespace, name string, replicas int32) {
+// setReplicas sets spec.replicas of the ControlPlane object "first".
+func setReplicas(ctx context.Context, namespace string, replicas int32) {
 	EventuallyWithOffset(1, func() error {
-		cp, err := controlPlaneOf(ctx, namespace, name)()
+		cp, err := controlPlaneOf(ctx, namespace, "first")()
 		if err != nil {
 			return err
 		}
@@ -155,20 +155,20 @@ func setReadyReplicas(ctx context.Context, namespace, name string, ready int32) 
 	}, harness.Timeout, harness.Interval).Should(Succeed())
 }
 
-// servingCertificateOf returns the certificate of CP-013 of a control plane with its key, which the API server
-// presents on the endpoint (CP-031).
-func servingCertificateOf(ctx context.Context, namespace, name string) tls.Certificate {
-	secret := harness.WaitForSecret(ctx, namespace, name+"-apiserver-tls")
+// servingCertificateOf returns the certificate of CP-013 of the control plane "first" with its key, which the API
+// server presents on the endpoint (CP-031).
+func servingCertificateOf(ctx context.Context, namespace string) tls.Certificate {
+	secret := harness.WaitForSecret(ctx, namespace, "first-apiserver-tls")
 	certificate, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	return certificate
 }
 
-// answer makes the fake API server of a control plane present the certificate of CP-031, answer that it is ready, and
-// answer answeredVersion.
-func answer(ctx context.Context, namespace, name string) {
-	server := serverOf(namespace, name)
-	harness.APIServers.Present(server, servingCertificateOf(ctx, namespace, name))
+// answer makes the fake API server of the control plane "first" present the certificate of CP-031, answer that it is
+// ready, and answer answeredVersion.
+func answer(ctx context.Context, namespace string) {
+	server := serverOf(namespace, "first")
+	harness.APIServers.Present(server, servingCertificateOf(ctx, namespace))
 	harness.APIServers.AnswerReady(func(s string) bool { return s == server })
 	harness.APIServers.AnswerVersion(func(s string) (string, error) {
 		if s != server {
@@ -189,13 +189,13 @@ func waitForCalls(method, server string, before int) {
 func readyControlPlane(ctx context.Context, namespace string, replicas int32) {
 	e := readyEtcd(ctx, namespace)
 	harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
-	setReplicas(ctx, namespace, "first", replicas)
+	setReplicas(ctx, namespace, replicas)
 	for _, c := range components {
 		EventuallyWithOffset(1, replicasOf(ctx, namespace, "first"+c.suffix), harness.Timeout, harness.Interval).
 			Should(HaveValue(Equal(replicas)), "first%s", c.suffix)
 		setReadyReplicas(ctx, namespace, "first"+c.suffix, replicas)
 	}
-	answer(ctx, namespace, "first")
+	answer(ctx, namespace)
 	EventuallyWithOffset(1, statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(SatisfyAll(
 		haveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady),
 		HaveField("ReadyReplicas", replicas),
@@ -374,7 +374,7 @@ var _ = Describe("The status of a control plane", func() {
 	It("[CP-060] reports the smallest of the numbers of ready replicas of the three components", func() {
 		e := readyEtcd(ctx, namespace)
 		harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
-		setReplicas(ctx, namespace, "first", 3)
+		setReplicas(ctx, namespace, 3)
 		for _, c := range components {
 			Eventually(replicasOf(ctx, namespace, "first"+c.suffix), harness.Timeout, harness.Interval).
 				Should(HaveValue(Equal(int32(3))))
@@ -406,7 +406,7 @@ var _ = Describe("The status of a control plane", func() {
 		harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
 
 		By("asking an API server that does not answer")
-		harness.APIServers.Present(server, servingCertificateOf(ctx, namespace, "first"))
+		harness.APIServers.Present(server, servingCertificateOf(ctx, namespace))
 		harness.APIServers.AnswerReady(func(string) bool { return true })
 		waitForCalls(harness.APIServerMethodVersion, server, 0)
 		Expect(statusOf(ctx, namespace, "first")()).To(HaveField("Version", BeNil()))
@@ -450,7 +450,7 @@ var _ = Describe("The status of a control plane", func() {
 			Should(haveAvailable(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady))
 
 		By("answering 200 from the server of CP-031, while no replica of any component is ready")
-		answer(ctx, namespace, "first")
+		answer(ctx, namespace)
 		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 			Should(haveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady))
 		for _, c := range components[1:] {
@@ -491,7 +491,7 @@ var _ = Describe("The status of a control plane", func() {
 		Expect(err).NotTo(HaveOccurred())
 		elsewhere, err := tls.X509KeyPair(certificatePEM, keyPEM)
 		Expect(err).NotTo(HaveOccurred())
-		harness.APIServers.Present(server, servingCertificateOf(ctx, namespace, "first"))
+		harness.APIServers.Present(server, servingCertificateOf(ctx, namespace))
 		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 			Should(haveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady))
 		harness.APIServers.Present(server, elsewhere)
@@ -499,7 +499,7 @@ var _ = Describe("The status of a control plane", func() {
 			Should(haveAvailable(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady))
 
 		By("answering otherwise than with 200 from the server of CP-031")
-		harness.APIServers.Present(server, servingCertificateOf(ctx, namespace, "first"))
+		harness.APIServers.Present(server, servingCertificateOf(ctx, namespace))
 		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 			Should(haveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady))
 		harness.APIServers.AnswerReady(nil)
@@ -567,7 +567,7 @@ var _ = Describe("The status of a control plane", func() {
 		Consistently(statusOf(ctx, namespace, "first"), "2s", harness.Interval).Should(notBeInitialized())
 
 		By("answering")
-		answer(ctx, namespace, "first")
+		answer(ctx, namespace)
 		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(SatisfyAll(
 			haveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady),
 			beInitialized(),
@@ -603,12 +603,12 @@ var _ = Describe("The status of a control plane", func() {
 		Expect(notReady.LastTransitionTime).To(Equal(waiting.LastTransitionTime))
 
 		By("answering: the status changes")
-		answer(ctx, namespace, "first")
+		answer(ctx, namespace)
 		ready := available(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady)
 		Expect(ready.LastTransitionTime.Time).To(BeTemporally(">", notReady.LastTransitionTime.Time))
 
 		By("changing spec.replicas: the observed generation follows, and the status does not change")
-		setReplicas(ctx, namespace, "first", 2)
+		setReplicas(ctx, namespace, 2)
 		Eventually(func() (bool, error) {
 			cp, err := controlPlaneOf(ctx, namespace, "first")()
 			if err != nil {
@@ -639,7 +639,7 @@ var _ = Describe("The status of a control plane", func() {
 		"being ready, and within one minute that the API server stops answering", func() {
 		e := readyEtcd(ctx, namespace)
 		harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
-		setReplicas(ctx, namespace, "first", 2)
+		setReplicas(ctx, namespace, 2)
 		for _, c := range components {
 			Eventually(replicasOf(ctx, namespace, "first"+c.suffix), harness.Timeout, harness.Interval).
 				Should(HaveValue(Equal(int32(2))))
@@ -649,7 +649,7 @@ var _ = Describe("The status of a control plane", func() {
 		waitForCalls(harness.APIServerMethodReady, server, 0)
 
 		By("making the API server begin to answer")
-		answer(ctx, namespace, "first")
+		answer(ctx, namespace)
 		Eventually(statusOf(ctx, namespace, "first"), 30*time.Second, harness.Interval).Should(SatisfyAll(
 			haveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady),
 			HaveField("Version", HaveValue(Equal(answeredVersion))),
@@ -683,7 +683,7 @@ var _ = Describe("The status of a control plane", func() {
 
 		By("making the writes of the status fail, and the API server answer")
 		harness.Writes.FailStatus(namespace, "ControlPlane")
-		answer(ctx, namespace, "first")
+		answer(ctx, namespace)
 		caughtUp := func() (bool, error) {
 			status, err := statusOf(ctx, namespace, "first")()
 			if err != nil {
@@ -777,7 +777,7 @@ var _ = Describe("The status of a control plane", func() {
 
 		for _, replicas := range []int32{3, 2} {
 			By(fmt.Sprintf("changing spec.replicas to %d", replicas))
-			setReplicas(ctx, namespace, "first", replicas)
+			setReplicas(ctx, namespace, replicas)
 			for _, c := range components {
 				Eventually(func() (*int32, error) {
 					stillAvailable()
@@ -796,7 +796,7 @@ var _ = Describe("The status of a control plane", func() {
 		}
 
 		By("changing spec.replicas to 1")
-		setReplicas(ctx, namespace, "first", 1)
+		setReplicas(ctx, namespace, 1)
 		for _, c := range components {
 			Eventually(replicasOf(ctx, namespace, "first"+c.suffix), harness.Timeout, harness.Interval).
 				Should(HaveValue(Equal(int32(1))), "first%s", c.suffix)
