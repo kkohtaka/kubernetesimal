@@ -39,6 +39,12 @@ DISK_SIZE=${DISK_SIZE:-8G}
 PACKER_VERSION=1.16.3
 
 cd "$(dirname "$0")/../.."
+
+# libguestfs puts the sockets of its appliance under XDG_RUNTIME_DIR when it is set. Where passt is installed, as on
+# the hosted runners, libguestfs gives the appliance its network through passt, and the AppArmor profile of passt on
+# Ubuntu does not let it create its socket there: virt-customize fails with "passt exited with status 1". Without
+# XDG_RUNTIME_DIR, the sockets go to /tmp, where it may.
+unset XDG_RUNTIME_DIR
 repo=${PWD}
 
 if [ -n "${WORK:-}" ]; then
