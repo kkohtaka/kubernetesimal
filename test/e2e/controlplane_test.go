@@ -446,28 +446,43 @@ func verifyRootCA(t *testing.T, admin clientPod, namespace string, clusterCA *x5
 
 // lease is what the test reads of a Lease of the workload cluster.
 type lease struct {
-	Holder    string
-	RenewTime time.Time
+	Holder      string
+	RenewTime   time.Time
+	AcquireTime time.Time
 }
 
 // readLease reads a Lease of the namespace kube-system of the workload cluster.
 func readLease(t *testing.T, admin clientPod, name string) lease {
 	t.Helper()
+	raw := runWorkload(t, admin, "kubectl -n kube-system get lease "+name+" -o json")
+	l, err := parseLease(raw)
+	if err != nil {
+		t.Fatalf("the Lease %s cannot be read: %v\n%s", name, err, raw)
+	}
+	return l
+}
+
+// parseLease reads a Lease from its JSON.
+func parseLease(raw string) (lease, error) {
 	var object struct {
 		Spec struct {
 			HolderIdentity string `json:"holderIdentity"`
 			RenewTime      string `json:"renewTime"`
+			AcquireTime    string `json:"acquireTime"`
 		} `json:"spec"`
 	}
-	raw := runWorkload(t, admin, "kubectl -n kube-system get lease "+name+" -o json")
 	if err := json.Unmarshal([]byte(raw), &object); err != nil {
-		t.Fatalf("the Lease %s cannot be read: %v\n%s", name, err, raw)
+		return lease{}, err
 	}
 	renewed, err := time.Parse(time.RFC3339Nano, object.Spec.RenewTime)
 	if err != nil {
-		t.Fatalf("the Lease %s has no renewal time that can be read: %v\n%s", name, err, raw)
+		return lease{}, fmt.Errorf("no renewal time that can be read: %w", err)
 	}
-	return lease{Holder: object.Spec.HolderIdentity, RenewTime: renewed}
+	acquired, err := time.Parse(time.RFC3339Nano, object.Spec.AcquireTime)
+	if err != nil {
+		return lease{}, fmt.Errorf("no acquire time that can be read: %w", err)
+	}
+	return lease{Holder: object.Spec.HolderIdentity, RenewTime: renewed, AcquireTime: acquired}, nil
 }
 
 // verifyServiceAccountToken checks that a token is a JSON Web Token signed with RS256 by the private key of the
@@ -658,6 +673,12 @@ func TestControlPlane(t *testing.T) {
 	t.Run("[CP-042] the Leases kube-controller-manager and kube-scheduler each name one running replica, and are "+
 		"renewed", func(t *testing.T) {
 		verifyLeases(t, c)
+	})
+
+	t.Run("[CP-070] [CP-071] with two replicas, the loss of one Pod of each component in turn fails no request of a "+
+		"client that lists the Namespaces once a second later than 30 seconds after it, moves the Lease within one "+
+		"minute, and is replaced within five minutes", func(t *testing.T) {
+		verifyReplicaLoss(t, c)
 	})
 
 	t.Run("[CP-022] an object created through the API server is in the etcd cluster under /registry/, and is still "+
