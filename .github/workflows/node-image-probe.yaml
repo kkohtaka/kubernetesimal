@@ -1,0 +1,138 @@
+name: node-image-probe
+
+# Measures building, pulling, importing, and booting a node image on hosted runners, for issue #476: it builds the
+# Ubuntu 26.04 base of ADR 0009 with containerd, the kubelet, and kubeadm, with virt-customize and with Packer, pushes
+# each result as a containerDisk to ghcr.io, and then pulls, imports, and boots it on the cluster of the end-to-end
+# tests, on a fresh runner. The times and sizes are in the job summaries. It is not a test of this project and runs
+# only when it is dispatched. See hack/e2e/nodeimage-probe-build.sh and hack/e2e/nodeimage-probe.sh.
+
+on:
+  workflow_dispatch:
+    inputs:
+      kubernetes-version:
+        description: The version of the kubelet and kubeadm in the image.
+        default: v1.37.4
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the node image (${{ matrix.builder }})
+
+    runs-on: ubuntu-24.04
+
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        builder: [virt-customize, packer]
+
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v7
+      # As in the e2e job of the main workflow. See ADR 0003. Both builders run QEMU with KVM.
+      - name: Make /dev/kvm usable
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the builders
+        run: |
+          sudo apt-get update -qq
+          # The appliance of libguestfs gets its network with dhclient, which Ubuntu 24.04 no longer installs.
+          sudo apt-get install -y -qq libguestfs-tools isc-dhcp-client qemu-utils qemu-system-x86 xorriso
+          # The appliance of libguestfs boots the kernel of the host, which Ubuntu lets only root read.
+          sudo chmod 0644 /boot/vmlinuz-*
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the node image
+        env:
+          KUBERNETES_VERSION: ${{ inputs.kubernetes-version }}
+        run: >-
+          hack/e2e/nodeimage-probe-build.sh "${{ matrix.builder }}"
+          "ghcr.io/${{ github.repository }}/node-image-probe:${{ github.run_id }}-${{ matrix.builder }}"
+      - name: Report the time of each step
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo
+            echo "### Time of each step until now"
+            echo
+            echo "| Step | Seconds |"
+            echo "|---|---|"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs" \
+              --jq ".jobs[] | select(.runner_name == \"${RUNNER_NAME}\") | .steps[]
+                | select(.completed_at != null)
+                | \"| \(.name) | \((.completed_at | fromdate) - (.started_at | fromdate)) |\""
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  boot:
+    name: Pull and boot the node image (${{ matrix.builder }})
+
+    needs: build
+    # One builder may fail and the other succeed. The boot of an image that was not built fails at its pull.
+    if: ${{ !cancelled() }}
+
+    runs-on: ubuntu-24.04
+
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        builder: [virt-customize, packer]
+
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v7
+      # As in the e2e job of the main workflow. See ADR 0003.
+      - name: Make /dev/kvm usable
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Create a cluster with KubeVirt
+        run: hack/e2e/cluster.sh
+      - name: Import the boot image of the etcd virtual machines
+        run: hack/e2e/image.sh
+      - name: Pull, import, and boot the node image
+        env:
+          NODE_IMAGE: ghcr.io/${{ github.repository }}/node-image-probe:${{ github.run_id }}-${{ matrix.builder }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          KUBERNETES_VERSION: ${{ inputs.kubernetes-version }}
+        run: hack/e2e/nodeimage-probe.sh
+      - name: Report the time of each step
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo
+            echo "### Time of each step until now"
+            echo
+            echo "| Step | Seconds |"
+            echo "|---|---|"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs" \
+              --jq ".jobs[] | select(.runner_name == \"${RUNNER_NAME}\") | .steps[]
+                | select(.completed_at != null)
+                | \"| \(.name) | \((.completed_at | fromdate) - (.started_at | fromdate)) |\""
+          } | tee -a "$GITHUB_STEP_SUMMARY"
