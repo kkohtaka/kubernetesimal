@@ -27,7 +27,7 @@ SOFTWARE.
 package e2e
 
 import (
-	"encoding/json"
+	"bytes"
 	"fmt"
 	"slices"
 	"strconv"
@@ -73,12 +73,33 @@ func startNamespaceProbe(t *testing.T, admin clientPod) namespaceProbe {
     else echo "${sent} FAILED $(echo "${out}" | tr '\n' ' ')"; fi ) >>%[1]s &
   sleep 1
 done`, p.file, int(namespaceProbeTimeout.Seconds()))
-	encoded, err := json.Marshal(loop)
-	if err != nil {
-		t.Fatal(err)
+	admin.mustRun(t, "touch "+p.file)
+	// The loop runs in the session of kubectl exec, which the test keeps open: a process that it left behind in the
+	// background would end with the session. kubectl exec talks to the management cluster only, which the losses do
+	// not touch.
+	loopCmd := kubectl("-n", etcdNamespace, "exec", admin.name, "--", "sh", "-c", loop)
+	var loopOutput bytes.Buffer
+	loopCmd.Stdout = &loopOutput
+	loopCmd.Stderr = &loopOutput
+	if err := loopCmd.Start(); err != nil {
+		t.Fatalf("the client that lists the Namespaces could not be started: %v", err)
 	}
-	admin.mustRun(t, fmt.Sprintf("touch %s; nohup sh -c %s >/dev/null 2>&1 &", p.file, string(encoded)))
-	t.Cleanup(func() { _, _ = admin.run("touch " + p.file + ".stop") })
+	t.Cleanup(func() {
+		_, _ = admin.run("touch " + p.file + ".stop")
+		done := make(chan error, 1)
+		go func() { done <- loopCmd.Wait() }()
+		var err error
+		select {
+		case err = <-done:
+		case <-time.After(30 * time.Second):
+			_ = loopCmd.Process.Kill()
+			err = <-done
+		}
+		if err != nil || loopOutput.Len() > 0 {
+			t.Logf("the session of the client that lists the Namespaces ended with %v, and printed:\n%s", err,
+				loopOutput.String())
+		}
+	})
 
 	deadline := time.Now().Add(time.Minute)
 	for {
