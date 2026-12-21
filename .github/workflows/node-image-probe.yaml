@@ -5,6 +5,7 @@ name: node-image-probe
 # each result as a containerDisk to ghcr.io, and then pulls, imports, and boots it on the cluster of the end-to-end
 # tests, on a fresh runner. The times and sizes are in the job summaries. It is not a test of this project and runs
 # only when it is dispatched. See hack/e2e/nodeimage-probe-build.sh and hack/e2e/nodeimage-probe.sh.
+# Second run: measure virt-customize with the passt fix.
 
 on:
   workflow_dispatch:
