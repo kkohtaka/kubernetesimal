@@ -13,6 +13,9 @@ on:
         description: The version of the kubelet and kubeadm in the image.
         default: v1.37.4
         required: true
+  push:
+    branches: [kkohtaka-ccbot/measure-node-image-pull]
+    paths: [.github/workflows/node-image-probe.yaml]
 
 permissions:
   contents: read
