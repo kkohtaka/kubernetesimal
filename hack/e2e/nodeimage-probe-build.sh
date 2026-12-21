@@ -39,12 +39,6 @@ DISK_SIZE=${DISK_SIZE:-8G}
 PACKER_VERSION=1.16.3
 
 cd "$(dirname "$0")/../.."
-
-# libguestfs puts the sockets of its appliance under XDG_RUNTIME_DIR when it is set. Where passt is installed, as on
-# the hosted runners, libguestfs gives the appliance its network through passt, and the AppArmor profile of passt on
-# Ubuntu does not let it create its socket there: virt-customize fails with "passt exited with status 1". Without
-# XDG_RUNTIME_DIR, the sockets go to /tmp, where it may.
-unset XDG_RUNTIME_DIR
 repo=${PWD}
 
 if [ -n "${WORK:-}" ]; then
@@ -55,6 +49,15 @@ else
 fi
 
 log() { echo "[$(date -u +%T)] $*"; }
+
+# libguestfs gives its appliance a network through passt when "passt --help" runs, and through the user networking
+# of QEMU (slirp) when it does not. On the hosted runners, which have passt, passt did not work: its AppArmor profile
+# denied its socket under XDG_RUNTIME_DIR, and with the socket in /tmp the appliance waited five minutes and got no
+# DNS. A passt that kills itself, first in PATH, makes libguestfs use slirp instead.
+mkdir -p "${work}/no-passt"
+printf '#!/bin/sh\nkill -KILL $$\n' >"${work}/no-passt/passt"
+chmod +x "${work}/no-passt/passt"
+export PATH="${work}/no-passt:${PATH}"
 
 report_lines=()
 report() { report_lines+=("$*"); }
