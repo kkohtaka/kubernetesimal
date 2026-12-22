@@ -236,7 +236,6 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| What replaces etcdadm, and what the guest must contain for it (ADR 0009) | Start of M2 | An ADR |
 | Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io), after the experiment that [ADR 0007](adr/0007-cluster-api-conformance.md) asks for | Start of M4 | An ADR |
 | Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
 | The self-hosted runner for the scheduled full conformance run, next to ADR 0003 | During M4 | An ADR |
@@ -250,6 +249,8 @@ cluster while etcd stays in virtual machines
 Cluster API provider in M2 or M3 but takes over its conventions where they cost nothing
 ([ADR 0007](adr/0007-cluster-api-conformance.md)), that virtual machines keep KubeVirt's bridge binding in M1,
 which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md), approved in
-[#300](https://github.com/kkohtaka/kubernetesimal/pull/300)), and that the requirements on the OS image of a
+[#300](https://github.com/kkohtaka/kubernetesimal/pull/300)), that the requirements on the OS image of a
 virtual machine are a contract, with reference images that this repository names, tests, and, for nodes, builds and
-publishes ([ADR 0009](adr/0009-os-images-of-the-virtual-machines.md)).
+publishes ([ADR 0009](adr/0009-os-images-of-the-virtual-machines.md)), and that the operator replaces etcdadm by
+configuring etcd, issuing the certificates of members, and changing the membership itself, with a guest that fetches
+etcd with a pinned checksum unless its image has it ([ADR 0010](adr/0010-what-replaces-etcdadm.md)).
