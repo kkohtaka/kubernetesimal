@@ -394,29 +394,42 @@ var _ = Describe("An etcd cluster", func() {
 			Expect(current.DeletionTimestamp).To(BeNil())
 		})
 
-		It("[ETCD-023] [ETCD-024] sets the login password from the Secret, and keeps SSH from accepting it", func() {
-			password := corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "login"},
-				StringData: map[string]string{"password": "correct horse: battery #staple"},
-			}
-			Expect(harness.K8sClient.Create(ctx, &password)).To(Succeed())
-
-			harness.NewEtcd(ctx, namespace, func(e *kubernetesimalv1alpha1.Etcd) {
-				e.Spec.LoginPasswordSecretKeySelector = &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: "login"},
-					Key:                  "password",
+		It("[ETCD-023] [ETCD-024] sets the password of the login user from the Secret, and keeps SSH from accepting it",
+			func() {
+				password := corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "login"},
+					StringData: map[string]string{"password": "correct horse: battery #staple"},
 				}
+				Expect(harness.K8sClient.Create(ctx, &password)).To(Succeed())
+
+				harness.NewEtcd(ctx, namespace, func(e *kubernetesimalv1alpha1.Etcd) {
+					e.Spec.LoginPasswordSecretKeySelector = &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "login"},
+						Key:                  "password",
+					}
+				})
+				node, _ := harness.WaitForNode(ctx, namespace)
+				config := harness.GetCloudConfig(ctx, harness.GetVirtualMachine(ctx, node))
+
+				// chpasswd sets the password of the login user, as it is in the Secret. It would expire at the
+				// first login without "expire: false".
+				Expect(config).To(HaveKeyWithValue("chpasswd", SatisfyAll(
+					HaveKeyWithValue("expire", false),
+					HaveKeyWithValue("users", ConsistOf(SatisfyAll(
+						HaveKeyWithValue("name", harness.LoginUser),
+						HaveKeyWithValue("password", "correct horse: battery #staple"),
+						HaveKeyWithValue("type", "text"),
+					))),
+					Not(HaveKey("list")),
+				)))
+				// The top-level password would go to the default user of the image.
+				Expect(config).NotTo(HaveKey("password"))
+				Expect(config).To(HaveKeyWithValue("users", HaveEach(Not(SatisfyAny(
+					HaveKey("passwd"), HaveKey("hashed_passwd"), HaveKey("plain_text_passwd"),
+				)))))
+
+				Expect(config).To(HaveKeyWithValue("ssh_pwauth", false))
 			})
-			node, _ := harness.WaitForNode(ctx, namespace)
-			config := harness.GetCloudConfig(ctx, harness.GetVirtualMachine(ctx, node))
-
-			// "password" sets the password of the default user of the image, which is "fedora" for the images that
-			// the specification asks for. It would expire at the first login without the setting below.
-			Expect(config).To(HaveKeyWithValue("password", "correct horse: battery #staple"))
-			Expect(config).To(HaveKeyWithValue("chpasswd", HaveKeyWithValue("expire", false)))
-
-			Expect(config).To(HaveKeyWithValue("ssh_pwauth", false))
-		})
 
 		It("[ETCD-023] [ETCD-024] sets no password without a Secret, and keeps SSH from accepting one", func() {
 			harness.NewEtcd(ctx, namespace)
@@ -425,10 +438,23 @@ var _ = Describe("An etcd cluster", func() {
 
 			Expect(config).NotTo(HaveKey("password"))
 			// The other ways in which a cloud-config can set a password.
-			Expect(config).NotTo(HaveKey("users"))
 			Expect(config).To(HaveKeyWithValue("chpasswd", Not(Or(HaveKey("list"), HaveKey("users")))))
+			if users, ok := config["users"]; ok {
+				Expect(users).To(HaveEach(Not(SatisfyAny(
+					HaveKey("passwd"), HaveKey("hashed_passwd"), HaveKey("plain_text_passwd"),
+				))))
+			}
 
 			Expect(config).To(HaveKeyWithValue("ssh_pwauth", false))
+		})
+
+		It("[ETCD-120] [ETCD-122] sets up the login user with the key of the cluster, and no other user", func() {
+			e := harness.NewEtcd(ctx, namespace)
+			node, _ := harness.WaitForNode(ctx, namespace)
+			config := harness.GetCloudConfig(ctx, harness.GetVirtualMachine(ctx, node))
+
+			keyPair := harness.GetSecret(ctx, namespace, "ssh-keypair-"+e.Name)
+			harness.ExpectOnlyTheLoginUser(config, keyPair.Data["ssh-publickey"])
 		})
 	})
 

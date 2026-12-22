@@ -212,6 +212,17 @@ func RestartManager() {
 	startManager()
 }
 
+// StopManager stops the operator, as the end of its process does, and returns once it has stopped. A test that calls
+// it calls StartManager before it ends, as an upgrade of the operator starts the new version.
+func StopManager() {
+	stopManager()
+}
+
+// StartManager starts the operator again after StopManager.
+func StartManager() {
+	startManager()
+}
+
 // Run runs the specs of a suite against an operator of its own, which it starts before the first spec and stops
 // after the last one. A suite calls it from its only test function.
 func Run(t *testing.T, description string) {
