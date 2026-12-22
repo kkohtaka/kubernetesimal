@@ -69,6 +69,18 @@ var (
 	defaultEtcdVersion = "3.5.1"
 )
 
+const (
+	// loginUser is the user that the cloud-config of a member creates, and that the operator logs in as (ETCD-120).
+	loginUser = "kubernetesimal"
+	// earlierLoginUser is the default user of the images that the versions before the login user supported, which
+	// they logged in as. The operator logs in to their members as that user (ETCD-124).
+	earlierLoginUser = "fedora"
+
+	// loginUserAnnotation records on the user data Secret of a member the user that its cloud-config sets up. A
+	// user data Secret without it was created by a version before the login user.
+	loginUserAnnotation = "kubernetesimal.kkohtaka.org/login-user"
+)
+
 func newUserDataName(obj client.Object) string {
 	return "userdata-" + obj.GetName()
 }
@@ -225,6 +237,7 @@ func reconcileUserData(
 	if err := cloudInitTmpl.Execute(
 		&cloudInitBuf,
 		&struct {
+			LoginUser                   string
 			LoginPassword               string
 			AuthorizedKeys              []string
 			StartClusterScript          string
@@ -234,8 +247,9 @@ func reconcileUserData(
 			HostPrivateKey              string
 			HostPublicKey               string
 		}{
+			LoginUser:          loginUser,
 			LoginPassword:      secrets.loginPassword,
-			AuthorizedKeys:     []string{string(secrets.publicKey)},
+			AuthorizedKeys:     []string{strings.TrimSpace(string(secrets.publicKey))},
 			StartClusterScript: base64.StdEncoding.EncodeToString(startClusterScriptBuf.Bytes()),
 			JoinClusterScript:  base64.StdEncoding.EncodeToString(joinClusterScriptBuf.Bytes()),
 			LeaveClusterScript: base64.StdEncoding.EncodeToString(leaveClusterScriptBuf.Bytes()),
@@ -255,6 +269,7 @@ func reconcileUserData(
 		newUserDataName(obj),
 		obj.GetNamespace(),
 		k8s_object.WithOwner(obj, scheme),
+		k8s_object.WithAnnotation(loginUserAnnotation, loginUser),
 		k8s_secret.WithDataWithKey("userdata", cloudInitBuf.Bytes()),
 	); err != nil {
 		return nil, fmt.Errorf("unable to create Secret: %w", err)
@@ -263,6 +278,25 @@ func reconcileUserData(
 			Name: secret.Name,
 		}, nil
 	}
+}
+
+// getLoginUser returns the user that the operator logs in as to the virtual machine of a member: the one that the
+// user data Secret of the member records, or the user of the versions before the login user, for a member that one of
+// them created. A user data Secret that the operator does not own is not read.
+func getLoginUser(ctx context.Context, c client.Client, obj client.Object) (string, error) {
+	var userData corev1.Secret
+	if err := c.Get(
+		ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: newUserDataName(obj)}, &userData,
+	); err != nil {
+		return "", err
+	}
+	if err := k8s_object.CheckOwned("Secret", &userData, obj); err != nil {
+		return "", err
+	}
+	if user, ok := userData.Annotations[loginUserAnnotation]; ok && user != "" {
+		return user, nil
+	}
+	return earlierLoginUser, nil
 }
 
 // userDataSecrets holds the values that the user data takes from Secrets.

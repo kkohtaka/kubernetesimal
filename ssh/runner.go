@@ -88,12 +88,13 @@ func NewRunner() *Runner {
 	}
 }
 
-// Run connects to a machine and runs one command on it. hostKey is the public Ed25519 host key that the machine is
+// Run connects to a machine, logs in as user, and runs one command on it. hostKey is the public Ed25519 host key that the machine is
 // expected to have, as a line of an authorized_keys file. Run returns an error before it dials when hostKey cannot be
 // read, a HostKeyError when the SSH server of the machine did not prove that it holds hostKey, a ConnectError when it
 // could not connect otherwise, and another error when the command ran and failed, or did not finish in time.
 func (r *Runner) Run(
 	ctx context.Context,
+	user string,
 	privateKey, hostKey []byte,
 	address string,
 	port int,
@@ -106,7 +107,7 @@ func (r *Runner) Run(
 
 	connectCtx, cancelConnect := context.WithTimeout(ctx, orDefault(r.ConnectTimeout, DefaultConnectTimeout))
 	defer cancelConnect()
-	client, closer, err := StartSSHConnection(connectCtx, privateKey, expected, address, port)
+	client, closer, err := StartSSHConnection(connectCtx, user, privateKey, expected, address, port)
 	if err != nil {
 		var hostKeyErr *HostKeyError
 		if errors.As(err, &hostKeyErr) {

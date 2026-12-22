@@ -1,16 +1,25 @@
 {{ define "cloud-init.tmpl" -}}
 #cloud-config
-{{- if .LoginPassword }}
-password: {{ quote .LoginPassword }}
-{{- end }}
-chpasswd: { expire: False }
-ssh_pwauth: False
+users:
+- name: {{ .LoginUser }}
+  shell: /bin/bash
+  sudo: ALL=(ALL) NOPASSWD:ALL
+  lock_passwd: true
 {{- if .AuthorizedKeys }}
-ssh_authorized_keys:
+  ssh_authorized_keys:
 {{- range .AuthorizedKeys }}
   - {{ . }}
 {{- end }}
 {{- end }}
+chpasswd:
+  expire: false
+{{- if .LoginPassword }}
+  users:
+  - name: {{ .LoginUser }}
+    password: {{ quote .LoginPassword }}
+    type: text
+{{- end }}
+ssh_pwauth: false
 {{- if .HostPrivateKey }}
 ssh_deletekeys: true
 ssh_keys:
