@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # Control planes
@@ -12,7 +12,10 @@ credentials, publishes a kubeconfig for administrators, keeps the control plane 
 again. This specification says what the user can rely on.
 
 It is the specification of milestone M3 of the [roadmap](../../roadmap.md), whose goal is that `kubectl` reaches an
-API server that the operator created.
+API server that the operator created. Milestone M4 revises it, so that a node can join the workload cluster: the
+control plane accepts bootstrap tokens, signs the certificates of kubelets, gives nodes ranges of Pod addresses,
+reaches kubelets, and publishes in the workload cluster what `kubeadm join` reads
+([issue #512](https://github.com/kkohtaka/kubernetesimal/issues/512)).
 
 ## Scope
 
@@ -25,10 +28,12 @@ the cluster whose control plane a `ControlPlane` object describes.
 
 ### Out of scope
 
-- **Nodes.** A control plane of this specification has no nodes. Worker nodes, kubelets, the certificate that the API
-  server presents to kubelets, bootstrap tokens, the signing of CertificateSigningRequests, a network plugin,
-  kube-proxy, cluster DNS, and the tunnel from the API server into the workload cluster belong to M4. Until then a
-  Pod that is created in the workload cluster is never run.
+- **Nodes themselves.** This specification says what a control plane offers a node that joins, not how a node comes
+  to exist. Creating the virtual machines of nodes, creating the bootstrap token that a node joins with, and running
+  `kubeadm join` belong to the [specification of node pools](../nodepool/spec.md). A network plugin, kube-proxy,
+  cluster DNS, and the tunnel from the API server into the workload cluster belong to a later revision of this
+  specification ([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)). Until they exist, a node that
+  joins does not become ready, and a Pod that is created in the workload cluster is never run.
 - **The objects that run the components.** The components run as Pods in the management cluster
   ([ADR 0006](../../adr/0006-control-plane-as-pods-in-the-management-cluster.md)). The kinds, names, labels, and
   contents of the objects that run them are how the operator is built, not an interface. They may change, and a later
@@ -43,8 +48,10 @@ the cluster whose control plane a `ControlPlane` object describes.
   Secrets follow its control plane contract where they say the same thing
   ([ADR 0007](../../adr/0007-cluster-api-conformance.md)), and that is all.
 - **Settings of the components.** Images, extra arguments, resources, feature gates, admission plugins, audit,
-  encryption of Secrets at rest, authentication other than by client certificate and service account token, a Pod
-  network range, and a cluster domain other than `cluster.local` cannot be set.
+  encryption of Secrets at rest, authentication other than by client certificate, service account token, and
+  bootstrap token, the size of the range of Pod addresses of a node, the signers and the validity of the certificates
+  that the controller manager signs, the contents of the objects of CP-150 to CP-153, and a cluster domain other than
+  `cluster.local` cannot be set.
 - **Installing the operator.** See the [installation specification](../install/spec.md).
 - **Everything under [Known limitations](#known-limitations).**
 
@@ -60,10 +67,14 @@ These are preconditions, not requirements. When one does not hold, the behavior 
   exist with the tag of `spec.version`, and the nodes of the management cluster can pull them.
 - Pods of the management cluster resolve the names of its Services and reach its Services and the cluster Service of
   the `Etcd` object.
-- `spec.serviceCIDR` does not overlap with the addresses of the Services, the Pods, and the nodes of the management
-  cluster.
+- `spec.serviceCIDR` and `spec.podCIDR` do not overlap with the addresses of the Services, the Pods, and the nodes of
+  the management cluster.
+- Pods of the management cluster reach the addresses that the nodes of the workload cluster report in their `Node`
+  objects, on the port of their kubelet.
 
-The operator is tested with one Kubernetes version, `v1.37.0`, the version of the management cluster in the
+The operator is tested with one Kubernetes version: the one in the tag of the node image that the end-to-end tests
+boot, which is also the version of its kubelet and kubeadm (decision 43 of the [plan](plan.md#decisions)). Until the
+end-to-end tests boot a node image, that version is `v1.37.0`, the version of the management cluster in the
 end-to-end tests. Any other version of the form that CP-002 accepts is taken as it is: nothing checks that it exists,
 that it is supported, or that the components of that version accept the arguments the operator gives them.
 
@@ -83,11 +94,23 @@ that it is supported, or that the components of that version accept the argument
 - The **objects with expected names** of a control plane are the objects that the operator creates under a name that
   is derived from the name of the `ControlPlane` object: the Secrets `<name>-ca`, `<name>-proxy`, `<name>-sa`,
   `<name>-apiserver-tls`, `<name>-front-proxy-client`, `<name>-apiserver-etcd-client`, `<name>-controller-manager`,
-  `<name>-scheduler`, and `<name>-kubeconfig`, the Service `<name>-apiserver`, and the objects that run the
-  components, whatever their kinds and names are (see [Out of scope](#out-of-scope)).
+  `<name>-scheduler`, `<name>-apiserver-kubelet-client`, and `<name>-kubeconfig`, the Service `<name>-apiserver`, and
+  the objects that run the components, whatever their kinds and names are (see [Out of scope](#out-of-scope)).
 - An object is **owned by the operator** when its `metadata.ownerReferences` has an entry with `controller: true` that
   names the `ControlPlane` object. That is the entry the operator sets when it creates the object. An object without
   such an entry, such as one that a user created, is not owned by the operator, whatever its labels or contents.
+- A **bootstrap token** is a Secret of the type `bootstrap.kubernetes.io/token` in the namespace `kube-system` of the
+  workload cluster, named `bootstrap-token-<id>`, whose keys `token-id`, `token-secret`, `expiration`,
+  `usage-bootstrap-authentication`, `usage-bootstrap-signing`, and `auth-extra-groups` mean what
+  [Kubernetes defines](https://kubernetes.io/docs/reference/access-authn-authz/bootstrap-tokens/). `<id>` is six and
+  the secret sixteen characters from `[a-z0-9]`, and the token is presented as `<id>.<secret>`. A bootstrap token is
+  **expired** once its `expiration` has passed. One without `expiration` never expires. The operator creates no
+  bootstrap token. Whoever creates one, such as the operator for a node pool, chooses its groups.
+- The **joining group** is the group `system:bootstrappers:kubeadm:default-node-token`, the one that `kubeadm`
+  gives the bootstrap tokens it creates. The objects of CP-150 to CP-153 give it what a node needs to join.
+- A **node** is a `Node` object of the workload cluster. The **address of a node** is the first entry of
+  `status.addresses` of the type `InternalIP`, or of the type `ExternalIP` when there is no `InternalIP`, or of the
+  type `Hostname` when there is neither, and its **kubelet port** is `status.daemonEndpoints.kubeletEndpoint.Port`.
 
 ## Requirements
 
@@ -340,10 +363,153 @@ fails.
 - **CP-104**: When a `ControlPlane` object is deleted, the operator does not delete an object with an expected name
   that it does not own. The deletion completes while that object is still there, and the object stays as it is.
 
+### The Pod network range
+
+- **CP-110**: Creating or updating a `ControlPlane` object is rejected when `spec.podCIDR` is missing, or is not an
+  IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix, such as
+  `10.244.0.0/16`. The error names the field `spec.podCIDR`.
+- **CP-111**: Creating or updating a `ControlPlane` object is rejected when `spec.podCIDR` and `spec.serviceCIDR`
+  overlap, that is, when one of the two networks contains the network address of the other. The error names the
+  field `spec.podCIDR` and says that it overlaps `spec.serviceCIDR`.
+- **CP-112**: Updating a `ControlPlane` object is rejected when it changes `spec.podCIDR`. The error names the field.
+- **CP-113**: The rejections of CP-110 to CP-112 also apply while the operator is not running.
+- **CP-114**: Within one minute after a node is created in the workload cluster without `spec.podCIDR`, its
+  `spec.podCIDR` and `spec.podCIDRs` hold one network with the prefix length 24 that lies inside the `spec.podCIDR`
+  of the `ControlPlane` object. No two nodes that exist at the same time hold overlapping networks. A network of a
+  node that is deleted may be given to a node that is created later.
+
+### Bootstrap tokens
+
+- **CP-120**: The API server authenticates a request whose bearer token is `<id>.<secret>` of a bootstrap token that
+  is not expired and has `usage-bootstrap-authentication` set to `true`. The user of the request is
+  `system:bootstrap:<id>`, and its groups are `system:bootstrappers`, `system:authenticated`, and the groups that
+  `auth-extra-groups` of the token lists. A self subject review made with the token answers exactly that.
+- **CP-121**: A request whose bearer token has the form `<id>.<secret>` is answered with the HTTP status 401 when no
+  bootstrap token with that `<id>` exists, when the secret differs from `token-secret`, when the bootstrap token is
+  expired, or when its `usage-bootstrap-authentication` is not `true`.
+- **CP-122**: While the ConfigMap `cluster-info` of the namespace `kube-public` exists in the workload cluster, it
+  holds, for every bootstrap token that is not expired and has `usage-bootstrap-signing` set to `true`, the key
+  `jws-kubeconfig-<id>`, whose value is a JSON Web Signature in compact form with a detached payload, made with the
+  algorithm `HS256` and the key `<id>.<secret>` over the value of the key `kubeconfig` of the same ConfigMap. Such a
+  key appears within one minute after the bootstrap token is created or the ConfigMap is created or its `kubeconfig`
+  changes, and disappears within one minute after the bootstrap token is deleted or expires, or after its
+  `usage-bootstrap-signing` stops being `true`. The ConfigMap holds no key `jws-kubeconfig-<id>` for any other `<id>`.
+- **CP-123**: Within two minutes after a bootstrap token expires, its Secret is deleted from the workload cluster. A
+  bootstrap token without `expiration`, and one whose `expiration` has not passed, is not deleted.
+
+### Signing certificates
+
+- **CP-130**: Within one minute after a CertificateSigningRequest of the workload cluster with the `signerName`
+  `kubernetes.io/kube-apiserver-client-kubelet`, `kubernetes.io/kubelet-serving`, or
+  `kubernetes.io/kube-apiserver-client` is approved, its `status.certificate` holds a certificate that is signed by
+  the cluster authority, has the subject and the public key of the request, and is valid from the time it was issued,
+  or up to five minutes before, for 365 days, or for `spec.expirationSeconds` of the request when that is shorter. A
+  request that is not approved, or that is denied or failed, gets no certificate.
+- **CP-131**: A CertificateSigningRequest is approved without anyone approving it, and then signed as CP-130 says,
+  when its `signerName` is `kubernetes.io/kube-apiserver-client-kubelet`, its subject is `system:node:<node name>` in
+  the organization `system:nodes`, its usages are `client auth`, alone or with `digital signature` and
+  `key encipherment`, and it was created either by a bootstrap token in the joining group or by the user
+  `system:node:<node name>` of the same node name. Any other request, including one for the signers
+  `kubernetes.io/kubelet-serving` and `kubernetes.io/kube-apiserver-client`, stays without an approval until someone
+  approves it.
+- **CP-132**: Of the private keys of the authorities and the private key of the service accounts, the replicas of the
+  controller manager get the key of the cluster authority and the key of the service accounts, the replicas of the API
+  server get the key of the service accounts, and no replica of any component gets any other: the scheduler gets none
+  of them, and no replica gets the key of the front proxy authority or of the etcd authority. None of these keys is
+  written into the workload cluster or into a virtual machine.
+- **CP-133**: Within one minute after a Secret of the type `kubernetes.io/service-account-token` whose annotation
+  `kubernetes.io/service-account.name` names a ServiceAccount of its namespace is created in the workload cluster, the
+  Secret holds `token`, `ca.crt`, and `namespace`. `token` is a JSON Web Token that verifies with the public key of
+  CP-012, and every replica of the API server accepts it as that ServiceAccount. `ca.crt` is the certificate of the
+  cluster authority, and `namespace` the namespace of the Secret.
+
+### Reaching kubelets
+
+- **CP-140**: The operator creates the Secret `<name>-apiserver-kubelet-client` of the type `kubernetes.io/tls`. Its
+  `tls.crt` is a certificate with the common name `kube-apiserver-kubelet-client` and no organization, signed by the
+  cluster authority, valid for ten years as CP-010 to CP-017 mean it, and valid for client authentication. Its
+  `tls.key` is the matching private key.
+- **CP-141**: The Secret of CP-140 is one of the Secrets that CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104
+  name, as the Secrets of CP-010 to CP-017 are: its serial number is not the one of any other certificate, its
+  contents do not change once it exists, it is deleted in the last step of a deletion, and a Secret of that name that
+  the operator does not own is left as it is and stops the operator as those requirements say. It does not wait for
+  the `Etcd` object.
+- **CP-142**: When the API server connects to the kubelet of a node, such as for the logs of a Pod, `exec`,
+  `port-forward`, or the proxy of a node, it connects to the address of the node on the kubelet port, and
+  authenticates with the certificate of CP-140.
+
+### Objects in the workload cluster
+
+In CP-150 to CP-156, the **objects for joining** are the objects that CP-150 to CP-153 describe, and a field that
+one of those requirements gives a value is a **field for joining**. A Role and its RoleBinding, and a ClusterRole and
+its ClusterRoleBinding, have the same name unless the requirement says otherwise.
+
+- **CP-150**: The workload cluster has the ConfigMap `cluster-info` of the namespace `kube-public`. Its key
+  `kubeconfig` holds a kubeconfig with exactly one cluster, whose server is `https://` followed by the host and the
+  port of the endpoint and whose certificate authority is the certificate of the cluster authority, given as data.
+  The kubeconfig holds no credentials: no client certificate, no key, no token, and no password. The Role
+  `kubeadm:bootstrap-signer-clusterinfo` of the namespace `kube-public` allows `get` on the ConfigMap `cluster-info`
+  and nothing else, and its RoleBinding gives it to the user `system:anonymous`. A request without credentials for
+  that ConfigMap is answered with it, and one for the list of ConfigMaps of `kube-public` with the HTTP status 403.
+- **CP-151**: The workload cluster has the ConfigMap `kubeadm-config` of the namespace `kube-system`. Its key
+  `ClusterConfiguration` holds a YAML document of the `apiVersion` `kubeadm.k8s.io/v1beta4` and the `kind`
+  `ClusterConfiguration` with these fields and no others: `clusterName` is the name of the `ControlPlane` object,
+  `kubernetesVersion` is `spec.version`, `controlPlaneEndpoint` is the host and the port of the endpoint joined by a
+  colon, and `networking` has `serviceSubnet` set to `spec.serviceCIDR`, `podSubnet` set to `spec.podCIDR`, and
+  `dnsDomain` set to `cluster.local`. The Role `kubeadm:nodes-kubeadm-config` of the namespace `kube-system` allows
+  `get` on that ConfigMap and nothing else, and its RoleBinding gives it to the joining group and to the group
+  `system:nodes`.
+- **CP-152**: The workload cluster has the ConfigMap `kubelet-config` of the namespace `kube-system`. Its key
+  `kubelet` holds a YAML document of the `apiVersion` `kubelet.config.k8s.io/v1beta1` and the `kind`
+  `KubeletConfiguration` with these fields and no others: `authentication.anonymous.enabled` is `false`,
+  `authentication.webhook.enabled` is `true`, `authentication.x509.clientCAFile` is `/etc/kubernetes/pki/ca.crt`,
+  `authorization.mode` is `Webhook`, `cgroupDriver` is `systemd`, `clusterDNS` lists the tenth address of
+  `spec.serviceCIDR` after the network address, such as `10.96.0.10` for `10.96.0.0/16`, `clusterDomain` is
+  `cluster.local`, and `rotateCertificates` is `true`. The Role `kubeadm:kubelet-config` of the namespace
+  `kube-system` allows `get` on that ConfigMap and nothing else, and its RoleBinding gives it to the joining group and
+  to the group `system:nodes`.
+- **CP-153**: The workload cluster has these ClusterRoleBindings:
+
+  | ClusterRoleBinding | ClusterRole | Subject |
+  |---|---|---|
+  | `kubeadm:kubelet-bootstrap` | `system:node-bootstrapper` | The joining group |
+  | `kubeadm:node-autoapprove-bootstrap` | `system:certificates.k8s.io:certificatesigningrequests:nodeclient` | The joining group |
+  | `kubeadm:node-autoapprove-certificate-rotation` | `system:certificates.k8s.io:certificatesigningrequests:selfnodeclient` | The group `system:nodes` |
+  | `kubeadm:get-nodes` | `kubeadm:get-nodes`, which allows `get` on nodes and nothing else | The joining group |
+  | `kubernetesimal:apiserver-kubelet-client` | `system:kubelet-api-admin` | The user `kube-apiserver-kubelet-client` |
+
+- **CP-154**: The operator writes the objects for joining within one minute after the condition `Available` becomes
+  `True` for the first time. Afterwards, while `Available` is `True`, it writes an object for joining again within
+  one minute after the object is deleted or a field for joining is changed. It leaves the other fields of these
+  objects as they are, such as the keys `jws-kubeconfig-<id>` of CP-122 and labels and annotations that others add.
+  An object for joining that exists before the operator writes it, such as one that a user created, is treated the
+  same way: its fields for joining are overwritten, and its other fields are left. While `Available` is `False`, the
+  operator writes nothing into the workload cluster, and nothing of the control plane waits for these objects.
+- **CP-155**: The operator creates, changes, and deletes no object of the workload cluster other than the objects for
+  joining. Every object of the workload cluster whose `metadata.managedFields` has an entry of the operator is an
+  object for joining.
+- **CP-156**: Deleting a `ControlPlane` object makes no request to the API server of its workload cluster, and does
+  not wait for it. The objects for joining stay in the etcd cluster, as CP-092 says of all objects of the workload
+  cluster.
+
 ## API changes
 
 A new kind, `ControlPlane`, in the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, namespaced, with the
 plural `controlplanes` and a status subresource. No existing kind changes.
+
+### The revision of M4: `spec.podCIDR`
+
+The revision of M4 adds one field, `spec.podCIDR`, to the `ControlPlane` kind (decision 42 of the
+[plan](plan.md#decisions)):
+
+- It is **required**, has **no default**, **cannot be changed**, and **must not overlap `spec.serviceCIDR`**
+  (CP-110 to CP-113). All four rules are in the schema, as markers and CEL rules.
+- **It breaks existing `ControlPlane` objects.** An object that was created before the field existed has no
+  `spec.podCIDR`, so the API server rejects every update of its specification and metadata from then on. No release
+  contains the `ControlPlane` kind yet, and none is made before the field is merged, so only clusters that run an
+  unreleased build of `main` can have such objects. `make api-check` reports the new required field, and the pull
+  request that adds it records it in [`docs/api-breaking-changes.md`](../../api-breaking-changes.md).
+- No other kind and no other field changes.
 
 | Field | Type | Written by | Rules |
 |---|---|---|---|
@@ -351,6 +517,7 @@ plural `controlplanes` and a status subresource. No existing kind changes.
 | `spec.replicas` | integer | The user | Default 1, minimum 1 (CP-001, CP-003). One number for all three components. |
 | `spec.etcdRef.name` | string | The user | Required, not empty (CP-004). Names an `Etcd` object in the same namespace. Cannot be changed (CP-006). |
 | `spec.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28 (CP-005). Cannot be changed (CP-006). |
+| `spec.podCIDR` | string | The user | Added in M4. Required, no default. An IPv4 network with a prefix length from 8 to 22 (CP-110) that does not overlap `spec.serviceCIDR` (CP-111). Cannot be changed (CP-112). |
 | `spec.controlPlaneEndpoint.host` | string | The operator | Optional as a whole. `host` is not empty when the field is present (CP-051, CP-055). |
 | `spec.controlPlaneEndpoint.port` | integer | The operator | 1 to 65535 when the field is present. |
 | `status.initialization.controlPlaneInitialized` | boolean | The operator | Absent until `true` (CP-063). |
@@ -381,8 +548,26 @@ The operator gets these new permissions, in its ClusterRole:
 | `apps` | `deployments` | `create`, `delete`, `get`, `list`, `patch`, `update`, `watch` | Running the components ([ADR 0006](../../adr/0006-control-plane-as-pods-in-the-management-cluster.md)). |
 
 It uses permissions that it already has for Secrets, Services, `Etcd` objects, and events. It gets no permission on
-Pods, ConfigMaps, or nodes, and it has no credentials in the workload cluster other than the administrator's
-kubeconfig, which it uses for the requests of CP-061 and CP-062 only.
+Pods, ConfigMaps, or nodes of the management cluster.
+
+The revision of M4 changes no permission of the operator in the management cluster: the new Secret of CP-140 is
+covered by the permissions on Secrets, and the keys of CP-132 are mounted from Secrets that the operator already
+creates.
+
+In the workload cluster, the operator has no credentials other than the administrator's kubeconfig. Before M4 it used
+it for the requests of CP-061 and CP-062 only. From M4 on it also uses it to write the objects for joining
+(CP-150 to CP-155), which is the first time the operator writes into a workload cluster. The administrator's
+certificate is in the group `system:masters`, so no RBAC rule of the workload cluster is needed for it, and none
+limits it. The objects of CP-150 to CP-153 are permissions in the workload cluster that the operator grants to
+others, and are listed here for that reason:
+
+| Granted to | What | Requirement |
+|---|---|---|
+| `system:anonymous` | `get` on the ConfigMap `kube-public/cluster-info` | CP-150 |
+| The joining group and `system:nodes` | `get` on the ConfigMaps `kube-system/kubeadm-config` and `kube-system/kubelet-config` | CP-151, CP-152 |
+| The joining group | Creating CertificateSigningRequests (`system:node-bootstrapper`), having those for a kubelet's client certificate approved automatically, and `get` on nodes | CP-131, CP-153 |
+| `system:nodes` | Having the renewal of a node's own client certificate approved automatically | CP-131, CP-153 |
+| The user `kube-apiserver-kubelet-client` | Everything on the API of kubelets (`system:kubelet-api-admin`) | CP-142, CP-153 |
 
 ## Known limitations
 
@@ -400,8 +585,20 @@ should rely on them staying this way.
 - Everything in the management cluster that reaches the Service reaches the API server, and the API server answers
   requests without credentials as Kubernetes does by default, such as for `/version` and `/healthz`.
 - Secrets of the workload cluster are not encrypted in the etcd cluster.
-- When one of the Secrets of CP-010 to CP-017 is deleted, the operator creates it again with new keys, which the
-  running replicas, the other certificates, and the clients of the workload cluster do not have.
+- When one of the Secrets of CP-010 to CP-017 and CP-140 is deleted, the operator creates it again with new keys,
+  which the running replicas, the other certificates, the nodes, and the clients of the workload cluster do not have.
+- The private key of the cluster authority is mounted into the Pods of the controller manager (CP-132). Everyone who
+  may read Secrets, or exec into Pods, in the namespace of the `ControlPlane` object can issue any certificate of the
+  workload cluster, including one in `system:masters`. No virtual machine holds the key.
+- Whoever may approve CertificateSigningRequests in the workload cluster can have the cluster authority sign client
+  certificates for any user and group, including `system:masters`, through the signer
+  `kubernetes.io/kube-apiserver-client` (CP-130). This is what Kubernetes does with a signing key.
+- A bootstrap token is accepted until it expires or is deleted (CP-120, CP-123). Whoever holds one that is in the
+  joining group can register a node under any name that is not taken yet.
+- The API server does not verify the certificate that a kubelet presents (CP-142). A kubelet serves a certificate that
+  it signs itself, and requests for the signer `kubernetes.io/kubelet-serving` are not approved automatically
+  (CP-131). Whoever can take over the address of a node can receive the requests of the API server for that node.
+- The client certificate of CP-140 may do everything on the API of every kubelet of the workload cluster.
 
 **Resilience**
 
@@ -416,13 +613,39 @@ should rely on them staying this way.
 
 **Function**
 
-- The workload cluster has no nodes. Pods are not run, and the API server cannot reach webhooks or aggregated API
-  servers that would run in it.
-- The controller manager signs nothing: CertificateSigningRequests are not signed, and a Secret of the type
-  `kubernetes.io/service-account-token` gets no token.
+- Nodes can join, but do not become ready, because the workload cluster has no network plugin, and has no kube-proxy
+  and no cluster DNS. Pods are not run, and the API server cannot reach webhooks or aggregated API servers that would
+  run in it. A later revision of this specification adds them
+  ([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)).
+- The ranges of CP-114 have the prefix length 24, so `spec.podCIDR` with the prefix length `n` has room for
+  2^(24−n) nodes at a time, from 4 for a /22 to 65536 for a /8. A node that is created when no range is left gets
+  none, and the controller manager records an event of the reason `CIDRNotAvailable` for it.
+- The objects for joining are written once the API server answers, and a node that starts to join earlier fails its
+  discovery until they are there (CP-154). Nothing in the status says that they are written.
+- When something changes an object for joining, nodes that join in the minute before the operator writes it again
+  read what was changed (CP-154).
 - `spec.version` is not checked against the versions that exist or that the etcd cluster supports. A control plane
   with a version that cannot run never becomes available, and says so only with the reason `APIServerNotReady`.
-- IPv6 and dual-stack Service networks are not supported.
+- IPv6 and dual-stack networks of Services and of Pods are not supported.
+
+## Differences from the current behavior
+
+The code meets every requirement above except the ones in the table below, and each requirement that it meets is
+claimed by a test that passes.
+
+| Requirement | Today |
+|---|---|
+| CP-110 to CP-114 | The kind has no `spec.podCIDR`. The controller manager allocates no ranges to nodes. |
+| CP-120, CP-122, CP-123 | The API server does not accept bootstrap tokens, and the controller manager runs neither the bootstrap signer nor the token cleaner. |
+| CP-121 | Holds, since the API server accepts no bootstrap token at all, but no test claims it. |
+| CP-130, CP-131, CP-133 | The controller manager has neither the private key of the cluster authority nor the one of the service accounts, so it signs nothing, approves nothing, and writes no token into a Secret. |
+| CP-132 | The controller manager gets no private key, so the part about the controller manager does not hold. The rest holds, and is checked by an envtest that claims no requirement. |
+| CP-140 to CP-142 | The Secret does not exist, and the API server has no certificate for kubelets. |
+| CP-150 to CP-154 | The operator writes nothing into the workload cluster. |
+| CP-155, CP-156 | Hold, since the operator writes nothing into the workload cluster, but no test claims them. |
+
+The rows were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes join (D2, D3, D9,
+and D16 there).
 
 ## Open questions
 

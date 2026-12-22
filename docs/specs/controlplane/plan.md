@@ -7,6 +7,13 @@ and a reading of the etcd layer. No control plane was run when it was written. I
 hand afterwards, with the arguments of this plan, and its results are in
 [What a control plane costs on the runner](#what-a-control-plane-costs-on-the-runner).
 
+The revision of M4 ([issue #512](https://github.com/kkohtaka/kubernetesimal/issues/512)), which lets nodes join, is
+based on the decisions of the breakdown of M4 in issue #495 and on the experiment of issue #451, in which a worker
+machine joined a control plane of this plan with `kubeadm join` once the changes of
+[The revision of M4](#the-revision-of-m4) were made by hand on a throwaway branch. Its design is in that section, its
+tests are in the table of [How each requirement is tested](#how-each-requirement-is-tested), and its steps are in
+[Order of work for M4](#order-of-work-for-m4).
+
 ## Decisions
 
 Each one is a choice between behaviors that a user can observe, so each one is the owner's to overrule before the
@@ -105,12 +112,14 @@ repeated here with what follows from them in the specification.
     cluster authority, service account tokens, requests without credentials treated as `system:anonymous`, and the
     authorization modes `Node` and `RBAC`. Requests without credentials are not turned off, because a node of M4
     reads public information that way when it joins.
-27. **The controller manager signs nothing in M3, and the API server has no certificate for kubelets.** The
-    controller manager gets neither the private key of the cluster authority nor the one of the service accounts,
-    although ADR 0006 foresees both, because nothing in M3 could test what it does with them: there are no nodes that
-    ask for certificates. M4 adds the keys together with requirements. The front proxy authority and its client
-    certificate are created now, as the roadmap asks, and CP-034 is how they can be observed without an aggregated
-    API server.
+27. **Replaced in M4 by decisions 40 and 48.** In M3, the controller manager signed nothing and the API server had
+    no certificate for kubelets: the controller manager got neither the private key of the cluster authority nor the
+    one of the service accounts, although ADR 0006 foresees both, because nothing in M3 could test what it does with
+    them. M3 enforced it with the envtest "mounts no private key of an authority into the controller manager or the
+    scheduler". In M4 the controller manager gets both keys (CP-130, CP-132, CP-133), the API server gets a client
+    certificate for kubelets (CP-140, CP-142), and CP-132 replaces that envtest. Its part about the scheduler stays.
+    The front proxy authority and its client certificate were created in M3, as the roadmap asks, and CP-034 is how
+    they can be observed without an aggregated API server.
 28. **A user cannot bring an authority.** Cluster API lets a user create `<name>-ca` before the cluster. Here such a
     Secret is an object with an expected name that the operator does not own, and it stops the control plane with the
     condition `NameConflict` (CP-102, CP-103), as the owner decided for the etcd layer in issue #385.
@@ -167,6 +176,106 @@ repeated here with what follows from them in the specification.
     gone, as ETCD-070 waits for the virtual machines.
 39. **Replicas are spread over nodes as a preference, not a rule (CP-072).** A rule would leave the second replica
     unscheduled on the single node of the end-to-end tests.
+
+### Decided by the owner for M4
+
+On 2026-12-22 the owner adopted the sixteen decisions of the breakdown of M4 in issue #495, as recommended. Four of
+them shape this revision, and are repeated here with what follows from them.
+
+40. **#495 D2: the controller manager signs the certificates of kubelets,** with the private key of the cluster
+    authority mounted into its Pods from the Secret `<name>-ca`, as ADR 0006 foresees. The key stays in the management
+    cluster, so no virtual machine holds it, and the exit criterion of M2 ("no virtual machine holds the CA private
+    key") is untouched. The service account key is mounted as well. The scheduler still gets no key. This replaces
+    decision 27 (CP-130, CP-132, CP-133). In #451 the join went through only after the controller manager got the key.
+41. **#495 D3: a node joins with `kubeadm join` and a short-lived bootstrap token that the operator creates.** The
+    control plane accepts bootstrap tokens, signs `cluster-info` with them, and removes them once they expire
+    (CP-120 to CP-123), and it publishes what `kubeadm join` reads (CP-150 to CP-153). Creating the token, and running
+    `kubeadm join` over SSH after the check of NP-020, are the node pool's, and belong to the specification of node
+    pools (issue #521).
+42. **#495 D9: `spec.podCIDR` is required, has no default, cannot be changed, and must not overlap
+    `spec.serviceCIDR`** (CP-110 to CP-113). A new required field breaks existing `ControlPlane` objects. That is
+    free only because no release has the kind yet, and #495 says that no release is made before the field is merged.
+    The change is recorded in `docs/api-breaking-changes.md` when `make api-check` asks for it, in the pull request
+    of issue #516.
+43. **#495 D16: the end-to-end tests create the control plane at the version of the node image.** The tag of the node
+    image carries the full Kubernetes version, and NP-020 checks that its kubelet and kubeadm have exactly the
+    `spec.version` of the control plane. So "tested with `v1.37.0`" in the specification becomes "tested with the
+    version of the node image", which stays `v1.37.0` until the end-to-end tests boot a node image. The management
+    cluster of the end-to-end tests keeps its own version, which need not be the same.
+
+### Decided while drafting the revision of M4
+
+**The Pod network range**
+
+44. **`spec.podCIDR` is IPv4 with a prefix length from 8 to 22, and every node gets a /24 (CP-110, CP-114).** A /24
+    per node is the default of kube-controller-manager and of kubeadm, and gives a node room for 254 Pods, more than
+    the 110 a kubelet runs by default. The controller manager refuses a cluster range that is more than 16 bits larger
+    than the range of a node, which gives the lower bound of 8. The upper bound of 22 leaves room for four nodes, the
+    least that the end-to-end tests and a small cluster need. The size of the range of a node cannot be set. A field
+    for it can be added later without breaking anyone.
+45. **"Overlap" means that one network contains the network address of the other (CP-111),** which for two networks in
+    CIDR notation is the same as sharing any address, and is what a CEL rule can compute with the CIDR library.
+    Overlap with the ranges of the management cluster cannot be checked by the schema, and stays a precondition.
+
+**Bootstrap tokens and signing**
+
+46. **The controller manager signs for all three signers of Kubernetes that can be requested
+    (CP-130):** `kubernetes.io/kube-apiserver-client-kubelet` for the client certificates of kubelets,
+    `kubernetes.io/kubelet-serving` for their serving certificates, and `kubernetes.io/kube-apiserver-client` for other
+    clients, which is what `--cluster-signing-cert-file` and `--cluster-signing-key-file` do, as in a kubeadm cluster.
+    `kubernetes.io/legacy-unknown` cannot be requested through `certificates.k8s.io/v1`. The certificates are valid
+    for 365 days, the default of the controller manager. The kubelet renews its own before they expire
+    (`rotateCertificates` of CP-152).
+47. **Only the client certificates of kubelets are approved automatically (CP-131),** by the rules of a kubeadm
+    cluster: the first one for a bootstrap token of the joining group, and the renewals for the node itself. Serving
+    certificates of kubelets are not approved automatically, because Kubernetes has no approver that checks the
+    addresses in them, and kubeadm leaves them to the kubelet's own self-signed certificate. The API server therefore
+    does not verify kubelets, which is a known limitation, as in a default kubeadm cluster.
+48. **The API server's client certificate for kubelets has the common name `kube-apiserver-kubelet-client` and no
+    organization, and a ClusterRoleBinding gives that user `system:kubelet-api-admin` (CP-140, CP-153).** kubeadm puts
+    the same certificate into a group that has `cluster-admin`, and before Kubernetes 1.29 into `system:masters`. The
+    API server only needs the API of kubelets, which `system:kubelet-api-admin` is. Until the binding of CP-153
+    exists, kubelets answer the API server with 403, which only matters once nodes exist, and nodes cannot join
+    before the objects of CP-150 to CP-153 exist either.
+49. **The bounds of CP-122 and CP-123 are one and two minutes.** The bootstrap signer reacts to changes, and the
+    token cleaner checks a token when it expires. The bounds are meant to be loose, like those of decision 35.
+
+**Objects in the workload cluster**
+
+50. **The objects for joining have the names that kubeadm gives them (CP-150 to CP-153),** so that `kubeadm join`
+    finds them and a reader who knows kubeadm clusters recognizes them. The one binding that kubeadm does not have,
+    for the client certificate of decision 48, has the prefix `kubernetesimal:`.
+51. **The documents of `kubeadm-config` and `kubelet-config` hold only the fields that the specification lists
+    (CP-151, CP-152),** those that #451 needed and those that make a kubelet of a node match the control plane. Every
+    other field gets the default of kubeadm and of the kubelet. `cgroupDriver: systemd` is what the contract of the
+    node image asks for. The cluster DNS address is the tenth address of `spec.serviceCIDR`, the convention of kubeadm
+    (`10.96.0.10`), and the revision of issue #513 gives the Service of cluster DNS that address. A /28, the smallest
+    range that CP-005 allows, has it.
+52. **The operator writes the objects for joining once the API server answers, and keeps their fields for joining
+    (CP-154).** An object of the workload cluster cannot have an owner reference to an object of the management
+    cluster, so the rules of CP-100 to CP-104 do not fit there. An object for joining that someone created first is
+    taken over, as kubeadm overwrites it on `kubeadm init phase upload-config`, and fields that others add are kept,
+    so that the keys of the bootstrap signer (CP-122) and labels survive. The operator writes nothing while the API
+    server does not answer, so a workload cluster that is down never holds up the operator.
+53. **The status says nothing about the objects for joining.** A node that starts to join before they exist fails
+    discovery and is retried by the node pool, and the next pass of the operator writes them. A condition can be added
+    later without breaking anyone, if the specification of node pools needs one. CP-155 makes the set of objects the
+    operator touches checkable from the workload cluster, through `metadata.managedFields`.
+54. **Deleting a `ControlPlane` object does not reach into the workload cluster (CP-156),** for the reasons of
+    CP-092: a deletion must complete when the API server never answered.
+
+**Reaching kubelets**
+
+55. **The API server prefers the internal address of a node, then the external one, then its host name (CP-142),**
+    the order kubeadm sets. The API server runs in the management cluster, which cannot resolve the host names of the
+    nodes of a workload cluster, and the default order of kube-apiserver puts the host name first.
+
+**Numbers**
+
+56. **The requirements of M4 are numbered from CP-110 on, in blocks of ten, and no existing requirement changes.**
+    The tests of M3 claim CP-005 to CP-007, CP-019, and CP-090 with the meaning they have. So the rules for
+    `spec.podCIDR` are CP-110 to CP-113 rather than additions to CP-005 to CP-007, and CP-141 extends the rules of
+    CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104 to the new Secret rather than editing them.
 
 ## Design
 
@@ -374,6 +483,134 @@ stops everything after it: a conflict on a Secret of step 2 means no Deployment 
   object, the Secret of its authority, and write its status themselves, so that the control plane is tested against
   the contract of the `Etcd` kind and nothing behind it.
 
+### The revision of M4
+
+#### The API (CP-110 to CP-113)
+
+`ControlPlaneSpec` gets one field, after `ServiceCIDR`:
+
+```go
+	PodCIDR string `json:"podCIDR"`
+```
+
+- A CEL rule on the field like the one of `spec.serviceCIDR`, with the prefix length from 8 to 22 (CP-110).
+- A transition rule `self == oldSelf` on the field (CP-112).
+- A CEL rule on `spec` with `fieldPath: .podCIDR`, so that the error names `spec.podCIDR` (CP-111):
+  `!isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip())
+  || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))`. The guards leave a malformed value to the rules of
+  CP-005 and CP-110, so that the user sees one error for it, not two.
+- The sample, the README, the end-to-end tests, and every envtest that creates a `ControlPlane` object set
+  `spec.podCIDR`. The end-to-end tests use `10.244.0.0/16`, the range of flannel's default configuration (#495 D8),
+  next to the `spec.serviceCIDR` they use today. `hack/e2e` checks that neither overlaps the ranges of the kind
+  cluster.
+
+#### The `pki` package (CP-140)
+
+`pki.IssueClientCertificate` issues a client certificate from an authority with a common name and organizations,
+with a random serial number and the validity of the options. That is all the certificate of CP-140 needs, so no new
+function is needed. Issue #514 adds a unit test that issues it with the common name `kube-apiserver-kubelet-client`
+and no organization from a test authority, and checks it as CP-140 describes. If the reviewer of #514 finds the test
+redundant with `TestIssueClientCertificate`, #514 is closed without a pull request, and #515 issues the certificate
+with the existing function.
+
+#### The reconciler
+
+- **Step 2** of the pass also creates `<name>-apiserver-kubelet-client`, with the cluster authority, the common name
+  `kube-apiserver-kubelet-client`, no organization, and ten years, like `<name>-front-proxy-client` (CP-140,
+  CP-141). It joins the list of expected names, so that the name conflicts, the deletion, and the check of the
+  serial numbers cover it without new code paths.
+- **A new step 10**, after the request of step 9: when the condition `Available` that this pass computes is `True`,
+  apply the objects for joining to the workload cluster ([below](#the-objects-for-joining-cp-150-to-cp-156)). A
+  failure of this step is logged and retried on the next pass. It changes no condition and does not stop the steps
+  before it, which have already run (CP-154).
+- The deletion is unchanged: it never builds a client of the workload cluster (CP-156).
+
+#### The components (CP-114, CP-120 to CP-123, CP-130 to CP-133, CP-142)
+
+**kube-apiserver** gets these arguments more:
+
+| Argument | Value | Requirement |
+|---|---|---|
+| `--enable-bootstrap-token-auth` | `true` | CP-120, CP-121 |
+| `--kubelet-client-certificate`, `--kubelet-client-key` | `<name>-apiserver-kubelet-client` | CP-142 |
+| `--kubelet-preferred-address-types` | `InternalIP,ExternalIP,Hostname` | CP-142 |
+
+`--authorization-mode=Node,RBAC` and the admission plugin `NodeRestriction` are already set, and nodes need both.
+
+**kube-controller-manager** gets these arguments more, and the Secrets `<name>-ca` and `<name>-sa` are mounted into
+its Pods with their private keys, `<name>-ca` with `tls.crt` and `tls.key`, `<name>-sa` with `tls.key`:
+
+| Argument | Value | Requirement |
+|---|---|---|
+| `--controllers` | `*,bootstrapsigner,tokencleaner` | CP-122, CP-123 |
+| `--cluster-signing-cert-file`, `--cluster-signing-key-file` | `tls.crt` and `tls.key` of `<name>-ca` | CP-130, CP-131 |
+| `--service-account-private-key-file` | `tls.key` of `<name>-sa` | CP-133 |
+| `--allocate-node-cidrs`, `--cluster-cidr`, `--node-cidr-mask-size` | `true`, `spec.podCIDR`, `24` | CP-114 |
+| `--service-cluster-ip-range` | `spec.serviceCIDR` | CP-114, so that no node range is taken from the range of Services |
+| `--cluster-name` | the name of the `ControlPlane` object | None. Names the cluster in what the controller manager logs and creates, as kubeadm does. |
+
+The automatic approval of CP-131 is the controller `csrapproving` of the controller manager, which is on by default,
+and checks the permissions that the ClusterRoleBindings of CP-153 give. The automatic approval therefore needs both
+#515 and #517.
+
+**kube-scheduler** does not change. CP-132 is checked on the Pod templates of all three Deployments: which Secrets
+they mount, with which keys, and that no argument or environment variable holds a key.
+
+A change of the Pod template of the API server and the controller manager rolls their replicas, one at a time with
+the rolling update of [The components](#the-components). Control planes of earlier builds get the new arguments on
+the first pass after the update of the operator.
+
+#### The objects for joining (CP-150 to CP-156)
+
+- **The client.** A new seam, `WorkloadClients`, returns a controller-runtime client of the workload cluster of a
+  `ControlPlane` object. The real one builds it from the Secret `<name>-kubeconfig`, which the reconciler already
+  reads for the requests of step 9, and caches it by the namespace, the name, and the `resourceVersion` of that
+  Secret, so that a renewed certificate (CP-054) builds a new client. It has a timeout of five seconds per request,
+  like the requests of step 9.
+- **The objects.** A function of `controllers/controlplane` returns the apply configurations of the fifteen objects
+  from the name, the namespace, the endpoint, `spec.version`, `spec.serviceCIDR`, `spec.podCIDR`, and the
+  certificate of the cluster authority: three ConfigMaps, three Roles and their RoleBindings, the ClusterRole
+  `kubeadm:get-nodes`, and five ClusterRoleBindings. The two YAML documents are rendered from the typed structs of
+  `k8s.io/kubelet/config/v1beta1` and of a local struct with the fields of `kubeadm.k8s.io/v1beta4` that CP-151
+  lists, because the kubeadm module is not meant to be imported.
+- **The write.** Each object is applied with server-side apply under the field manager
+  `kubernetesimal-controlplane-reconciler`, forcing ownership, on every pass while `Available` is `True`. The apply
+  configuration holds only the fields for joining, so the keys `jws-kubeconfig-<id>`, which the bootstrap signer of
+  the workload cluster writes under its own field manager, and labels and annotations of others stay (CP-154). An
+  apply that changes nothing does not write to etcd, so applying every ten seconds costs fifteen requests and no
+  writes. Watching the workload cluster would notice a change sooner, and is not needed for the bound of one minute.
+- **Nothing else.** The function is the only place that builds objects for the workload cluster, and the managed
+  fields of the field manager are what CP-155 is checked against.
+
+#### Seams for tests of M4
+
+- **The workload cluster in envtest** is the API server of envtest itself. A fake `WorkloadClients` returns a client
+  of it, so the tests read the objects for joining where the operator wrote them, delete and change them, and check
+  what comes back. The controllers of a workload cluster do not run there, so envtest shows the objects, not what
+  the bootstrap signer, the token cleaner, or the approver do with them.
+- **The controller manager and the API server** run only in the end-to-end test. There `TestControlPlane` grows the
+  checks of [the table](#how-each-requirement-is-tested), from the client Pod that it already has, with `kubectl`,
+  `openssl`, and `curl`:
+  - bootstrap tokens: creates a bootstrap token Secret in the joining group, asks for a self subject review with it,
+    and repeats with the tokens of CP-121;
+  - `cluster-info`: reads it without credentials, and verifies the signature of CP-122 in the test with
+    `k8s.io/cluster-bootstrap/token/jws`, the library that `kubeadm join` uses;
+  - the join without a node: runs `kubeadm join --dry-run --ignore-preflight-errors=all` in a Pod with the kubeadm
+    binary of `spec.version`, with the bootstrap token and the hash of the cluster authority, so that the discovery,
+    the signature, and the reading of `kubeadm-config` and `kubelet-config` are exercised by kubeadm itself;
+  - signing: creates CertificateSigningRequests with keys made in the Pod: one for the client certificate of a
+    kubelet with the bootstrap token, which is approved and signed by itself, a renewal with the certificate that came
+    out of it, and one of each other signer, which stays unapproved until the test approves it;
+  - service account tokens: creates a ServiceAccount and a Secret for it, and uses the token;
+  - node ranges: creates three `Node` objects without a kubelet, reads their `spec.podCIDR`, deletes them;
+  - kubelets: runs a stand-in kubelet, a Pod of the management cluster with `openssl s_server`, that requests a client
+    certificate and prints its subject and issuer. The test creates a `Node` object whose `InternalIP` is the address
+    of that Pod, with a `Hostname` address before it and the kubelet port of the stand-in, binds a Pod to it, and asks
+    the API server for that Pod's logs. The stand-in shows that the API server connected to the internal address and
+    presented the certificate of CP-140.
+  The real join of a virtual machine is the end-to-end test of node pools (issue #529), and the one by hand in the
+  pull request of issue #517.
+
 ## How each requirement is tested
 
 "envtest" is a test that runs the reconciler against the API server of envtest with the seams above. "end-to-end" is
@@ -412,6 +649,21 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-080 | envtest | Changes `spec.replicas` up and down and reads the Deployments. That ready replicas are kept is the rolling update of the management cluster, and is seen end to end only through CP-070. |
 | CP-090 to CP-092 | envtest | Holds a Deployment, the Service, and a Secret with a finalizer of the test, so that the deletion stops at known steps, and checks at each stop what is left. One case has no `Etcd` object, and one has a fake client that never answers. |
 | CP-100 to CP-104 | envtest | Creates an object with an expected name before the operator does, for each Secret, the Service, and a Deployment, as the tests of ETCD-100 to ETCD-104 do. |
+| CP-110 to CP-113 | envtest | Schema tests without a controller, which is CP-113. CP-111 covers a range inside the other, the other way round, equal ranges, and two that touch without overlapping. |
+| CP-114 | envtest and end-to-end | envtest checks the arguments of the controller manager. End to end creates three `Node` objects and reads their ranges, deletes one, and creates another. |
+| CP-120, CP-121 | envtest and end-to-end | envtest checks the argument of the API server. End to end makes a self subject review with a bootstrap token, and requests with each kind of token of CP-121. |
+| CP-122 | envtest and end-to-end | envtest checks the argument of the controller manager. End to end verifies the signature, then deletes the token and waits for its key to go. A token with a short `expiration` shows the expiry. Until #517 writes `cluster-info`, the test creates it when it is missing. |
+| CP-123 | end-to-end | A bootstrap token that expires in one minute is gone two minutes after it expires. One without `expiration` stays. |
+| CP-130 | envtest and end-to-end | envtest checks the arguments and the mounted key. End to end approves one request of each signer, checks the certificate against the cluster authority, its subject, key, and validity, and one request with `expirationSeconds`. A request that is not approved, and one that is denied, stay without a certificate. |
+| CP-131 | end-to-end | The client certificate of a kubelet requested with a bootstrap token of the joining group, then its renewal with the certificate that came out, are approved and signed without the test approving them. A request of each other signer, one with a bootstrap token outside the joining group, and one by a node for another node's name stay unapproved. |
+| CP-132 | envtest | Reads the Pod templates of the three Deployments: the Secrets and the keys they mount, and no key in an argument or an environment variable. Checks that nothing of CP-150 to CP-153 holds a private key. That no virtual machine gets a key follows from the operator creating none for the control plane. Replaces the envtest of decision 27. |
+| CP-133 | envtest and end-to-end | envtest checks the argument and the mounted key. End to end creates the Secret, verifies its token with the public key of `<name>-sa`, and lists something with it through every replica. |
+| CP-140, CP-141 | envtest | As CP-014, and the Secret is added to the tests of CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104, and to the check that it does not wait for the `Etcd` object. |
+| CP-142 | envtest and end-to-end | envtest checks the arguments of the API server. End to end with the stand-in kubelet of [the seams](#seams-for-tests-of-m4). |
+| CP-150 to CP-153 | envtest and end-to-end | envtest reads the objects in its own API server and compares them field by field, and parses the kubeconfig and the two documents. End to end reads `cluster-info` without credentials and the list of ConfigMaps of `kube-public` with 403, and runs `kubeadm join --dry-run`. |
+| CP-154 | envtest | Writes the status fake so that `Available` is `False` and checks that nothing is written, then `True` and checks the bound. Deletes an object, changes a field for joining, adds a key and a label, and creates one object before the operator. |
+| CP-155 | envtest and end-to-end | Lists every object of every kind of the workload cluster and checks the managed fields of the field manager. |
+| CP-156 | envtest | Deletes a `ControlPlane` object with a fake `WorkloadClients` that fails every call, and with the objects for joining in place, and checks that the deletion completes and the objects stay. |
 
 The preconditions under "Background" of the specification are not verified automatically. The end-to-end test
 collects the logs of the Pods of the components when it fails.
@@ -441,6 +693,34 @@ a change file where users can notice it. The specification stays `approved` unti
 Steps 1 and 2 do not depend on each other. Step 11 depends on step 7 only. Until step 8, a `ControlPlane` object
 that is deleted leaves its objects to the garbage collector, which is why the change files before it say that the
 kind is not ready for use.
+
+## Order of work for M4
+
+Each step is one pull request and one issue of the breakdown of M4 (#495), leaves all tests passing, writes its
+tests first, and comes with a change file where users can notice it. The specification stays `approved` until the
+last step of M4 that touches it, and then becomes `implemented` again.
+
+1. **The client certificate for kubelets in `pki` (#514).** The unit test of
+   [The `pki` package](#the-pki-package-cp-140). No requirement is claimed. `skip-changelog`.
+2. **The API server and the controller manager serve joining nodes (#515),** after step 1. The Secret of CP-140,
+   the arguments and the mounts of the API server and the controller manager. Claims CP-120 to CP-123, CP-130,
+   CP-132, CP-133, and CP-140 to CP-142, in envtest and in `TestControlPlane`. Replaces the envtest of decision 27 by
+   the one of CP-132. CP-131 needs the bindings of step 4, so its test comes with step 4. A change file.
+3. **The Pod network range (#516),** after the specification is merged, in parallel with steps 1 and 2. The field,
+   its rules, the arguments of the controller manager for node ranges, and `spec.podCIDR` in the sample, the README,
+   and the tests. Claims CP-110 to CP-114. API change, recorded in `docs/api-breaking-changes.md` as
+   [API changes](spec.md#the-revision-of-m4-specpodcidr) says. A change file that tells users of builds of `main` to
+   delete and create their `ControlPlane` objects again. Steps 2 and 3 both change the arguments of the controller
+   manager: whichever is merged second rebases on the other.
+4. **The objects that `kubeadm join` reads (#517),** after step 2. The seam `WorkloadClients`, the objects for
+   joining, and step 10 of the pass. Claims CP-131 and CP-150 to CP-156, and `kubeadm join --dry-run` in
+   `TestControlPlane`. Its pull request also joins a node by hand, with the node image of #476 on the local dev
+   machine, and says so. A change file. After this step, every requirement of the revision of M4 is claimed and
+   the specification is `implemented`, unless the revision of issue #513 has made it `approved` again.
+
+The version of D16 (decision 43) moves when the end-to-end tests first boot a node image, in the end-to-end test of
+node pools (issue #529): `controlPlaneVersion` of `test/e2e` becomes the version in the tag of that image, for
+`TestControlPlane` too, and the specification needs no change for it.
 
 ## What a control plane costs on the runner
 
@@ -504,6 +784,23 @@ What follows from the numbers:
   depends on it, and the operator creates the three Deployments in the same pass, as planned.
 
 ## Risks
+
+The risks of the revision of M4 come first.
+
+- **`kubeadm join --dry-run` in a Pod.** The checks of CP-150 to CP-153 with kubeadm itself assume that a dry run of
+  `kubeadm join`, with the preflight errors ignored, gets past the discovery and the reading of `kubelet-config`
+  without a kubelet or a container runtime. If it does not, #517 checks the objects with `kubectl` and the library of
+  CP-122 only, and the hand-made join of its pull request carries the rest until #529.
+- **Objects that lack `spec.podCIDR`.** An object created before #516 cannot be updated afterwards. Whether its
+  finalizer can still be removed, so that it can be deleted, depends on how the API server applies a required field
+  to an update of the metadata alone. #516 tests it, and its change file says what to do either way.
+- **The stand-in kubelet.** CP-142 is tested with a `Node` object that no kubelet registered. If the `Node`
+  authorizer or `NodeRestriction` keeps the administrator from creating it with the addresses the test needs, the
+  test patches the status of the `Node` object afterwards, which the administrator may do.
+- **The bounds of CP-122 and CP-123** follow the behavior of the controllers of Kubernetes as documented, not
+  measured. If the end-to-end test shows longer times, the requirement is reported, not loosened in passing.
+
+The risks of M3:
 
 - **Only a part was run.** Issue #438 ran the components with the arguments of this plan, and without the keys
   that decision 27 withholds, and checked what `kubectl get namespaces`, the ServiceAccount `default`, the ConfigMap
