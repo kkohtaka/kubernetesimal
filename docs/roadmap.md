@@ -12,11 +12,11 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 
 | Milestone | Goal | Status |
 |---|---|---|
-| [M0](#m0-revive-the-foundation) | The project builds, CI is green, and the guardrails for AI-assisted development exist. | In progress |
-| [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | Not started |
-| [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Not started |
+| [M0](#m0-revive-the-foundation) | The project builds, CI is green, and the guardrails for AI-assisted development exist. | Done |
+| [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | In progress: ETCD-120 to ETCD-125 of the etcd specification are not implemented |
+| [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | In progress; the rest comes before M4 |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
-| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Not started |
+| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | In progress |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Not started |
 | [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
@@ -38,11 +38,8 @@ Done:
   itself ([#287](https://github.com/kkohtaka/kubernetesimal/issues/287)). Dependabot proposes every update again, with
   the families grouped. See [ADR 0008](adr/0008-dependency-updates-after-the-planned-update.md).
 
-Remaining:
-
-- Write a README that explains what the project is and how to try it.
-- Cut the first release. This waits for M1: the install manifests do not work as they are, and on a stock
-  cluster the `Etcd` object never becomes ready.
+- A README that explains what the project is and how to try it.
+- The first release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0).
 
 **Exit criteria:**
 
