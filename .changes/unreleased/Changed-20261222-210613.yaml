@@ -1,0 +1,3 @@
+kind: Changed
+body: The sample Etcd object now imports Ubuntu 26.04 LTS, the reference image that the end-to-end tests run on, from the containerDisk quay.io/containerdisks/ubuntu:26.04 pinned by digest, instead of Fedora 45, under the name ubuntu-26-04. The README names the reference image and the requirements an image has to meet. The virtual machine of every etcd member now requests 2 GiB of memory instead of 1024 MB, because Ubuntu 26.04 can fail to boot with 1 GiB; members that already run keep what they have until they are replaced. Plan for 2 GiB per member, and one more during a rolling update.
+time: 2026-12-22T21:06:13.899680835Z

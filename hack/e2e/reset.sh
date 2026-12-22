@@ -19,7 +19,7 @@ operator_namespace=kubernetesimal
 install_namespace=e2e-install
 etcd_namespace=e2e-etcd
 # What hack/e2e/image.sh creates in etcd_namespace.
-boot_image=fedora
+boot_image=boot-image
 
 cd "$(dirname "$0")/../.."
 

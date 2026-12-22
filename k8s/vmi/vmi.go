@@ -50,7 +50,7 @@ const (
 )
 
 var (
-	DefaultResourceMemory = resource.MustParse("1024M")
+	DefaultResourceMemory = resource.MustParse("2Gi")
 )
 
 func newDefaultVirtualMachineInstance() kubevirtv1.VirtualMachineInstance {

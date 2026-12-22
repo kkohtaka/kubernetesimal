@@ -162,9 +162,9 @@ pull "Node image containerDisk" "${NODE_IMAGE}" "${creds[@]}"
 report ""
 report "| Imported by the Containerized Data Importer | Time until the DataVolume is ready | Size of the volume |"
 report "|---|---|---|"
-if kubectl -n e2e-etcd get datavolume fedora >/dev/null 2>&1; then
-  report "| Boot image of the etcd tests, from the registry (hack/e2e/image.sh) | $(dv_seconds e2e-etcd fedora) s |" \
-    "$(kubectl -n e2e-etcd get pvc fedora -o jsonpath='{.status.capacity.storage}') |"
+if kubectl -n e2e-etcd get datavolume boot-image >/dev/null 2>&1; then
+  report "| Boot image of the etcd tests, from the registry (hack/e2e/image.sh) | $(dv_seconds e2e-etcd boot-image) s |" \
+    "$(kubectl -n e2e-etcd get pvc boot-image -o jsonpath='{.status.capacity.storage}') |"
 fi
 
 # import creates a DataVolume with a source and waits until it is ready.

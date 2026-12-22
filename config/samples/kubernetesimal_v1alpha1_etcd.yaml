@@ -9,21 +9,22 @@ spec:
   version: 3.7.5
   replicas: 3
   imagePersistentVolumeClaimRef:
-    # This PVC can be created by CDI with the following manifest, which imports the Fedora 45 cloud image from a
-    # containerDisk of the KubeVirt project (quay.io/containerdisks/fedora:45), pinned by digest. CDI does not take a
-    # reference with both a tag and a digest. hack/e2e/boot-image/Dockerfile pins the image that the end-to-end tests
-    # use.
+    # This PVC can be created by CDI with the following manifest, which imports the reference image, the Ubuntu 26.04
+    # LTS cloud image from a containerDisk of the KubeVirt project (quay.io/containerdisks/ubuntu:26.04), pinned by
+    # digest. CDI does not take a reference with both a tag and a digest. hack/e2e/boot-image/Dockerfile pins the image
+    # that the end-to-end tests use. Another image works if it meets the requirements on an image of
+    # docs/specs/etcd/spec.md.
     #
     # ```yaml
     # apiVersion: cdi.kubevirt.io/v1beta1
     # kind: DataVolume
     # metadata:
-    #   name: fedora-45
+    #   name: ubuntu-26-04
     #   namespace: kubernetesimal-test
     # spec:
     #   source:
     #     registry:
-    #       url: docker://quay.io/containerdisks/fedora@sha256:4e905e6cdb66b93a82af98192452988c7f6777e67b7b2fdfd67598301ea4d759
+    #       url: docker://quay.io/containerdisks/ubuntu@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
     #   pvc:
     #     accessModes:
     #       - ReadWriteOnce
@@ -31,9 +32,10 @@ spec:
     #       requests:
     #         storage: 8Gi
     # ```
-    name: fedora-45
+    name: ubuntu-26-04
   loginPasswordSecretKeySelector:
-    # This Secret can be created with the following manifests.
+    # The console password of the user kubernetesimal, which the operator creates in every virtual machine. This
+    # Secret can be created with the following manifest. Choose a password of your own.
     #
     # ```yaml
     # apiVersion: v1
@@ -43,7 +45,7 @@ spec:
     #   namespace: kubernetesimal-test
     # type: Opaque
     # stringData:
-    #   password: fedora
+    #   password: change-me
     # ```
     name: etcd-sample-password
     key: password
