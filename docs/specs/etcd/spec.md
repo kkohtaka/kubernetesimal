@@ -432,16 +432,8 @@ cloud-init data of a member.
 
 ## Differences from the current behavior
 
-The code meets every requirement above except the ones in the table below, and each requirement that it meets is
-claimed by a test that passes.
-
-| Requirement | Today |
-|---|---|
-| ETCD-023 | The password is set for the default user of the image, through the top-level `password` of the cloud-config. |
-| ETCD-120, ETCD-122 | The cloud-config lists no users, so cloud-init creates the default user of the image and gives it the public key of ETCD-012. No user `kubernetesimal` exists. |
-| ETCD-121 | The operator logs in as `fedora` to every member: the user is fixed in `ssh/session.go`. |
-| ETCD-123, ETCD-124 | Hold, since nothing changes for any member and every member is logged in to as `fedora`, but no test claims them. |
-| ETCD-125 | A member that is added after an upgrade is set up like every other member: as in the rows of ETCD-120 to ETCD-122. |
+The code meets every requirement above, and each of them is claimed by a test that passes. The end-to-end tests of
+ETCD-023, ETCD-120, and ETCD-122 on the reference image come with the second step of the plan for issue #473.
 
 The rows of ETCD-023 and ETCD-120 to ETCD-125 were added on 2026-12-19 for issue #473, when the owner decided in
 [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) that the operator creates its own login user, and
@@ -466,7 +458,9 @@ the two writers of the status came to write it with server-side apply, each with
 was added on 2026-12-18, when the owner decided for issue #436 how quickly a ready member is listed in the
 EndpointSlice, and that a member whose address is missing for a moment is removed from it and listed again once the
 address is back, together with the row of the table above. The row of ETCD-035 was removed on 2026-12-18, when the
-operator came to watch the VirtualMachineInstances of the members.
+operator came to watch the VirtualMachineInstances of the members. The rows of ETCD-023 and ETCD-120 to ETCD-125 were
+removed on 2026-12-22, when the operator came to create the login user and to log in as the user that the user data
+of each member records.
 
 ## Known limitations
 

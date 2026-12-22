@@ -1,0 +1,3 @@
+kind: Changed
+body: 'The operator now creates its own login user, kubernetesimal, in the virtual machine of every etcd member through cloud-init, and logs in to it as that user. The default user of the image, such as fedora, is no longer created, and the password of spec.loginPasswordSecretKeySelector is the console password of kubernetesimal. Members that an earlier version created are kept as they are: the operator keeps logging in to them as fedora, and their console password stays with fedora, until a change of the version, the image, or the password Secret replaces them.'
+time: 2026-12-22T17:18:49.059701833Z
