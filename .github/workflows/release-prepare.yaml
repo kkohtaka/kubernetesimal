@@ -33,7 +33,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           make --no-print-directory release-prepare VERSION="${VERSION}"
-          echo "RELEASE_VERSION=$(bin/changie latest)" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$(make --no-print-directory -s release-version)" >> "$GITHUB_ENV"
       - name: Push the release branch
         run: |
           branch="release/${RELEASE_VERSION}"
