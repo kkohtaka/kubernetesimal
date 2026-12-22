@@ -56,7 +56,7 @@ const (
 	// creates it, together with the boot image.
 	etcdNamespace = "e2e-etcd"
 	// bootImageClaim is the PersistentVolumeClaim that holds the boot image.
-	bootImageClaim = "fedora"
+	bootImageClaim = "boot-image"
 	// etcdVersion is the version that the tests ask for. It is not the default, so that ETCD-021 shows that the
 	// operator follows spec.version.
 	etcdVersion = "3.5.6"
@@ -211,16 +211,34 @@ func createEtcd(t *testing.T, name string, replicas int) {
 // createEtcdOfVersion is createEtcd with the given etcd version instead of etcdVersion.
 func createEtcdOfVersion(t *testing.T, name, version string, replicas int) {
 	t.Helper()
-	password := fmt.Sprintf(`{"apiVersion": "v1", "kind": "Secret",
+	applyEtcd(t, name, version, replicas, true)
+}
+
+// createEtcdWithoutPassword is createEtcd without spec.loginPasswordSecretKeySelector.
+func createEtcdWithoutPassword(t *testing.T, name string, replicas int) {
+	t.Helper()
+	applyEtcd(t, name, etcdVersion, replicas, false)
+}
+
+// applyEtcd creates an Etcd object in etcdNamespace with the boot image, and, when withPassword is set, a Secret
+// <name>-password with loginPassword that spec.loginPasswordSecretKeySelector names.
+func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bool) {
+	t.Helper()
+	var objects []string
+	selector := ""
+	if withPassword {
+		objects = append(objects, fmt.Sprintf(`{"apiVersion": "v1", "kind": "Secret",
 		"metadata": {"name": "%s-password", "namespace": %q},
-		"stringData": {"password": "fedora"}}`, name, etcdNamespace)
-	etcd := fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "Etcd",
+		"stringData": {"password": %q}}`, name, etcdNamespace, loginPassword))
+		selector = fmt.Sprintf(`,
+			"loginPasswordSecretKeySelector": {"name": "%s-password", "key": "password"}`, name)
+	}
+	objects = append(objects, fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "Etcd",
 		"metadata": {"name": %q, "namespace": %q},
 		"spec": {"version": %q, "replicas": %d,
-			"imagePersistentVolumeClaimRef": {"name": %q},
-			"loginPasswordSecretKeySelector": {"name": "%s-password", "key": "password"}}}`,
-		name, etcdNamespace, version, replicas, bootImageClaim, name)
-	for _, object := range []string{password, etcd} {
+			"imagePersistentVolumeClaimRef": {"name": %q}%s}}`,
+		name, etcdNamespace, version, replicas, bootImageClaim, selector))
+	for _, object := range objects {
 		apply := kubectl("apply", "-f", "-")
 		apply.Stdin = strings.NewReader(object)
 		mustOutput(t, apply)
@@ -1001,6 +1019,15 @@ func TestEtcdOneMember(t *testing.T) {
 		verifyHostKeys(t, members)
 	})
 
+	t.Run("[ETCD-120][ETCD-122] the member has the login user with the key of the cluster, sudo, and bash, and no "+
+		"other user runs a command with that key", func(t *testing.T) {
+		verifyLoginUser(t, name, members)
+	})
+
+	t.Run("[ETCD-023] the password of the Secret is the console password of the login user", func(t *testing.T) {
+		verifyConsolePassword(t, name, members)
+	})
+
 	// TestEtcdThreeMembers deletes a cluster whose member answers. This cluster is deleted after its virtual machine
 	// was paused, so that the deletion cannot depend on the member: it does not answer, etcd in it does not run, and
 	// the cluster has no quorum.
@@ -1046,7 +1073,9 @@ func TestEtcdThreeMembers(t *testing.T) {
 	// INST-008 is about the time from here until the cluster has three ready members.
 	operatorBefore := readOperatorContainer(t)
 	usage := startOperatorUsage(t)
-	createEtcd(t, name, 1)
+	// Without the Secret of spec.loginPasswordSecretKeySelector, which TestEtcdOneMember gives its cluster, so that
+	// the tests see both cases of ETCD-023.
+	createEtcdWithoutPassword(t, name, 1)
 	// Settling first lets the operator replace the first member before the scaling starts: see settleTime.
 	before := waitUntilSettled(t, name, 1)
 	var existing []string
@@ -1120,6 +1149,16 @@ func TestEtcdThreeMembers(t *testing.T) {
 		"it, and no two members present the same key", func(t *testing.T) {
 		verifyHostKeys(t, members)
 	})
+
+	t.Run("[ETCD-120][ETCD-122] every member has the login user with the key of the cluster, sudo, and bash, and no "+
+		"other user runs a command with that key", func(t *testing.T) {
+		verifyLoginUser(t, name, members)
+	})
+
+	t.Run("[ETCD-023] without the Secret of spec.loginPasswordSecretKeySelector, no user of a member has a password",
+		func(t *testing.T) {
+			verifyNoPassword(t, name, members)
+		})
 
 	// The replacement and the decrease follow, on the same cluster, so that its three members are brought up once.
 	watcher := startClientPod(t, caSecretOf(name), clientSecret)
