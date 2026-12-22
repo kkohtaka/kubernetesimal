@@ -70,21 +70,25 @@ COVERAGE_MIN ?= 80
 # Generated code and the wiring in main.go are not judged.
 COVERAGE_EXCLUDE ?= (^|/)zz_generated\.|^api/v1alpha1/applyconfiguration/|^main\.go$$
 
+# COVERPROFILE is the coverage profile that 'make test' writes and 'make cover-check' reads. It is kept out of the
+# repository root, in a directory that worktree managers recognise as generated output.
+COVERPROFILE ?= coverage/cover.out
+
 # Files that Git does not track yet count as changed too, as diffs against an empty file. git diff --no-index exits
 # with 1 when the files differ, which they always do here.
 .PHONY: cover-check
-cover-check: ## Check that the code changed since BASE is covered by tests. Needs cover.out from 'make test'.
+cover-check: ## Check that the code changed since BASE is covered by tests. Needs COVERPROFILE from 'make test'.
 	{ git diff -U0 $(MERGE_BASE) -- '*.go'; \
 	  git ls-files --others --exclude-standard -- '*.go' | while IFS= read -r file; do \
 	    git diff --no-index -U0 -- /dev/null "$$file" || [ $$? -eq 1 ]; \
 	  done; } | go run ./hack/covercheck \
-		-profile cover.out -module $(shell go list -m) -min $(COVERAGE_MIN) -exclude '$(COVERAGE_EXCLUDE)'
+		-profile $(COVERPROFILE) -module $(shell go list -m) -min $(COVERAGE_MIN) -exclude '$(COVERAGE_EXCLUDE)'
 
 .PHONY: api-check
 api-check: ## Check that the CRDs have no unacknowledged incompatible changes since BASE.
-	@rm -rf $(LOCALBIN)/api-base && mkdir -p $(LOCALBIN)/api-base
-	@git archive $(MERGE_BASE) config/crd/bases 2>/dev/null | tar -x -C $(LOCALBIN)/api-base || true
-	go run ./hack/crdcompat -old $(LOCALBIN)/api-base/config/crd/bases -new config/crd/bases \
+	@old=$$(mktemp -d); trap 'rm -rf "$$old"' EXIT; \
+	git archive $(MERGE_BASE) config/crd/bases 2>/dev/null | tar -x -C "$$old" || true; \
+	go run ./hack/crdcompat -old "$$old/config/crd/bases" -new config/crd/bases \
 		-acknowledged docs/api-breaking-changes.md
 
 # 'go run pkg@version' ignores the go line of go.mod, so the Go version is set explicitly. An older Go builds a
@@ -115,7 +119,8 @@ e2e-local: ## Optional: run the end-to-end tests of CI locally, in a throwaway V
 
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m ./... -coverpkg=./... -coverprofile cover.out
+	mkdir -p $(dir $(COVERPROFILE))
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m ./... -coverpkg=./... -coverprofile $(COVERPROFILE)
 
 # E2E_RUN selects the end-to-end tests to run, as a pattern for 'go test -run'. All of them run when it is empty.
 E2E_RUN ?=
@@ -210,49 +215,62 @@ LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
 	mkdir -p $(LOCALBIN)
 
-## Tool Binaries
-KUSTOMIZE ?= $(LOCALBIN)/kustomize
-CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
-ENVTEST ?= $(LOCALBIN)/setup-envtest
-GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint
-CHANGIE ?= $(LOCALBIN)/changie
-
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v4.5.7
 CONTROLLER_TOOLS_VERSION ?= v0.23.0
+ENVTEST_VERSION ?= release-0.25
 GOLANGCI_LINT_VERSION ?= v2.15.0
 GOVULNCHECK_VERSION ?= v1.10.0
 CHANGIE_VERSION ?= v1.26.0
+# GO_VERSION is the Go version of go.mod. golangci-lint refuses code for a newer Go than the one it was built with.
+GO_VERSION := $(shell go list -m -f '{{.GoVersion}}')
+
+## Tool Binaries
+# Each tool is installed in a directory that names its version, and never replaced. Worktrees may share bin/ (see
+# orca.yaml), so a branch that bumps a version installs a binary of its own instead of replacing the one that other
+# branches use. The binaries keep their own names, because controller-gen writes its name into the code it generates.
+KUSTOMIZE ?= $(LOCALBIN)/kustomize-$(KUSTOMIZE_VERSION)/kustomize
+CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen-$(CONTROLLER_TOOLS_VERSION)/controller-gen
+ENVTEST ?= $(LOCALBIN)/setup-envtest-$(ENVTEST_VERSION)/setup-envtest
+GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)-go$(GO_VERSION)/golangci-lint
+CHANGIE ?= $(LOCALBIN)/changie-$(CHANGIE_VERSION)/changie
+
+# install-tool runs the command $(2) with the variable dir set to a new, empty directory in bin/, and moves the file
+# that the command leaves there, named as $(1), to $(1). The rename is atomic, so that a worktree never runs a binary
+# that another one is still writing. Nothing happens when $(1) exists.
+define install-tool
+@test -s $(1) || { \
+	dir=$$(mktemp -d $(LOCALBIN)/.install-XXXXXX); \
+	trap 'rm -rf "$$dir"' EXIT; \
+	echo "Installing $(1)"; \
+	$(2); \
+	mkdir -p $(dir $(1)); \
+	mv -f "$$dir/$(notdir $(1))" $(1); \
+}
+endef
 
 KUSTOMIZE_INSTALL_SCRIPT ?= "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh"
 .PHONY: kustomize
-kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary. If wrong version is installed, it will be removed before downloading.
-$(KUSTOMIZE): $(LOCALBIN)
-	@if test -x $(LOCALBIN)/kustomize && ! $(LOCALBIN)/kustomize version | grep -q $(KUSTOMIZE_VERSION); then \
-		echo "$(LOCALBIN)/kustomize version is not expected $(KUSTOMIZE_VERSION). Removing it before installing."; \
-		rm -rf $(LOCALBIN)/kustomize; \
-	fi
-	test -s $(LOCALBIN)/kustomize || { curl -Ss $(KUSTOMIZE_INSTALL_SCRIPT) | bash -s -- $(subst v,,$(KUSTOMIZE_VERSION)) $(LOCALBIN); }
+kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
+$(KUSTOMIZE): | $(LOCALBIN)
+	$(call install-tool,$@,curl -Ss $(KUSTOMIZE_INSTALL_SCRIPT) | bash -s -- $(subst v,,$(KUSTOMIZE_VERSION)) "$$dir")
 
 .PHONY: controller-gen
-controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary. If wrong version is installed, it will be overwritten.
-$(CONTROLLER_GEN): $(LOCALBIN)
-	test -s $(LOCALBIN)/controller-gen && $(LOCALBIN)/controller-gen --version | grep -q $(CONTROLLER_TOOLS_VERSION) || \
-	GOBIN=$(LOCALBIN) GOTOOLCHAIN=go$$(go list -m -f '{{.GoVersion}}') go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_TOOLS_VERSION)
+controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.
+$(CONTROLLER_GEN): | $(LOCALBIN)
+	$(call install-tool,$@,GOBIN="$$dir" GOTOOLCHAIN=go$(GO_VERSION) go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_TOOLS_VERSION))
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download envtest-setup locally if necessary.
-$(ENVTEST): $(LOCALBIN)
-	test -s $(LOCALBIN)/setup-envtest || GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
+$(ENVTEST): | $(LOCALBIN)
+	$(call install-tool,$@,GOBIN="$$dir" go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION))
 
 .PHONY: golangci-lint
-golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary. If wrong version is installed, it will be overwritten.
-$(GOLANGCI_LINT): $(LOCALBIN)
-	test -s $(LOCALBIN)/golangci-lint && $(LOCALBIN)/golangci-lint version | grep -q $(subst v,,$(GOLANGCI_LINT_VERSION)) || \
-	GOBIN=$(LOCALBIN) GOTOOLCHAIN=auto go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
+$(GOLANGCI_LINT): | $(LOCALBIN)
+	$(call install-tool,$@,GOBIN="$$dir" GOTOOLCHAIN=go$(GO_VERSION) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION))
 
 .PHONY: changie
 changie: $(CHANGIE) ## Download changie locally if necessary.
-$(CHANGIE): $(LOCALBIN)
-	test -s $(LOCALBIN)/changie || \
-	GOBIN=$(LOCALBIN) GOTOOLCHAIN=auto go install github.com/miniscruff/changie@$(CHANGIE_VERSION)
+$(CHANGIE): | $(LOCALBIN)
+	$(call install-tool,$@,GOBIN="$$dir" GOTOOLCHAIN=auto go install github.com/miniscruff/changie@$(CHANGIE_VERSION))

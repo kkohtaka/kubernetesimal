@@ -183,12 +183,16 @@ build_packer() {
   local packer
   packer=$(command -v packer || true)
   if [ -z "${packer}" ] || ! grep -q "v${PACKER_VERSION}" <<<"$("${packer}" version)"; then
-    mkdir -p "${repo}/bin"
-    packer=${repo}/bin/packer
-    if [ ! -x "${packer}" ] || ! grep -q "v${PACKER_VERSION}" <<<"$("${packer}" version)"; then
+    # Its directory names the version, and the file is renamed into place once it is complete, because worktrees may
+    # share bin/ (see orca.yaml).
+    packer=${repo}/bin/packer-${PACKER_VERSION}/packer
+    if [ ! -x "${packer}" ]; then
+      mkdir -p "$(dirname "${packer}")"
       curl -fsSL -o "${work}/packer.zip" \
         "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip"
-      unzip -o -q "${work}/packer.zip" packer -d "${repo}/bin"
+      unzip -o -q "${work}/packer.zip" packer -d "${work}"
+      mv -f "${work}/packer" "${packer}.tmp.$$"
+      mv -f "${packer}.tmp.$$" "${packer}"
       rm -f "${work}/packer.zip"
     fi
   fi

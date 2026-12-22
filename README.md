@@ -59,6 +59,13 @@ to permissions, and the evidence that the specification is met. Behavior therefo
 Before you change anything, read [`docs/specs/README.md`](docs/specs/README.md), which describes the workflow, and
 [`CLAUDE.md`](CLAUDE.md), which holds the rules every change follows and the commands that check them.
 
+### Worktrees
+
+The tools that the `Makefile` installs go into `bin/`, each in a directory that names its version, so that several
+worktrees can share one `bin/`. With Orca, [`orca.yaml`](orca.yaml) makes
+`bin/` in every new worktree a link to the `bin/` of the main checkout, but only when that directory exists: run
+`mkdir bin` once in the main checkout. `make test` writes its coverage profile to `coverage/cover.out`.
+
 ### End-to-end tests
 
 The end-to-end tests run in a kind cluster with Calico and KubeVirt, and need hardware virtualization (`/dev/kvm`).
