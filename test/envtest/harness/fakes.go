@@ -162,8 +162,9 @@ func (k *FakeKubeVirt) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(k)
 }
 
-// CommandCall is one command that the operator ran on a machine.
+// CommandCall is one command that the operator ran on a machine. User is the user that the operator logged in as.
 type CommandCall struct {
+	User       string
 	PrivateKey []byte
 	HostKey    []byte
 	Address    string
@@ -230,6 +231,13 @@ func (r *FakeCommandRunner) Hang(hang func(CommandCall) bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.hang = hang
+}
+
+// Calls returns every command that was run on any machine, in order.
+func (r *FakeCommandRunner) Calls() []CommandCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]CommandCall(nil), r.calls...)
 }
 
 // CallsTo returns the commands that were run on the machine at an address, in order.

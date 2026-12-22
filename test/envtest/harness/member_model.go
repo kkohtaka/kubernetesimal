@@ -113,6 +113,10 @@ type MemberModel struct {
 	// RefuseLeaderMove makes the leader refuse to hand the leadership to another member.
 	RefuseLeaderMove bool
 
+	// calls holds the commands that the operator ran on the machines of the cluster, by the name of the member, in
+	// order.
+	calls map[string][]CommandCall
+
 	// LeaveTakes is how long the leave script runs.
 	LeaveTakes time.Duration
 	// JoinOnlyWhenReady turns on the rule of ETCD-025: a member joins only when every other member is ready.
@@ -150,6 +154,7 @@ func NewEtcdWithModel(
 		Ready:     map[string]bool{},
 		leaving:   map[string]bool{},
 		ids:       map[string]uint64{},
+		calls:     map[string][]CommandCall{},
 	}
 	Machines.Answer(m.Run)
 	EtcdCluster.AnswerHealth(m.health)
@@ -210,6 +215,9 @@ func (m *MemberModel) Run(call CommandCall) error {
 	if name == "" {
 		return nil
 	}
+	m.mu.Lock()
+	m.calls[name] = append(m.calls[name], call)
+	m.mu.Unlock()
 	switch call.Command {
 	case StartScript, joinScript:
 		m.join(name)
@@ -481,6 +489,24 @@ func (m *MemberModel) LeftMembers() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]string(nil), m.Left...)
+}
+
+// CallsOf returns the commands that the operator ran on the machine of the member of a name, in order.
+func (m *MemberModel) CallsOf(name string) []CommandCall {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]CommandCall(nil), m.calls[name]...)
+}
+
+// CalledMembers returns the names of the members on whose machines the operator ran a command.
+func (m *MemberModel) CalledMembers() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var names []string
+	for name := range m.calls {
+		names = append(names, name)
+	}
+	return names
 }
 
 func (m *MemberModel) RecordedViolations() []string {

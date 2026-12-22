@@ -182,6 +182,9 @@ func newHostKey(t *testing.T) []byte {
 	return ssh.MarshalAuthorizedKey(newHostSigner(t).PublicKey())
 }
 
+// testUser is the user that the tests log in as, when the user does not matter to them.
+const testUser = "kubernetesimal"
+
 func newKeyPair(t *testing.T) (privateKey, publicKey []byte) {
 	t.Helper()
 	privateKey, publicKey, err := kssh.GenerateKeyPair(func(o *kssh.KeyPairOption) { o.BitSize = 2048 })
@@ -193,19 +196,34 @@ func TestRunnerRunsACommandOnTheMachine(t *testing.T) {
 	privateKey, publicKey := newKeyPair(t)
 	s := startServer(t, publicKey, 0)
 
-	err := kssh.NewRunner().Run(context.Background(), privateKey, s.hostKey, s.host, s.port, "sudo /opt/bin/start-cluster.sh")
+	err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "sudo /opt/bin/start-cluster.sh")
 	require.NoError(t, err)
 
 	users, commands := s.recorded()
-	assert.Equal(t, []string{"fedora"}, users)
+	assert.Equal(t, []string{testUser}, users)
 	assert.Equal(t, []string{"sudo /opt/bin/start-cluster.sh"}, commands)
+}
+
+func TestRunnerLogsInAsTheUserItIsGiven(t *testing.T) {
+	t.Run("[ETCD-121] the machine sees the user that the Runner is given, and no other", func(t *testing.T) {
+		privateKey, publicKey := newKeyPair(t)
+		s := startServer(t, publicKey, 0)
+
+		for _, user := range []string{"kubernetesimal", "fedora"} {
+			err := kssh.NewRunner().Run(context.Background(), user, privateKey, s.hostKey, s.host, s.port, "true")
+			require.NoError(t, err)
+		}
+
+		users, _ := s.recorded()
+		assert.Equal(t, []string{"kubernetesimal", "fedora"}, users)
+	})
 }
 
 func TestRunnerReportsACommandThatFails(t *testing.T) {
 	privateKey, publicKey := newKeyPair(t)
 	s := startServer(t, publicKey, 1)
 
-	err := kssh.NewRunner().Run(context.Background(), privateKey, s.hostKey, s.host, s.port, "false")
+	err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "false")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unable to complete a command")
 
@@ -226,7 +244,7 @@ func TestRunnerReportsAMachineThatDoesNotAnswer(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, listener.Close())
 
-	err = kssh.NewRunner().Run(context.Background(), privateKey, newHostKey(t), addr.IP.String(), addr.Port, "true")
+	err = kssh.NewRunner().Run(context.Background(), testUser, privateKey, newHostKey(t), addr.IP.String(), addr.Port, "true")
 	require.Error(t, err)
 
 	var connectErr *kssh.ConnectError
@@ -240,7 +258,7 @@ func TestRunnerReportsAMachineThatRefusesTheKey(t *testing.T) {
 	_, otherPublicKey := newKeyPair(t)
 	s := startServer(t, otherPublicKey, 0)
 
-	err := kssh.NewRunner().Run(context.Background(), privateKey, s.hostKey, s.host, s.port, "true")
+	err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "true")
 	require.Error(t, err)
 
 	var connectErr *kssh.ConnectError
@@ -252,7 +270,7 @@ func TestRunnerReportsAMachineThatRefusesTheKey(t *testing.T) {
 }
 
 func TestRunnerReportsAPrivateKeyItCannotRead(t *testing.T) {
-	err := kssh.NewRunner().Run(context.Background(), []byte("not a key"), newHostKey(t), "127.0.0.1", 22, "true")
+	err := kssh.NewRunner().Run(context.Background(), testUser, []byte("not a key"), newHostKey(t), "127.0.0.1", 22, "true")
 	require.Error(t, err)
 
 	var connectErr *kssh.ConnectError
@@ -318,7 +336,7 @@ func TestRunnerGivesUpOnAMachineThatDoesNotCompleteTheConnection(t *testing.T) {
 		runner.ConnectTimeout = 300 * time.Millisecond
 
 		err := within(t, 5*time.Second, func() error {
-			return runner.Run(context.Background(), privateKey, newHostKey(t), host, port, "true")
+			return runner.Run(context.Background(), testUser, privateKey, newHostKey(t), host, port, "true")
 		})
 		require.Error(t, err)
 
@@ -338,7 +356,7 @@ func TestRunnerGivesUpOnACommandThatDoesNotFinish(t *testing.T) {
 		runner.CommandTimeout = 300 * time.Millisecond
 
 		err := within(t, 5*time.Second, func() error {
-			return runner.Run(context.Background(), privateKey, s.hostKey, s.host, s.port, "sleep infinity")
+			return runner.Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "sleep infinity")
 		})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unable to complete a command")
@@ -367,7 +385,7 @@ func TestRunnerStopsWaitingForACommandWhenItIsCancelled(t *testing.T) {
 		}()
 
 		err := within(t, 5*time.Second, func() error {
-			return kssh.NewRunner().Run(ctx, privateKey, s.hostKey, s.host, s.port, "sleep infinity")
+			return kssh.NewRunner().Run(ctx, testUser, privateKey, s.hostKey, s.host, s.port, "sleep infinity")
 		})
 		require.Error(t, err)
 		assert.ErrorIs(t, err, context.Canceled)
@@ -383,7 +401,7 @@ func TestRunnerWithoutTimeLimitsUsesTheDefaults(t *testing.T) {
 		{},
 		{ConnectTimeout: -time.Second, CommandTimeout: -time.Second},
 	} {
-		err := runner.Run(context.Background(), privateKey, s.hostKey, s.host, s.port, "true")
+		err := runner.Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "true")
 		require.NoError(t, err)
 	}
 
@@ -413,7 +431,7 @@ func TestRunnerChecksTheHostKeyOfTheMachine(t *testing.T) {
 		privateKey, publicKey := newKeyPair(t)
 		s := startServer(t, publicKey, 0)
 
-		err := kssh.NewRunner().Run(context.Background(), privateKey, s.hostKey, s.host, s.port, "true")
+		err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "true")
 		require.NoError(t, err)
 
 		_, commands := s.recorded()
@@ -426,7 +444,7 @@ func TestRunnerChecksTheHostKeyOfTheMachine(t *testing.T) {
 		s := startServerWithHostKeys(t, publicKey, 0, newRSAHostSigner(t), expected)
 
 		err := kssh.NewRunner().Run(
-			context.Background(), privateKey, ssh.MarshalAuthorizedKey(expected.PublicKey()), s.host, s.port, "true")
+			context.Background(), testUser, privateKey, ssh.MarshalAuthorizedKey(expected.PublicKey()), s.host, s.port, "true")
 		require.NoError(t, err)
 
 		_, commands := s.recorded()
@@ -462,7 +480,7 @@ func TestRunnerChecksTheHostKeyOfTheMachine(t *testing.T) {
 				privateKey, publicKey := newKeyPair(t)
 				s, expected := tc.start(t, publicKey)
 
-				err := kssh.NewRunner().Run(context.Background(), privateKey, expected, s.host, s.port, "true")
+				err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, expected, s.host, s.port, "true")
 				require.Error(t, err)
 
 				var hostKeyErr *kssh.HostKeyError
@@ -482,7 +500,7 @@ func TestRunnerChecksTheHostKeyOfTheMachine(t *testing.T) {
 		privateKey, publicKey := newKeyPair(t)
 		s := startServerWithHostKeys(t, publicKey, 0, newRSAHostSigner(t))
 
-		err := kssh.NewRunner().Run(context.Background(), privateKey, newHostKey(t), s.host, s.port, "true")
+		err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, newHostKey(t), s.host, s.port, "true")
 		require.Error(t, err)
 
 		_, commands := s.recorded()
@@ -537,7 +555,7 @@ func TestRunnerRefusesAHostKeyItCannotUse(t *testing.T) {
 			privateKey, _ := newKeyPair(t)
 			host, port, accepted := startCountingListener(t)
 
-			err := kssh.NewRunner().Run(context.Background(), privateKey, tc.hostKey, host, port, "true")
+			err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, tc.hostKey, host, port, "true")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "host key")
 
