@@ -1,0 +1,6 @@
+# Settings for the Orca worktree manager. Other tools ignore this file.
+worktree:
+  # bin/ in a new worktree becomes a link to the bin/ of the main checkout, so that the tools in it are installed
+  # once. Orca links it only when bin/ exists in the main checkout: run 'mkdir bin' there once. The Makefile installs
+  # each tool in a directory that names its version, so that branches with different versions can share it.
+  sharedDirectories: [bin]

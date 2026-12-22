@@ -2,4 +2,4 @@
 .github
 bin
 testbin
-cover.out
+coverage
