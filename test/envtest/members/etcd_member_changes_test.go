@@ -448,10 +448,14 @@ var _ = Describe("An etcd cluster whose members change", func() {
 			Expect(harness.K8sClient.Update(ctx, &password)).To(Succeed())
 
 			Eventually(listVirtualMachines(ctx, namespace), secretFoundWithin, harness.Interval).ShouldNot(BeEmpty())
-			// The member is built with the password of the key, not with an empty one that was read before.
+			// The member is built with the password of the key, not with an empty one that was read before. It is the
+			// password of the login user (ETCD-023).
 			node, _ := harness.WaitForNode(ctx, namespace)
 			Expect(harness.GetCloudConfig(ctx, harness.GetVirtualMachine(ctx, node))).
-				To(HaveKeyWithValue("password", "correct horse"))
+				To(HaveKeyWithValue("chpasswd", HaveKeyWithValue("users", ConsistOf(SatisfyAll(
+					HaveKeyWithValue("name", harness.LoginUser),
+					HaveKeyWithValue("password", "correct horse"),
+				)))))
 		})
 	})
 })
