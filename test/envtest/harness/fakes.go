@@ -189,12 +189,14 @@ func newFakeCommandRunner() *FakeCommandRunner {
 
 func (r *FakeCommandRunner) Run(
 	ctx context.Context,
+	user string,
 	privateKey, hostKey []byte,
 	address string,
 	port int,
 	command string,
 ) error {
 	call := CommandCall{
+		User:       user,
 		PrivateKey: append([]byte(nil), privateKey...),
 		HostKey:    append([]byte(nil), hostKey...),
 		Address:    address,

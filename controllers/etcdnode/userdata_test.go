@@ -289,3 +289,71 @@ func TestGetUserDataServices(t *testing.T) {
 		})
 	}
 }
+
+func TestGetLoginUser(t *testing.T) {
+	withAnnotation := func(secret *corev1.Secret, value string) *corev1.Secret {
+		secret.Annotations = map[string]string{loginUserAnnotation: value}
+		return secret
+	}
+	for _, tc := range []struct {
+		name     string
+		userData *corev1.Secret
+		failing  string
+		want     string
+		wantErr  string
+	}{
+		{
+			name:     "the user data records the login user",
+			userData: withAnnotation(ownedByTestNode(testSecret("userdata-node", "userdata", "")), loginUser),
+			want:     loginUser,
+		},
+		{
+			name:     "the user data of an earlier member records no user",
+			userData: ownedByTestNode(testSecret("userdata-node", "userdata", "")),
+			want:     earlierLoginUser,
+		},
+		{
+			name:     "the user data records an empty user",
+			userData: withAnnotation(ownedByTestNode(testSecret("userdata-node", "userdata", "")), ""),
+			want:     earlierLoginUser,
+		},
+		{
+			name:     "the user data is not owned by the member",
+			userData: withAnnotation(testSecret("userdata-node", "userdata", ""), "someone"),
+			wantErr:  "not owned",
+		},
+		{
+			name:    "there is no user data",
+			wantErr: "not found",
+		},
+		{
+			name:     "the user data cannot be read",
+			userData: ownedByTestNode(testSecret("userdata-node", "userdata", "")),
+			failing:  "userdata-node",
+			wantErr:  "the API server failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node, _, _ := testEtcdNode()
+			var objects []client.Object
+			if tc.userData != nil {
+				objects = append(objects, tc.userData)
+			}
+			c := testClient(t, objects, "", tc.failing)
+
+			got, err := getLoginUser(context.Background(), c, node)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got the user %q and the error %v, want an error that contains %q", got, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got the user %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

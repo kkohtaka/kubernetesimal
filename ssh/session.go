@@ -37,7 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// StartSSHConnection connects to a machine and logs in. It gives up when the context ends, and the context should
+// StartSSHConnection connects to a machine and logs in as user. It gives up when the context ends, and the context should
 // have a deadline: without one, a machine that accepts the connection and then says nothing is waited for forever.
 //
 // The SSH server of the machine is asked only for an Ed25519 host key, and has to prove that it holds hostKey during
@@ -45,6 +45,7 @@ import (
 // signature nor a command, and StartSSHConnection returns a HostKeyError.
 func StartSSHConnection(
 	ctx context.Context,
+	user string,
 	privateKey []byte,
 	hostKey ssh.PublicKey,
 	address string,
@@ -60,7 +61,7 @@ func StartSSHConnection(
 
 	checker := &hostKeyChecker{expected: hostKey}
 	config := &ssh.ClientConfig{
-		User: "fedora",
+		User: user,
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeys(signer),
 		},

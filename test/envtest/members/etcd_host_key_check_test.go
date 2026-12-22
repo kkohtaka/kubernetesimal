@@ -231,7 +231,7 @@ var _ = Describe("Checking the SSH host keys of members", func() {
 
 		call := calls[0]
 		run := func(s *sshServer) error {
-			return kssh.NewRunner().Run(ctx, call.PrivateKey, call.HostKey, s.host, s.port, call.Command)
+			return kssh.NewRunner().Run(ctx, call.User, call.PrivateKey, call.HostKey, s.host, s.port, call.Command)
 		}
 
 		By("connecting to a server with the host key of the member")

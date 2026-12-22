@@ -51,11 +51,12 @@ import (
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
-// CommandRunner runs a command on the virtual machine of an etcd member. privateKey is the key it logs in with, and
+// CommandRunner runs a command on the virtual machine of an etcd member. user is the user it logs in as, privateKey
+// the key it logs in with, and
 // hostKey the public host key that the machine is expected to have, as a line of an authorized_keys file. It returns
 // an *ssh.ConnectError when the machine could not be reached, and another error when the command ran and failed.
 type CommandRunner interface {
-	Run(ctx context.Context, privateKey, hostKey []byte, address string, port int, command string) error
+	Run(ctx context.Context, user string, privateKey, hostKey []byte, address string, port int, command string) error
 }
 
 // Reconciler reconciles a EtcdNode object

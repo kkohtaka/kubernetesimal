@@ -148,11 +148,18 @@ func provisionEtcdMember(
 		return fmt.Errorf("unable to get the SSH host key: %w", err)
 	}
 
+	// The user that the cloud-config of the member set up: the login user, or fedora for an earlier member (ETCD-121,
+	// ETCD-124).
+	user, err := getLoginUser(ctx, c, obj)
+	if err != nil {
+		return fmt.Errorf("unable to tell which user to log in to the etcd member as: %w", err)
+	}
+
 	command := joinClusterCommand
 	if spec.AsFirstNode {
 		command = startClusterCommand
 	}
-	if err := runner.Run(ctx, privateKey, hostKey, peerService.Spec.ClusterIP, int(port), command); err != nil {
+	if err := runner.Run(ctx, user, privateKey, hostKey, peerService.Spec.ClusterIP, int(port), command); err != nil {
 		// A server that does not prove the host key of the member is not the member's (ETCD-092), and its
 		// *ssh.HostKeyError is not a ConnectError: it is logged as an error and tried again, unlike a machine that
 		// does not answer yet, which is waited for quietly.
@@ -437,10 +444,16 @@ func runLeaveScript(
 		return
 	}
 
+	user, err := getLoginUser(ctx, c, obj)
+	if err != nil {
+		logger.Info("Skip running the leave script since the user data cannot be read.", "reason", err)
+		return
+	}
+
 	leaveCtx, cancel := context.WithTimeout(ctx, leaveTimeout)
 	defer cancel()
 	if err := runner.Run(
-		leaveCtx, privateKey, hostKey, peerService.Spec.ClusterIP, int(port), leaveClusterCommand,
+		leaveCtx, user, privateKey, hostKey, peerService.Spec.ClusterIP, int(port), leaveClusterCommand,
 	); err != nil {
 		logger.Info("Ignore a failure of the leave script, since the etcd member has left its cluster.", "reason", err)
 	}

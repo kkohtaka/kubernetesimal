@@ -130,6 +130,7 @@ func removalObjects(t *testing.T) []client.Object {
 		&kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "node"}},
 		other,
 		ownedByTestNode(testSecret("ssh-host-keypair-node", "ssh-publickey", "host key")),
+		ownedByTestNode(testSecret("userdata-node", "userdata", "#cloud-config")),
 	}
 }
 
@@ -216,7 +217,7 @@ type recordingRunner struct {
 	commands []string
 }
 
-func (r *recordingRunner) Run(context.Context, []byte, []byte, string, int, string) error {
+func (r *recordingRunner) Run(context.Context, string, []byte, []byte, string, int, string) error {
 	r.commands = append(r.commands, leaveClusterCommand)
 	return nil
 }
@@ -477,6 +478,8 @@ func TestRunLeaveScriptSkipsWhatItCannotReach(t *testing.T) {
 		{name: "[ETCD-093] no Secret of the SSH host key", missing: "ssh-host-keypair-node"},
 		{name: "the Secret of the SSH host key cannot be read", failing: "ssh-host-keypair-node"},
 		{name: "the peer Service cannot be read", failing: "peer"},
+		{name: "no user data", missing: "userdata-node"},
+		{name: "the user data cannot be read", failing: "userdata-node"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, spec, status := removalNode()
@@ -499,7 +502,7 @@ type addressRunner struct {
 	addresses []string
 }
 
-func (r *addressRunner) Run(_ context.Context, _, _ []byte, address string, port int, _ string) error {
+func (r *addressRunner) Run(_ context.Context, _ string, _, _ []byte, address string, port int, _ string) error {
 	r.addresses = append(r.addresses, fmt.Sprintf("%s:%d", address, port))
 	return nil
 }
