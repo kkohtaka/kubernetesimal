@@ -76,8 +76,10 @@ func identities(ctx context.Context, namespace string) func() (map[string]types.
 }
 
 // upgrade stops the operator, makes every member of a namespace an earlier member, and starts the operator again. It
-// returns the user data Secrets of the earlier members as it left them.
-func upgrade(ctx context.Context, namespace string) []corev1.Secret {
+// returns the user data Secrets of the earlier members as it left them, and what callCounts returned while the
+// operator was stopped: the members were set up by this version before they were made earlier members, and what the
+// operator did before the upgrade is not what the tests check.
+func upgrade(ctx context.Context, namespace string, m *harness.MemberModel) ([]corev1.Secret, map[string]int) {
 	harness.StopManager()
 	started := false
 	DeferCleanup(func() {
@@ -85,10 +87,11 @@ func upgrade(ctx context.Context, namespace string) []corev1.Secret {
 			harness.StartManager()
 		}
 	})
+	counts := callCounts(m)
 	earlier := harness.MakeEarlierMembers(ctx, namespace)
 	harness.StartManager()
 	started = true
-	return earlier
+	return earlier, counts
 }
 
 // users returns the users that the operator logged in as to run some commands.
@@ -100,11 +103,26 @@ func users(calls []harness.CommandCall) []string {
 	return names
 }
 
-// leaveCalls returns the leave scripts that the operator ran on the machines of a cluster, by member.
-func leaveCalls(m *harness.MemberModel) map[string][]harness.CommandCall {
+// callCounts returns how many commands the operator has run on the machine of each member of a cluster so far.
+func callCounts(m *harness.MemberModel) map[string]int {
+	counts := map[string]int{}
+	for _, name := range m.CalledMembers() {
+		counts[name] = len(m.CallsOf(name))
+	}
+	return counts
+}
+
+// callsSince returns the commands that the operator ran on the machine of a member after callCounts returned since.
+func callsSince(m *harness.MemberModel, name string, since map[string]int) []harness.CommandCall {
+	return m.CallsOf(name)[since[name]:]
+}
+
+// leaveCallsSince returns the leave scripts that the operator ran on the machines of a cluster after callCounts
+// returned since, by member.
+func leaveCallsSince(m *harness.MemberModel, since map[string]int) map[string][]harness.CommandCall {
 	calls := map[string][]harness.CommandCall{}
 	for _, name := range m.CalledMembers() {
-		for _, call := range m.CallsOf(name) {
+		for _, call := range callsSince(m, name, since) {
 			if call.Command == harness.LeaveScript {
 				calls[name] = append(calls[name], call)
 			}
@@ -148,7 +166,7 @@ var _ = Describe("The login user", func() {
 		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
 
 		harness.ChangeEtcd(ctx, e, harness.WithReplicas(1))
-		Eventually(func() map[string][]harness.CommandCall { return leaveCalls(m) },
+		Eventually(func() map[string][]harness.CommandCall { return leaveCallsSince(m, nil) },
 			harness.BuildWithin, harness.Interval).ShouldNot(BeEmpty(), "no leave script ran")
 
 		var all []harness.CommandCall
@@ -172,7 +190,7 @@ var _ = Describe("The login user", func() {
 			Expect(before).To(HaveLen(6))
 			left := len(m.LeftMembers())
 
-			upgrade(ctx, namespace)
+			upgrade(ctx, namespace, m)
 			for _, node := range harness.ListEtcdNodes(ctx, namespace) {
 				harness.ReconcileNode(ctx, &node)
 			}
@@ -223,7 +241,7 @@ var _ = Describe("The login user", func() {
 			Expect(m.CallsOf(pending)).To(BeEmpty(), "the member %s was set up before the upgrade", pending)
 
 			By("upgrading the operator")
-			earlier := upgrade(ctx, namespace)
+			earlier, upgraded := upgrade(ctx, namespace, m)
 			Expect(earlier).To(HaveLen(3))
 			Expect(harness.KubeVirt.Release(ctx, namespace)).To(Succeed())
 
@@ -249,9 +267,9 @@ var _ = Describe("The login user", func() {
 
 			By("removing an earlier member")
 			harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
-			Eventually(func() map[string][]harness.CommandCall { return leaveCalls(m) },
+			Eventually(func() map[string][]harness.CommandCall { return leaveCallsSince(m, upgraded) },
 				harness.BuildWithin, harness.Interval).ShouldNot(BeEmpty(), "no leave script ran")
-			for name, calls := range leaveCalls(m) {
+			for name, calls := range leaveCallsSince(m, upgraded) {
 				Expect(users(calls)).To(HaveEach(harness.EarlierLoginUser), "the leave script of %s", name)
 			}
 		})
@@ -260,7 +278,7 @@ var _ = Describe("The login user", func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
 			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
 			earlier := m.Members()
-			upgrade(ctx, namespace)
+			_, upgraded := upgrade(ctx, namespace, m)
 
 			harness.ChangeEtcd(ctx, e, harness.WithReplicas(4))
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 4, "3.5.1"))
@@ -274,7 +292,7 @@ var _ = Describe("The login user", func() {
 			Expect(added).To(HaveLen(1))
 			expectLoginUserMember(ctx, e, m, added[0])
 			for _, name := range earlier {
-				Expect(users(m.CallsOf(name))).NotTo(ContainElement(harness.LoginUser),
+				Expect(users(callsSince(m, name, upgraded))).NotTo(ContainElement(harness.LoginUser),
 					"the earlier member %s was logged in to as the login user", name)
 			}
 		})
@@ -284,7 +302,7 @@ var _ = Describe("The login user", func() {
 				e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
 				m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
 				earlier := m.Members()
-				upgrade(ctx, namespace)
+				upgrade(ctx, namespace, m)
 
 				harness.ChangeEtcd(ctx, e, harness.WithVersion("3.5.6"))
 				m.Drive(harness.AnyMember, func() error {
