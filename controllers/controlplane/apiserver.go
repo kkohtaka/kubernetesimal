@@ -223,6 +223,8 @@ func apiServerDeployment(
 		"--authorization-mode=Node,RBAC",
 		"--enable-admission-plugins=NodeRestriction",
 		"--allow-privileged=true",
+		// Issue #451 (throwaway): kubeadm join authenticates with a bootstrap token.
+		"--enable-bootstrap-token-auth=true",
 	}
 
 	container := corev1ac.Container().

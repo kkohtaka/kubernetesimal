@@ -175,11 +175,19 @@ func controllerManagerDeployment(
 ) *appsv1ac.DeploymentApplyConfiguration {
 	name := obj.GetName()
 	kubeconfig := secretVolume{name: "kubeconfig", secret: name + controllerManagerKubeconfigSuffix}
-	clusterCA := secretVolume{name: "ca", secret: name + clusterAuthoritySuffix, key: corev1.TLSCertKey}
+	// Issue #451 (throwaway): the whole Secret of the cluster authority, with its private key, so that the controller
+	// manager signs the certificates of kubelets.
+	clusterCA := secretVolume{name: "ca", secret: name + clusterAuthoritySuffix}
 	container := leaderElectedContainer(controllerManagerContainer, spec, kubeconfig, controllerManagerHealthPort,
 		"20m", "64Mi",
 		"--root-ca-file="+clusterCA.file(corev1.TLSCertKey),
 		"--use-service-account-credentials=true",
+		// Issue #451 (throwaway): what kubeadm join needs from the controller manager. The bootstrap signer signs
+		// the ConfigMap cluster-info for token discovery, the token cleaner removes expired bootstrap tokens, and
+		// the signer of CertificateSigningRequests issues the client certificates of kubelets.
+		"--controllers=*,bootstrapsigner,tokencleaner",
+		"--cluster-signing-cert-file="+clusterCA.file(corev1.TLSCertKey),
+		"--cluster-signing-key-file="+clusterCA.file(corev1.TLSPrivateKeyKey),
 	)
 	return withCertDir(componentDeployment(obj, spec, controllerManagerComponent, container, kubeconfig, clusterCA))
 }
