@@ -30,6 +30,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -154,6 +155,7 @@ if sudo -n true; then echo "SUDO=ok"; else echo "SUDO=failed"; fi
 echo "SUDO_USER=$(sudo -n id -un)"
 echo "PASSWD=$(getent passwd ` + loginUser + `)"
 if getent passwd ` + imageDefaultUser + ` >/dev/null; then echo "DEFAULT_USER=exists"; else echo "DEFAULT_USER=none"; fi
+getent passwd | awk -F: '$7 !~ /(nologin|false|sync|shutdown|halt)$/ {print "SHELL_USER=" $1}'
 cat ~/.ssh/authorized_keys ~/.ssh/authorized_keys2 2>/dev/null | grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' |
   sed 's/^/AUTHORIZED_KEY=/'
 `
@@ -165,13 +167,27 @@ const otherUserScript = `echo "RAN_AS=$(id -un)"
 // verifyLoginUser checks ETCD-120 and ETCD-122 on every member of the Etcd object name: as the login user, with the
 // private key of ETCD-012, a command runs, sudo runs any command as root without asking for a password, the login
 // shell is /bin/bash, and the authorized keys of the login user hold the public key of ETCD-012 and no other key. As
-// root and as the default user of the reference image, no command runs with that key, and the default user does not
-// exist.
+// root, as the default user of the reference image, and as every other user whose login shell can run a command, no
+// command runs with that key, and the default user does not exist. A user whose shell is nologin or false cannot run
+// a command over SSH with any key.
 func verifyLoginUser(t *testing.T, name string, members []machine) {
 	t.Helper()
 	want := readLoginPublicKey(t, name)
 	login := runOverSSH(t, name, members, []string{loginUser}, loginUserScript)
-	others := runOverSSH(t, name, members, []string{"root", imageDefaultUser}, otherUserScript)
+
+	// Every user with a login shell on any member is tried, besides root and the default user of the image, which
+	// cloud-init would have set up with the key.
+	otherUsers := []string{"root", imageDefaultUser}
+	for _, m := range members {
+		for _, line := range strings.Split(login[m.Name][loginUser].output, "\n") {
+			user, ok := strings.CutPrefix(line, "SHELL_USER=")
+			if ok && user != loginUser && !slices.Contains(otherUsers, user) {
+				otherUsers = append(otherUsers, user)
+			}
+		}
+	}
+	t.Logf("trying the key of ETCD-012 as the users %v", otherUsers)
+	others := runOverSSH(t, name, members, otherUsers, otherUserScript)
 
 	for _, m := range members {
 		s := login[m.Name][loginUser]
@@ -220,7 +236,7 @@ func verifyLoginUser(t *testing.T, name string, members []machine) {
 				m.Name, loginUser, ssh.FingerprintSHA256(keys[0]), ssh.FingerprintSHA256(want), name)
 		}
 
-		for _, user := range []string{"root", imageDefaultUser} {
+		for _, user := range otherUsers {
 			o := others[m.Name][user]
 			if ran, ok := o.valueOf("RAN_AS"); ok || o.exit == "0" {
 				t.Errorf("on the member %s, a command ran over SSH as %s with the key of ETCD-012 (as %q, exit %s):\n%s",
@@ -233,7 +249,8 @@ func verifyLoginUser(t *testing.T, name string, members []machine) {
 // consolePasswordScript runs on a member as the login user, and prints the entries of /etc/shadow, the user name and
 // the password field of each, and whether the password field of the login user is what crypt makes of
 // loginPassword with the salt of that field. perl is part of the reference image, and its crypt is the one of the C
-// library, which knows the hashes that the image uses.
+// library, which knows the hashes that the image uses. It also prints the day on which the account of the login user
+// expires, empty for never, and the status of its password that passwd -S reports.
 const consolePasswordScript = `sudo -n cat /etc/shadow | cut -d: -f1-3 | sed 's/^/SHADOW=/'
 hash=$(sudo -n getent shadow ` + loginUser + ` | cut -d: -f2)
 if [ -n "${hash}" ] && perl -e 'exit(crypt($ARGV[0], $ARGV[1]) eq $ARGV[1] ? 0 : 1)' '` + loginPassword +
@@ -242,6 +259,8 @@ if [ -n "${hash}" ] && perl -e 'exit(crypt($ARGV[0], $ARGV[1]) eq $ARGV[1] ? 0 :
 else
   echo "MATCHES=no"
 fi
+echo "ACCOUNT_EXPIRES=$(sudo -n getent shadow ` + loginUser + ` | cut -d: -f8)"
+echo "PASSWD_STATUS=$(sudo -n passwd -S ` + loginUser + ` | cut -d' ' -f2)"
 `
 
 // shadowEntries returns the password field and the date of the last change of every entry "SHADOW=<user>:<password
@@ -270,7 +289,8 @@ func locked(field string) bool {
 
 // verifyConsolePassword checks ETCD-023 on every member of the Etcd object name, which createEtcd created with the
 // Secret of spec.loginPasswordSecretKeySelector: the entry of the login user in /etc/shadow is a hash of
-// loginPassword, which logging in on the console checks, and the password does not have to be changed first.
+// loginPassword, which logging in on the console checks, the password is neither locked nor has to be changed first,
+// and the account does not expire. Logging in on the console itself is not tested, as the plan says.
 func verifyConsolePassword(t *testing.T, name string, members []machine) {
 	t.Helper()
 	sessions := runOverSSH(t, name, members, []string{loginUser}, consolePasswordScript)
@@ -291,6 +311,13 @@ func verifyConsolePassword(t *testing.T, name string, members []machine) {
 		if matches, _ := s.valueOf("MATCHES"); matches != "yes" {
 			t.Errorf("on the member %s, the password of %s in /etc/shadow is not the one of the Secret %s-password",
 				m.Name, loginUser, name)
+		}
+		// passwd -S reports P for a usable password, and L for a locked one or NP for none.
+		if status, _ := s.valueOf("PASSWD_STATUS"); status != "P" {
+			t.Errorf("on the member %s, passwd -S reports the password of %s as %q, want P", m.Name, loginUser, status)
+		}
+		if expires, _ := s.valueOf("ACCOUNT_EXPIRES"); expires != "" {
+			t.Errorf("on the member %s, the account of %s expires on day %s", m.Name, loginUser, expires)
 		}
 		if entry[1] == "0" {
 			t.Errorf("on the member %s, the password of %s has to be changed at the first login", m.Name, loginUser)
