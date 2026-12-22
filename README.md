@@ -5,18 +5,18 @@
 Kubernetesimal is a Kubernetes operator that builds Kubernetes clusters on top of Kubernetes, out of
 [KubeVirt](https://kubevirt.io) virtual machines.
 
-Today it builds etcd clusters only. You describe an etcd cluster with one `Etcd` object, and the operator creates
-the virtual machines, provisions etcd on them, and keeps the cluster at the size and version you asked for. Control
-planes, worker nodes, and a single resource that creates a whole cluster are the goal, not the present. The
+Today it builds etcd clusters and control planes. You describe an etcd cluster with one `Etcd` object, and the
+operator creates the virtual machines, provisions etcd on them, and keeps the cluster at the size and version you
+asked for. You describe a control plane with one `ControlPlane` object that names an `Etcd` object, and the operator
+runs kube-apiserver, kube-controller-manager, and kube-scheduler for it as Pods, and publishes a kubeconfig for
+administrators. Worker nodes, and a single resource that creates a whole cluster, are the goal, not the present. The
 [roadmap](docs/roadmap.md) says how the project gets there.
 
 ## Status
 
-The project is pre-release. No version has been released, so there is no container image or install manifest to
-install yet, and this README has no install instructions. They follow the first release, which is part of
-[M0](docs/roadmap.md#m0-revive-the-foundation) and waits for the specifications and tests of
-[M1](docs/roadmap.md#m1-pin-down-the-etcd-layer): the manifests in the repository do not give a working
-installation yet.
+The project is pre-release. Version [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0) has
+etcd clusters only; control planes come with the next version. Until then, [Try a control plane](#try-a-control-plane)
+builds the operator from a checkout.
 
 ## What the operator needs
 
@@ -31,6 +31,105 @@ lists what the operator expects from the cluster it runs in. In short:
   cloud-init and an SSH server, such as a Fedora Cloud image. The virtual machines boot from copies of it.
 - The virtual machines can download from `github.com`.
 
+For a control plane, the [specification of control planes](docs/specs/controlplane/spec.md#what-a-control-plane-needs-from-its-environment)
+adds:
+
+- The nodes can pull `kube-apiserver`, `kube-controller-manager`, and `kube-scheduler` from `registry.k8s.io`, with
+  the tag of the Kubernetes version. The operator is tested with `v1.37.0`.
+- The `Etcd` object runs an etcd version that this Kubernetes version supports, such as `3.7.5`. The default of an
+  `Etcd` object, `3.5.1`, is too old for it.
+- The Service range of the control plane does not overlap with the Services, the Pods, and the nodes of the cluster
+  the operator runs in.
+
+## Try a control plane
+
+These steps create a kind cluster on your machine, install the operator built from this checkout, create an `Etcd`
+object and a `ControlPlane` object from [`config/samples`](config/samples), and run `kubectl` against the API server
+that the operator runs. They need Linux with hardware virtualization (`/dev/kvm`), Docker, `kubectl`, and `curl`, and
+about 8 GiB of memory for the three etcd virtual machines and the cluster.
+
+1. Create a kind cluster named `e2e` with Calico and KubeVirt, and build the operator image and load it into the
+   cluster. This is the script that the end-to-end tests use.
+
+   ```sh
+   hack/e2e/cluster.sh
+   kubectl config use-context kind-e2e
+   ```
+
+2. Install the operator with that image.
+
+   ```sh
+   kubectl apply -k hack/e2e
+   kubectl -n kubernetesimal wait deployment kubernetesimal-controller-manager --for=condition=Available --timeout=5m
+   ```
+
+3. Install the Containerized Data Importer, and import the boot image of the etcd virtual machines into the
+   namespace of the samples, together with the Secret of their login password.
+
+   ```sh
+   cdi=https://github.com/kubevirt/containerized-data-importer/releases/download/v1.66.1
+   kubectl create -f "${cdi}/cdi-operator.yaml" -f "${cdi}/cdi-cr.yaml"
+   kubectl -n cdi wait cdi cdi --for=condition=Available --timeout=15m
+   kubectl create namespace kubernetesimal-test
+   kubectl apply -f - <<EOF
+   apiVersion: cdi.kubevirt.io/v1beta1
+   kind: DataVolume
+   metadata:
+     name: fedora-45
+     namespace: kubernetesimal-test
+     annotations:
+       cdi.kubevirt.io/storage.bind.immediate.requested: "true"
+   spec:
+     source:
+       registry:
+         url: docker://quay.io/containerdisks/fedora@sha256:4e905e6cdb66b93a82af98192452988c7f6777e67b7b2fdfd67598301ea4d759
+     pvc:
+       accessModes:
+         - ReadWriteOnce
+       resources:
+         requests:
+           storage: 8Gi
+   ---
+   apiVersion: v1
+   kind: Secret
+   metadata:
+     name: etcd-sample-password
+     namespace: kubernetesimal-test
+   stringData:
+     password: fedora
+   EOF
+   kubectl -n kubernetesimal-test wait datavolume fedora-45 --for=condition=Ready --timeout=15m
+   ```
+
+4. Create the etcd cluster and the control plane. The control plane waits until the etcd cluster is ready, and is
+   usually available within a few minutes.
+
+   ```sh
+   kubectl apply -f config/samples/kubernetesimal_v1alpha1_etcd.yaml \
+     -f config/samples/kubernetesimal_v1alpha1_controlplane.yaml
+   kubectl -n kubernetesimal-test wait controlplane controlplane-sample --for=condition=Available --timeout=30m
+   kubectl -n kubernetesimal-test get controlplane controlplane-sample
+   ```
+
+5. Run `kubectl` against the control plane with the administrator's kubeconfig, which the operator publishes in the
+   Secret `controlplane-sample-kubeconfig`. Its server is the Service `controlplane-sample-apiserver`, which is
+   reachable only inside the cluster, so forward a local port to it and tell `kubectl` the name that the certificate
+   of the API server is valid for.
+
+   ```sh
+   kubectl -n kubernetesimal-test get secret controlplane-sample-kubeconfig -o jsonpath='{.data.value}' \
+     | base64 -d > controlplane-sample.kubeconfig
+   kubectl -n kubernetesimal-test port-forward service/controlplane-sample-apiserver 6443:6443 &
+   kubectl --kubeconfig controlplane-sample.kubeconfig --server https://127.0.0.1:6443 \
+     --tls-server-name controlplane-sample-apiserver.kubernetesimal-test.svc get namespaces
+   ```
+
+   A Pod of the cluster reaches the server of the kubeconfig directly, and needs no flags.
+
+The workload cluster has no nodes yet, so it accepts objects but runs no Pods. To clean up, stop the port forward
+and delete the cluster with `bin/kind delete cluster --name e2e`. Deleting the `ControlPlane` object removes the
+control plane and leaves the `Etcd` object and its data; deleting the `Etcd` object removes the etcd cluster.
+
 ## How it is built
 
 The custom resources, in the group `kubernetesimal.kkohtaka.org`, form the same hierarchy as Deployment, ReplicaSet,
@@ -42,11 +141,17 @@ and Pod:
 replaces members one at a time when the specification changes, and gives each member a KubeVirt
 VirtualMachineInstance that it provisions over SSH.
 
+`ControlPlane` is a kind users create too. It names an `Etcd` object, and the operator issues the certificates and
+keys of the control plane, runs each component as Pods, exposes the API server with the Service
+`<name>-apiserver`, and publishes the administrator's kubeconfig in the Secret `<name>-kubeconfig`. See
+[ADR 0006](docs/adr/0006-control-plane-as-pods-in-the-management-cluster.md).
+
 ## Documentation
 
 - [Roadmap](docs/roadmap.md): the milestones from etcd clusters to whole Kubernetes clusters.
 - [Specifications](docs/specs): what the operator does, as requirements that tests claim. Start with
-  [etcd clusters](docs/specs/etcd/spec.md) and [installing the operator](docs/specs/install/spec.md).
+  [etcd clusters](docs/specs/etcd/spec.md), [control planes](docs/specs/controlplane/spec.md), and
+  [installing the operator](docs/specs/install/spec.md).
 - [Decision records](docs/adr/README.md): why the project is built the way it is.
 - [Releasing](docs/releasing.md): how changes are described and how a version is released.
 

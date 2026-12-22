@@ -4,7 +4,9 @@ metadata:
   name: etcd-sample
   namespace: kubernetesimal-test
 spec:
-  version: 3.5.6
+  # Kubernetes v1.37.0 needs etcd 3.5.24 or later, so this version is set for the ControlPlane object of
+  # config/samples/kubernetesimal_v1alpha1_controlplane.yaml. The default, 3.5.1, is older.
+  version: 3.7.5
   replicas: 3
   imagePersistentVolumeClaimRef:
     # This PVC can be created by CDI with the following manifest, which imports the Fedora 45 cloud image from a
@@ -40,7 +42,7 @@ spec:
     #   name: etcd-sample-password
     #   namespace: kubernetesimal-test
     # type: Opaque
-    # dataString:
+    # stringData:
     #   password: fedora
     # ```
     name: etcd-sample-password

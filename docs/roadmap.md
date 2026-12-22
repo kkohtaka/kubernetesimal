@@ -15,7 +15,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M0](#m0-revive-the-foundation) | The project builds, CI is green, and the guardrails for AI-assisted development exist. | In progress |
 | [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | Not started |
 | [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Not started |
-| [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Not started |
+| [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Not started |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Not started |
 | [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
@@ -94,6 +94,12 @@ what the code does before anything changes it.
   to the reference image, Ubuntu 26.04 LTS pinned by digest, and a scheduled job runs the etcd end-to-end tests
   against a second distribution. See [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md).
 
+M3 started on the etcd layer as it is, before this work was done: the control plane depends only on the contract
+of the `Etcd` kind, its condition `Ready`, its cluster Service, and its certificate authority. The work of this
+milestone that is not built yet, such as replacing etcdadm, the CA private key out of the virtual machines, rotation,
+and persistent disks, moves to before M4. This is decision D1 of the
+[plan of the control plane](specs/controlplane/plan.md#decisions).
+
 **Exit criteria:**
 
 - No virtual machine holds the CA private key.
@@ -105,19 +111,36 @@ what the code does before anything changes it.
 
 **Goal:** `kubectl` reaches an API server that the operator created.
 
-- Resources and controllers for kube-apiserver, kube-controller-manager, and kube-scheduler, on top of `Etcd`. They
-  run as Pods in the management cluster, and etcd stays in virtual machines, as
-  [ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md) decides.
-- PKI for the control plane: serving certificates, the front proxy, and service account keys.
-- A kubeconfig for administrators, published as a Secret.
-- An experiment, once the control plane works: run it as a Cluster API control plane provider with
-  cluster-api-provider-kubevirt on a hosted runner. It prepares the decision whether kubernetesimal conforms to
-  Cluster API, which [ADR 0007](adr/0007-cluster-api-conformance.md) puts before the start of M4.
+M3 started on the etcd layer as M2 left it, see [M2](#m2-harden-the-etcd-layer).
+
+Done:
+
+- The `ControlPlane` kind and its controller, on top of `Etcd`: kube-apiserver, kube-controller-manager, and
+  kube-scheduler run as Pods in the management cluster, and etcd stays in virtual machines, as
+  [ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md) decides. The
+  [specification of control planes](specs/controlplane/spec.md) is `implemented`.
+- PKI for the control plane: the cluster and front proxy authorities, serving certificates, the client certificates
+  of the components, the API server's etcd client certificate, and service account keys.
+- A kubeconfig for administrators, published as a Secret, whose client certificate is renewed before it expires.
+- The README shows how to create a control plane and run `kubectl` against it, with a sample in `config/samples`.
+- The experiment with Cluster API ([#451](https://github.com/kkohtaka/kubernetesimal/issues/451)): with a thin
+  adapter, a worker machine of cluster-api-provider-kubevirt joined a `ControlPlane` behind a Cluster API `Cluster`
+  through the kubeadm bootstrap provider. It ran in a throwaway virtual machine of the size of a hosted runner, and
+  its measurements are on the issue. Joining a worker needs the controller manager to sign kubelet certificates with
+  the cluster authority, whichever way the decision goes.
+
+Remaining:
+
+- The decision whether kubernetesimal conforms to Cluster API
+  ([#452](https://github.com/kkohtaka/kubernetesimal/issues/452)), which
+  [ADR 0007](adr/0007-cluster-api-conformance.md) puts before the start of M4.
 
 **Exit criteria:**
 
 - An end-to-end test creates a control plane and `kubectl get namespaces` succeeds against it.
 - The control plane survives the loss of one of its replicas.
+
+Both hold: the end-to-end tests of CP-053, CP-070, and CP-071 run in CI for every pull request.
 
 ## M4. A conformant cluster
 

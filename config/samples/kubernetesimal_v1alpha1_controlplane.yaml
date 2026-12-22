@@ -1,0 +1,18 @@
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: ControlPlane
+metadata:
+  name: controlplane-sample
+  namespace: kubernetesimal-test
+spec:
+  # The Kubernetes version of kube-apiserver, kube-controller-manager, and kube-scheduler, pulled from registry.k8s.io.
+  # The operator is tested with v1.37.0. The version cannot be changed after the object is created.
+  version: v1.37.0
+  # Two replicas of each component, so that the control plane keeps serving when one of them is lost.
+  replicas: 2
+  # The Etcd object of config/samples/kubernetesimal_v1alpha1_etcd.yaml, in the same namespace, which keeps the state
+  # of the cluster. Its etcd version has to be one that the Kubernetes version supports.
+  etcdRef:
+    name: etcd-sample
+  # The addresses of the Services of the workload cluster. They must not overlap with the Services, the Pods, and the
+  # nodes of the management cluster; this range does not overlap with those of a kind cluster with Calico.
+  serviceCIDR: 10.128.0.0/16
