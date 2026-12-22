@@ -143,6 +143,10 @@ change: changie ## Add a change file. Usage: make change KIND=Fixed BODY="What c
 release-prepare: changie ## Collect the unreleased changes into a version and update the changelog.
 	@hack/release/prepare.sh $(CHANGIE) $(VERSION)
 
+.PHONY: release-version
+release-version: changie ## Print the latest version in the changelog, as changie knows it.
+	@$(CHANGIE) latest
+
 .PHONY: release-manifest
 release-manifest: ## Print the manifests that install VERSION of the operator.
 	@hack/release/manifest.sh $(VERSION)
@@ -237,13 +241,14 @@ CHANGIE ?= $(LOCALBIN)/changie-$(CHANGIE_VERSION)/changie
 
 # install-tool runs the command $(2) with the variable dir set to a new, empty directory in bin/, and moves the file
 # that the command leaves there, named as $(1), to $(1). The rename is atomic, so that a worktree never runs a binary
-# that another one is still writing. Nothing happens when $(1) exists.
+# that another one is still writing. Nothing happens when $(1) exists. Its messages go to stderr, so that targets that
+# print a result, such as release-version, print only that.
 define install-tool
 @test -s $(1) || { \
 	dir=$$(mktemp -d $(LOCALBIN)/.install-XXXXXX); \
 	trap 'rm -rf "$$dir"' EXIT; \
-	echo "Installing $(1)"; \
-	$(2); \
+	echo "Installing $(1)" >&2; \
+	{ $(2); } >&2; \
 	mkdir -p $(dir $(1)); \
 	mv -f "$$dir/$(notdir $(1))" $(1); \
 }
