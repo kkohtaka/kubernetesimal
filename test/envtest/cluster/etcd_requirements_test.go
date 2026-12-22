@@ -394,6 +394,24 @@ var _ = Describe("An etcd cluster", func() {
 			Expect(current.DeletionTimestamp).To(BeNil())
 		})
 
+		// No requirement names the memory of a member. The reference image, Ubuntu 26.04, stopped at boot with a
+		// kernel panic in two of three virtual machines of 1 GiB, and booted in every one of 2 GiB, see issue #497.
+		It("gives the virtual machine of a member 2 GiB of memory", func() {
+			harness.NewEtcd(ctx, namespace)
+
+			var vmis kubevirtv1.VirtualMachineInstanceList
+			Eventually(func() ([]kubevirtv1.VirtualMachineInstance, error) {
+				err := harness.K8sClient.List(ctx, &vmis, client.InNamespace(namespace))
+				return vmis.Items, err
+			}, harness.Timeout, harness.Interval).ShouldNot(BeEmpty())
+
+			for _, vmi := range vmis.Items {
+				memory := vmi.Spec.Domain.Resources.Requests[corev1.ResourceMemory]
+				Expect(memory.Cmp(resource.MustParse("2Gi"))).To(BeZero(),
+					"virtual machine %q requests %s of memory", vmi.Name, memory.String())
+			}
+		})
+
 		It("[ETCD-023] [ETCD-024] sets the password of the login user from the Secret, and keeps SSH from accepting it",
 			func() {
 				password := corev1.Secret{
