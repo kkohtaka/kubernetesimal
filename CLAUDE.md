@@ -26,7 +26,7 @@ requests. This holds regardless of the language used in the conversation.
 Run a single test package with:
 
 ```bash
-KUBEBUILDER_ASSETS="$(bin/setup-envtest use 1.37.x --bin-dir bin -p path)" go test ./controllers/...
+KUBEBUILDER_ASSETS="$(bin/setup-envtest-release-0.25/setup-envtest use 1.37.x --bin-dir bin -p path)" go test ./controllers/...
 ```
 
 `make deploy`, `make install`, and `make docker-push` act on a real cluster or registry. Do not run them unless asked.
