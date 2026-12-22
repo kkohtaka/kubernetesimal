@@ -61,7 +61,7 @@ log "API servers with konnectivity servers rolled out in $((SECONDS - began)) s"
 fi
 if [ "${AGENT_MODE}" = hostnetwork ]; then net='hostNetwork: true
       dnsPolicy: Default'; else net='dnsPolicy: ClusterFirst'; fi
-wk apply -f - >/dev/null <<YAML
+agents=$(cat <<YAML
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: konnectivity-agent, namespace: kube-system}
@@ -99,6 +99,9 @@ spec:
           projected:
             sources: [{serviceAccountToken: {path: konnectivity-agent-token, audience: system:konnectivity-server}}]
 YAML
+)
+# The API servers have just restarted, and a connection may still go to one that is shutting down.
+until wk apply -f - >/dev/null <<<"${agents}"; do sleep 2; done
 began=${SECONDS}
 wk -n kube-system rollout status daemonset konnectivity-agent --timeout=5m
 log "agents (${AGENT_MODE}) rolled out in $((SECONDS - began)) s"
