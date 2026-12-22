@@ -27,8 +27,12 @@ lists what the operator expects from the cluster it runs in. In short:
 - The network plugin delivers traffic between a Pod and a virtual machine that is attached to the Pod network with
   KubeVirt's bridge binding. Calico does; kindnet, the default of kind, does not. See
   [ADR 0003](docs/adr/0003-end-to-end-tests-on-hosted-runners.md).
-- A PersistentVolumeClaim in the namespace of the `Etcd` object holds a bootable `amd64` disk image that runs
-  cloud-init and an SSH server, such as a Fedora Cloud image. The virtual machines boot from copies of it.
+- A PersistentVolumeClaim in the namespace of the `Etcd` object holds a bootable `amd64` disk image that meets the
+  [requirements on an image](docs/specs/etcd/spec.md#requirements-on-an-image): it runs systemd, cloud-init, and an
+  SSH server, and has `sudo`, `bash`, and `curl`. The virtual machines boot from copies of it. The reference image,
+  which the end-to-end tests and the sample use, is Ubuntu 26.04 LTS from the containerDisk
+  `quay.io/containerdisks/ubuntu:26.04` of the KubeVirt project, pinned by digest.
+- Each virtual machine requests 2 GiB of memory.
 - The virtual machines can download from `github.com`.
 
 For a control plane, the [specification of control planes](docs/specs/controlplane/spec.md#what-a-control-plane-needs-from-its-environment)
@@ -46,7 +50,7 @@ adds:
 These steps create a kind cluster on your machine, install the operator built from this checkout, create an `Etcd`
 object and a `ControlPlane` object from [`config/samples`](config/samples), and run `kubectl` against the API server
 that the operator runs. They need Linux with hardware virtualization (`/dev/kvm`), Docker, `kubectl`, and `curl`, and
-about 8 GiB of memory for the three etcd virtual machines and the cluster.
+about 10 GiB of memory for the three etcd virtual machines and the cluster.
 
 1. Create a kind cluster named `e2e` with Calico and KubeVirt, and build the operator image and load it into the
    cluster. This is the script that the end-to-end tests use.
@@ -75,14 +79,14 @@ about 8 GiB of memory for the three etcd virtual machines and the cluster.
    apiVersion: cdi.kubevirt.io/v1beta1
    kind: DataVolume
    metadata:
-     name: fedora-45
+     name: ubuntu-26-04
      namespace: kubernetesimal-test
      annotations:
        cdi.kubevirt.io/storage.bind.immediate.requested: "true"
    spec:
      source:
        registry:
-         url: docker://quay.io/containerdisks/fedora@sha256:4e905e6cdb66b93a82af98192452988c7f6777e67b7b2fdfd67598301ea4d759
+         url: docker://quay.io/containerdisks/ubuntu@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
      pvc:
        accessModes:
          - ReadWriteOnce
@@ -96,9 +100,9 @@ about 8 GiB of memory for the three etcd virtual machines and the cluster.
      name: etcd-sample-password
      namespace: kubernetesimal-test
    stringData:
-     password: fedora
+     password: change-me
    EOF
-   kubectl -n kubernetesimal-test wait datavolume fedora-45 --for=condition=Ready --timeout=15m
+   kubectl -n kubernetesimal-test wait datavolume ubuntu-26-04 --for=condition=Ready --timeout=15m
    ```
 
 4. Create the etcd cluster and the control plane. The control plane waits until the etcd cluster is ready, and is

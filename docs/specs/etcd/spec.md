@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # etcd clusters
@@ -433,7 +433,8 @@ cloud-init data of a member.
 ## Differences from the current behavior
 
 The code meets every requirement above, and each of them is claimed by a test that passes. The end-to-end tests of
-ETCD-023, ETCD-120, and ETCD-122 on the reference image come with the second step of the plan for issue #473.
+ETCD-023, ETCD-120, and ETCD-122 run on the reference image since 2026-12-22, when the end-to-end tests and the sample
+moved to it, which was the second step of the plan for issue #473.
 
 The rows of ETCD-023 and ETCD-120 to ETCD-125 were added on 2026-12-19 for issue #473, when the owner decided in
 [ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md) that the operator creates its own login user, and

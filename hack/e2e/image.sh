@@ -59,12 +59,22 @@ if [[ "${boot_image}" == *@* ]]; then
 fi
 manifest=$(sed "s|BOOT_IMAGE|${boot_image}|" hack/e2e/image.yaml)
 
-# The source of a DataVolume cannot be changed, so a reused cluster with another image imports the pinned one again.
-imported=$(kubectl -n e2e-etcd get datavolume fedora -o jsonpath='{.spec.source.registry.url}' 2>/dev/null || true)
-if kubectl -n e2e-etcd get datavolume fedora >/dev/null 2>&1 && [ "${imported}" != "docker://${boot_image}" ]; then
-  echo "The cluster has another boot image${imported:+ (${imported})}. Importing ${boot_image} again."
+# The DataVolume and the PersistentVolumeClaim of the boot image, which test/e2e names too.
+volume=boot-image
+# A reused cluster may still have the boot image under the name it had before the reference image, which named the
+# distribution. It is not used any more, and takes room.
+if kubectl -n e2e-etcd get datavolume fedora >/dev/null 2>&1; then
+  echo "The cluster has the boot image under its earlier name, fedora. Deleting it."
   kubectl -n e2e-etcd delete datavolume fedora --timeout=5m
   kubectl -n e2e-etcd wait persistentvolumeclaim fedora --for=delete --timeout=5m
+fi
+
+# The source of a DataVolume cannot be changed, so a reused cluster with another image imports the pinned one again.
+imported=$(kubectl -n e2e-etcd get datavolume "${volume}" -o jsonpath='{.spec.source.registry.url}' 2>/dev/null || true)
+if kubectl -n e2e-etcd get datavolume "${volume}" >/dev/null 2>&1 && [ "${imported}" != "docker://${boot_image}" ]; then
+  echo "The cluster has another boot image${imported:+ (${imported})}. Importing ${boot_image} again."
+  kubectl -n e2e-etcd delete datavolume "${volume}" --timeout=5m
+  kubectl -n e2e-etcd wait persistentvolumeclaim "${volume}" --for=delete --timeout=5m
 fi
 
 # The webhook of the importer can refuse requests for a moment after it reports that it is available.
@@ -79,4 +89,4 @@ for attempt in $(seq 1 12); do
   echo "Attempt ${attempt} to create the boot image failed. Retrying."
   sleep 10
 done
-kubectl -n e2e-etcd wait datavolume fedora --for=jsonpath='{.status.phase}'=Succeeded --timeout=20m
+kubectl -n e2e-etcd wait datavolume "${volume}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=20m

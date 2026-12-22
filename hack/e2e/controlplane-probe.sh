@@ -217,7 +217,7 @@ metadata:
   name: ${NAME}-password
   namespace: ${NAMESPACE}
 stringData:
-  password: fedora
+  password: e2e-console-password
 ---
 apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
 kind: Etcd
@@ -228,7 +228,7 @@ spec:
   version: "${ETCD_VERSION}"
   replicas: ${ETCD_REPLICAS}
   imagePersistentVolumeClaimRef:
-    name: fedora
+    name: boot-image
   loginPasswordSecretKeySelector:
     name: ${NAME}-password
     key: password
