@@ -111,6 +111,14 @@ spec-check: ## Check that the requirements in docs/specs are traceable to tests.
 ci-local: ## Optional: run the checks of CI on a pull request locally. See hack/ci-local.sh.
 	@hack/ci-local.sh
 
+# NODE_IMAGE_KUBERNETES_VERSION is the full Kubernetes version of the kubelet and kubeadm in the node image that
+# 'make node-image' builds. The tag of the image carries it.
+NODE_IMAGE_KUBERNETES_VERSION ?= v1.37.0
+
+.PHONY: node-image
+node-image: ## Build the node image as a containerDisk on this machine, and check it. Needs KVM. See hack/nodeimage/build.sh.
+	KUBERNETES_VERSION=$(NODE_IMAGE_KUBERNETES_VERSION) hack/nodeimage/build.sh
+
 # e2e-local is an optional helper that runs the end-to-end tests as the "main" workflow does, in a throwaway virtual
 # machine of its own that e2e-vm makes for each run, so that runs can go at the same time.
 .PHONY: e2e-local
