@@ -403,9 +403,10 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
 
 - **NP-120**: `status.replicas` is the number of nodes, and `status.readyReplicas` the number of those nodes that are
   ready.
-- **NP-121**: The condition `Ready` of the `NodePool` object is `True`, with the reason `NodesReady`, when the number
-  of nodes and the number of ready nodes are both equal to the desired number. Otherwise it is `False`, with one of
-  these reasons:
+- **NP-121**: The condition `Ready` of the `NodePool` object is `False` while one of the reasons of the table below
+  applies, with the first reason of the table that applies, also when every node is ready. When none of them applies,
+  which means that the control plane is available, that no node is being removed, and that the number of nodes and
+  the number of ready nodes are both equal to the desired number, `Ready` is `True` with the reason `NodesReady`.
 
   | Reason | When |
   |---|---|
@@ -415,9 +416,8 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
   | `DrainBlocked` | As NP-050 says. |
   | `NodeNotReady` | A node exists that is not ready. The message names up to ten such nodes. |
   | `ScalingUp` | The number of nodes is less than the desired number. |
-  | `ScalingDown` | The number of nodes is greater than the desired number, or a node is being removed. |
+  | `ScalingDown` | The number of nodes is greater than the desired number, or a node is being removed, such as in a replacement or after its virtual machine was lost. |
 
-  When several reasons apply, the first one in the table is reported.
 - **NP-122**: Every condition in `status.conditions` has a `type`, a `status` of `True` or `False`, a `reason`, a
   `message`, a `lastTransitionTime` that changes only when the `status` changes, and an `observedGeneration` that is
   the `metadata.generation` of the `NodePool` object that the operator acted on, as CP-064 says of the conditions of a
