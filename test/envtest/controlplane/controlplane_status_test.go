@@ -583,16 +583,31 @@ var _ = Describe("The status of a control plane", func() {
 	It("[CP-064] has well-formed conditions whose last transition time changes only with their status", func() {
 		harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, statusServiceCIDR)
 
-		// available waits until the condition Available has a status and a reason, checks every condition, and
-		// returns Available.
+		// available waits until the condition Available has a status and a reason, and every condition was set for
+		// the generation of the object, checks every condition, and returns Available. The operator writes
+		// spec.controlPlaneEndpoint in the same pass that sets a condition for the generation it read, so a condition
+		// can name the generation before for as long as the next pass takes.
 		available := func(status metav1.ConditionStatus, reason string) metav1.Condition {
-			Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-				Should(haveAvailable(status, reason))
-			cp, err := controlPlaneOf(ctx, namespace, "first")()
-			Expect(err).NotTo(HaveOccurred())
+			var cp *kubernetesimalv1alpha1.ControlPlane
+			Eventually(func(g Gomega) {
+				var err error
+				cp, err = controlPlaneOf(ctx, namespace, "first")()
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(&cp.Status).To(haveAvailable(status, reason))
+				for _, condition := range cp.Status.Conditions {
+					g.Expect(condition.ObservedGeneration).To(Equal(cp.Generation), condition.Type)
+				}
+			}, harness.Timeout, harness.Interval).Should(Succeed())
 			conditions := expectWellFormedConditions(cp)
 			Expect(conditions).To(HaveKey(kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable))
 			return conditions[kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable]
+		}
+
+		// nextSecond waits until the second after a last transition time has begun. The API server keeps the time in
+		// whole seconds, so a status that changes again within the same second would keep the same time, and the
+		// spec could not tell that the time changed.
+		nextSecond := func(after metav1.Time) {
+			time.Sleep(time.Until(after.Add(time.Second)))
 		}
 
 		waiting := available(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd)
@@ -603,6 +618,7 @@ var _ = Describe("The status of a control plane", func() {
 		Expect(notReady.LastTransitionTime).To(Equal(waiting.LastTransitionTime))
 
 		By("answering: the status changes")
+		nextSecond(notReady.LastTransitionTime)
 		answer(ctx, namespace)
 		ready := available(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady)
 		Expect(ready.LastTransitionTime.Time).To(BeTemporally(">", notReady.LastTransitionTime.Time))
@@ -622,6 +638,7 @@ var _ = Describe("The status of a control plane", func() {
 		Expect(changed.LastTransitionTime).To(Equal(ready.LastTransitionTime))
 
 		By("not answering: the status changes")
+		nextSecond(ready.LastTransitionTime)
 		harness.APIServers.AnswerReady(nil)
 		stopped := available(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady)
 		Expect(stopped.LastTransitionTime.Time).To(BeTemporally(">", ready.LastTransitionTime.Time))
