@@ -14,6 +14,14 @@ machine joined a control plane of this plan with `kubeadm join` once the changes
 tests are in the table of [How each requirement is tested](#how-each-requirement-is-tested), and its steps are in
 [Order of work for M4](#order-of-work-for-m4).
 
+The second revision of M4 ([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)), which adds
+kube-proxy, cluster DNS, and the tunnel, is based on the decisions D8 and D10 of issue #495 and on the experiment of
+issue #508, in which two workers of the node image of issue #476 joined a control plane of this plan, and became
+ready and talked to each other once kube-proxy, CoreDNS, flannel, and konnectivity were installed by hand on the
+throwaway branch `kkohtaka-ccbot/throwaway-worker-ready-probe`. Its design is in
+[The revision of issue #513](#the-revision-of-issue-513), and its steps are in
+[Order of work for M4](#order-of-work-for-m4).
+
 ## Decisions
 
 Each one is a choice between behaviors that a user can observe, so each one is the owner's to overrule before the
@@ -259,7 +267,8 @@ them shape this revision, and are repeated here with what follows from them.
     server does not answer, so a workload cluster that is down never holds up the operator.
 53. **The status says nothing about the objects for joining.** A node that starts to join before they exist fails
     discovery and is retried by the node pool, and the next pass of the operator writes them. A condition can be added
-    later without breaking anyone, if the specification of node pools needs one. CP-155 makes the set of objects the
+    later without breaking anyone, if the specification of node pools needs one. CP-155, now CP-191 (decision 73),
+    makes the set of objects the
     operator touches checkable from the workload cluster, through `metadata.managedFields`.
 54. **Deleting a `ControlPlane` object does not reach into the workload cluster (CP-156),** for the reasons of
     CP-092: a deletion must complete when the API server never answered.
@@ -276,6 +285,108 @@ them shape this revision, and are repeated here with what follows from them.
     The tests of M3 claim CP-005 to CP-007, CP-019, and CP-090 with the meaning they have. So the rules for
     `spec.podCIDR` are CP-110 to CP-113 rather than additions to CP-005 to CP-007, and CP-141 extends the rules of
     CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104 to the new Secret rather than editing them.
+
+### Decided by the owner for the revision of issue #513
+
+Two of the decisions that the owner adopted for issue #495 on 2026-12-22 shape this revision.
+
+57. **#495 D8: the operator installs kube-proxy, CoreDNS, and the konnectivity agents with the control plane, and the
+    user installs the network plugin** (CP-160, CP-161, CP-173). The tests and the conformance run pin one plugin.
+    Issue #508 confirmed flannel: with the backend `vxlan` it works unchanged inside virtual machines that are bridged
+    to the Pod network of the management cluster, and works out its MTU by itself (1430 under the 1480 of the guest's
+    interface). `host-gw` cannot work there, because each guest has a `/32` address and no shared link. So the pinned
+    plugin is flannel `v0.29.0` with `vxlan` and `Network` set to `spec.podCIDR`. Whether a kind for a whole cluster
+    installs a plugin is M5's.
+58. **#495 D10: the tunnel is konnectivity, with the server next to each API server and agents in the workload
+    cluster** (CP-170 to CP-175). Issue #508 confirmed it: with the server as a sidecar of each API server Pod and the
+    agents on the network of the nodes, the API server reached kubelets, Pods, Services, and a webhook. Without a
+    tunnel it reached kubelets only.
+
+### Decided while drafting the revision of issue #513
+
+**What is installed**
+
+59. **Only kube-proxy follows `spec.version`. CoreDNS and konnectivity have versions fixed by the release of the
+    operator** (the table of the add-ons in the specification). kube-proxy has an image for every Kubernetes version,
+    and kubeadm installs the one of the cluster. kubeadm installs the CoreDNS of its own version, `v1.14.6` for
+    `v1.37.4` (`CoreDNSVersion` in `cmd/kubeadm/app/constants`), and konnectivity releases `v0.N` for Kubernetes
+    `1.N`; `v0.37.3` is its latest release, the one that #508 ran. The operator is tested with one Kubernetes version
+    (decision 43), so a table per version would hold one row. The table lives in the Background of the specification,
+    not in a requirement, so that an update of a version is a maintenance change with a change file, not a revision
+    of a requirement. It does not become a field: the out of scope of settings holds.
+60. **The add-on objects have the names that kubeadm and the konnectivity documentation give them** (CP-160, CP-161,
+    CP-173), so that tools and readers who know a kubeadm cluster find them, as decision 50 does for the objects for
+    joining. The objects that neither has, for the identity of the konnectivity server and the Leases, get the prefix
+    `kubernetesimal:`. kubeadm's Role `kube-proxy`, which lets the joining group read the ConfigMap `kube-proxy`, is
+    left out: `kubeadm join` of a worker does not read it.
+61. **kube-proxy runs in the mode `iptables`** (CP-160), the default of kube-proxy on Linux and of kubeadm, and what
+    #508 ran. The node image has `iptables` and `conntrack`, which the kubelet needs anyway.
+62. **CoreDNS gets two replicas and the Corefile of kubeadm** (CP-161): `errors`, `health`, `ready`, `kubernetes` for
+    `cluster.local in-addr.arpa ip6.arpa`, `prometheus :9153`, `forward . /etc/resolv.conf`, `cache 30`, `loop`,
+    `reload`, and `loadbalance`. The upstream is the resolver of the node, which is the DNS of the management cluster,
+    so names outside the workload cluster resolve as they do on the node.
+63. **The Service of cluster DNS takes the DNS address**, the tenth address of `spec.serviceCIDR` (CP-161), which
+    decision 51 already wrote into `clusterDNS` of `kubelet-config`.
+
+**The tunnel**
+
+64. **The konnectivity server is a sidecar of each API server Pod, which talks to it over a Unix socket in a shared
+    `emptyDir`, with gRPC** (CP-171). The egress selection `cluster` of the API server goes to it; `controlplane` and
+    `etcd` stay direct. The egress selector of Kubernetes does not separate kubelets from Pods and Services, so the
+    kubelets go through the tunnel too, which #508 saw. That is a known limitation, and the condition `TunnelReady`
+    makes it visible.
+65. **The agents reach the servers on port 8132 of the API server's Service, by the endpoint name, from the network of
+    the node** (CP-171, CP-173). On the Pod network an agent would ask CoreDNS of the workload cluster, which answers
+    `NXDOMAIN` for the names of the management cluster, since both use `cluster.local` (#508). On the network of the
+    node it uses the node's resolver. That also keeps the agents independent of kube-proxy, cluster DNS, and the
+    network plugin, so that a broken plugin does not take the tunnel down with it. The agents could use the address of
+    the Service instead, which was not tried, and would tie them to the address of one Service.
+66. **The servers present the API server's own certificate to agents** (CP-171), which already names the endpoint, and
+    agents verify it with the `ca.crt` of their ServiceAccount, the cluster authority. No new authority and no new
+    serving certificate is needed.
+67. **The servers authenticate agents by their projected token, with an identity of their own** (CP-170, CP-172).
+    #508 used the administrator's kubeconfig for the TokenReview; the specification gives the servers a client
+    certificate of the cluster authority with the common name `system:konnectivity-server`, which the konnectivity
+    documentation uses, bound to `system:auth-delegator`.
+68. **The number of servers is counted through Leases, so that a change of `spec.replicas` restarts no API server**
+    (CP-174). `--server-count` of the server is a static flag, and an agent stops dialing once it holds as many
+    connections as the server says. Setting it to `spec.replicas` would change the Pod template of the API server
+    whenever `spec.replicas` changes, which rolls every replica and breaks CP-080. konnectivity `v0.37.3` has the
+    alternative: each server keeps a Lease in `kube-system` of the workload cluster (`--enable-lease-controller`), and
+    each agent counts them (`--count-server-leases`). That is why the server needs Leases (CP-172) and the agent may
+    read them (CP-173). #508 did not try it; see [Risks](#risks).
+69. **An agent names the address of its node** (`--agent-identifiers=ipv4=$(HOST_IP)`, CP-173), so that the
+    strategy `destHost` of the server sends a connection to a kubelet through the agent of that node, and
+    `default` sends the rest through any agent.
+
+**Status**
+
+70. **The operator checks the ranges against the management addresses, and installs no add-on while one is inside a
+    range** (CP-163). #508 found that a range that overlaps the management cluster's does not just fail, it deadlocks:
+    with the Service range of kind's default, cluster DNS took the address of the management cluster's DNS, the nodes
+    lost their resolver, and CoreDNS never started. The operator cannot read the ranges of the management cluster in
+    general, but it sees three addresses that are inside them, and those catch exactly that case and the case of a Pod
+    range equal to the management cluster's. The objects for joining are still written, so that nodes join and the
+    condition explains why nothing else happens. The other options were a precondition only, which leaves the user
+    with a cluster that silently does not work, and a rejection in the schema, which cannot see the management
+    cluster. **This is a choice between behaviors that the owner may want to overrule.**
+71. **Two conditions, `AddonsReady` and `TunnelReady`, rather than one** (CP-180), because they fail for different
+    reasons and are fixed by different people: a missing network plugin leaves `AddonsReady` `False`, and a node that
+    cannot reach the management cluster leaves `TunnelReady` `False`. They appear once `Available` has been `True`,
+    when the operator first writes into the workload cluster, so that a control plane of M3 that never answered does
+    not grow conditions it cannot fill. They do not feed `Available`, which stays the answer of `/readyz` (CP-062).
+    #508 asked that the reason why agents do not connect be visible without the tunnel: CP-181 puts the waiting reason
+    of their containers into the message, read from the API server, which does not need the tunnel.
+72. **`NoNodes` is its own reason**, so that a workload cluster without nodes, the normal state before a node pool
+    exists, does not look like a failure of kube-proxy or of the tunnel.
+
+**Numbers**
+
+73. **The requirements of this revision are numbered from CP-160 on, and CP-155 is struck through rather than
+    edited.** CP-155 said that the operator writes nothing but the objects for joining, which the add-ons make false.
+    No test claimed it, so CP-191 replaces it, and #517 claims CP-191 for the objects that exist at that time. No
+    other requirement changes: CP-170 extends the rules of the Secrets to the new Secret as CP-141 does, CP-180 adds
+    conditions without changing the table of CP-064, and CP-192 extends CP-156.
 
 ## Design
 
@@ -580,7 +691,7 @@ the first pass after the update of the operator.
   apply that changes nothing does not write to etcd, so applying every ten seconds costs fifteen requests and no
   writes. Watching the workload cluster would notice a change sooner, and is not needed for the bound of one minute.
 - **Nothing else.** The function is the only place that builds objects for the workload cluster, and the managed
-  fields of the field manager are what CP-155 is checked against.
+  fields of the field manager are what CP-191 is checked against (CP-155 before decision 73).
 
 #### Seams for tests of M4
 
@@ -610,6 +721,102 @@ the first pass after the update of the operator.
     presented the certificate of CP-140.
   The real join of a virtual machine is the end-to-end test of node pools (issue #529), and the one by hand in the
   pull request of issue #517.
+
+### The revision of issue #513
+
+#### The add-on objects (CP-160, CP-161, CP-172, CP-173, CP-190 to CP-192)
+
+- **The objects.** A function of `controllers/controlplane`, next to the one of the objects for joining, returns the
+  apply configurations of the add-on objects from the name, the namespace, the endpoint, `spec.version`,
+  `spec.serviceCIDR`, `spec.podCIDR`, and the versions of the table of the add-ons, which are constants of that
+  package:
+  - kube-proxy: the ServiceAccount, the ClusterRoleBinding `kubeadm:node-proxier`, the ConfigMap `kube-proxy` with
+    `config.conf` (a `KubeProxyConfiguration` of `kubeproxy.config.k8s.io/v1alpha1` with `mode: iptables`,
+    `clusterCIDR`, and `clientConnection.kubeconfig`) and `kubeconfig.conf` (the endpoint, the `ca.crt` and the token
+    of the ServiceAccount mounted by the kubelet), and the DaemonSet, as kubeadm renders them, with
+    `priorityClassName: system-node-critical`, `hostNetwork: true`, privileged, and tolerations of every taint. The
+    configuration is rendered from the typed struct of `k8s.io/kube-proxy/config/v1alpha1`.
+  - CoreDNS: the ServiceAccount, the ClusterRole and the ClusterRoleBinding `system:coredns`, the ConfigMap with the
+    Corefile of decision 62, the Deployment with two replicas, a preferred anti-affinity on the host name,
+    `priorityClassName: system-cluster-critical`, the readiness probe on `:8181/ready`, and the tolerations of
+    kubeadm, and the Service `kube-dns` with the DNS address.
+  - The agents: the ServiceAccount, the Role and the RoleBinding `kubernetesimal:konnectivity-agent`, a ConfigMap
+    `konnectivity-agent` with a kubeconfig for listing Leases (the endpoint, the `ca.crt` and the token of the
+    ServiceAccount), and the DaemonSet with `hostNetwork: true`, `dnsPolicy: Default`, tolerations of every taint,
+    `priorityClassName: system-node-critical`, a projected token of the audience `system:konnectivity-server`, a
+    readiness probe on `/readyz` of the health port, and the arguments `--proxy-server-host=<endpoint host>`,
+    `--proxy-server-port=8132`, `--ca-cert` from the ServiceAccount, `--agent-identifiers=ipv4=$(HOST_IP)`,
+    `--count-server-leases`, `--lease-namespace=kube-system`, the label of the servers' Leases, and `--kubeconfig`.
+    The kubeconfig names the endpoint rather than the Service `kubernetes`, so that the agent does not need
+    kube-proxy on its node to list Leases.
+  - The identity of the servers: the ClusterRoleBinding, the Role, and the RoleBinding
+    `kubernetesimal:konnectivity-server`.
+- **The write.** Step 10 of the pass applies the add-on objects after the objects for joining, with the same field
+  manager and forcing ownership, unless the check of CP-163 finds a management address in a range. That is about
+  thirty more applies every ten seconds, none of which writes to etcd when nothing changed. The apply configuration
+  holds every field that the operator sets, so a field that the API server defaults, such as `spec.template` defaults
+  of a DaemonSet, stays out of the operator's managed fields and does not fight with the defaulting.
+- **The check of CP-163.** A new seam, `ManagementAddresses`, returns the three addresses: the address of the
+  operator's Pod from an environment variable `POD_IP` that the Deployment of the operator sets from `status.podIP`
+  (a change of `config/manager`), `KUBERNETES_SERVICE_HOST`, and the `nameserver` lines of `/etc/resolv.conf`. An
+  address that cannot be read is left out, and the check uses the others.
+- **CP-191** is checked as CP-155 would have been: the function above and the one of the objects for joining are the
+  only places that build objects for the workload cluster, and the test lists every object with the operator's field
+  manager.
+
+#### The konnectivity server (CP-170, CP-171, CP-174)
+
+- **Step 2** of the pass also creates `<name>-konnectivity-server`, like `<name>-controller-manager`, with the common
+  name `system:konnectivity-server`. It joins the list of expected names.
+- **The Pod template of the API server** gets the sidecar `konnectivity-server` with the image of the table of the
+  add-ons, an `emptyDir` for the socket that both containers mount, and the Secrets `<name>-apiserver-tls` and
+  `<name>-konnectivity-server`. Its arguments: `--uds-name` in the shared directory, `--delete-existing-uds-file`,
+  `--cluster-cert` and `--cluster-key` from `<name>-apiserver-tls`, `--mode=grpc`, `--server-port=0`,
+  `--agent-port=8132`, `--admin-port` and `--health-port` on loopback ports, `--agent-namespace=kube-system`,
+  `--agent-service-account=konnectivity-agent`, `--authentication-audience=system:konnectivity-server`,
+  `--kubeconfig` from `<name>-konnectivity-server`, `--enable-lease-controller`, `--lease-namespace=kube-system`, the
+  label of the Leases, `--server-count=1` (the agents count the Leases instead), and
+  `--proxy-strategies=destHost,default`. It has a liveness probe on `/healthz` and no readiness probe, so that the
+  readiness of the Pod stays the API server's (CP-171). It runs with the security settings of
+  [The components](#the-components) and requests `10m` of CPU and `32Mi` of memory; #508 measured 8 MiB.
+- **kube-apiserver** gets `--egress-selector-config-file` with an `EgressSelectorConfiguration` of
+  `apiserver.k8s.io/v1beta1` that sends `cluster` over `GRPC` to the socket. The configuration is the same for every
+  control plane, and holds no secret, but the operator has no permission on ConfigMaps of the management cluster, and
+  this revision adds none. So it is the key `egress-selector-configuration.yaml` of a Secret `<name>-egress-selector`
+  that the operator owns and keeps up to date, like the Deployments. It is one of the objects that run the
+  components, which the specification counts among the objects with expected names without naming them, so CP-019
+  does not hold it fixed, and a later release can change it.
+- **The Service** gets the port `konnectivity` 8132 with the target port 8132 (CP-171).
+- The change of the Pod template rolls the replicas of the API server once, after the update of the operator, as the
+  changes of #515 do.
+
+#### The conditions (CP-180 to CP-182)
+
+The status step reads, with the client of the workload cluster and only while `Available` is `True`, the nodes, the
+DaemonSets `kube-proxy` and `konnectivity-agent`, the Deployment `coredns`, and the Pods of `kube-system` with their
+labels, and computes both conditions from them as the table says. A failed read leaves both conditions as they were
+and is retried on the next pass, so a slow workload cluster does not make them flap. The pass already ends with a
+requeue after ten seconds, which bounds CP-182.
+
+#### Seams for tests of the revision of issue #513
+
+- **envtest** reads the add-on objects in its own API server, as for the objects for joining, and plays the
+  controllers of the workload cluster: it creates `Node` objects and writes the status of Pods, DaemonSets, and
+  Deployments, to drive the conditions. `ManagementAddresses` is faked, so that a test puts an address inside a range.
+- **The end-to-end test of the control plane** has no node. It runs a **stand-in agent** in a Pod of the management
+  cluster: `proxy-agent` of the version of the table, with a token of `kube-system/konnectivity-agent` that the test
+  requests with the audience `system:konnectivity-server`, connected to port 8132 of the Service, with the address of
+  the stand-in kubelet of [the seams of M4](#seams-for-tests-of-m4) as its identifier. With it, the test asks the API
+  server for the logs of the stand-in's Pod (CP-142 through the tunnel), for `pods/proxy` to a Pod object whose
+  status the test sets to the address of an HTTP server Pod, for `services/proxy` to a Service whose EndpointSlice the
+  test writes with that address, calls a validating webhook behind such a Service, and reads an APIService served by
+  agnhost behind one. It then stops the stand-in agent and sees each request fail, which shows that they went through
+  the tunnel and not straight to the addresses, which the API server could reach without it. A stand-in agent with a
+  token of another ServiceAccount, or of another audience, is not accepted (CP-172). Scaling the control plane from
+  two to three replicas while the stand-in agent is connected shows that it connects to the new server and that no
+  replica was restarted (CP-174).
+- **The end-to-end test of node pools** (issue #529) has real nodes and flannel, and claims what needs them: CP-162,
+  the rest of CP-175 with the agents of the DaemonSet, and the conditions with nodes.
 
 ## How each requirement is tested
 
@@ -662,8 +869,21 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-142 | envtest and end-to-end | envtest checks the arguments of the API server. End to end with the stand-in kubelet of [the seams](#seams-for-tests-of-m4). |
 | CP-150 to CP-153 | envtest and end-to-end | envtest reads the objects in its own API server and compares them field by field, and parses the kubeconfig and the two documents. End to end reads `cluster-info` without credentials and the list of ConfigMaps of `kube-public` with 403, and runs `kubeadm join --dry-run`. |
 | CP-154 | envtest | Writes the status fake so that `Available` is `False` and checks that nothing is written, then `True` and checks the bound. Deletes an object, changes a field for joining, adds a key and a label, and creates one object before the operator. |
-| CP-155 | envtest and end-to-end | Lists every object of every kind of the workload cluster and checks the managed fields of the field manager. |
+| CP-191 | envtest and end-to-end | Lists every object of every kind of the workload cluster and checks the managed fields of the field manager. #517 claims it with the objects for joining, and #518 and #519 extend the list of objects the test allows with the add-on objects they add. |
 | CP-156 | envtest | Deletes a `ControlPlane` object with a fake `WorkloadClients` that fails every call, and with the objects for joining in place, and checks that the deletion completes and the objects stay. |
+| CP-160, CP-161 | envtest | Reads the add-on objects in the API server of envtest and compares the fields that the requirements name: images and versions, the network of the node, tolerations, the mode and `clusterCIDR`, the server and the authority of the kubeconfig, the Service and its address and ports, the Corefile parsed into its zones and its `forward`, and the RBAC objects. What kube-proxy and CoreDNS do with them is CP-162. |
+| CP-162 | end-to-end of node pools (#529) | With two nodes and flannel: a client Pod on one node reaches an agnhost Service, with TCP and UDP, served from both nodes, resolves the names of the requirement, an external name that the node resolves, and calls `https://kubernetes.default.svc` with its ServiceAccount. Until #529, the pull request of #518 does the same by hand on the local dev machine and says so. |
+| CP-163 | envtest | The fake `ManagementAddresses` returns an address inside `spec.serviceCIDR`, then inside `spec.podCIDR`: no add-on object is written, the objects for joining are, and the condition says which. An add-on object written before stays as it is. Then the address moves out, and the objects come within the bound. |
+| CP-170 | envtest | As CP-016 with the common name of CP-170, and the Secret is added to the tests of CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104, and to the check that it does not wait for the `Etcd` object. |
+| CP-171 | envtest and end-to-end | envtest reads the Pod template of the API server: the sidecar and its image, its arguments, the egress configuration, that the sidecar has no readiness probe, and the port of the Service. End to end connects to port 8132 under the endpoint name and verifies the certificate, and with the stand-in agent shows that the connections of CP-175 go through the tunnel. |
+| CP-172 | envtest and end-to-end | envtest compares the RBAC objects. End to end, a stand-in agent with a token of `kube-system/konnectivity-agent` and the audience is accepted, and one with another ServiceAccount, another audience, or no token is not. |
+| CP-173 | envtest and end-to-end of node pools (#529) | envtest compares the DaemonSet, its arguments, the projected token, the probe, and the RBAC objects. With nodes, the Pod of the agent on each node is ready, and is not ready while the servers are scaled away. |
+| CP-174 | end-to-end | With the stand-in agent connected, scales the control plane from two to three replicas and back. The stand-in is connected to every server within the bound, as the metrics of the servers and the requests through each replica show, and the Pods of the API server that were ready are the same Pods. |
+| CP-175 | end-to-end, and end-to-end of node pools (#529) | With the stand-in agent: the logs of a Pod on the stand-in kubelet, `pods/proxy`, `services/proxy`, a validating webhook that denies, and an APIService served by agnhost, each through both replicas, then each fails once the stand-in stops. With nodes: the same against real Pods and kubelets on two nodes. |
+| CP-180, CP-181 | envtest | Drives every row of the table with `Node` objects and the status of Pods, DaemonSets, and the Deployment, written by the test, and checks the reason, the order of the rows, and the message, including the waiting reason of a container and the limit of ten nodes. |
+| CP-182 | envtest | Measures the bound of one minute after a change of the status of a Pod, and the bound of CP-065 after the fake makes `Available` `False`. |
+| CP-190 | envtest | As CP-154: nothing is written while `Available` is `False`; then the add-on objects come within the bound; a deleted object and a changed field of the add-ons come back; a label of another manager stays; an object created before the operator is taken over. A test that changes the version constant and restarts the manager sees the new form. |
+| CP-192 | envtest | As CP-156, with the add-on objects in place. |
 
 The preconditions under "Background" of the specification are not verified automatically. The end-to-end test
 collects the logs of the Pods of the components when it fails.
@@ -716,7 +936,29 @@ last step of M4 that touches it, and then becomes `implemented` again.
    joining, and step 10 of the pass. Claims CP-131 and CP-150 to CP-156, and `kubeadm join --dry-run` in
    `TestControlPlane`. Its pull request also joins a node by hand, with the node image of #476 on the local dev
    machine, and says so. A change file. After this step, every requirement of the revision of M4 is claimed and
-   the specification is `implemented`, unless the revision of issue #513 has made it `approved` again.
+   the specification is `implemented`, unless the revision of issue #513 has made it `approved` again. It claims
+   CP-191, which replaces CP-155, for the objects for joining.
+
+The revision of issue #513 adds these steps. They start after #517, whose seam `WorkloadClients` and step 10 they
+extend:
+
+5. **kube-proxy and cluster DNS (#518),** after step 4. The add-on objects of kube-proxy and CoreDNS, the seam
+   `ManagementAddresses` and the variable `POD_IP` of the operator's Deployment, and the condition `AddonsReady`.
+   Claims CP-160, CP-161, CP-163, CP-190 and CP-192 for these objects, CP-180 to CP-182 for `AddonsReady`, and extends
+   the test of CP-191. Its pull request joins two nodes by hand with flannel on the local dev machine and shows
+   CP-162. A change file: the operator now installs kube-proxy and CoreDNS, and a deployment manifest changes.
+6. **The tunnel (#519),** after step 4, in parallel with step 5. One or two pull requests:
+   1. The server side: the Secret of CP-170, the sidecar, the egress configuration, and the port of the Service.
+      Claims CP-170 and CP-171. Once this is merged, every connection of the API server into the workload cluster
+      needs an agent, and `kubectl logs` and `exec` fail until the next step, so the two are merged in the same
+      release.
+   2. The agents: their add-on objects, the identity of the servers in the workload cluster, and the condition
+      `TunnelReady`. Claims CP-172 to CP-175 with the stand-in agent in `TestControlPlane`, and CP-180 to CP-182,
+      CP-190, and CP-192 for these objects.
+   A change file, which lists the new permissions in the workload cluster. Steps 5 and 6 both extend step 10, the
+   status, and the test of CP-191: whichever is merged second rebases on the other.
+7. **With nodes (#529),** the end-to-end test of node pools claims CP-162, CP-173, and CP-175 with real nodes and
+   flannel. After it, every requirement of both revisions of M4 is claimed, and the specification is `implemented`.
 
 The version of D16 (decision 43) moves when the end-to-end tests first boot a node image, in the end-to-end test of
 node pools (issue #529): `controlPlaneVersion` of `test/e2e` becomes the version in the tag of that image, for
@@ -785,7 +1027,28 @@ What follows from the numbers:
 
 ## Risks
 
-The risks of the revision of M4 come first.
+The risks of the revision of issue #513 come first.
+
+- **Counting servers through Leases (decision 68)** was not run in #508, which used `--server-count`. If the agents of
+  `v0.37.3` do not connect to a new server within the bound of CP-174, or the servers cannot keep their Leases through
+  the endpoint, the fallback is `--server-count` set to `spec.replicas`, which restarts the API servers when
+  `spec.replicas` changes. That breaks CP-080, so #519 reports it and stops instead of choosing it.
+- **The stand-in agent.** CP-171 to CP-175 are tested in `TestControlPlane` with an agent in a Pod of the management
+  cluster. If the API server refuses `pods/proxy` to a Pod whose status the test wrote, or the webhook and the
+  APIService need more than a Service with a hand-written EndpointSlice, those parts move to #529.
+- **Requests that bypass the tunnel.** The addresses of the stand-in are in the Pod network of the management
+  cluster, which the API server could reach without the tunnel. The test tells the two apart only by stopping the
+  stand-in agent. If a request still succeeds then, the egress configuration does not cover it, which is a failure of
+  CP-171, not of the test.
+- **Agents that are not created.** A webhook of the workload cluster that blocks the Pods of `kube-system` keeps the
+  agents from being created while no agent is connected. The specification makes it a precondition; the condition
+  `TunnelReady` then says that a node has no Pod of the agent, but not why. The events of the DaemonSet say why, and
+  a later revision can carry them into the message.
+- **The tests of M3 that count conditions.** A test that expects exactly the conditions of CP-064 sees two more once
+  `Available` is `True`. Such a test changes with #518 and #519 because the specification changed, not to make it
+  pass, and the pull request says so.
+
+The risks of the revision of issue #512:
 
 - **`kubeadm join --dry-run` in a Pod.** The checks of CP-150 to CP-153 with kubeadm itself assume that a dry run of
   `kubeadm join`, with the preflight errors ignored, gets past the discovery and the reading of `kubelet-config`
