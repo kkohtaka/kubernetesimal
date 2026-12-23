@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # etcd clusters
@@ -38,8 +38,13 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - The network plugin of the cluster delivers traffic between a Pod and a virtual machine that is attached to the Pod
   network with KubeVirt's bridge binding. Not every plugin does, see
   [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md).
-- `spec.imagePersistentVolumeClaimRef` names a PersistentVolumeClaim in the namespace of the `Etcd` object that holds
-  a disk image that meets the [requirements on an image](#requirements-on-an-image).
+- The boot image (see [Terms](#terms)) meets the [requirements on an image](#requirements-on-an-image).
+- A PersistentVolumeClaim that `spec.imagePersistentVolumeClaimRef` or `spec.bootImage.persistentVolumeClaim` names is
+  in the namespace of the `Etcd` object, holds the disk image as KubeVirt expects of a PersistentVolumeClaim that a
+  virtual machine boots from, and can be used by several virtual machines at the same time.
+- A containerDisk that `spec.bootImage.containerDisk.image` names is a container image in the layout that KubeVirt
+  expects of a containerDisk: one disk image, in `qcow2` or raw format, under `/disk/`. The nodes of the Kubernetes
+  cluster can pull it with the credentials that they have; pull Secrets cannot be set.
 - The virtual machines can download from `github.com`.
 
 ### Requirements on an image
@@ -68,6 +73,12 @@ it, which included a default user `fedora` that may use `sudo` without a passwor
 - A member is **ready** when its own etcd answers a health check.
 - The **cluster Service** is the Service that has the name of the `Etcd` object.
 - The **client certificate** is the certificate in the Secret `api-client-<name>`.
+- The **boot image** of an `Etcd` object is the image that its specification names for the virtual machines: the
+  PersistentVolumeClaim that `spec.imagePersistentVolumeClaimRef` or `spec.bootImage.persistentVolumeClaim` names, by
+  its name, or the containerDisk that `spec.bootImage.containerDisk.image` names, by its reference. The boot image
+  **changes** when the specification comes to name a PersistentVolumeClaim with another name, another reference of a
+  containerDisk, or a source of the other kind. Which of the two fields names a PersistentVolumeClaim is not part of
+  the boot image.
 - The **name of a member** is the name under which it appears in the member list of the cluster.
 - The **host key** of an SSH server is the key with which it proves its identity to a client during the key
   exchange, before the client authenticates.
@@ -99,12 +110,26 @@ objects are in the namespace of that object.
 - **ETCD-002**: An `Etcd` object that is created without `spec.replicas` gets one replica.
 - **ETCD-003**: Creating or updating an `Etcd` object is rejected when `spec.version` is not a semantic version of the
   form `MAJOR.MINOR.PATCH`, such as `3.5.6`. The error names the field `spec.version`.
-- **ETCD-004**: Creating or updating an `Etcd` object is rejected when `spec.imagePersistentVolumeClaimRef.name` is
-  missing or empty. The error names the field.
+- **ETCD-004**: Creating or updating an `Etcd` object is rejected when `spec.imagePersistentVolumeClaimRef` is set and
+  its `name` is missing or empty. The error names the field.
 - **ETCD-005**: Creating or updating an `Etcd` object is rejected when `spec.replicas` is less than one. The error
   names the field `spec.replicas`.
-- **ETCD-006**: The defaults of ETCD-001 and ETCD-002 and the rejections of ETCD-003 to ETCD-005 also apply while the
-  operator is not running.
+- **ETCD-006**: The defaults of ETCD-001 and ETCD-002 and the rejections of ETCD-003 to ETCD-005, ETCD-007, and
+  ETCD-008 also apply while the operator is not running.
+- **ETCD-007**: Creating or updating an `Etcd` object is rejected when it sets neither or both of
+  `spec.imagePersistentVolumeClaimRef` and `spec.bootImage`. The message of the error names both fields. It is also
+  rejected when `spec.bootImage` is set and does not set exactly one of `containerDisk` and `persistentVolumeClaim`.
+  That error names the field `spec.bootImage`.
+- **ETCD-008**: Creating or updating an `Etcd` object is rejected when `spec.bootImage.containerDisk.image` is set and
+  is not a container image reference by digest: a repository, optionally followed by `:` and a tag, followed by
+  `@sha256:` and 64 lower-case hexadecimal digits, such as `quay.io/containerdisks/ubuntu:26.04@sha256:<64 digits>`,
+  or when it is longer than 512 characters. A reference by tag alone, such as `quay.io/containerdisks/ubuntu:26.04`,
+  is rejected. It is also rejected when `spec.bootImage.persistentVolumeClaim` is set and its `name` is missing or
+  empty. The error names the field. These are the rules of NP-002 and NP-003 of the
+  [node pool specification](../nodepool/spec.md), because the field has the same type.
+- **ETCD-009**: Updating an `Etcd` object may change between `spec.imagePersistentVolumeClaimRef` and
+  `spec.bootImage`, and within `spec.bootImage` from one kind of source to the other, to any value that ETCD-004,
+  ETCD-007, and ETCD-008 accept.
 
 ### Credentials
 
@@ -142,9 +167,12 @@ objects are in the namespace of that object.
   etcd cluster: every member reports the same cluster identifier, and the member list of the cluster has exactly N
   entries.
 - **ETCD-021**: Every member runs the etcd version of `spec.version`.
-- **ETCD-022**: The virtual machine of a member boots from a copy of the image in the PersistentVolumeClaim of
-  `spec.imagePersistentVolumeClaimRef`. The operator does not write to that PersistentVolumeClaim, and several
-  members use it at the same time.
+- **ETCD-022**: When `spec.imagePersistentVolumeClaimRef` or `spec.bootImage.persistentVolumeClaim` names a
+  PersistentVolumeClaim, the virtual machine of a member boots from a copy of the image in that PersistentVolumeClaim.
+  The operator does not write to that PersistentVolumeClaim, and several members use it at the same time.
+- **ETCD-027**: When `spec.bootImage.containerDisk.image` is set, the virtual machine of a member boots from the image
+  of that reference, pulled by its digest. What a member writes to its boot disk is not written to the image, and
+  several members boot from the same image at the same time.
 - **ETCD-023**: When `spec.loginPasswordSecretKeySelector` is set, the login user of ETCD-120 can log in on the
   console of the virtual machine of a member that is not an earlier member with the password in that Secret key.
   When it is not set, the operator sets no password for any user of such a member. An earlier member keeps the
@@ -262,9 +290,9 @@ write fails, and when both parts write at the same time.
 
 ### Changing the version or the image
 
-- **ETCD-060**: When `spec.version`, `spec.imagePersistentVolumeClaimRef`, or `spec.loginPasswordSecretKeySelector`
-  changes, the operator replaces every member with a new one that is built from the changed specification. When it
-  has finished, the cluster has `spec.replicas` members again, all of them new.
+- **ETCD-060**: When `spec.version`, the boot image, or `spec.loginPasswordSecretKeySelector` changes, the operator
+  replaces every member with a new one that is built from the changed specification. When it has finished, the
+  cluster has `spec.replicas` members again, all of them new.
 - **ETCD-061**: During the replacement the operator adds a new member and waits until it is ready before it removes
   an old one. The cluster never has fewer than `spec.replicas` ready members because of the replacement, and never
   more than `spec.replicas` plus one members.
@@ -279,6 +307,14 @@ write fails, and when both parts write at the same time.
   other member of the cluster is ready, whether it replaces members or `spec.replicas` has been decreased. A member
   that is not ready is removed before its replacement is added only when a ready member remains. Deleting the `Etcd`
   object is not affected, see ETCD-070 and ETCD-071.
+
+- **ETCD-067**: An update of an `Etcd` object that moves the name of a PersistentVolumeClaim from
+  `spec.imagePersistentVolumeClaimRef` to `spec.bootImage.persistentVolumeClaim`, or back, and changes nothing else,
+  does not change the boot image. No member is replaced or removed, and no virtual machine is created again, because
+  of it.
+- **ETCD-068**: When the operator is upgraded from a version that did not have `spec.bootImage`, the members of the
+  clusters that exist are kept. No member is replaced or removed, and no virtual machine is created again, because of
+  the upgrade.
 
 ETCD-066 does not apply before the cluster has become ready for the first time, because a cluster that has never been
 ready holds no data. Without this exception, a first member that cannot become ready under the original
@@ -409,6 +445,46 @@ upgrade has no earlier members.
   sets it on an `Etcd` object. It becomes optional so that the part of the operator that checks health can write its
   own fields without the phase, which it does not own (ETCD-111).
 
+- `spec.bootImage` is added to the `Etcd` kind (ETCD-007 to ETCD-009, ETCD-027), an optional field of the type that
+  the [node pool specification](../nodepool/spec.md#api-changes) defines for `spec.bootImage` of the `NodePool` kind,
+  unchanged. Exactly one of:
+  - `containerDisk.image` (string, required in `containerDisk`): a container image reference by digest, as ETCD-008
+    says. At most 512 characters.
+  - `persistentVolumeClaim.name` (string, required in `persistentVolumeClaim`, not empty): the name of a
+    PersistentVolumeClaim in the namespace of the `Etcd` object, of the type `LocalPersistentVolumeClaimReference`
+    that `spec.imagePersistentVolumeClaimRef` has.
+- `spec.imagePersistentVolumeClaimRef` is no longer required. A CEL rule on `spec` requires exactly one of it and
+  `spec.bootImage` (ETCD-007). Every object that was valid before is still valid, because it sets
+  `spec.imagePersistentVolumeClaimRef` and cannot set `spec.bootImage`. The field stays until the API is promoted to
+  `v1beta1`, as the owner decided (decision 2 of the [node pool plan](../nodepool/plan.md#decided-by-the-owner)).
+- The internal kinds `EtcdNodeDeployment`, `EtcdNodeSet`, and `EtcdNode` get an optional field for the reference of a
+  containerDisk, and their `imagePersistentVolumeClaimRef` is no longer required, as the plan describes.
+
+All validation of `spec.bootImage` is declarative: an OpenAPI pattern for the reference, and CEL rules for "exactly
+one of". None of these changes is incompatible in the sense of `make api-check`.
+
+```yaml
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Etcd
+spec:
+  bootImage:
+    containerDisk:
+      image: quay.io/containerdisks/ubuntu:26.04@sha256:<64 digits>
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Etcd
+spec:
+  bootImage:
+    persistentVolumeClaim:
+      name: ubuntu-26-04
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Etcd
+spec:
+  imagePersistentVolumeClaimRef:   # as before, until v1beta1
+    name: ubuntu-26-04
+```
+
 ETCD-120 to ETCD-125 change no API: the login user is created through the cloud-config that the operator already
 gives each virtual machine, and its name is fixed.
 
@@ -430,9 +506,31 @@ which is what server-side apply uses.
 ETCD-120 to ETCD-125 need no new permission: the operator already creates and reads the Secret that holds the
 cloud-init data of a member.
 
+ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 need no new permission: a containerDisk volume of a
+VirtualMachineInstance needs none, and the operator already creates VirtualMachineInstances.
+
 ## Differences from the current behavior
 
-The code meets every requirement above, and each of them is claimed by a test that passes. The end-to-end tests of
+The code meets every requirement above but those of `spec.bootImage`, and each of them is claimed by a test that
+passes.
+
+| Requirement | Today |
+|---|---|
+| ETCD-004 | `spec.imagePersistentVolumeClaimRef` is required, so an object without it is rejected. |
+| ETCD-006 | Covers ETCD-007 and ETCD-008, which do not exist yet. |
+| ETCD-007 to ETCD-009 | The `Etcd` kind has no field `spec.bootImage`. |
+| ETCD-022 | Holds for `spec.imagePersistentVolumeClaimRef` only. |
+| ETCD-027 | Members boot only from a PersistentVolumeClaim. |
+| ETCD-060 | Holds for `spec.imagePersistentVolumeClaimRef` only. |
+| ETCD-067 | Holds trivially, as there is only one field. |
+| ETCD-068 | No version with `spec.bootImage` exists yet. |
+
+ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
+revised, on 2026-12-23 for issue #506, when `Etcd` got the boot image of the node pools, as the owner had decided on
+2026-12-19 (decision 2 of the [node pool plan](../nodepool/plan.md#decided-by-the-owner)), together with the rows of
+the table above.
+
+The end-to-end tests of
 ETCD-023, ETCD-120, and ETCD-122 run on the reference image since 2026-12-22, when the end-to-end tests and the sample
 moved to it, which was the second step of the plan for issue #473.
 
@@ -489,6 +587,11 @@ on them staying this way.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
   members do not have.
 - Nothing prevents changing `spec.version` to a lower version, which etcd does not support.
+- When the containerDisk of `spec.bootImage` cannot be pulled, the virtual machine of a member does not start and
+  the member does not become ready. The status of the `Etcd` object does not say why; the events and the status of
+  the VirtualMachineInstance do.
+- When the contents of a PersistentVolumeClaim of the boot image are overwritten in place, the operator does not
+  notice, and members that are created afterwards boot the new contents. Use a new claim with a new name.
 - The virtual machines cannot be live-migrated, because they are attached to the Pod network with KubeVirt's bridge
   binding.
 
@@ -501,5 +604,6 @@ on them staying this way.
 ## Open questions
 
 None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
-overruled. The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
+overruled: for issue #506, decisions 21 to 23. The owner decided that `Etcd` gets `spec.bootImage` next to
+`spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20). The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
 default user of the image is not created, on 2026-12-19 for issue #473 (decisions 18 and 19).

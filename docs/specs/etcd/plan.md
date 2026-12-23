@@ -159,6 +159,29 @@ the owner's to overrule before the specification is approved.
     earlier members, until they are all gone. Removing that knowledge is a change of this specification of its own,
     after a release whose notes say that earlier members have to be replaced first.
 
+20. **`Etcd` gets `spec.bootImage`, and it excludes `spec.imagePersistentVolumeClaimRef` (ETCD-007 to ETCD-009,
+    ETCD-027).** Decided by the owner on 2026-12-19 for issue #475, recorded as decision 2 of the
+    [node pool plan](../nodepool/plan.md#decided-by-the-owner): the field has the type of `spec.bootImage` of the
+    node pools, unchanged, and `spec.imagePersistentVolumeClaimRef` stays, as the other way to name a
+    PersistentVolumeClaim, until the promotion to `v1beta1` removes it. The two exclude each other. Issue #506
+    specifies and implements it.
+21. **Moving a claim from one field to the other replaces no member (ETCD-067).** Decided while drafting for issue
+    #506, and the owner's to overrule. The image is the same, so a replacement would only cost time and risk, and it
+    would make the move to `spec.bootImage`, which `v1beta1` will require, a rollout of every cluster. The operator
+    therefore gives the internal kinds the same value for both fields, so their template does not change.
+22. **An upgrade of the operator replaces no member (ETCD-068).** Decided while drafting for issue #506, and the
+    owner's to overrule. The name of an `EtcdNodeSet` is a hash of its template, and adding a field to the template
+    changes that hash unless the hash leaves the new field out while it is empty. Without ETCD-068, the upgrade to
+    the version that adds `spec.bootImage` would roll every cluster at a time that nobody chose, which decision 19
+    rejects for the login user.
+23. **The end-to-end tests and the sample boot from the containerDisk, and no longer import it (ETCD-027).** Decided
+    while drafting for issue #506, which asks for it, and the owner's to overrule. The step of the workflow `main`
+    and of `hack/e2e/local.sh` that runs `hack/e2e/image.sh` goes away, so the end-to-end tests no longer need the
+    Containerized Data Importer. That step is in `.github/workflows/main.yaml`, a guardrail: the approval of this
+    plan is the request to change it, in the pull request that implements it, which says so. `hack/e2e/image.sh`
+    stays for the probes that still use a PersistentVolumeClaim (`node-image-probe`, `controlplane-probe`). A
+    PersistentVolumeClaim stays covered by the envtest tests of ETCD-022; no end-to-end test boots from one any more.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -653,6 +676,64 @@ time; the same check passed for each of the three members. etcdadm, its download
 the host keys, and the OpenSSH 10.2 server of the image worked as they do on Fedora. Step 2 below repeats this with
 the login user, in CI.
 
+### The boot image (ETCD-004, ETCD-006 to ETCD-009, ETCD-022, ETCD-027, ETCD-060, ETCD-067, ETCD-068)
+
+**The type.** `api/v1alpha1/bootimage_types.go` gets `BootImage` and `ContainerDiskSource` exactly as the
+[node pool plan](../nodepool/plan.md#the-api-np-001-to-np-005) writes them, with the CEL rule for "exactly one of"
+on `BootImage` and the pattern and the maximum length on `ContainerDiskSource.Image`. The node pools have not added
+them yet, so this issue does, and the node pools use them (issue #506, "Related"). `EtcdSpec` gets:
+
+```go
+// +kubebuilder:validation:XValidation:rule="has(self.imagePersistentVolumeClaimRef) != has(self.bootImage)",message="exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage must be set"
+type EtcdSpec struct {
+    ...
+    // +optional
+    ImagePersistentVolumeClaimRef *LocalPersistentVolumeClaimReference `json:"imagePersistentVolumeClaimRef,omitempty"`
+    // +optional
+    BootImage *BootImage `json:"bootImage,omitempty"`
+    ...
+}
+```
+
+The pointer makes `has()` meaningful. The `MinLength` of `LocalPersistentVolumeClaimReference.Name` keeps ETCD-004 and
+gives the second half of ETCD-008. The rule on `spec` reports the path `spec`, so its message names both fields, as
+ETCD-007 asks. The callers that read `spec.ImagePersistentVolumeClaimRef.Name` today, the `Etcd` controller and the
+envtest harness, follow the pointer.
+
+**The internal kinds.** `EtcdNodeSpec` gets `ContainerDiskImage string` (`json:"containerDiskImage,omitempty"`),
+and its `ImagePersistentVolumeClaimRef` becomes `+optional` with `omitempty`, keeping its type. The `Etcd` controller
+builds the template of the `EtcdNodeDeployment` from the boot image: the name of the claim, from whichever of the two
+fields names it, goes into `ImagePersistentVolumeClaimRef`, and the reference of a containerDisk into
+`ContainerDiskImage`. A move of a claim from one field to the other therefore leaves the template as it is (ETCD-067),
+and every change of the boot image changes the template, which starts the rollout of ETCD-060 as it does today.
+`k8s/etcdnode` gets `WithContainerDiskImage` next to `WithImagePersistentVolumeClaim`, and the `EtcdNodeSet`
+controller passes both down.
+
+**The hash (ETCD-068).** `computeHash` in `controllers/etcdnodedeployment` hashes the template with go-spew, which
+prints every field of the struct, also an empty one, so a new field changes the hash of every existing template and
+renames its `EtcdNodeSet`. `computeHash` therefore hashes a copy of the template in the shape it had before, without
+`ContainerDiskImage`, and writes the reference into the hasher after it only when it is not empty. The values that
+`TestComputeHashIsStable` pins stay as they are, and the test gets a case with a containerDisk, whose hash differs
+from the one without.
+
+**The virtual machine.** `k8s/vmi` gets `WithContainerDiskVolumeSource(image string)`, next to
+`WithEphemeralVolumeSource`, which adds the boot volume as a `containerDisk` volume with that image and the same disk
+on the `virtio` bus. The `EtcdNode` controller picks one by the field of its spec that is set. KubeVirt pulls the
+image by the reference as it is, so by its digest, and a containerDisk volume is ephemeral, which gives ETCD-027.
+
+**The end-to-end tests and the sample.** `test/e2e/etcd_test.go` reads the reference from the `FROM` line of
+`hack/e2e/boot-image/Dockerfile`, which stays the one place where the reference image is pinned and the one that
+Dependabot updates, and names it in `spec.bootImage.containerDisk.image`, tag and digest as they are, since the
+pattern of ETCD-008 accepts both. `hack/e2e/image.sh` and the step that runs it leave the end-to-end run (decision
+23), and the comments of the Dockerfile, `hack/e2e/reset.sh`, and `hack/e2e/local.sh` follow.
+`config/samples/kubernetesimal_v1alpha1_etcd.yaml` names the same reference in `spec.bootImage` and drops the
+manifest of CDI from its comment. `README.md` shows `spec.bootImage` and says that
+`spec.imagePersistentVolumeClaimRef` still works.
+
+**The API check.** `make api-check` reports nothing: a field that is no longer required, an added optional field,
+and a CEL rule are not among the changes it looks for, and every existing object passes the rule. The pull request
+lists the changes of the API for the owner anyway.
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -713,6 +794,11 @@ writing the status of the objects the operator creates.
 | ETCD-121 | envtest and unit test | The fake command runner records the user of every call, for setting up and for the leave script. The `ssh` package tests that its test server sees the user that it is given. |
 | ETCD-123 | envtest | Builds a cluster of three members, stops the manager, removes the annotation of the login user from the user data Secrets, so that the members look like earlier members, and starts the manager again. Checks that the UIDs of the virtual machines and of the `EtcdNode` objects stay the same, and that no member is added or removed, for longer than a reconciliation takes. |
 | ETCD-124, ETCD-023 | envtest | As ETCD-123, but one member is not set up yet when the manager stops: the fake KubeVirt keeps its virtual machine from running, and the `Etcd` object names a login password Secret. After the restart it is set up with the user `fedora`, and becomes ready. The user data Secret of every earlier member is then compared with a copy taken before the restart: its data is unchanged, so its cloud-config still sets the password of ETCD-023 for the default user `fedora` and creates no login user. Then `spec.replicas` is decreased, and the leave script of an earlier member is run as `fedora`. |
+| ETCD-004, ETCD-006 to ETCD-009 | envtest | Schema tests in `api/v1alpha1`, with no manager running, which gives ETCD-006: neither field, both fields, a `bootImage` with neither or both sources, a reference by tag alone, one with an upper-case digest, one of 513 characters, and an empty claim name are rejected with the field in the error; a tag with a digest, a registry with a port, and a nested repository are accepted, and so is each change of ETCD-009 on an existing object. |
+| ETCD-022, ETCD-027 | envtest | The VirtualMachineInstance of a member has the expected boot volume: an ephemeral volume on the claim, for each of the two fields, or a `containerDisk` volume with exactly the reference, for three members at once. |
+| ETCD-027 | end-to-end | Every end-to-end test boots from the containerDisk of the reference image. The test of ETCD-020 claims it. |
+| ETCD-060, ETCD-067 | envtest | Changing the boot image from a claim to a containerDisk, from one reference to another, and back to a claim replaces every member, as the existing test of ETCD-060 counts them. Moving a claim from one field to the other keeps the UIDs of the virtual machines and of the `EtcdNode` objects, and adds and removes no member, for longer than a reconciliation takes. |
+| ETCD-068 | unit test and envtest | `TestComputeHashIsStable` keeps its pinned values and claims ETCD-068, with a new case for a containerDisk. An envtest test builds a cluster, records the names of its `EtcdNodeSet` objects and the UIDs of its virtual machines, restarts the manager, and checks that they are unchanged; the upgrade itself is the stable hash, since the test runs one build. |
 | ETCD-125 | envtest | Continues the test of ETCD-123: `spec.replicas` is increased, and the new member has a cloud-config as in ETCD-120 and ETCD-122 and is set up as the login user. A second case changes `spec.version`, and every new member is set up as the login user. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
@@ -789,9 +875,19 @@ specification. The specification stays `approved` until the second of them sets 
 Step 2 depends on step 1, because the operator cannot log in to an Ubuntu image before it creates its own user.
 
 Also in M2, the owner decided on issue #475 that `Etcd` gets the same type of boot source as the node pools,
-`spec.bootImage`, in a revision of this specification that comes together with the login user, and that
-`spec.imagePersistentVolumeClaimRef` stays until `v1beta1`. That is an API change, so it is a revision of its own and
-not part of this one. The requirements on an image above are written for any boot source, and do not change with it.
+`spec.bootImage`, and that `spec.imagePersistentVolumeClaimRef` stays until `v1beta1` (decision 20). Issue #506 does
+it in two pull requests, after the reference image:
+
+1. **This revision.** ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068, and the revised ETCD-004, ETCD-006,
+   ETCD-022, and ETCD-060. Only documents. Label: `skip-changelog`. It sets the specification to `approved`.
+2. **The implementation.** The tests of the rows above, committed first. Then the `BootImage` type, the fields of
+   `Etcd` and of the internal kinds, the hash, the containerDisk volume in `k8s/vmi`, and the end-to-end tests and
+   the sample on the containerDisk, without the import (decision 23). The pull request lists the API changes and the
+   change of `.github/workflows/main.yaml`. A change file of the kind `Added` that names `spec.bootImage` and says
+   that `spec.imagePersistentVolumeClaimRef` keeps working until `v1beta1`. Sets the specification to
+   `implemented`.
+
+The requirements on an image above are written for any boot source, and do not change with it.
 
 After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
 which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue
