@@ -644,7 +644,7 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   | `AddonsReady`, `TunnelReady` | `False` | `AddressRangeOverlap` | A management address is in a range, as CP-163 says. The message names the address and the field. |
   | `AddonsReady`, `TunnelReady` | `False` | `NoNodes` | The workload cluster has no node. |
   | `AddonsReady` | `False` | `KubeProxyNotReady` | A node has no ready Pod of the DaemonSet `kube-proxy`. |
-  | `AddonsReady` | `False` | `ClusterDNSNotReady` | No Pod of the Deployment `coredns` is ready. |
+  | `AddonsReady` | `False` | `ClusterDNSNotReady` | No Pod of the Deployment `coredns` is ready. One ready Pod is enough for `True`: cluster DNS then answers. |
   | `AddonsReady` | `True` | `AddonsReady` | None of the above. |
   | `TunnelReady` | `False` | `AgentsNotReady` | A node has no ready Pod of the DaemonSet `konnectivity-agent`. |
   | `TunnelReady` | `True` | `AgentsReady` | None of the above. |

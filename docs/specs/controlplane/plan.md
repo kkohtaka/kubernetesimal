@@ -378,7 +378,10 @@ Two of the decisions that the owner adopted for issue #495 on 2026-12-22 shape t
     #508 asked that the reason why agents do not connect be visible without the tunnel: CP-181 puts the waiting reason
     of their containers into the message, read from the API server, which does not need the tunnel.
 72. **`NoNodes` is its own reason**, so that a workload cluster without nodes, the normal state before a node pool
-    exists, does not look like a failure of kube-proxy or of the tunnel.
+    exists, does not look like a failure of kube-proxy or of the tunnel. **`ClusterDNSNotReady` means that no replica
+    of `coredns` is ready**, not fewer than two: one ready replica answers every query at the DNS address, so cluster
+    DNS works, and the second replica is for availability. CP-162 waits for both replicas only so that its test does
+    not race a replica that is still starting.
 
 **Numbers**
 
