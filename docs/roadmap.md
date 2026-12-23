@@ -163,9 +163,9 @@ Both hold: the end-to-end tests of CP-053, CP-070, and CP-071 run in CI for ever
   [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
 - A tunnel from the API server into the cluster it serves, such as konnectivity, which the conformance tests need when
   the control plane runs as Pods in the management cluster (ADR 0006).
-- Kubernetes conformance tests against a cluster the operator created. Which tool runs them,
-  [hydrophone](https://github.com/kubernetes-sigs/hydrophone) or [Sonobuoy](https://sonobuoy.io), is decided in
-  this milestone.
+- Kubernetes conformance tests against a cluster the operator created, run with
+  [hydrophone](https://github.com/kubernetes-sigs/hydrophone)
+  ([ADR 0012](adr/0012-conformance-tests-run-with-hydrophone.md)).
 - In CI, every pull request runs a short smoke subset of the `[Conformance]` tests, such as those of Pods, Services,
   DNS, and RBAC, in a job of its own next to the end-to-end tests of etcd and of the control plane (D13 of
   [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)). The full run is scheduled on a self-hosted runner on
@@ -248,7 +248,6 @@ move back to a management cluster. This is stage 2 of self-hosting
 | Decision | Needed by | Recorded in |
 |---|---|---|
 | Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io), after the experiment that [ADR 0007](adr/0007-cluster-api-conformance.md) asks for | Start of M4 | An ADR |
-| Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
 | How the control plane moves between the management cluster and the self-hosted cluster | Start of M7 | An ADR |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
@@ -263,6 +262,7 @@ which requires a network plugin that supports it (the [etcd specification](specs
 virtual machine are a contract, with reference images that this repository names, tests, and, for nodes, builds and
 publishes ([ADR 0009](adr/0009-os-images-of-the-virtual-machines.md)), that the operator replaces etcdadm by
 configuring etcd, issuing the certificates of members, and changing the membership itself, with a guest that fetches
-etcd with a pinned checksum unless its image has it ([ADR 0010](adr/0010-what-replaces-etcdadm.md)), and that the
+etcd with a pinned checksum unless its image has it ([ADR 0010](adr/0010-what-replaces-etcdadm.md)), that the
 scheduled full conformance run uses a just-in-time runner in a throwaway virtual machine on the local dev machine,
-started by a timer there ([ADR 0011](adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md)).
+started by a timer there ([ADR 0011](adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md)), and that
+hydrophone runs the conformance tests ([ADR 0012](adr/0012-conformance-tests-run-with-hydrophone.md)).
