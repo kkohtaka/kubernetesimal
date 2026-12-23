@@ -263,8 +263,9 @@ them shape this revision, and are repeated here with what follows from them.
     (CP-154).** An object of the workload cluster cannot have an owner reference to an object of the management
     cluster, so the rules of CP-100 to CP-104 do not fit there. An object for joining that someone created first is
     taken over, as kubeadm overwrites it on `kubeadm init phase upload-config`, and fields that others add are kept,
-    so that the keys of the bootstrap signer (CP-122) and labels survive. The operator writes nothing while the API
-    server does not answer, so a workload cluster that is down never holds up the operator.
+    so that the keys of the bootstrap signer (CP-122) and labels survive. Reconciling a `ControlPlane` object writes
+    nothing while the API server does not answer, so a workload cluster that is down never holds up the control plane.
+    What other kinds, such as node pools, do then is for their own specifications to say (decision 73).
 53. **The status says nothing about the objects for joining.** A node that starts to join before they exist fails
     discovery and is retried by the node pool, and the next pass of the operator writes them. A condition can be added
     later without breaking anyone, if the specification of node pools needs one. CP-155, now CP-191 (decision 73),
@@ -389,9 +390,12 @@ Two of the decisions that the owner adopted for issue #495 on 2026-12-22 shape t
     edited.** CP-155 said that the operator writes nothing but the objects for joining, which the add-ons make false.
     No test claimed it, so CP-191 replaces it, and #517 claims CP-191 for the objects that exist at that time.
     CP-191 is limited to what reconciling a `ControlPlane` object writes, identified by its field manager: node pools
-    also write into the workload cluster, and what they write is for the specification of node pools to say. No
-    other requirement changes: CP-170 extends the rules of the Secrets to the new Secret as CP-141 does, CP-180 adds
-    conditions without changing the table of CP-064, and CP-192 extends CP-156.
+    also write into the workload cluster, and what they write is for the specification of node pools to say. The last
+    sentence of CP-154 is limited in the same way: while `Available` is `False`, reconciling a `ControlPlane` object
+    writes nothing into the workload cluster, and what other kinds do then is for their specifications to say. It
+    meant the control plane all along, and no test claims CP-154 yet. No other requirement changes: CP-170 extends
+    the rules of the Secrets to the new Secret as CP-141 does, CP-180 adds conditions without changing the table of
+    CP-064, and CP-192 extends CP-156.
 
 ## Design
 

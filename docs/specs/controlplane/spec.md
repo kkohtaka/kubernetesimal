@@ -543,8 +543,11 @@ its ClusterRoleBinding, have the same name unless the requirement says otherwise
   one minute after the object is deleted or a field for joining is changed. It leaves the other fields of these
   objects as they are, such as the keys `jws-kubeconfig-<id>` of CP-122 and labels and annotations that others add.
   An object for joining that exists before the operator writes it, such as one that a user created, is treated the
-  same way: its fields for joining are overwritten, and its other fields are left. While `Available` is `False`, the
-  operator writes nothing into the workload cluster, and nothing of the control plane waits for these objects.
+  same way: its fields for joining are overwritten, and its other fields are left. While `Available` is `False`,
+  reconciling the `ControlPlane` object writes nothing into the workload cluster, and nothing of the control plane
+  waits for these objects. What the operator does in the workload cluster for other kinds while `Available` is
+  `False` is for the specification of each such kind to say, such as the
+  [specification of node pools](../nodepool/spec.md).
 - ~~**CP-155**~~: Removed, superseded by CP-191, which adds the add-on objects and leaves what other kinds write to
   their own specifications. No test claimed it.
 - **CP-156**: Deleting a `ControlPlane` object makes no request to the API server of its workload cluster, and does
