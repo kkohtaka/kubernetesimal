@@ -14,9 +14,9 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 |---|---|---|
 | [M0](#m0-revive-the-foundation) | The project builds, CI is green, and the guardrails for AI-assisted development exist. | Done |
 | [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | In progress: ETCD-120 to ETCD-125 of the etcd specification are not implemented |
-| [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | In progress; the rest comes before M4 |
+| [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | In progress; the rest gates the end-to-end tests of node pools and the conformance runs of M4 |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
-| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | In progress |
+| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | In progress: experiments, decision records, and specifications; the end-to-end tests of node pools and the conformance runs wait for M2 |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Not started |
 | [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
@@ -97,6 +97,11 @@ milestone that is not built yet, such as replacing etcdadm, the CA private key o
 and persistent disks, moves to before M4. This is decision D1 of the
 [plan of the control plane](specs/controlplane/plan.md#decisions).
 
+That work gates what runs on etcd for long: the end-to-end tests of node pools and the conformance runs of M4.
+Experiments, decision records, and specifications of M4 start before it. Rotation is the one part that M4 does not
+need technically; it stays before M4, and is the first to move if time is short. This is decision D4 of the
+breakdown of M4 ([#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
+
 **Exit criteria:**
 
 - No virtual machine holds the CA private key.
@@ -144,24 +149,29 @@ Both hold: the end-to-end tests of CP-053, CP-070, and CP-071 run in CI for ever
 **Goal:** Worker nodes join, and the cluster passes Kubernetes conformance.
 
 - Node pools of virtual machines, reusing the Deployment, Set, and Node structure of the etcd layer.
-- Nodes that join the cluster by themselves.
+- Nodes that join the cluster by themselves, that is, without the user: the operator runs the join (D3 of
+  [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
 - The node image, as [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md) decides: the requirements on it in
   the specification of node pools, a boot source that can be a containerDisk next to a PersistentVolumeClaim, and a
   workflow of this repository that builds the image weekly, signs it, and publishes it to `ghcr.io`. An experiment
   measures pulling and booting it on a hosted runner first. The end-to-end and conformance tests run on the
   published image.
 - Replacing the nodes of a node pool when its image changes, with drain.
-- A network plugin, so that nodes become ready.
+- A network plugin, so that nodes become ready. The operator installs kube-proxy, cluster DNS, and the agents of the
+  tunnel with the control plane, and the user installs the network plugin (D8 of
+  [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
 - A tunnel from the API server into the cluster it serves, such as konnectivity, which the conformance tests need when
   the control plane runs as Pods in the management cluster (ADR 0006).
 - Kubernetes conformance tests against a cluster the operator created. Which tool runs them,
   [hydrophone](https://github.com/kubernetes-sigs/hydrophone) or [Sonobuoy](https://sonobuoy.io), is decided in
   this milestone.
 - In CI, every pull request runs a short smoke subset of the `[Conformance]` tests, such as those of Pods, Services,
-  DNS, and RBAC. The full run is scheduled on a self-hosted runner on the local dev machine instead: it takes one to
-  two hours and needs at least two schedulable nodes, which does not fit GitHub-hosted runners. The self-hosted
-  runner runs scheduled jobs only, never the code of a pull request, so the end-to-end tests of pull requests stay on
-  GitHub-hosted runners as [ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md) decides.
+  DNS, and RBAC, in a job of its own next to the end-to-end tests of etcd and of the control plane (D13 of
+  [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)). The full run is scheduled on a self-hosted runner on
+  the local dev machine instead: it takes one to two hours and needs at least two schedulable nodes, which does not fit
+  GitHub-hosted runners. The self-hosted runner runs scheduled jobs only, never the code of a pull request, so the
+  end-to-end tests of pull requests stay on GitHub-hosted runners as
+  [ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md) decides.
 
 **Exit criteria:**
 
