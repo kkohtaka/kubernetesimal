@@ -329,11 +329,12 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
   operator creates a new one for the next attempt.
 - **NP-084**: A node joins only an API server whose certificate the cluster authority of its control plane signed: the
   node trusts the certificate in `cluster-info` (CP-150) only when it is the certificate of that authority. A node
-  whose `cluster-info` names another authority does not join, as NP-085 says of a failed join.
+  whose `cluster-info` names another authority does not join, and the operator treats that as a failed join
+  (NP-085).
 - **NP-085**: When `kubeadm join` fails, the operator tries again, after at least 30 seconds and at most 5 minutes,
   for as long as the node exists. Before each attempt after the first, it undoes in the virtual machine what the
-  previous attempt changed, as `kubeadm reset` does. A failed join does not make the node fail the check of NP-020, and the operator removes no node because its
-  join failed.
+  previous attempt changed, as `kubeadm reset` does. A failed join does not make the node fail the check of NP-020,
+  and the operator removes no node because its join failed.
 - **NP-086**: The virtual machine of every node has the login user, created by cloud-init from the cloud-config that
   the operator gives the virtual machine. The public key in `ssh-publickey` of the Secret `<name>-ssh-keypair` is the
   only key in the authorized keys of the login user, the login user can run any command as `root` with `sudo` without
@@ -375,9 +376,8 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
 ### A node whose virtual machine is lost
 
 - **NP-100**: Within one minute after the virtual machine of a node is lost, the operator starts to remove the node,
-  unless NP-070 holds it back.
-  It does not start the virtual machine again. While the node is being removed, the operator creates a new node in
-  its place as NP-090 says, from the current `spec.bootImage`.
+  unless NP-070 holds it back. It does not start the virtual machine again. While the node is being removed, the
+  operator creates a new node in its place as NP-090 says, from the current `spec.bootImage`.
 - **NP-101**: When a node whose virtual machine is lost has joined, the operator drains it as NP-040 and NP-041 say
   of a node that is not ready, and then deletes its `Node` object. When it has not joined, the operator removes it
   without a drain.
@@ -387,8 +387,8 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
 ### Deleting a node pool
 
 - **NP-110**: When a `NodePool` object is deleted, the operator removes all of its nodes, draining every node that has
-  joined as NP-040 to NP-043 say, and deletes the Secrets of NP-087 and NP-088 and the bootstrap tokens of NP-081
-  that still exist. It drains the nodes at the same time, not one after the other. The `NodePool` object is gone only
+  joined as NP-040 to NP-043 say, and deletes the Secrets `<name>-ssh-keypair`, `<node>-userdata`, and
+  `<node>-ssh-host-keypair` and the bootstrap tokens of NP-081 that still exist. It drains the nodes at the same time, not one after the other. The `NodePool` object is gone only
   after the virtual machines of all of its nodes are gone. An object that the operator does not own is not deleted,
   as NP-134 says.
 - **NP-111**: While the `NodePool` object is being deleted and its control plane is not available, the operator
