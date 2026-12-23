@@ -164,8 +164,8 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)).
   agent**, or **agent**, runs on each node of the workload cluster, connects to the servers, and opens the connections
   that they ask for. An agent is **connected** to a server while it holds a connection that the server accepted.
 - The **add-on objects** are the objects of the workload cluster that CP-160, CP-161, CP-172, and CP-173 describe.
-  The **objects of the operator in the workload cluster** are the objects for joining (CP-150 to CP-153) and the
-  add-on objects.
+  The **objects of the control plane in the workload cluster** are the objects for joining (CP-150 to CP-153) and
+  the add-on objects.
 - The **management addresses** are the address of the Pod of the operator, the address of the Service `kubernetes` of
   the namespace `default` of the management cluster, and the addresses of the name servers that the Pod of the
   operator uses.
@@ -545,7 +545,8 @@ its ClusterRoleBinding, have the same name unless the requirement says otherwise
   An object for joining that exists before the operator writes it, such as one that a user created, is treated the
   same way: its fields for joining are overwritten, and its other fields are left. While `Available` is `False`, the
   operator writes nothing into the workload cluster, and nothing of the control plane waits for these objects.
-- ~~**CP-155**~~: Removed, superseded by CP-191, which adds the add-on objects. No test claimed it.
+- ~~**CP-155**~~: Removed, superseded by CP-191, which adds the add-on objects and leaves what other kinds write to
+  their own specifications. No test claimed it.
 - **CP-156**: Deleting a `ControlPlane` object makes no request to the API server of its workload cluster, and does
   not wait for it. The objects for joining stay in the etcd cluster, as CP-092 says of all objects of the workload
   cluster.
@@ -668,9 +669,13 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   deleted or a field of the add-ons is changed, while `Available` is `True`; and over an object that exists before the
   operator writes it, whose other fields it leaves. When a release of the operator changes an add-on object, such as
   a version of the table of the add-ons, the operator writes the new form within one minute after it starts.
-- **CP-191**: The operator creates, changes, and deletes no object of the workload cluster other than the objects of
-  the operator in the workload cluster. Every object of the workload cluster whose `metadata.managedFields` has an
-  entry of the operator is one of them. The Leases that the konnectivity servers write are theirs, not the operator's.
+- **CP-191**: Reconciling a `ControlPlane` object creates, changes, and deletes no object of the workload cluster
+  other than the objects of the control plane in the workload cluster. Every object of the workload cluster whose
+  `metadata.managedFields` has an entry of the field manager `kubernetesimal-controlplane-reconciler`, under which the
+  operator reconciles `ControlPlane` objects, is one of them. This requirement does not limit what the operator writes
+  into the workload cluster for other kinds: the specification of each such kind, such as the
+  [specification of node pools](../nodepool/spec.md), says what it writes there. The Leases that the konnectivity
+  servers write are theirs, not the operator's.
 - **CP-192**: Deleting a `ControlPlane` object leaves the add-on objects in the etcd cluster, as CP-156 says of the
   objects for joining, and stops the konnectivity servers with the replicas of the API server.
 
