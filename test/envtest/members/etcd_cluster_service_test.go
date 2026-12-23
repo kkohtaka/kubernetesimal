@@ -206,7 +206,12 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 			Should(ConsistOf(endpoint{Address: vmAddress, Port: 2379, Ready: true}))
 
 		// From here on, only the status of the VirtualMachineInstance changes. The test checks that neither the Etcd
-		// object nor the EtcdNode changes meanwhile, so that no event of theirs can explain the updates.
+		// object nor the EtcdNode changes meanwhile, so that no event of theirs can explain the updates. The readiness
+		// of the member is still being written to them after the endpoint is listed: the EtcdNode gets the phase
+		// Running, and the Etcd object the ready replica, each in a pass of its own that can come seconds later.
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
+			Should(HaveField("Phase", kubernetesimalv1alpha1.EtcdNodePhaseRunning))
+		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(HaveField("ReadyReplicas", int32(1)))
 		versions, err := resourceVersions(ctx, e, node)()
 		Expect(err).NotTo(HaveOccurred())
 		Consistently(resourceVersions(ctx, e, node), 3*time.Second, time.Second).Should(Equal(versions))
