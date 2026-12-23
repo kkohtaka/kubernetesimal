@@ -15,13 +15,17 @@ It is the specification of milestone M3 of the [roadmap](../../roadmap.md), whos
 API server that the operator created. Milestone M4 revises it, so that a node can join the workload cluster: the
 control plane accepts bootstrap tokens, signs the certificates of kubelets, gives nodes ranges of Pod addresses,
 reaches kubelets, and publishes in the workload cluster what `kubeadm join` reads
-([issue #512](https://github.com/kkohtaka/kubernetesimal/issues/512)).
+([issue #512](https://github.com/kkohtaka/kubernetesimal/issues/512)). A second revision of M4 adds what a workload
+cluster needs beyond nodes that join: the operator installs kube-proxy and cluster DNS in the workload cluster, and
+runs a tunnel from the API server into it, so that the API server reaches Pods, Services, webhooks, and kubelets there
+([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)). The user installs the network plugin.
 
 ## Scope
 
 The `ControlPlane` kind of the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, and everything a user can
 observe as a result of creating, changing, and deleting one: its specification and status, the Secrets and the Service
-that belong to it, and the Kubernetes API that its API server serves.
+that belong to it, the Kubernetes API that its API server serves, and the objects that the operator writes into the
+workload cluster.
 
 In this specification, the **management cluster** is the cluster the operator runs in, and the **workload cluster** is
 the cluster whose control plane a `ControlPlane` object describes.
@@ -30,10 +34,12 @@ the cluster whose control plane a `ControlPlane` object describes.
 
 - **Nodes themselves.** This specification says what a control plane offers a node that joins, not how a node comes
   to exist. Creating the virtual machines of nodes, creating the bootstrap token that a node joins with, and running
-  `kubeadm join` belong to the [specification of node pools](../nodepool/spec.md). A network plugin, kube-proxy,
-  cluster DNS, and the tunnel from the API server into the workload cluster belong to a later revision of this
-  specification ([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)). Until they exist, a node that
-  joins does not become ready, and a Pod that is created in the workload cluster is never run.
+  `kubeadm join` belong to the [specification of node pools](../nodepool/spec.md).
+- **The network plugin.** The user installs it in the workload cluster (decision 57 of the
+  [plan](plan.md#decisions)), and what it must do is a precondition under
+  [What a workload cluster needs from its environment](#what-a-workload-cluster-needs-from-its-environment). Until one
+  is installed, a node that joins does not become ready, and a Pod that is created in the workload cluster is never
+  run. Whether a kind for a whole cluster installs one belongs to M5.
 - **The objects that run the components.** The components run as Pods in the management cluster
   ([ADR 0006](../../adr/0006-control-plane-as-pods-in-the-management-cluster.md)). The kinds, names, labels, and
   contents of the objects that run them are how the operator is built, not an interface. They may change, and a later
@@ -51,7 +57,9 @@ the cluster whose control plane a `ControlPlane` object describes.
   encryption of Secrets at rest, authentication other than by client certificate, service account token, and
   bootstrap token, the size of the range of Pod addresses of a node, the signers and the validity of the certificates
   that the controller manager signs, the contents of the objects of CP-150 to CP-153, and a cluster domain other than
-  `cluster.local` cannot be set.
+  `cluster.local` cannot be set. Nor can the add-ons be chosen or set: whether kube-proxy, CoreDNS, and the tunnel are
+  installed, their versions, the mode of kube-proxy, the configuration of CoreDNS, the number of its replicas, and the
+  contents of the add-on objects are fixed.
 - **Installing the operator.** See the [installation specification](../install/spec.md).
 - **Everything under [Known limitations](#known-limitations).**
 
@@ -68,15 +76,54 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - Pods of the management cluster resolve the names of its Services and reach its Services and the cluster Service of
   the `Etcd` object.
 - `spec.serviceCIDR` and `spec.podCIDR` do not overlap with the addresses of the Services, the Pods, and the nodes of
-  the management cluster.
+  the management cluster. CP-163 checks a part of this, the management addresses, and nothing more.
 - Pods of the management cluster reach the addresses that the nodes of the workload cluster report in their `Node`
   objects, on the port of their kubelet.
+- The images of the add-ons, as the table below lists them, exist, and the nodes of the management cluster can pull
+  `proxy-server`.
+
+### What a workload cluster needs from its environment
+
+These are preconditions too. When one does not hold, the requirements of CP-162 and CP-174 do not apply, and the
+behavior of the workload cluster is unspecified. The conditions of CP-180 still report what they see.
+
+- **A network plugin that the user installs.** It gives each Pod an address from the range of its node (CP-114), lets
+  Pods on different nodes reach each other by those addresses over a network that only routes the addresses of the
+  nodes, and translates the source address of traffic from a Pod to an address outside `spec.podCIDR` into the
+  address of the node. The operator is tested with flannel `v0.29.0` with the backend `vxlan` and `Network` set to
+  `spec.podCIDR` (decision 57 of the [plan](plan.md#decisions)). flannel's backend `host-gw` does not work on the
+  network of the virtual machines.
+- **The nodes.** Each node resolves the names of the Services of the management cluster with its own resolver, and
+  reaches the Services and the Pods of the management cluster. The virtual machines of the
+  [node pools](../nodepool/spec.md), on the Pod network of the management cluster, do. The nodes can pull the images of
+  `kube-proxy`, `coredns`, and `proxy-agent` of the table below.
+- **The ranges.** `spec.serviceCIDR` and `spec.podCIDR` do not overlap each other (CP-111), nor the ranges of the
+  management cluster, as the first list says. When they do, a workload cluster does not work at all: with an
+  overlapping range of Services, cluster DNS takes the address of the management cluster's DNS, and the nodes stop
+  resolving names.
+- **What a user does not change in the workload cluster.** The add-on objects (CP-160, CP-161, CP-172, CP-173) are
+  not changed or deleted for good: the operator writes them again (CP-190), and a change of a field that it writes
+  lasts less than a minute. No second kube-proxy and no second cluster DNS runs. No admission webhook with the
+  `failurePolicy` `Fail` matches the Pods, DaemonSets, or ServiceAccounts of the namespace `kube-system`: the API
+  server reaches every webhook of the workload cluster through the tunnel, so such a webhook keeps the agents of the
+  tunnel from being created while no agent is connected.
 
 The operator is tested with one Kubernetes version: the one in the tag of the node image that the end-to-end tests
 boot, which is also the version of its kubelet and kubeadm (decision 43 of the [plan](plan.md#decisions)). Until the
 end-to-end tests boot a node image, that version is `v1.37.0`, the version of the management cluster in the
 end-to-end tests. Any other version of the form that CP-002 accepts is taken as it is: nothing checks that it exists,
 that it is supported, or that the components of that version accept the arguments the operator gives them.
+
+The **versions of the add-ons** are these. Only kube-proxy follows `spec.version`. The others are fixed by the release
+of the operator: they are the versions that go with the tested Kubernetes version, and a release that changes one
+says so in its change file (decision 59 of the [plan](plan.md#decisions)).
+
+| Add-on | Image | Version |
+|---|---|---|
+| kube-proxy | `registry.k8s.io/kube-proxy` | `spec.version` |
+| CoreDNS | `registry.k8s.io/coredns/coredns` | `v1.14.6`, the one that kubeadm of the tested Kubernetes version installs |
+| konnectivity server | `registry.k8s.io/kas-network-proxy/proxy-server` | `v0.37.3` |
+| konnectivity agent | `registry.k8s.io/kas-network-proxy/proxy-agent` | `v0.37.3` |
 
 ### Terms
 
@@ -94,7 +141,8 @@ that it is supported, or that the components of that version accept the argument
 - The **objects with expected names** of a control plane are the objects that the operator creates under a name that
   is derived from the name of the `ControlPlane` object: the Secrets `<name>-ca`, `<name>-proxy`, `<name>-sa`,
   `<name>-apiserver-tls`, `<name>-front-proxy-client`, `<name>-apiserver-etcd-client`, `<name>-controller-manager`,
-  `<name>-scheduler`, `<name>-apiserver-kubelet-client`, and `<name>-kubeconfig`, the Service `<name>-apiserver`, and
+  `<name>-scheduler`, `<name>-apiserver-kubelet-client`, `<name>-konnectivity-server`, and `<name>-kubeconfig`, the
+  Service `<name>-apiserver`, and
   the objects that run the components, whatever their kinds and names are (see [Out of scope](#out-of-scope)).
 - An object is **owned by the operator** when its `metadata.ownerReferences` has an entry with `controller: true` that
   names the `ControlPlane` object. That is the entry the operator sets when it creates the object. An object without
@@ -111,6 +159,18 @@ that it is supported, or that the components of that version accept the argument
 - A **node** is a `Node` object of the workload cluster. The **address of a node** is the first entry of
   `status.addresses` of the type `InternalIP`, or of the type `ExternalIP` when there is no `InternalIP`, or of the
   type `Hostname` when there is neither, and its **kubelet port** is `status.daemonEndpoints.kubeletEndpoint.Port`.
+- The **tunnel** is konnectivity. A **konnectivity server** runs next to each replica of the API server, in the
+  management cluster, and the API server sends to it every connection into the workload cluster. A **konnectivity
+  agent**, or **agent**, runs on each node of the workload cluster, connects to the servers, and opens the connections
+  that they ask for. An agent is **connected** to a server while it holds a connection that the server accepted.
+- The **add-on objects** are the objects of the workload cluster that CP-160, CP-161, CP-172, and CP-173 describe.
+  The **objects of the operator in the workload cluster** are the objects for joining (CP-150 to CP-153) and the
+  add-on objects.
+- The **management addresses** are the address of the Pod of the operator, the address of the Service `kubernetes` of
+  the namespace `default` of the management cluster, and the addresses of the name servers that the Pod of the
+  operator uses.
+- The **DNS address** is the tenth address of `spec.serviceCIDR` after the network address, such as `10.96.0.10` for
+  `10.96.0.0/16`, the address that `clusterDNS` of CP-152 lists.
 
 ## Requirements
 
@@ -485,12 +545,134 @@ its ClusterRoleBinding, have the same name unless the requirement says otherwise
   An object for joining that exists before the operator writes it, such as one that a user created, is treated the
   same way: its fields for joining are overwritten, and its other fields are left. While `Available` is `False`, the
   operator writes nothing into the workload cluster, and nothing of the control plane waits for these objects.
-- **CP-155**: The operator creates, changes, and deletes no object of the workload cluster other than the objects for
-  joining. Every object of the workload cluster whose `metadata.managedFields` has an entry of the operator is an
-  object for joining.
+- ~~**CP-155**~~: Removed, superseded by CP-191, which adds the add-on objects. No test claimed it.
 - **CP-156**: Deleting a `ControlPlane` object makes no request to the API server of its workload cluster, and does
   not wait for it. The objects for joining stay in the etcd cluster, as CP-092 says of all objects of the workload
   cluster.
+
+### kube-proxy and cluster DNS
+
+In CP-160 and CP-161, an object of the namespace `kube-system` of the workload cluster is named without its
+namespace, and a ClusterRole and its ClusterRoleBinding have the same name unless the requirement says otherwise. "On
+every node" means that the DaemonSet tolerates every taint, so that it has a Pod on each node, whatever its taints.
+
+- **CP-160**: The workload cluster has the DaemonSet `kube-proxy`, which runs kube-proxy of the image and the version
+  of [the table of the add-ons](#what-a-control-plane-needs-from-its-environment) on every node, on the network of the
+  node. kube-proxy runs in the mode `iptables`, with `clusterCIDR` set to `spec.podCIDR`, and reads its configuration
+  from the ConfigMap `kube-proxy`. It reaches the API server at the endpoint, accepts only a server whose certificate
+  the cluster authority signed, and authenticates with a token of the ServiceAccount `kube-proxy`. The
+  ClusterRoleBinding `kubeadm:node-proxier` gives that ServiceAccount the ClusterRole `system:node-proxier`.
+- **CP-161**: The workload cluster has the Deployment `coredns` with two replicas, which runs CoreDNS of the image and
+  the version of the table of the add-ons with the ServiceAccount `coredns`, and the Service `kube-dns` of the type
+  `ClusterIP` with the DNS address and the ports `dns` (53, UDP), `dns-tcp` (53, TCP), and `metrics` (9153, TCP), which
+  selects the Pods of `coredns`. Its ConfigMap `coredns` has the key `Corefile`: CoreDNS answers for `cluster.local`,
+  `in-addr.arpa`, and `ip6.arpa` from the objects of the workload cluster, and forwards every other name to the name
+  servers of the node it runs on. The ClusterRole `system:coredns` allows `list` and `watch` on Services,
+  EndpointSlices, Pods, and Namespaces, and nothing else, and its ClusterRoleBinding gives it to that ServiceAccount.
+- **CP-162**: Once a network plugin is installed as the Background says, and both replicas of `coredns` are ready, a
+  Pod of the workload cluster on any node, with the default DNS policy:
+  - reaches a Service of the workload cluster at its address and port, with TCP and with UDP, and is answered by a Pod
+    that the Service selects, on the same node or on another;
+  - resolves `<service>.<namespace>.svc.cluster.local`, and `<service>` within its own namespace, to the address of a
+    Service of the workload cluster, and the name of a Pod behind a headless Service to the address of that Pod;
+  - resolves a name outside `cluster.local` that the name servers of its node resolve, to the same addresses;
+  - reaches the API server at `https://kubernetes.default.svc`, accepts its certificate with the `ca.crt` of its
+    ServiceAccount, and is authenticated with the token of its ServiceAccount.
+- **CP-163**: While `spec.serviceCIDR` or `spec.podCIDR` contains one of the management addresses, the operator writes
+  no add-on object into the workload cluster, and leaves the add-on objects that are already there as they are. The
+  condition of CP-180 says which address it is. The objects for joining are written as CP-154 says. Within one minute
+  after no management address is contained any more, such as after the operator moved to another Pod, the operator
+  writes the add-on objects as CP-190 says.
+
+### The tunnel
+
+- **CP-170**: The operator creates the Secret `<name>-konnectivity-server` of the type `Opaque`. Its `value` is a
+  kubeconfig as in CP-016, whose client certificate has the common name `system:konnectivity-server` and no
+  organization. The Secret is one of the Secrets that CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104 name, as
+  CP-141 says of the Secret of CP-140, and does not wait for the `Etcd` object.
+- **CP-171**: Each replica of the API server has a konnectivity server of the image and the version of the table of the
+  add-ons next to it, and sends to it every connection it makes to a kubelet, a Pod, a Service, a webhook, or an
+  aggregated API server of the workload cluster. The connections of CP-021 to the etcd cluster do not go through it.
+  The Service `<name>-apiserver` has, besides the port of CP-050, the port `konnectivity` on port 8132, on which the
+  konnectivity servers accept agents and present the certificate of CP-013. A replica of the API server is ready, as
+  CP-060 counts it, whether or not an agent is connected to its konnectivity server.
+- **CP-172**: A konnectivity server accepts an agent only when the agent presents a token of the ServiceAccount
+  `konnectivity-agent` of the namespace `kube-system` of the workload cluster with the audience
+  `system:konnectivity-server`, which the API server accepts. It checks the token with the identity of CP-170, which
+  the workload cluster gives what that needs: the ClusterRoleBinding `kubernetesimal:konnectivity-server` gives the
+  user `system:konnectivity-server` the ClusterRole `system:auth-delegator`, and the Role
+  `kubernetesimal:konnectivity-server` of `kube-system` allows that user `get`, `list`, `watch`, `create`, `update`,
+  and `delete` on Leases there, and nothing else, through a RoleBinding of the same name. An agent with any other token,
+  or with none, is not accepted.
+- **CP-173**: The workload cluster has the DaemonSet `konnectivity-agent` of the namespace `kube-system`, which runs
+  the agent of the image and the version of the table of the add-ons on every node, as CP-160 means it, on the network
+  of the node and with the name servers of the node, with the ServiceAccount `konnectivity-agent` and a token of the
+  audience `system:konnectivity-server`. The agent connects to the endpoint host on port 8132, accepts only a server
+  whose certificate the cluster authority signed, and names the address of its node, as the `Node` object reports
+  it, as the address it serves. Its Pod is ready while the agent is connected to at least one konnectivity server.
+  The Role `kubernetesimal:konnectivity-agent` of `kube-system` allows that ServiceAccount `get`, `list`, and `watch`
+  on Leases there, and nothing else, through a RoleBinding of the same name.
+- **CP-174**: Within one minute after a replica of the API server becomes ready, and within one minute after the Pod
+  of an agent becomes ready, that agent is connected to the konnectivity server of every ready replica of the API
+  server. That also holds after `spec.replicas` changes, without a replica of the API server being restarted for it,
+  so CP-080 still holds.
+- **CP-175**: While the agent of a node is connected to every konnectivity server, the API server reaches, through
+  the tunnel, whichever replica serves the request:
+  - the kubelet of that node, as CP-142 says, through the agent of that node;
+  - a Pod on any node, for `pods/proxy`;
+  - a Service of the workload cluster, for `services/proxy`;
+  - a validating or mutating admission webhook whose `clientConfig` names a Service of the workload cluster, which is
+    called for the requests it matches;
+  - an aggregated API server that an APIService names through a Service of the workload cluster, whose API the API
+    server then serves.
+
+  A connection to the address of a node goes through the agent of that node. Any other connection goes through any
+  agent.
+
+### Status of the add-ons and the tunnel
+
+- **CP-180**: Once the condition `Available` has been `True` for the first time, the `ControlPlane` object has the
+  conditions `AddonsReady` and `TunnelReady`, and keeps them. Before that, it has neither. CP-064 applies to them,
+  except that the `reason` of each is the one that the table below gives for its `type`, its `status`, and the first
+  case, from the top, that applies. "Every node" is every `Node` object of the workload cluster, and a Pod is ready
+  when its condition `Ready` is `True`.
+
+  | Condition | Status | Reason | Case |
+  |---|---|---|---|
+  | `AddonsReady`, `TunnelReady` | `False` | `Deleting` | Deletion of the `ControlPlane` object has been requested. |
+  | `AddonsReady`, `TunnelReady` | `False` | `WorkloadUnreachable` | The condition `Available` is `False`. |
+  | `AddonsReady`, `TunnelReady` | `False` | `AddressRangeOverlap` | A management address is in a range, as CP-163 says. The message names the address and the field. |
+  | `AddonsReady`, `TunnelReady` | `False` | `NoNodes` | The workload cluster has no node. |
+  | `AddonsReady` | `False` | `KubeProxyNotReady` | A node has no ready Pod of the DaemonSet `kube-proxy`. |
+  | `AddonsReady` | `False` | `ClusterDNSNotReady` | No Pod of the Deployment `coredns` is ready. |
+  | `AddonsReady` | `True` | `AddonsReady` | None of the above. |
+  | `TunnelReady` | `False` | `AgentsNotReady` | A node has no ready Pod of the DaemonSet `konnectivity-agent`. |
+  | `TunnelReady` | `True` | `AgentsReady` | None of the above. |
+
+- **CP-181**: When the reason is `KubeProxyNotReady` or `AgentsNotReady`, the message names each node, up to ten, that
+  has no ready Pod of the DaemonSet, and for each says why: that it has no Pod of the DaemonSet, the `reason` of the
+  waiting or terminated state of the container of that Pod, such as `ErrImagePull` or `CrashLoopBackOff`, or that the
+  container runs but the Pod is not ready. When the reason is `ClusterDNSNotReady`, the message says the same of the
+  Pods of `coredns`, and that a network plugin may be missing when no node is ready. The operator reads all of it from
+  the API server, without the tunnel.
+- **CP-182**: While the condition `Available` is `True`, the conditions of CP-180 show a change in the workload cluster
+  that changes their status, reason, or message within one minute. When `Available` becomes `False`, they become
+  `False` with the reason `WorkloadUnreachable` within the bound of CP-065. They do not change the condition
+  `Available`, and nothing of the control plane waits for them.
+
+### Writing the add-on objects
+
+- **CP-190**: The operator writes the add-on objects as CP-154 says of the objects for joining, with the fields that
+  the operator's entry in `metadata.managedFields` lists as its **fields of the add-ons**: within one minute after the
+  condition `Available` becomes `True` for the first time, unless CP-163 applies; again within one minute after one is
+  deleted or a field of the add-ons is changed, while `Available` is `True`; and over an object that exists before the
+  operator writes it, whose other fields it leaves. When a release of the operator changes an add-on object, such as
+  a version of the table of the add-ons, the operator writes the new form within one minute after it starts.
+- **CP-191**: The operator creates, changes, and deletes no object of the workload cluster other than the objects of
+  the operator in the workload cluster. Every object of the workload cluster whose `metadata.managedFields` has an
+  entry of the operator is one of them. The Leases that the konnectivity servers write are theirs, not the operator's.
+- **CP-192**: Deleting a `ControlPlane` object leaves the add-on objects in the etcd cluster, as CP-156 says of the
+  objects for joining, and stops the konnectivity servers with the replicas of the API server.
 
 ## API changes
 
@@ -511,6 +693,18 @@ The revision of M4 adds one field, `spec.podCIDR`, to the `ControlPlane` kind (d
   request that adds it records it in [`docs/api-breaking-changes.md`](../../api-breaking-changes.md).
 - No other kind and no other field changes.
 
+### The revision of issue #513: conditions and a port
+
+The revision of issue #513 adds no field and changes no field of the `ControlPlane` kind. It adds to what the API
+promises:
+
+- The condition types `AddonsReady` and `TunnelReady`, with the reasons of CP-180. They are part of the API, as the
+  types and reasons of CP-064 are. No printer column is added.
+- The port `konnectivity` (8132) of the Service `<name>-apiserver` (CP-171), next to `https` (6443).
+- The Secret `<name>-konnectivity-server` (CP-170), which joins the objects with expected names.
+
+`make api-check` has nothing to report for it: the CRD does not change.
+
 | Field | Type | Written by | Rules |
 |---|---|---|---|
 | `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH` (CP-002). Cannot be changed (CP-006). |
@@ -523,7 +717,7 @@ The revision of M4 adds one field, `spec.podCIDR`, to the `ControlPlane` kind (d
 | `status.initialization.controlPlaneInitialized` | boolean | The operator | Absent until `true` (CP-063). |
 | `status.version` | string | The operator | Absent until the API server answered (CP-061). |
 | `status.readyReplicas` | integer | The operator | CP-060. |
-| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available` and `NameConflict` (CP-064). |
+| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available` and `NameConflict` (CP-064), `AddonsReady` and `TunnelReady` (CP-180). |
 
 - The name of a `ControlPlane` object is limited as CP-008 says, by a rule in the schema.
 - All validation and the default are in the schema, as markers and CEL rules. There is no admission webhook.
@@ -531,7 +725,8 @@ The revision of M4 adds one field, `spec.podCIDR`, to the `ControlPlane` kind (d
 - `kubectl get controlplanes` prints the columns `Version` (`spec.version`), `Replicas` (`spec.replicas`), `Ready`
   (`status.readyReplicas`), `Available` (the status of the condition), and `Initialized`
   (`status.initialization.controlPlaneInitialized`).
-- The condition types `Available` and `NameConflict` and the reasons of CP-064 are part of the API.
+- The condition types `Available` and `NameConflict` and the reasons of CP-064, and the condition types `AddonsReady`
+  and `TunnelReady` and the reasons of CP-180, are part of the API.
 
 The etcd specification does not change. The operator reads the status of an `Etcd` object as that specification
 defines it (ETCD-013, ETCD-033, ETCD-041) and issues one more certificate from its authority (CP-015).
@@ -556,9 +751,9 @@ creates.
 
 In the workload cluster, the operator has no credentials other than the administrator's kubeconfig. Before M4 it used
 it for the requests of CP-061 and CP-062 only. From M4 on it also uses it to write the objects for joining
-(CP-150 to CP-155), which is the first time the operator writes into a workload cluster. The administrator's
-certificate is in the group `system:masters`, so no RBAC rule of the workload cluster is needed for it, and none
-limits it. The objects of CP-150 to CP-153 are permissions in the workload cluster that the operator grants to
+(CP-150 to CP-154, and CP-191), which is the first time the operator writes into a workload cluster. The
+administrator's certificate is in the group `system:masters`, so no RBAC rule of the workload cluster is needed for it,
+and none limits it. The objects of CP-150 to CP-153 are permissions in the workload cluster that the operator grants to
 others, and are listed here for that reason:
 
 | Granted to | What | Requirement |
@@ -568,6 +763,22 @@ others, and are listed here for that reason:
 | The joining group | Creating CertificateSigningRequests (`system:node-bootstrapper`), having those for a kubelet's client certificate approved automatically, and `get` on nodes | CP-131, CP-153 |
 | `system:nodes` | Having the renewal of a node's own client certificate approved automatically | CP-131, CP-153 |
 | The user `kube-apiserver-kubelet-client` | Everything on the API of kubelets (`system:kubelet-api-admin`) | CP-142, CP-153 |
+
+The revision of issue #513 changes no permission of the operator in the management cluster: the Secret of CP-170 is
+covered by the permissions on Secrets, the port of CP-171 by those on Services, and the konnectivity servers run in
+the Pods of the API server. The operator reads the Pods, the DaemonSets, the Deployments, and the nodes of the workload
+cluster for CP-180, and writes the add-on objects (CP-160, CP-161, CP-172, CP-173), with the administrator's
+kubeconfig as before. The add-on objects grant these permissions in the workload cluster:
+
+| Granted to | What | Requirement |
+|---|---|---|
+| The ServiceAccount `kube-system/kube-proxy` | What kube-proxy needs (`system:node-proxier`): reading Services, EndpointSlices, and nodes, and writing events | CP-160 |
+| The ServiceAccount `kube-system/coredns` | `list` and `watch` on Services, EndpointSlices, Pods, and Namespaces (`system:coredns`) | CP-161 |
+| The user `system:konnectivity-server` | Creating TokenReviews and SubjectAccessReviews (`system:auth-delegator`), and managing Leases of `kube-system` | CP-172 |
+| The ServiceAccount `kube-system/konnectivity-agent` | Reading Leases of `kube-system` | CP-173 |
+
+Beyond RBAC, the DaemonSets `kube-proxy` and `konnectivity-agent` run on the network of every node, and kube-proxy
+runs privileged, as in a kubeadm cluster.
 
 ## Known limitations
 
@@ -599,6 +810,11 @@ should rely on them staying this way.
   it signs itself, and requests for the signer `kubernetes.io/kubelet-serving` are not approved automatically
   (CP-131). Whoever can take over the address of a node can receive the requests of the API server for that node.
 - The client certificate of CP-140 may do everything on the API of every kubelet of the workload cluster.
+- Whoever can exec into the Pods of the API server, or read the Secret `<name>-apiserver-tls`, can act as a
+  konnectivity server toward the agents, and through an agent open connections to any address the node reaches. An
+  agent opens any connection that a konnectivity server asks for.
+- The client certificate of CP-170 may review the tokens and the permissions of every user of the workload cluster.
+- kube-proxy runs privileged on every node, and the agents run on the network of every node.
 
 **Resilience**
 
@@ -610,13 +826,25 @@ should rely on them staying this way.
   nothing in those objects matches. To start empty, create a new `Etcd` object.
 - When an update of the operator changes how the components are run, their replicas are replaced one at a time. With
   one replica that is an interruption.
+- Every connection of the API server into the workload cluster goes through the tunnel, the ones to kubelets too
+  (CP-171). While no agent is connected, `kubectl logs`, `exec`, `port-forward`, and every webhook and aggregated API
+  server of the workload cluster fail, and a webhook with the `failurePolicy` `Fail` rejects what it matches. While the
+  agent of a node is not connected, its kubelet cannot be reached. The condition `TunnelReady` says so (CP-180).
+- The agents depend on the name servers of the nodes, on the network of the management cluster, and on the API server.
+  They do not depend on kube-proxy, cluster DNS, or a network plugin of the workload cluster.
 
 **Function**
 
-- Nodes can join, but do not become ready, because the workload cluster has no network plugin, and has no kube-proxy
-  and no cluster DNS. Pods are not run, and the API server cannot reach webhooks or aggregated API servers that would
-  run in it. A later revision of this specification adds them
-  ([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)).
+- Nodes join, but become ready only once the user installs a network plugin. Until then, Pods other than those on the
+  network of the node are not run, and `coredns` is not ready (CP-180).
+- CP-163 sees only the management addresses. A range that overlaps the Pod or the Service range of the management
+  cluster elsewhere is not found, and the workload cluster then does not work, as the Background says.
+- Pods of the workload cluster cannot resolve the names of the management cluster, because CoreDNS answers for
+  `cluster.local` itself. They reach the management cluster by address. kubelet adds the search domains of the node to
+  each Pod, after those of the workload cluster, which costs lookups and shows the namespace of the virtual machine.
+- The configuration of CoreDNS and kube-proxy cannot be changed: the operator writes it again (CP-190).
+- CoreDNS and the konnectivity components keep their versions of the table of the add-ons whatever `spec.version` is.
+  For another Kubernetes version than the tested one, they may not fit.
 - The ranges of CP-114 have the prefix length 24, so `spec.podCIDR` with the prefix length `n` has room for
   2^(24−n) nodes at a time, from 4 for a /22 to 65536 for a /8. A node that is created when no range is left gets
   none, and the controller manager records an event of the reason `CIDRNotAvailable` for it.
@@ -641,10 +869,16 @@ claimed by a test that passes.
 | CP-132 | The controller manager gets no private key, so the part about the controller manager does not hold. The rest holds, and is checked by an envtest that claims no requirement. |
 | CP-140 to CP-142 | The Secret does not exist, and the API server has no certificate for kubelets. |
 | CP-150 to CP-154 | The operator writes nothing into the workload cluster. |
-| CP-155, CP-156 | Hold, since the operator writes nothing into the workload cluster, but no test claims them. |
+| CP-156 | Holds, since the operator writes nothing into the workload cluster, but no test claims it. |
+| CP-160 to CP-163 | The operator installs neither kube-proxy nor cluster DNS. |
+| CP-170 to CP-175 | There is no tunnel. The API server reaches kubelets directly, and no Pod, Service, webhook, or aggregated API server of the workload cluster. |
+| CP-180 to CP-182 | The conditions do not exist. |
+| CP-190, CP-192 | There are no add-on objects. |
+| CP-191 | Holds, since the operator writes nothing into the workload cluster, but no test claims it. |
 
 The rows were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes join (D2, D3, D9,
-and D16 there).
+and D16 there), and on 2026-12-23 for issue #513, from the decisions D8 and D10 there and the measurements of issue
+#508.
 
 ## Open questions
 
