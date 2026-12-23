@@ -249,7 +249,6 @@ move back to a management cluster. This is stage 2 of self-hosting
 |---|---|---|
 | Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io), after the experiment that [ADR 0007](adr/0007-cluster-api-conformance.md) asks for | Start of M4 | An ADR |
 | Which tool runs the conformance tests: hydrophone or Sonobuoy | During M4 | An ADR |
-| The self-hosted runner for the scheduled full conformance run, next to ADR 0003 | During M4 | An ADR |
 | How the control plane moves between the management cluster and the self-hosted cluster | Start of M7 | An ADR |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
@@ -262,6 +261,8 @@ Cluster API provider in M2 or M3 but takes over its conventions where they cost 
 which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md), approved in
 [#300](https://github.com/kkohtaka/kubernetesimal/pull/300)), that the requirements on the OS image of a
 virtual machine are a contract, with reference images that this repository names, tests, and, for nodes, builds and
-publishes ([ADR 0009](adr/0009-os-images-of-the-virtual-machines.md)), and that the operator replaces etcdadm by
+publishes ([ADR 0009](adr/0009-os-images-of-the-virtual-machines.md)), that the operator replaces etcdadm by
 configuring etcd, issuing the certificates of members, and changing the membership itself, with a guest that fetches
-etcd with a pinned checksum unless its image has it ([ADR 0010](adr/0010-what-replaces-etcdadm.md)).
+etcd with a pinned checksum unless its image has it ([ADR 0010](adr/0010-what-replaces-etcdadm.md)), and that the
+scheduled full conformance run uses a just-in-time runner in a throwaway virtual machine on the local dev machine,
+started by a timer there ([ADR 0011](adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md)).
