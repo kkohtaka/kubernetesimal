@@ -158,6 +158,7 @@ keys of the control plane, runs each component as Pods, exposes the API server w
   [installing the operator](docs/specs/install/spec.md).
 - [Decision records](docs/adr/README.md): why the project is built the way it is.
 - [Releasing](docs/releasing.md): how changes are described and how a version is released.
+- [Upgrading Kubernetes](docs/upgrading-kubernetes.md): how the project moves to a new Kubernetes minor version.
 
 ## Contributing
 

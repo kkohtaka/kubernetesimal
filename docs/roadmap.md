@@ -36,7 +36,8 @@ Done:
   workflows that publish a version. See [ADR 0002](adr/0002-releases.md) and [Releasing](releasing.md).
 - The dependencies updated: Kubernetes libraries, controller-runtime, KubeVirt, OpenTelemetry, Ginkgo v2, and Go
   itself ([#287](https://github.com/kkohtaka/kubernetesimal/issues/287)). Dependabot proposes every update again, with
-  the families grouped. See [ADR 0008](adr/0008-dependency-updates-after-the-planned-update.md).
+  the families grouped, except for new minor versions of the Kubernetes libraries. See
+  [ADR 0013](adr/0013-kubernetes-minor-versions-outside-dependabot.md).
 
 - A README that explains what the project is and how to try it.
 - The first release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0).
