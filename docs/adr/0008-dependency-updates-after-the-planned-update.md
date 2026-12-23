@@ -1,6 +1,6 @@
 # 0008. Dependency updates and vulnerability alerts after the planned update
 
-- Status: accepted
+- Status: superseded by 0013
 - Date: 2026-12-19
 
 ## Context

@@ -1,5 +1,5 @@
 # What Dependabot proposes, and what is done with its pull requests and alerts, is decided in
-# docs/adr/0008-dependency-updates-after-the-planned-update.md.
+# docs/adr/0013-kubernetes-minor-versions-outside-dependabot.md.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -31,6 +31,19 @@ updates:
       etcd:
         patterns:
           - "go.etcd.io/etcd/*"
+    # The libraries of a new Kubernetes minor version do not build until controller-runtime and controller-gen are
+    # released for it, and then need generated code and tool versions changed with them. They are updated by hand,
+    # as docs/upgrading-kubernetes.md describes. Patch releases are still proposed, and controller-runtime is not
+    # ignored: its pull request for a new minor version is the signal that the update can start.
+    ignore:
+      - dependency-name: "k8s.io/api"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "k8s.io/apiextensions-apiserver"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "k8s.io/apimachinery"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "k8s.io/client-go"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # An update of the golang builder image changes the Go version. Whoever merges it adds the matching "go" line of
   # go.mod to the same pull request, so that the tests and the image use one version of Go.
