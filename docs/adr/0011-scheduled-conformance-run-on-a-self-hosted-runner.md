@@ -1,6 +1,6 @@
 # 0011. The scheduled full conformance run: a just-in-time runner in a throwaway virtual machine on the local dev machine
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-23
 
 ## Context
@@ -83,10 +83,10 @@ is missing is a way to make sure that the one job is the conformance job.
 
 ## Decision
 
-Option 2, subject to the owner's confirmation in the pull request of this record, because it changes the triggers of
-D12. It keeps what D12 wanted, a run on GitHub with its logs and status there, and replaces the guarantee that GitHub
-cannot give with one that does not depend on GitHub's settings. If the owner does not accept it, option 3 is the
-fallback, as D12 already says.
+Option 2. It changes the triggers of D12, and accepting this record accepts that change. It keeps what D12 wanted,
+a run on GitHub with its logs and status there, and replaces the guarantee that GitHub cannot give with one that
+does not depend on GitHub's settings. Option 3 stays the fallback, as D12 already says, if option 2 turns out not to
+work.
 
 ### Isolation
 
