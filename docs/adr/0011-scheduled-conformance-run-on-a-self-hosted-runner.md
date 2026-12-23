@@ -83,10 +83,17 @@ is missing is a way to make sure that the one job is the conformance job.
 
 ## Decision
 
-Option 2. It changes the triggers of D12, and accepting this record accepts that change. It keeps what D12 wanted,
-a run on GitHub with its logs and status there, and replaces the guarantee that GitHub cannot give with one that
-does not depend on GitHub's settings. Option 3 stays the fallback, as D12 already says, if option 2 turns out not to
-work.
+Option 2, chosen by the owner in the pull request of this record. It changes the triggers of D12: the schedule
+moves from the workflow file to the timer, and only the checking workflow on hosted runners uses `schedule`. It keeps
+what D12 wanted, a run on GitHub with its logs and status there, and replaces the guarantee that GitHub cannot give
+with one that does not depend on GitHub's settings.
+
+The other options are rejected:
+
+- Option 1 lets any workflow run that names the fixed label take the runner.
+- Option 3, the fallback of D12, is no longer needed as one. It keeps the logs and the result outside of GitHub
+  Actions, and the timer would have to upload them and report a status itself.
+- Option 4 adds a cost and another vendor for a run that the local dev machine can do.
 
 ### Isolation
 
