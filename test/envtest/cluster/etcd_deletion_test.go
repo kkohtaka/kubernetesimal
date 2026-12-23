@@ -38,6 +38,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -64,7 +65,8 @@ const (
 )
 
 // changeVirtualMachines applies a change to every VirtualMachineInstance of a namespace, and writes the ones that
-// change says it changed.
+// change says it changed. A machine that someone else writes meanwhile, such as the fake KubeVirt starting a machine
+// that the operator has just created, is read again and changed again, so change must be safe to apply twice.
 func changeVirtualMachines(
 	ctx context.Context,
 	namespace string,
@@ -75,10 +77,17 @@ func changeVirtualMachines(
 		return err
 	}
 	for i := range vmis {
-		if !change(&vmis[i]) {
-			continue
-		}
-		if err := harness.K8sClient.Update(ctx, &vmis[i]); err != nil && !apierrors.IsNotFound(err) {
+		vmi := &vmis[i]
+		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(vmi), vmi); err != nil {
+				return err
+			}
+			if !change(vmi) {
+				return nil
+			}
+			return harness.K8sClient.Update(ctx, vmi)
+		})
+		if err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
 	}
