@@ -387,7 +387,9 @@ Two of the decisions that the owner adopted for issue #495 on 2026-12-22 shape t
 
 73. **The requirements of this revision are numbered from CP-160 on, and CP-155 is struck through rather than
     edited.** CP-155 said that the operator writes nothing but the objects for joining, which the add-ons make false.
-    No test claimed it, so CP-191 replaces it, and #517 claims CP-191 for the objects that exist at that time. No
+    No test claimed it, so CP-191 replaces it, and #517 claims CP-191 for the objects that exist at that time.
+    CP-191 is limited to what reconciling a `ControlPlane` object writes, identified by its field manager: node pools
+    also write into the workload cluster, and what they write is for the specification of node pools to say. No
     other requirement changes: CP-170 extends the rules of the Secrets to the new Secret as CP-141 does, CP-180 adds
     conditions without changing the table of CP-064, and CP-192 extends CP-156.
 
