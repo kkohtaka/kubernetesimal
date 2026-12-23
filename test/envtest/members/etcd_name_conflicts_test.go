@@ -662,10 +662,18 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 	It("[ETCD-102] adds, removes, and replaces no members of a cluster that runs while an object of the Etcd object "+
 		"is not owned", func() {
 		e, model := harness.NewEtcdWithModel(ctx, namespace)
-		model.Drive(harness.AnyMember, harness.SettledAt(ctx, model, e, 1, "3.5.1"))
-		members, err := componentNodes(ctx, e)()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(members).To(HaveLen(1))
+		// The operator replaces the first member of a new cluster once (ETCD-065), and it can do that after the cluster
+		// has become ready, so the test waits until that is over. The EtcdNode of the first member goes last, after
+		// its virtual machine.
+		model.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, model, e, 1, "3.5.1"))
+		Expect(model.Members()).To(HaveLen(1))
+		var members []string
+		Eventually(func() ([]string, error) {
+			var err error
+			members, err = componentNodes(ctx, e)()
+			return members, err
+		}, harness.Timeout, harness.Interval).Should(ConsistOf(model.Members()),
+			"the EtcdNodes are not the members of the cluster")
 
 		// The operator's Secret of the peer certificate is replaced by one that it does not own. The operator's
 		// writes of Secrets fail meanwhile, so that it cannot create its own again before the test's is there.
