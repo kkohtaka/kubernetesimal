@@ -35,14 +35,11 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
-	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 	"github.com/kkohtaka/kubernetesimal/pki"
 )
@@ -175,15 +172,8 @@ func (r *Reconciler) adminTLSConfig(
 	obj client.Object,
 	endpoint *kubernetesimalv1alpha1.APIEndpoint,
 ) (*tls.Config, error) {
-	name := obj.GetName() + adminKubeconfigSuffix
-	var secret corev1.Secret
-	if err := r.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: name}, &secret); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("the Secret %s does not exist", name)
-		}
-		return nil, fmt.Errorf("unable to get the Secret %s: %w", name, err)
-	}
-	if err := k8s_object.CheckOwned("Secret", &secret, obj); err != nil {
+	secret, err := r.ownedSecret(ctx, obj, obj.GetName()+adminKubeconfigSuffix)
+	if err != nil {
 		return nil, err
 	}
 	return tlsConfigOfKubeconfig(secret.Data[kubeconfigKey], endpoint.Host)

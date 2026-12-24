@@ -36,6 +36,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -126,6 +127,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.Get(ctx, req.NamespacedName, &cp); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.forgetNameConflict(req.NamespacedName)
+			r.WorkloadClients.Forget(types.NamespacedName{
+				Namespace: req.Namespace, Name: req.Name + adminKubeconfigSuffix,
+			})
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -207,6 +211,14 @@ func (r *Reconciler) doReconcile(
 	// answers (CP-062).
 	if !waiting {
 		r.observeAPIServer(ctx, obj, spec, status)
+		// The objects for joining are written while the control plane is Available, and nothing else waits for them.
+		// A failure is retried on the next pass (CP-154).
+		if meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
+			if joiningErr := r.writeObjectsForJoining(ctx, obj, spec); joiningErr != nil {
+				log.FromContext(ctx).Error(joiningErr,
+					"The objects for joining could not be written to the workload cluster.")
+			}
+		}
 	}
 	return status, err
 }
