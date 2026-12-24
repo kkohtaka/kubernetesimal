@@ -1116,7 +1116,10 @@ EOF`, name))
 }
 
 // waitForNodeRange waits until a Node object of the workload cluster has a range, and checks that spec.podCIDR and
-// spec.podCIDRs hold one network with the prefix length 24 inside controlPlanePodCIDR, which it returns.
+// spec.podCIDRs hold one network with the prefix length 24 inside controlPlanePodCIDR, which it returns. created is the
+// creation time of the node as the API server recorded it, cut to the second. The time since then is taken after the
+// range was read, so it is never shorter than the time the node waited for its range, and the check of one minute has
+// no slack.
 func waitForNodeRange(t *testing.T, admin clientPod, name string, created time.Time) netip.Prefix {
 	t.Helper()
 	cluster := netip.MustParsePrefix(controlPlanePodCIDR)
@@ -1139,13 +1142,13 @@ func waitForNodeRange(t *testing.T, admin clientPod, name string, created time.T
 			if network.Bits() != 24 || network.Masked() != network || !cluster.Contains(network.Addr()) {
 				t.Fatalf("the node %s has the range %s, want a /24 inside %s", name, network, cluster)
 			}
-			if since := time.Since(created); since > controlPlaneWithin+10*time.Second {
+			if since := time.Since(created); since > controlPlaneWithin {
 				t.Errorf("the node %s got its range %v after it was created, more than %v", name, since,
 					controlPlaneWithin)
 			}
 			return network
 		}
-		if time.Now().After(deadline.Add(10 * time.Second)) {
+		if time.Now().After(deadline) {
 			t.Fatalf("the node %s has no range %v after it was created: %s", name, controlPlaneWithin, raw)
 		}
 		time.Sleep(2 * time.Second)
