@@ -271,13 +271,27 @@ func verifyLoginUser(t *testing.T, name string, members []machine) {
 
 // consolePasswordScript runs on a member as the login user, and prints the entries of /etc/shadow, the user name and
 // the password field of each, and whether the password field of the login user is what crypt makes of
-// loginPassword with the salt of that field. perl is part of the reference image, and its crypt is the one of the C
-// library, which knows the hashes that the image uses. It also prints the day on which the account of the login user
-// expires, empty for never, and the status of its password that passwd -S reports.
+// loginPassword with the salt of that field. It calls crypt of the C library, which knows the hashes that the image
+// uses, from python3: every image that meets the contract has python3, since cloud-init runs on it, while perl is
+// missing from some, such as Fedora Cloud. It also prints the day on which the account of the login user expires,
+// empty for never, and the status of its password that passwd -S reports.
 const consolePasswordScript = `sudo -n cat /etc/shadow | cut -d: -f1-3 | sed 's/^/SHADOW=/'
 hash=$(sudo -n getent shadow ` + loginUser + ` | cut -d: -f2)
-if [ -n "${hash}" ] && perl -e 'exit(crypt($ARGV[0], $ARGV[1]) eq $ARGV[1] ? 0 : 1)' '` + loginPassword +
-	`' "${hash}"; then
+if [ -n "${hash}" ] && python3 -c '
+import ctypes, ctypes.util, sys
+for name in (ctypes.util.find_library("crypt"), "libcrypt.so.2", "libcrypt.so.1"):
+    try:
+        lib = ctypes.CDLL(name) if name else None
+    except OSError:
+        lib = None
+    if lib is not None:
+        break
+else:
+    sys.exit("no libcrypt was found")
+lib.crypt.restype = ctypes.c_char_p
+lib.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+sys.exit(0 if lib.crypt(sys.argv[1].encode(), sys.argv[2].encode()) == sys.argv[2].encode() else 1)
+' '` + loginPassword + `' "${hash}"; then
   echo "MATCHES=yes"
 else
   echo "MATCHES=no"
