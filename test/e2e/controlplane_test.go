@@ -675,6 +675,34 @@ func TestControlPlane(t *testing.T) {
 		verifyLeases(t, c)
 	})
 
+	t.Run("[CP-120] a bootstrap token for authentication is taken by every replica for system:bootstrap:<id> in "+
+		"system:bootstrappers, system:authenticated, and its extra groups; [CP-121] other bearer tokens of that "+
+		"form are answered with 401", func(t *testing.T) {
+		verifyBootstrapTokenAuthentication(t, c)
+	})
+
+	t.Run("[CP-122] the bootstrap tokens for signing sign cluster-info, following changes of the kubeconfig and of "+
+		"the tokens; [CP-123] an expired bootstrap token is deleted within two minutes, and the others stay",
+		func(t *testing.T) {
+			verifyBootstrapSigningAndCleaning(t, c)
+		})
+
+	t.Run("[CP-130] the controller manager signs an approved request of each signer with the cluster authority, "+
+		"including the client certificate of a kubelet requested with a bootstrap token, and nothing that is not "+
+		"approved", func(t *testing.T) {
+		verifySigning(t, c)
+	})
+
+	t.Run("[CP-133] the controller manager writes a token, ca.crt, and namespace into a Secret of a ServiceAccount, "+
+		"and every replica accepts the token", func(t *testing.T) {
+		verifyServiceAccountTokenSecrets(t, c)
+	})
+
+	t.Run("[CP-142] every replica of the API server reaches a kubelet at the internal address of its node with the "+
+		"certificate of <name>-apiserver-kubelet-client", func(t *testing.T) {
+		verifyKubeletClient(t, c)
+	})
+
 	t.Run("[CP-070] [CP-071] with two replicas, the loss of one Pod of each component in turn fails no request of a "+
 		"client that lists the Namespaces once a second later than 30 seconds after it, moves the Lease within one "+
 		"minute, and is replaced within five minutes", func(t *testing.T) {
