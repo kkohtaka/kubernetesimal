@@ -36,8 +36,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// These tests claim CP-001 to CP-008 of docs/specs/controlplane/spec.md. Every one of them also claims CP-007, which
-// says that the others hold while the operator is not running: in this suite it never runs.
+// These tests claim CP-001 to CP-008 and CP-110 to CP-113 of docs/specs/controlplane/spec.md. Every one of them also
+// claims CP-007 or CP-113, which say that the others hold while the operator is not running: in this suite it never
+// runs.
 //
 // The objects are built as unstructured data, so that a test decides which fields the request contains.
 
@@ -69,6 +70,7 @@ func validControlPlaneSpec() map[string]any {
 		"replicas":    int64(3),
 		"etcdRef":     map[string]any{"name": "example"},
 		"serviceCIDR": "10.96.0.0/16",
+		"podCIDR":     "10.244.0.0/16",
 	}
 }
 
@@ -87,8 +89,9 @@ func controlPlaneSpecWith(field string, value any) map[string]any {
 const immutableFieldMessage = "cannot be changed"
 
 // expectRejectedByValueRule expects that a request was refused as invalid, with a cause on the given field that is
-// not the rule of CP-006. An update that changes spec.version, spec.etcdRef, or spec.serviceCIDR is rejected by that
-// rule whatever the new value is, so only such a cause shows that the value itself was rejected.
+// not the rule of CP-006 or CP-112. An update that changes spec.version, spec.etcdRef, spec.serviceCIDR, or
+// spec.podCIDR is rejected by that rule whatever the new value is, so only such a cause shows that the value itself
+// was rejected.
 func expectRejectedByValueRule(err error, field string) {
 	ExpectWithOffset(1, err).To(HaveOccurred(), "the request was accepted")
 	ExpectWithOffset(1, apierrors.IsInvalid(err)).To(BeTrue(), "the request failed for another reason: %v", err)
@@ -103,6 +106,35 @@ func expectRejectedByValueRule(err error, field string) {
 		}
 	}
 	ExpectWithOffset(1, causes).NotTo(BeEmpty(), "no cause on %s other than the rule of CP-006: %v", field, err)
+}
+
+// overlapMessage is what the error of CP-111 says.
+const overlapMessage = "spec.podCIDR overlaps spec.serviceCIDR"
+
+// expectOverlapRejected expects that a request was refused as invalid with the error of CP-111: a cause on
+// spec.podCIDR that says that it overlaps spec.serviceCIDR.
+func expectOverlapRejected(err error) {
+	ExpectWithOffset(1, err).To(HaveOccurred(), "the request was accepted")
+	ExpectWithOffset(1, apierrors.IsInvalid(err)).To(BeTrue(), "the request failed for another reason: %v", err)
+	var status apierrors.APIStatus
+	ExpectWithOffset(1, errors.As(err, &status)).To(BeTrue(), "the error has no status: %v", err)
+	details := status.Status().Details
+	ExpectWithOffset(1, details).NotTo(BeNil(), "the error has no details: %v", err)
+	var causes []string
+	for _, cause := range details.Causes {
+		if cause.Field == "spec.podCIDR" && strings.Contains(cause.Message, overlapMessage) {
+			causes = append(causes, cause.Message)
+		}
+	}
+	ExpectWithOffset(1, causes).NotTo(BeEmpty(), "no cause on spec.podCIDR that says %q: %v", overlapMessage, err)
+}
+
+// controlPlaneSpecWithRanges returns a valid spec with the given Service range and Pod range.
+func controlPlaneSpecWithRanges(serviceCIDR, podCIDR string) map[string]any {
+	spec := validControlPlaneSpec()
+	spec["serviceCIDR"] = serviceCIDR
+	spec["podCIDR"] = podCIDR
+	return spec
 }
 
 // expectControlPlaneRejectedOnCreateAndUpdate expects that a ControlPlane object with the given spec can neither be
@@ -328,5 +360,116 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 				Expect(k8sClient.Create(ctx, newControlPlaneObjectNamed(name, validControlPlaneSpec()))).To(Succeed())
 			})
 		}
+	})
+
+	Describe("[CP-110] [CP-113] with a Pod range that is missing or not an IPv4 network from /8 to /22", func() {
+		It("[CP-110] [CP-113] is rejected without a Pod range", func() {
+			expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWith("podCIDR", nil), "spec.podCIDR")
+		})
+
+		for _, cidr := range []string{
+			"",
+			"10.244.0.0",
+			"10.244.0.0/",
+			"10.0.0.0/7",
+			"0.0.0.0/0",
+			"10.244.0.0/23",
+			"10.244.0.0/24",
+			"10.244.0.0/32",
+			"10.244.0.1/16",
+			"10.244.128.0/16",
+			"10.244.0.0/16/1",
+			"10.244.0.256/16",
+			"fd00::/48",
+			"fd00:10:244::/56",
+			" 10.244.0.0/16",
+			"10.244.0.0/16 ",
+			"not-a-network",
+		} {
+			It(fmt.Sprintf("[CP-110] [CP-113] is rejected with the Pod range %q", cidr), func() {
+				expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWith("podCIDR", cidr), "spec.podCIDR")
+			})
+		}
+
+		for _, cidr := range []string{"10.244.0.0/16", "11.0.0.0/8", "10.244.0.0/22", "192.168.0.0/16", "172.16.0.0/12"} {
+			It(fmt.Sprintf("[CP-110] [CP-113] is accepted with the Pod range %q", cidr), func() {
+				Expect(k8sClient.Create(ctx, newControlPlaneObject(controlPlaneSpecWith("podCIDR", cidr)))).
+					To(Succeed())
+			})
+		}
+	})
+
+	Describe("[CP-111] [CP-113] with a Pod range that overlaps the Service range", func() {
+		for _, ranges := range []struct {
+			description          string
+			serviceCIDR, podCIDR string
+		}{
+			{description: "the Service range inside the Pod range", serviceCIDR: "10.96.0.0/16", podCIDR: "10.0.0.0/8"},
+			{description: "the Service range at the end of the Pod range", serviceCIDR: "10.255.255.240/28",
+				podCIDR: "10.0.0.0/8"},
+			{description: "the Pod range inside the Service range", serviceCIDR: "10.96.0.0/12", podCIDR: "10.100.0.0/16"},
+			{description: "the Pod range at the end of the Service range", serviceCIDR: "10.96.0.0/12",
+				podCIDR: "10.111.252.0/22"},
+			{description: "equal ranges", serviceCIDR: "10.96.0.0/16", podCIDR: "10.96.0.0/16"},
+		} {
+			It(fmt.Sprintf("[CP-111] [CP-113] is rejected with %s, which the error says", ranges.description), func() {
+				spec := controlPlaneSpecWithRanges(ranges.serviceCIDR, ranges.podCIDR)
+
+				By("creating the object")
+				expectOverlapRejected(k8sClient.Create(ctx, newControlPlaneObject(spec)))
+
+				By("updating an object to it")
+				// An update that changes the ranges is also rejected by the rules of CP-006 and CP-112. The error of
+				// CP-111 has to be among the causes all the same.
+				object := newControlPlaneObject(validControlPlaneSpec())
+				Expect(k8sClient.Create(ctx, object)).To(Succeed())
+				object.Object["spec"] = spec
+				expectOverlapRejected(k8sClient.Update(ctx, object))
+			})
+		}
+
+		for _, ranges := range []struct {
+			description          string
+			serviceCIDR, podCIDR string
+		}{
+			{description: "the Pod range just before the Service range", serviceCIDR: "10.96.0.0/16",
+				podCIDR: "10.95.0.0/16"},
+			{description: "the Pod range just after the Service range", serviceCIDR: "10.96.0.0/16",
+				podCIDR: "10.97.0.0/16"},
+			{description: "the Service range just after a large Pod range", serviceCIDR: "11.0.0.0/28",
+				podCIDR: "10.0.0.0/8"},
+			{description: "the Service range just before a large Pod range", serviceCIDR: "9.255.255.240/28",
+				podCIDR: "10.0.0.0/8"},
+		} {
+			It(fmt.Sprintf("[CP-111] [CP-113] is accepted with %s", ranges.description), func() {
+				Expect(k8sClient.Create(ctx, newControlPlaneObject(
+					controlPlaneSpecWithRanges(ranges.serviceCIDR, ranges.podCIDR)))).To(Succeed())
+			})
+		}
+	})
+
+	Describe("[CP-112] [CP-113] when an update changes the Pod range", func() {
+		for _, podCIDR := range []string{"10.245.0.0/16", "10.244.0.0/15", "10.244.0.0/17"} {
+			It(fmt.Sprintf("[CP-112] [CP-113] rejects a change of spec.podCIDR to %q, which the error names", podCIDR),
+				func() {
+					object := newControlPlaneObject(validControlPlaneSpec())
+					Expect(k8sClient.Create(ctx, object)).To(Succeed())
+
+					object.Object["spec"] = controlPlaneSpecWith("podCIDR", podCIDR)
+					err := k8sClient.Update(ctx, object)
+					expectRejected(err, "spec.podCIDR")
+					Expect(err.Error()).To(ContainSubstring("spec.podCIDR " + immutableFieldMessage))
+					Expect(getControlPlaneSpec(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
+				})
+		}
+
+		It("[CP-112] [CP-113] accepts an update that keeps the Pod range", func() {
+			object := newControlPlaneObject(validControlPlaneSpec())
+			Expect(k8sClient.Create(ctx, object)).To(Succeed())
+
+			object.Object["spec"] = controlPlaneSpecWith("replicas", int64(5))
+			Expect(k8sClient.Update(ctx, object)).To(Succeed())
+			Expect(getControlPlaneSpec(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
+		})
 	})
 })
