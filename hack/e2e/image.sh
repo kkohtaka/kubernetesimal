@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Installs the Containerized Data Importer into the cluster of the current kubeconfig, and imports the boot image of
 # the etcd virtual machines into the namespace where the end-to-end tests of docs/specs/etcd create Etcd objects. See
-# hack/e2e/boot-image/Dockerfile for the image, hack/e2e/image.yaml for how it is imported, and the preconditions in
-# docs/specs/etcd/spec.md for what it has to be.
+# hack/e2e/boot-image/Dockerfile for the image, E2E_BOOT_IMAGE below for a second one, hack/e2e/image.yaml for how
+# it is imported, and the preconditions in docs/specs/etcd/spec.md for what it has to be.
 #
 # It runs after the operator is installed: the operator does not need the importer, see INST-002, only the Etcd
 # objects that the tests create need an image.
@@ -11,6 +11,11 @@
 # one pinned, it is imported again.
 #
 # Usage: image.sh
+#
+# Environment:
+#   E2E_BOOT_IMAGE  which boot image to import: empty for the reference image of hack/e2e/boot-image/Dockerfile, or
+#                   the name of a second image, whose Dockerfile is hack/e2e/boot-image-<name>/Dockerfile. Only
+#                   fedora exists; a scheduled workflow runs the end-to-end tests against it (issue #474).
 #
 # Needs kubectl.
 set -euo pipefail
@@ -43,12 +48,18 @@ if [ "${installed}" != "${CDI_VERSION}" ]; then
   exit 1
 fi
 
-# The image of the FROM line, which Dependabot keeps up to date.
-boot_image=$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*$/\1/p' hack/e2e/boot-image/Dockerfile)
-if [ -z "${boot_image}" ]; then
-  echo "hack/e2e/boot-image/Dockerfile names no image." >&2
+dockerfile=hack/e2e/boot-image${E2E_BOOT_IMAGE:+-${E2E_BOOT_IMAGE}}/Dockerfile
+if [ ! -r "${dockerfile}" ]; then
+  echo "E2E_BOOT_IMAGE=${E2E_BOOT_IMAGE:-} names no boot image: ${dockerfile} does not exist." >&2
   exit 1
 fi
+# The image of the FROM line, which Dependabot keeps up to date.
+boot_image=$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*$/\1/p' "${dockerfile}")
+if [ -z "${boot_image}" ]; then
+  echo "${dockerfile} names no image." >&2
+  exit 1
+fi
+echo "The boot image is ${boot_image}, from ${dockerfile}."
 # The importer does not take a reference with both a tag and a digest. The tag only tells Dependabot the version.
 if [[ "${boot_image}" == *@* ]]; then
   name=${boot_image%@*}
