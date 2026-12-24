@@ -112,8 +112,9 @@ ci-local: ## Optional: run the checks of CI on a pull request locally. See hack/
 	@hack/ci-local.sh
 
 # NODE_IMAGE_KUBERNETES_VERSION is the full Kubernetes version of the kubelet and kubeadm in the node image that
-# 'make node-image' builds. The tag of the image carries it.
-NODE_IMAGE_KUBERNETES_VERSION ?= v1.37.0
+# 'make node-image' builds. The tag of the image carries it. The default is the newest version that the workflow
+# node-image publishes, the last line of hack/nodeimage/versions.
+NODE_IMAGE_KUBERNETES_VERSION ?= $(shell sed -n '/^v/p' hack/nodeimage/versions | tail -n 1)
 
 .PHONY: node-image
 node-image: ## Build the node image as a containerDisk on this machine, and check it. Needs KVM. See hack/nodeimage/build.sh.
