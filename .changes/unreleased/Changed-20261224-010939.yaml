@@ -1,0 +1,3 @@
+kind: Changed
+body: A ControlPlane object needs spec.podCIDR, the IPv4 range of the Pod addresses of the workload cluster with a prefix length from 8 to 22, which must not overlap spec.serviceCIDR and cannot be changed. The controller manager gives every node of the workload cluster a /24 of it. A ControlPlane object created by an earlier build of main cannot have its spec updated until it is given spec.podCIDR, which is accepted once; it can also be deleted and created again.
+time: 2026-12-24T01:09:39.687209407Z

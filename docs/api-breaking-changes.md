@@ -20,6 +20,20 @@ This file is also the history of how the API broke, so entries are never removed
   because ... Existing objects that omit the field have to set it before upgrading.
 -->
 
+### 2026-12-24
+
+For the kind `ControlPlane`, which gets the Pod network range of the workload cluster (CP-110 to CP-114 of the
+[specification of control planes](specs/controlplane/spec.md), decision 42 of its [plan](specs/controlplane/plan.md),
+decision D9 of issue #495, issue #516):
+
+- `controlplanes.kubernetesimal.kkohtaka.org/v1alpha1: .spec.podCIDR: became required`: The controller manager
+  gives every node a range of Pod addresses from it, and no default range fits every management cluster. A
+  `ControlPlane` object that an earlier build created has no `spec.podCIDR`, and the API server rejects every update
+  of its spec without it. It can be given `spec.podCIDR` once, which cannot be changed afterwards, or be deleted and
+  created again. Deleting it works without the field.
+
+No release contains the `ControlPlane` kind yet, so only clusters that run a build of `main` can have such objects.
+
 ### 2026-12-15
 
 For the kind `Etcd`, whose conditions become the standard type `metav1.Condition`, in a list that is a map keyed by
