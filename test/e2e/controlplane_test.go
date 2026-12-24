@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -119,6 +120,48 @@ func (s controlPlaneStatus) available() (string, string, time.Time) {
 		}
 	}
 	return "", "", time.Time{}
+}
+
+// subnetPattern finds podSubnet and serviceSubnet in the ClusterConfiguration of kubeadm.
+var subnetPattern = regexp.MustCompile(`(?m)^\s*(podSubnet|serviceSubnet):\s*(\S+)\s*$`)
+
+// checkManagementRanges fails the test when controlPlaneServiceCIDR or controlPlanePodCIDR overlaps the Pods, the
+// Services, or the nodes of the kind cluster of the tests, which the specification of control planes requires of
+// its environment.
+func checkManagementRanges(t *testing.T) {
+	t.Helper()
+	var management []netip.Prefix
+	configuration := mustOutput(t, kubectl("-n", "kube-system", "get", "configmap", "kubeadm-config",
+		"-o", "jsonpath={.data.ClusterConfiguration}"))
+	for _, match := range subnetPattern.FindAllStringSubmatch(configuration, -1) {
+		for _, subnet := range strings.Split(match[2], ",") {
+			prefix, err := netip.ParsePrefix(strings.Trim(subnet, `"'`))
+			if err != nil {
+				t.Fatalf("the %s %q of the kind cluster is not a network: %v", match[1], subnet, err)
+			}
+			management = append(management, prefix)
+		}
+	}
+	if len(management) < 2 {
+		t.Fatalf("the ranges of the Pods and the Services of the kind cluster cannot be read:\n%s", configuration)
+	}
+	addresses := mustOutput(t, kubectl("get", "nodes",
+		"-o", `jsonpath={range .items[*].status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}`))
+	for _, address := range strings.Fields(addresses) {
+		ip, err := netip.ParseAddr(address)
+		if err != nil {
+			t.Fatalf("the node address %q of the kind cluster is not an address: %v", address, err)
+		}
+		management = append(management, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	for _, own := range []string{controlPlaneServiceCIDR, controlPlanePodCIDR} {
+		prefix := netip.MustParsePrefix(own)
+		for _, other := range management {
+			if prefix.Overlaps(other) {
+				t.Fatalf("the range %s of the ControlPlane object overlaps %s of the kind cluster", prefix, other)
+			}
+		}
+	}
 }
 
 // createControlPlane creates the ControlPlane object of the test on the Etcd object controlPlaneEtcd.
@@ -608,6 +651,7 @@ func TestControlPlane(t *testing.T) {
 
 	// The ControlPlane object is created right after the Etcd object, while the etcd cluster is not ready yet: the
 	// operator waits for it (CP-020).
+	checkManagementRanges(t)
 	createEtcdOfVersion(t, controlPlaneEtcd, controlPlaneEtcdVersion, controlPlaneEtcdReplicas)
 	createControlPlane(t)
 	waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
