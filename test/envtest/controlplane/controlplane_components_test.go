@@ -156,6 +156,18 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 			Expect(flags).NotTo(HaveKey("leader-elect-resource-namespace"))
 		})
 
+		It("[CP-114] runs the controller manager so that it gives every node a /24 of spec.podCIDR, outside "+
+			"spec.serviceCIDR", func() {
+			deployment := componentDeployment(ctx, namespace, "-controller-manager")
+			flags := flagsOf(containerNamed(&deployment.Spec.Template, "kube-controller-manager"))
+			Expect(flags).To(HaveKeyWithValue("allocate-node-cidrs", "true"))
+			Expect(flags).To(HaveKeyWithValue("cluster-cidr", harness.ControlPlanePodCIDR))
+			Expect(flags).To(HaveKeyWithValue("node-cidr-mask-size", "24"))
+			Expect(flags).To(HaveKeyWithValue("service-cluster-ip-range", "10.96.0.0/16"))
+			Expect(flags).NotTo(HaveKey("node-cidr-mask-size-ipv4"))
+			Expect(flags).NotTo(HaveKey("node-cidr-mask-size-ipv6"))
+		})
+
 		It("runs the scheduler of the version in spec.version with the kubeconfig of CP-017 and leader "+
 			"election", func() {
 			deployment := componentDeployment(ctx, namespace, "-scheduler")

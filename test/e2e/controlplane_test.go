@@ -39,6 +39,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -713,6 +714,11 @@ func TestControlPlane(t *testing.T) {
 		verifyNoKeyOutside(t, c)
 	})
 
+	t.Run("[CP-114] a node created without a range gets a /24 of spec.podCIDR within one minute, and no two nodes "+
+		"that exist at the same time get overlapping ranges", func(t *testing.T) {
+		verifyNodeRanges(t, c)
+	})
+
 	t.Run("[CP-070] [CP-071] with two replicas, the loss of one Pod of each component in turn fails no request of a "+
 		"client that lists the Namespaces once a second later than 30 seconds after it, moves the Lease within one "+
 		"minute, and is replaced within five minutes", func(t *testing.T) {
@@ -1048,6 +1054,98 @@ func verifyControllerManager(t *testing.T, c controlPlaneClients) {
 		}
 	}
 	verifyRootCA(t, c.admin, "e2e-cp040", c.clusterCA)
+}
+
+// nodeRanges are spec.podCIDR and spec.podCIDRs of a Node object of the workload cluster.
+type nodeRanges struct {
+	PodCIDR  string   `json:"podCIDR"`
+	PodCIDRs []string `json:"podCIDRs"`
+}
+
+// createNode creates a Node object without a range in the workload cluster. No kubelet runs for it.
+func createNode(t *testing.T, admin clientPod, name string) time.Time {
+	t.Helper()
+	runWorkload(t, admin, fmt.Sprintf(`kubectl apply -f - <<'EOF'
+{"apiVersion": "v1", "kind": "Node", "metadata": {"name": %q}}
+EOF`, name))
+	return waitForWorkloadObject(t, admin, 0, "node", name)
+}
+
+// waitForNodeRange waits until a Node object of the workload cluster has a range, and checks that spec.podCIDR and
+// spec.podCIDRs hold one network with the prefix length 24 inside controlPlanePodCIDR, which it returns.
+func waitForNodeRange(t *testing.T, admin clientPod, name string, created time.Time) netip.Prefix {
+	t.Helper()
+	cluster := netip.MustParsePrefix(controlPlanePodCIDR)
+	deadline := created.Add(controlPlaneWithin)
+	for {
+		raw := runWorkload(t, admin, "kubectl get node "+name+" -o jsonpath='{.spec}'")
+		var ranges nodeRanges
+		if err := json.Unmarshal([]byte(raw), &ranges); err != nil {
+			t.Fatalf("the spec of the node %s cannot be read: %v\n%s", name, err, raw)
+		}
+		if ranges.PodCIDR != "" {
+			if len(ranges.PodCIDRs) != 1 || ranges.PodCIDRs[0] != ranges.PodCIDR {
+				t.Fatalf("the node %s has spec.podCIDR %q and spec.podCIDRs %q, want one and the same network",
+					name, ranges.PodCIDR, ranges.PodCIDRs)
+			}
+			network, err := netip.ParsePrefix(ranges.PodCIDR)
+			if err != nil {
+				t.Fatalf("the range %q of the node %s is not a network: %v", ranges.PodCIDR, name, err)
+			}
+			if network.Bits() != 24 || network.Masked() != network || !cluster.Contains(network.Addr()) {
+				t.Fatalf("the node %s has the range %s, want a /24 inside %s", name, network, cluster)
+			}
+			if since := time.Since(created); since > controlPlaneWithin+10*time.Second {
+				t.Errorf("the node %s got its range %v after it was created, more than %v", name, since,
+					controlPlaneWithin)
+			}
+			return network
+		}
+		if time.Now().After(deadline.Add(10 * time.Second)) {
+			t.Fatalf("the node %s has no range %v after it was created: %s", name, controlPlaneWithin, raw)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// expectNoOverlap checks that no two of the ranges of nodes overlap.
+func expectNoOverlap(t *testing.T, ranges map[string]netip.Prefix) {
+	t.Helper()
+	for a, first := range ranges {
+		for b, second := range ranges {
+			if a < b && first.Overlaps(second) {
+				t.Errorf("the nodes %s and %s have the overlapping ranges %s and %s", a, b, first, second)
+			}
+		}
+	}
+}
+
+// verifyNodeRanges verifies CP-114: three Node objects without a kubelet get ranges, then one of them is deleted and
+// another one created, which gets a range that overlaps neither of the two that are left.
+func verifyNodeRanges(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	names := []string{"e2e-cp114-a", "e2e-cp114-b", "e2e-cp114-c", "e2e-cp114-d"}
+	t.Cleanup(func() {
+		if _, err := c.admin.run("kubectl delete node --ignore-not-found " + strings.Join(names, " ")); err != nil {
+			t.Logf("the nodes of the test could not be deleted: %v", err)
+		}
+	})
+
+	ranges := map[string]netip.Prefix{}
+	created := map[string]time.Time{}
+	for _, name := range names[:3] {
+		created[name] = createNode(t, c.admin, name)
+	}
+	for _, name := range names[:3] {
+		ranges[name] = waitForNodeRange(t, c.admin, name, created[name])
+	}
+	expectNoOverlap(t, ranges)
+
+	runWorkload(t, c.admin, "kubectl delete node "+names[0])
+	delete(ranges, names[0])
+	created[names[3]] = createNode(t, c.admin, names[3])
+	ranges[names[3]] = waitForNodeRange(t, c.admin, names[3], created[names[3]])
+	expectNoOverlap(t, ranges)
 }
 
 // verifyScheduler verifies CP-041.
