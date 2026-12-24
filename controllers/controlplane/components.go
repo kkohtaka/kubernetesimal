@@ -51,6 +51,8 @@ const (
 	controllerManagerContainer = "kube-controller-manager"
 	// controllerManagerHealthPort is the port of the health endpoint of the controller manager.
 	controllerManagerHealthPort = 10257
+	// nodeCIDRMaskSize is the prefix length of the range of Pod addresses that the controller manager gives each node.
+	nodeCIDRMaskSize = 24
 
 	// schedulerComponent is the value of componentLabel for the scheduler.
 	schedulerComponent = "scheduler"
@@ -167,10 +169,11 @@ func withCertDir(deployment *appsv1ac.DeploymentApplyConfiguration) *appsv1ac.De
 }
 
 // controllerManagerDeployment returns the Deployment that runs the controller manager of a control plane, with the
-// kubeconfig of CP-016 and the certificate of the cluster authority for the ConfigMaps kube-root-ca.crt (CP-040). It
-// signs certificates with the cluster authority (CP-130), writes the tokens of Secrets of service accounts with their
-// private key (CP-133), and runs the bootstrap signer and the token cleaner next to the controllers that run by
-// default (CP-122, CP-123). These two keys are the only private keys of authorities that it gets (CP-132).
+// kubeconfig of CP-016, the certificate of the cluster authority for the ConfigMaps kube-root-ca.crt (CP-040), and the
+// ranges of nodes from spec.podCIDR (CP-114). It signs certificates with the cluster authority (CP-130), writes the
+// tokens of Secrets of service accounts with their private key (CP-133), and runs the bootstrap signer and the token
+// cleaner next to the controllers that run by default (CP-122, CP-123). These two keys are the only private keys of
+// authorities that it gets (CP-132).
 func controllerManagerDeployment(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
@@ -189,6 +192,11 @@ func controllerManagerDeployment(
 		"--cluster-signing-key-file="+signingCA.file(corev1.TLSPrivateKeyKey),
 		"--service-account-private-key-file="+serviceAccount.file(corev1.TLSPrivateKeyKey),
 		"--cluster-name="+name,
+		// Every node gets a /24 of spec.podCIDR, outside the range of Services (CP-114).
+		"--allocate-node-cidrs=true",
+		"--cluster-cidr="+spec.PodCIDR,
+		fmt.Sprintf("--node-cidr-mask-size=%d", nodeCIDRMaskSize),
+		"--service-cluster-ip-range="+spec.ServiceCIDR,
 	)
 	return withCertDir(componentDeployment(obj, spec, controllerManagerComponent, container,
 		kubeconfig, clusterCA, signingCA, serviceAccount))
