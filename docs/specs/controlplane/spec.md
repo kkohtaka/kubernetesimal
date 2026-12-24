@@ -635,7 +635,6 @@ claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
-| CP-110 to CP-114 | The kind has no `spec.podCIDR`. The controller manager allocates no ranges to nodes. |
 | CP-120, CP-122, CP-123 | The API server does not accept bootstrap tokens, and the controller manager runs neither the bootstrap signer nor the token cleaner. |
 | CP-121 | Holds, since the API server accepts no bootstrap token at all, but no test claims it. |
 | CP-130, CP-131, CP-133 | The controller manager has neither the private key of the cluster authority nor the one of the service accounts, so it signs nothing, approves nothing, and writes no token into a Secret. |
