@@ -30,6 +30,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -40,13 +41,31 @@ import (
 const (
 	// loginUser is the user that the operator creates in every member, ETCD-120.
 	loginUser = "kubernetesimal"
-	// imageDefaultUser is the default user of the reference image, Ubuntu 26.04, which cloud-init creates when a
-	// cloud-config does not list its users. ETCD-122 says that it is not created.
-	imageDefaultUser = "ubuntu"
 	// loginPassword is the console password that createEtcd puts into the Secret of
 	// spec.loginPasswordSecretKeySelector.
 	loginPassword = "e2e-console-password"
 )
+
+// imageDefaultUsers are the default users of the boot images of hack/e2e, which cloud-init creates when a
+// cloud-config does not list its users, by the value of E2E_BOOT_IMAGE that hack/e2e/image.sh imports: the reference
+// image, Ubuntu 26.04, when it is empty, and the second image of hack/e2e/boot-image-<name>/Dockerfile otherwise.
+// ETCD-122 says that the default user is not created.
+var imageDefaultUsers = map[string]string{
+	"":       "ubuntu",
+	"fedora": "fedora",
+}
+
+// imageDefaultUser returns the default user of the boot image that E2E_BOOT_IMAGE selects.
+func imageDefaultUser(t *testing.T) string {
+	t.Helper()
+	image := os.Getenv("E2E_BOOT_IMAGE")
+	user, ok := imageDefaultUsers[image]
+	if !ok {
+		t.Fatalf("E2E_BOOT_IMAGE=%s names a boot image whose default user is not known: add it to imageDefaultUsers",
+			image)
+	}
+	return user
+}
 
 // sshSession is what one SSH command printed on a member, and how it exited.
 type sshSession struct {
@@ -149,16 +168,19 @@ func readLoginPublicKey(t *testing.T, name string) ssh.PublicKey {
 	return key
 }
 
-// loginUserScript runs on a member as the login user, and prints what verifyLoginUser checks.
-const loginUserScript = `echo "WHOAMI=$(id -un)"
+// loginUserScript returns the script that runs on a member as the login user, and prints what verifyLoginUser
+// checks. defaultUser is the default user of the image.
+func loginUserScript(defaultUser string) string {
+	return `echo "WHOAMI=$(id -un)"
 if sudo -n true; then echo "SUDO=ok"; else echo "SUDO=failed"; fi
 echo "SUDO_USER=$(sudo -n id -un)"
 echo "PASSWD=$(getent passwd ` + loginUser + `)"
-if getent passwd ` + imageDefaultUser + ` >/dev/null; then echo "DEFAULT_USER=exists"; else echo "DEFAULT_USER=none"; fi
+if getent passwd ` + defaultUser + ` >/dev/null; then echo "DEFAULT_USER=exists"; else echo "DEFAULT_USER=none"; fi
 getent passwd | awk -F: '$7 !~ /(nologin|false|sync|shutdown|halt)$/ {print "SHELL_USER=" $1}'
 cat ~/.ssh/authorized_keys ~/.ssh/authorized_keys2 2>/dev/null | grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' |
   sed 's/^/AUTHORIZED_KEY=/'
 `
+}
 
 // otherUserScript runs on a member as a user other than the login user. It prints a marker only if it runs at all.
 const otherUserScript = `echo "RAN_AS=$(id -un)"
@@ -167,17 +189,18 @@ const otherUserScript = `echo "RAN_AS=$(id -un)"
 // verifyLoginUser checks ETCD-120 and ETCD-122 on every member of the Etcd object name: as the login user, with the
 // private key of ETCD-012, a command runs, sudo runs any command as root without asking for a password, the login
 // shell is /bin/bash, and the authorized keys of the login user hold the public key of ETCD-012 and no other key. As
-// root, as the default user of the reference image, and as every other user whose login shell can run a command, no
+// root, as the default user of the boot image, and as every other user whose login shell can run a command, no
 // command runs with that key, and the default user does not exist. A user whose shell is nologin or false cannot run
 // a command over SSH with any key.
 func verifyLoginUser(t *testing.T, name string, members []machine) {
 	t.Helper()
 	want := readLoginPublicKey(t, name)
-	login := runOverSSH(t, name, members, []string{loginUser}, loginUserScript)
+	defaultUser := imageDefaultUser(t)
+	login := runOverSSH(t, name, members, []string{loginUser}, loginUserScript(defaultUser))
 
 	// Every user with a login shell on any member is tried, besides root and the default user of the image, which
 	// cloud-init would have set up with the key.
-	otherUsers := []string{"root", imageDefaultUser}
+	otherUsers := []string{"root", defaultUser}
 	for _, m := range members {
 		for _, line := range strings.Split(login[m.Name][loginUser].output, "\n") {
 			user, ok := strings.CutPrefix(line, "SHELL_USER=")
@@ -212,7 +235,7 @@ func verifyLoginUser(t *testing.T, name string, members []machine) {
 			t.Errorf("on the member %s, the login shell of %s is %q, want /bin/bash", m.Name, loginUser, fields[6])
 		}
 		if def, _ := s.valueOf("DEFAULT_USER"); def != "none" {
-			t.Errorf("on the member %s, the default user %s of the image exists (%q)", m.Name, imageDefaultUser, def)
+			t.Errorf("on the member %s, the default user %s of the image exists (%q)", m.Name, defaultUser, def)
 		}
 
 		var keys []ssh.PublicKey

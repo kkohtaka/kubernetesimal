@@ -36,6 +36,8 @@
 # Environment:
 #   E2E_VM          the path of e2e-vm (default: e2e-vm on PATH)
 #   E2E_KEEP        1 to keep the virtual machine of a failed run
+#   E2E_BOOT_IMAGE  the boot image of the etcd virtual machines: empty for the reference image, or fedora for the
+#                   second image (see hack/e2e/image.sh)
 #   E2E_LOCAL_KIND  1 to use a kind cluster of the machine's own Docker instead of e2e-vm
 #   CLUSTER_NAME    with E2E_LOCAL_KIND, the name of the kind cluster (default: e2e)
 #   E2E_STATE_DIR   with E2E_LOCAL_KIND, where the lock and the kubeconfig are kept (default: ~/.cache/kubernetesimal)

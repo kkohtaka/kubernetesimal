@@ -185,3 +185,10 @@ that the owner's tool `e2e-vm` makes from a golden image with the cluster alread
 and can go at the same time. `E2E_KEEP=1` keeps the virtual machine of a failed run. Without `e2e-vm`,
 `E2E_LOCAL_KIND=1` uses a kind cluster of the machine's own Docker that is kept between runs, reset before each run,
 and used by one run at a time. See [`hack/e2e/local.sh`](hack/e2e/local.sh).
+
+The etcd virtual machines boot from the reference image, Ubuntu 26.04, pinned in
+[`hack/e2e/boot-image/Dockerfile`](hack/e2e/boot-image/Dockerfile). To check that the contract on an image is not
+only as true as that one image ([ADR 0009](docs/adr/0009-os-images-of-the-virtual-machines.md)), a scheduled workflow
+runs the same tests against a second image, Fedora 45, pinned in
+[`hack/e2e/boot-image-fedora/Dockerfile`](hack/e2e/boot-image-fedora/Dockerfile). `E2E_BOOT_IMAGE=fedora` selects it,
+for example `make e2e-local E2E_BOOT_IMAGE=fedora`. Pull requests test only the reference image.

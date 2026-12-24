@@ -133,6 +133,12 @@ test: manifests generate fmt vet envtest ## Run tests.
 # E2E_RUN selects the end-to-end tests to run, as a pattern for 'go test -run'. All of them run when it is empty.
 E2E_RUN ?=
 
+# E2E_BOOT_IMAGE selects the boot image of the etcd virtual machines in the end-to-end tests: empty for the reference
+# image, or fedora for the second image that a scheduled workflow tests (issue #474). hack/e2e/image.sh imports it, and
+# the tests read it, so 'make e2e-local E2E_BOOT_IMAGE=fedora' runs the tests against the second image.
+E2E_BOOT_IMAGE ?=
+export E2E_BOOT_IMAGE
+
 .PHONY: e2e
 e2e: ## Run the end-to-end tests. They install the operator into the cluster of the current kubeconfig: see hack/e2e/cluster.sh.
 	go test -tags e2e -count=1 -timeout 60m -v ./test/e2e/... $(if $(E2E_RUN),-run '$(E2E_RUN)')
