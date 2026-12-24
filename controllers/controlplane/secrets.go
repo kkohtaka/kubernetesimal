@@ -54,6 +54,7 @@ const (
 	serviceAccountKeySuffix           = "-sa"
 	apiServerCertificateSuffix        = "-apiserver-tls"
 	frontProxyClientSuffix            = "-front-proxy-client"
+	kubeletClientSuffix               = "-apiserver-kubelet-client"
 	controllerManagerKubeconfigSuffix = "-controller-manager"
 	schedulerKubeconfigSuffix         = "-scheduler"
 	apiServerServiceSuffix            = "-apiserver"
@@ -72,6 +73,7 @@ const (
 	frontProxyAuthorityName = "front-proxy-ca"
 	apiServerName           = "kube-apiserver"
 	frontProxyClientName    = "front-proxy-client"
+	kubeletClientName       = "kube-apiserver-kubelet-client"
 	controllerManagerName   = "system:kube-controller-manager"
 	schedulerName           = "system:kube-scheduler"
 )
@@ -117,9 +119,9 @@ func (r *Reconciler) keyOptions() []pki.Option {
 }
 
 // reconcileSecrets creates the Secrets of a control plane that need nothing but the ControlPlane object: the two
-// authorities, the key pair of the service accounts, the certificates of the API server and of the front proxy, and
-// the kubeconfigs of the controller manager and of the scheduler (CP-010 to CP-014, CP-016, CP-017). A Secret that
-// exists is left as it is (CP-019).
+// authorities, the key pair of the service accounts, the certificates of the API server and of the front proxy, the
+// kubeconfigs of the controller manager and of the scheduler, and the API server's client certificate for kubelets
+// (CP-010 to CP-014, CP-016, CP-017, CP-140). A Secret that exists is left as it is (CP-019, CP-141).
 func (r *Reconciler) reconcileSecrets(
 	ctx context.Context,
 	obj client.Object,
@@ -169,6 +171,15 @@ func (r *Reconciler) reconcileSecrets(
 		func() (map[string][]byte, error) {
 			return tlsData(pki.IssueClientCertificate(frontProxyClientName, nil, proxyCert, proxyKey,
 				r.keyOptions()...))
+		}); err != nil {
+		return err
+	}
+
+	// The certificate has no organization, so that it gets no permission from a group: a ClusterRoleBinding of the
+	// workload cluster gives its user the API of kubelets (CP-153).
+	if _, err := r.ensureSecret(ctx, obj, name+kubeletClientSuffix, corev1.SecretTypeTLS,
+		func() (map[string][]byte, error) {
+			return tlsData(pki.IssueClientCertificate(kubeletClientName, nil, caCert, caKey, r.keyOptions()...))
 		}); err != nil {
 		return err
 	}

@@ -93,7 +93,6 @@ func componentDeployment(
 				WithPodAffinityTerm(corev1ac.PodAffinityTerm().
 					WithTopologyKey(corev1.LabelHostname).
 					WithLabelSelector(metav1ac.LabelSelector().WithMatchLabels(labels))))))
-	// The certificates of the authorities are mounted without their private keys.
 	for _, v := range volumes {
 		volume, mount := v.apply()
 		podSpec.WithVolumes(volume)
@@ -168,7 +167,10 @@ func withCertDir(deployment *appsv1ac.DeploymentApplyConfiguration) *appsv1ac.De
 }
 
 // controllerManagerDeployment returns the Deployment that runs the controller manager of a control plane, with the
-// kubeconfig of CP-016 and the certificate of the cluster authority for the ConfigMaps kube-root-ca.crt (CP-040).
+// kubeconfig of CP-016 and the certificate of the cluster authority for the ConfigMaps kube-root-ca.crt (CP-040). It
+// signs certificates with the cluster authority (CP-130), writes the tokens of Secrets of service accounts with their
+// private key (CP-133), and runs the bootstrap signer and the token cleaner next to the controllers that run by
+// default (CP-122, CP-123). These two keys are the only private keys of authorities that it gets (CP-132).
 func controllerManagerDeployment(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
@@ -176,12 +178,20 @@ func controllerManagerDeployment(
 	name := obj.GetName()
 	kubeconfig := secretVolume{name: "kubeconfig", secret: name + controllerManagerKubeconfigSuffix}
 	clusterCA := secretVolume{name: "ca", secret: name + clusterAuthoritySuffix, key: corev1.TLSCertKey}
+	signingCA := secretVolume{name: "cluster-signing", secret: name + clusterAuthoritySuffix}
+	serviceAccount := secretVolume{name: "sa", secret: name + serviceAccountKeySuffix}
 	container := leaderElectedContainer(controllerManagerContainer, spec, kubeconfig, controllerManagerHealthPort,
 		"20m", "64Mi",
 		"--root-ca-file="+clusterCA.file(corev1.TLSCertKey),
 		"--use-service-account-credentials=true",
+		"--controllers=*,bootstrapsigner,tokencleaner",
+		"--cluster-signing-cert-file="+signingCA.file(corev1.TLSCertKey),
+		"--cluster-signing-key-file="+signingCA.file(corev1.TLSPrivateKeyKey),
+		"--service-account-private-key-file="+serviceAccount.file(corev1.TLSPrivateKeyKey),
+		"--cluster-name="+name,
 	)
-	return withCertDir(componentDeployment(obj, spec, controllerManagerComponent, container, kubeconfig, clusterCA))
+	return withCertDir(componentDeployment(obj, spec, controllerManagerComponent, container,
+		kubeconfig, clusterCA, signingCA, serviceAccount))
 }
 
 // schedulerDeployment returns the Deployment that runs the scheduler of a control plane, with the kubeconfig of
