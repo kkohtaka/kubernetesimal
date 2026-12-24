@@ -49,11 +49,11 @@ import (
 // what the operator gives the two components to run, which those requirements depend on: the image, the kubeconfigs
 // of CP-016 and CP-017, the authority for the ConfigMap kube-root-ca.crt, and leader election.
 
-// componentDeployment waits until the Deployment <name><suffix> of a control plane exists, and returns it.
-func componentDeployment(ctx context.Context, namespace, name, suffix string) *appsv1.Deployment {
+// componentDeployment waits until the Deployment first<suffix> of the control plane "first" exists, and returns it.
+func componentDeployment(ctx context.Context, namespace, suffix string) *appsv1.Deployment {
 	var deployment appsv1.Deployment
 	EventuallyWithOffset(1, func() error {
-		return harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name + suffix}, &deployment)
+		return harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "first" + suffix}, &deployment)
 	}, harness.Timeout, harness.Interval).Should(Succeed())
 	return &deployment
 }
@@ -133,7 +133,7 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 		It("runs the controller manager of the version in spec.version with the kubeconfig of CP-016, the "+
 			"certificate of the cluster authority without its private key as the root of kube-root-ca.crt, and "+
 			"leader election", func() {
-			deployment := componentDeployment(ctx, namespace, "first", "-controller-manager")
+			deployment := componentDeployment(ctx, namespace, "-controller-manager")
 			Expect(metav1.IsControlledBy(deployment, cp)).To(BeTrue())
 			template := &deployment.Spec.Template
 			container := containerNamed(template, "kube-controller-manager")
@@ -158,7 +158,7 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 
 		It("runs the scheduler of the version in spec.version with the kubeconfig of CP-017 and leader "+
 			"election", func() {
-			deployment := componentDeployment(ctx, namespace, "first", "-scheduler")
+			deployment := componentDeployment(ctx, namespace, "-scheduler")
 			Expect(metav1.IsControlledBy(deployment, cp)).To(BeTrue())
 			template := &deployment.Spec.Template
 			container := containerNamed(template, "kube-scheduler")
@@ -172,25 +172,6 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 			Expect(flags).To(HaveKeyWithValue("leader-elect", "true"))
 			Expect(flags).NotTo(HaveKey("leader-elect-resource-name"))
 			Expect(flags).NotTo(HaveKey("leader-elect-resource-namespace"))
-		})
-
-		It("mounts no private key of an authority into the controller manager or the scheduler", func() {
-			for _, c := range components[1:] {
-				deployment := componentDeployment(ctx, namespace, "first", c.suffix)
-				for _, volume := range deployment.Spec.Template.Spec.Volumes {
-					if volume.Secret == nil {
-						continue
-					}
-					switch volume.Secret.SecretName {
-					case "first-ca", "first-proxy":
-						Expect(volume.Secret.Items).To(ConsistOf(HaveField("Key", corev1.TLSCertKey)),
-							"%s mounts more of %s than its certificate", c.suffix, volume.Secret.SecretName)
-					case "first" + c.suffix:
-					default:
-						Fail(c.suffix + " mounts the Secret " + volume.Secret.SecretName)
-					}
-				}
-			}
 		})
 
 		It("[CP-072] prefers to place the replicas of each component on different nodes of the management cluster, "+

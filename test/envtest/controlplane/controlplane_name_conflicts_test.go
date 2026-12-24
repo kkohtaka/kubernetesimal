@@ -284,7 +284,8 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 		}
 	}
 	cases := []conflictCase{
-		secretCase("-ca", "first-apiserver-tls", "first-controller-manager", "first-scheduler", "first-kubeconfig"),
+		secretCase("-ca", "first-apiserver-tls", "first-controller-manager", "first-scheduler", "first-kubeconfig",
+			"first-apiserver-kubelet-client"),
 		secretCase("-proxy", "first-front-proxy-client"),
 		secretCase("-sa"),
 		secretCase("-apiserver-tls"),
@@ -292,6 +293,7 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 		secretCase(etcdClientSuffix),
 		secretCase("-controller-manager"),
 		secretCase("-scheduler"),
+		secretCase("-apiserver-kubelet-client"),
 		secretCase(kubeconfigSuffix),
 		{
 			object:  func(namespace string) *foreignObject { return foreignService(namespace, "first-apiserver") },
@@ -307,9 +309,14 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 	for _, c := range cases {
 		described := c.object("")
 		description := fmt.Sprintf("the %s %s", described.kind, described.obj.GetName())
+		// CP-141 makes the Secret of CP-140 one of the objects with expected names of CP-100 to CP-104.
+		claims := ""
+		if described.obj.GetName() == "first-apiserver-kubelet-client" {
+			claims = " [CP-141]"
+		}
 
-		It(fmt.Sprintf("[CP-100] [CP-101] [CP-102] [CP-103] leaves %s alone while it is not owned, reports it, and "+
-			"continues once it is gone", description), func() {
+		It(fmt.Sprintf("[CP-100] [CP-101] [CP-102] [CP-103]%s leaves %s alone while it is not owned, reports it, and "+
+			"continues once it is gone", claims, description), func() {
 			e := readyEtcd(ctx, namespace)
 			foreign := c.object(namespace)
 			before := foreign.create(ctx)
@@ -355,8 +362,8 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 				Should(haveNameConflict(metav1.ConditionFalse, Not(BeEmpty())))
 		})
 
-		It(fmt.Sprintf("[CP-100] [CP-104] does not delete %s that it does not own when the ControlPlane object is "+
-			"deleted", description), func() {
+		It(fmt.Sprintf("[CP-100] [CP-104]%s does not delete %s that it does not own when the ControlPlane object is "+
+			"deleted", claims, description), func() {
 			foreign := c.object(namespace)
 			before := foreign.create(ctx)
 			harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, statusServiceCIDR)

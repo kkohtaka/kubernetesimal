@@ -114,7 +114,7 @@ func firstControlPlane(namespace string) client.Object {
 }
 
 // deletedSecrets returns the Secrets of the ControlPlane object "first" that CP-090 says are deleted: the Secrets of
-// CP-010 to CP-017 and the administrator's kubeconfig.
+// CP-010 to CP-017, the administrator's kubeconfig, and the Secret of CP-140 (CP-141).
 func deletedSecrets(namespace string) []client.Object {
 	var secrets []client.Object
 	for _, suffix := range append(append([]string{}, suffixes...), etcdClientSuffix, kubeconfigSuffix) {
@@ -194,7 +194,7 @@ var _ = Describe("Deleting a control plane", func() {
 		harness.ResetFakes()
 	})
 
-	It("[CP-090] [CP-091] stops the controller manager and the scheduler, then the API server, then deletes the "+
+	It("[CP-090] [CP-091] [CP-141] stops the controller manager and the scheduler, then the API server, then deletes the "+
 		"Service, and the Secrets last, and the ControlPlane object goes after all of them", func() {
 		readyControlPlane(ctx, namespace, 2)
 		apiServer := deploymentNamed(namespace, "first-apiserver")

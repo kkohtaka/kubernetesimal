@@ -51,9 +51,12 @@ import (
 // The tests read the Secrets as a user can: they parse the certificates and the keys, verify the certificates with
 // crypto/x509 against the authority that the requirement names, and load the kubeconfigs with client-go.
 
-// suffixes are the suffixes of the names of the Secrets of CP-010 to CP-014, CP-016, and CP-017.
+// suffixes are the suffixes of the names of the Secrets of CP-010 to CP-014, CP-016, CP-017, and CP-140. CP-141 makes
+// the Secret of CP-140 one of the Secrets that CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104 name, so every test
+// that goes through these suffixes covers it as well.
 var suffixes = []string{
 	"-ca", "-proxy", "-sa", "-apiserver-tls", "-front-proxy-client", "-controller-manager", "-scheduler",
+	"-apiserver-kubelet-client",
 }
 
 // keyPairOf parses the certificate and the private key of a Secret of the type kubernetes.io/tls, and checks that
@@ -386,7 +389,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		expectComponentKubeconfig("-scheduler", "system:kube-scheduler")
 	})
 
-	It("[CP-018] gives every certificate of two control planes a serial number of its own", func() {
+	It("[CP-018] [CP-141] gives every certificate of two control planes a serial number of its own", func() {
 		harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
 		harness.NewControlPlane(ctx, namespace, "second", "etcd", serviceCIDR)
 
@@ -399,8 +402,8 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 				}
 			}
 		}
-		// Two authorities, the serving certificate, and three client certificates of each control plane.
-		Expect(certificates).To(HaveLen(12))
+		// Two authorities, the serving certificate, and four client certificates of each control plane.
+		Expect(certificates).To(HaveLen(14))
 
 		By("comparing their serial numbers")
 		serials := map[string]bool{}
@@ -411,7 +414,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		}
 	})
 
-	It("[CP-019] does not change the Secrets once they exist, however often the object is reconciled or changed",
+	It("[CP-019] [CP-141] does not change the Secrets once they exist, however often the object is reconciled or changed",
 		func() {
 			cp := harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
 			before := map[string]*corev1.Secret{}
