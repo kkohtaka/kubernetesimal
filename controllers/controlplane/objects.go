@@ -94,6 +94,7 @@ func expectedObjects(obj client.Object) []expectedObject {
 		secret(frontProxyClientSuffix),
 		secret(controllerManagerKubeconfigSuffix),
 		secret(schedulerKubeconfigSuffix),
+		secret(kubeletClientSuffix),
 		{
 			kind:      "Service",
 			name:      name + apiServerServiceSuffix,

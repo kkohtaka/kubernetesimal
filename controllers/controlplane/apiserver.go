@@ -183,7 +183,7 @@ func ownerReference(obj client.Object) *metav1ac.OwnerReferenceApplyConfiguratio
 }
 
 // apiServerDeployment returns the Deployment that runs the API server of a control plane, whose etcd cluster has the
-// authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-050).
+// authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-050, CP-120, CP-142).
 func apiServerDeployment(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
@@ -197,6 +197,7 @@ func apiServerDeployment(
 	serviceAccount := secretVolume{name: "sa", secret: name + serviceAccountKeySuffix}
 	proxyCA := secretVolume{name: "proxy-ca", secret: name + frontProxyAuthoritySuffix, key: corev1.TLSCertKey}
 	proxyClient := secretVolume{name: "front-proxy-client", secret: name + frontProxyClientSuffix}
+	kubeletClient := secretVolume{name: "kubelet-client", secret: name + kubeletClientSuffix}
 
 	command := []string{
 		"kube-apiserver",
@@ -223,6 +224,13 @@ func apiServerDeployment(
 		"--authorization-mode=Node,RBAC",
 		"--enable-admission-plugins=NodeRestriction",
 		"--allow-privileged=true",
+		// Bootstrap tokens authenticate the nodes that join (CP-120, CP-121).
+		"--enable-bootstrap-token-auth=true",
+		// The API server reaches kubelets with a certificate of its own, at the internal address of a node, which
+		// the management cluster can reach, rather than at its host name, which it cannot resolve (CP-142).
+		"--kubelet-client-certificate=" + kubeletClient.file(corev1.TLSCertKey),
+		"--kubelet-client-key=" + kubeletClient.file(corev1.TLSPrivateKeyKey),
+		"--kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname",
 	}
 
 	container := corev1ac.Container().
@@ -254,7 +262,7 @@ func apiServerDeployment(
 				WithAdd("NET_BIND_SERVICE")))
 
 	return componentDeployment(obj, spec, apiServerComponent, container,
-		etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient)
+		etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient, kubeletClient)
 }
 
 // reconcileAPIServer creates or updates the Deployment of the API server of a control plane.
