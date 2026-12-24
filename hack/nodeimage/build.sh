@@ -2,7 +2,8 @@
 # Builds the node image of ADR 0009 (docs/adr/0009-os-images-of-the-virtual-machines.md) as a containerDisk, on a
 # development machine: 'make node-image' runs it.
 #
-# It takes the disk of the Ubuntu 26.04 base from its containerDisk on quay.io/containerdisks, pinned by digest, boots
+# It takes the disk of the Ubuntu 26.04 base from its containerDisk on quay.io/containerdisks, pinned by digest in
+# hack/nodeimage/base/Dockerfile, boots
 # it under QEMU with KVM through Packer (hack/nodeimage/node-image.pkr.hcl), which runs hack/nodeimage/install.sh in
 # it, checks the result with hack/nodeimage/check.sh, and packages the disk as a containerDisk: the disk under /disk/,
 # owned by the user that KubeVirt runs QEMU as. The image is tagged <repository>:<Kubernetes version>-<build date>,
@@ -16,37 +17,44 @@
 # Usage: build.sh
 #
 # Environment:
-#   KUBERNETES_VERSION  the full version of the kubelet and kubeadm (default: v1.37.0)
+#   KUBERNETES_VERSION  the full version of the kubelet and kubeadm (default: the last line of
+#                       hack/nodeimage/versions)
 #   IMAGE_REPOSITORY    the repository of the containerDisk (default: ghcr.io/kkohtaka/kubernetesimal/node-image)
 #   IMAGE_TAG           the tag of the containerDisk (default: <KUBERNETES_VERSION>-<today in UTC, as YYYYMMDD>)
-#   BASE_IMAGE          the containerDisk of the base (default: Ubuntu 26.04, pinned below)
+#   BASE_IMAGE          the containerDisk of the base (default: the FROM line of hack/nodeimage/base/Dockerfile)
 #   DISK_SIZE           the size of the disk, which is also the size of a disk booted from the containerDisk
 #                       (default: 8G)
 #   CHECK               false to skip hack/nodeimage/check.sh (default: true)
 #   PUSH                true to push the containerDisk, which needs docker to be logged in (default: false)
 #   OUTPUT              a directory to keep the disk in, as disk.qcow2 (default: the disk is not kept)
+#   REFERENCE_FILE      with PUSH=true, a file to write the pushed image to, as <repository>:<tag>@<digest> (default:
+#                       none)
 set -euo pipefail
 
-KUBERNETES_VERSION=${KUBERNETES_VERSION:-v1.37.0}
+cd "$(dirname "$0")/../.."
+repo=${PWD}
+
+KUBERNETES_VERSION=${KUBERNETES_VERSION:-$(sed -n '/^v/p' hack/nodeimage/versions | tail -n 1)}
 KUBERNETES_VERSION=v${KUBERNETES_VERSION#v}
 IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-ghcr.io/kkohtaka/kubernetesimal/node-image}
 IMAGE_TAG=${IMAGE_TAG:-${KUBERNETES_VERSION}-$(date -u +%Y%m%d)}
-# The tag 26.04 that quay.io/containerdisks published on 2026-12-15.
-BASE_IMAGE=${BASE_IMAGE:-quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a}
+BASE_IMAGE=${BASE_IMAGE:-$(sed -n 's/^FROM[[:space:]]\{1,\}//p' hack/nodeimage/base/Dockerfile)}
 DISK_SIZE=${DISK_SIZE:-8G}
 CHECK=${CHECK:-true}
 PUSH=${PUSH:-false}
 OUTPUT=${OUTPUT:-}
+REFERENCE_FILE=${REFERENCE_FILE:-}
 PACKER_VERSION=1.16.3
 
 if ! [[ "${KUBERNETES_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "KUBERNETES_VERSION=${KUBERNETES_VERSION} is not a full Kubernetes version such as v1.37.0." >&2
   exit 2
 fi
+if ! [[ "${BASE_IMAGE}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+  echo "BASE_IMAGE=${BASE_IMAGE} is not pinned by digest." >&2
+  exit 2
+fi
 image=${IMAGE_REPOSITORY}:${IMAGE_TAG}
-
-cd "$(dirname "$0")/../.."
-repo=${PWD}
 
 log() { echo "[build.sh $(date -u +%T)] $*"; }
 mib() { echo $(($1 / 1048576)); }
@@ -155,5 +163,19 @@ fi
 if [ "${PUSH}" = true ]; then
   log "Pushing ${image}."
   docker push --quiet "${image}"
+  # The digest of the manifest in the registry, which is what users reference.
+  digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image}" |
+    sed -n "s|^${IMAGE_REPOSITORY}@||p" | head -n 1)
+  if [ -z "${digest}" ]; then
+    echo "docker knows no digest of ${image} in ${IMAGE_REPOSITORY} after the push." >&2
+    exit 1
+  fi
+  log "Pushed ${image}@${digest}."
+  if [ -n "${REFERENCE_FILE}" ]; then
+    echo "${image}@${digest}" >"${REFERENCE_FILE}"
+  fi
+elif [ -n "${REFERENCE_FILE}" ]; then
+  echo "REFERENCE_FILE is set, but PUSH is not true: nothing is pushed, so there is no reference to write." >&2
+  exit 2
 fi
 log "Built ${image}."

@@ -1,0 +1,5 @@
+# The full Kubernetes versions that the workflow node-image builds and publishes a node image for, one line per
+# supported minor version (ADR 0014). Each is the version that the end-to-end tests create the control plane at for
+# its minor version, because a node has exactly the version of its control plane (NP-020). It changes with that
+# version, by hand: see docs/upgrading-kubernetes.md. 'make node-image' builds the last line by default.
+v1.37.0

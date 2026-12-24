@@ -60,11 +60,12 @@ These change in one pull request, because none of them builds without the others
 - [ ] `hack/e2e/kind.sh`: `KIND_VERSION`, if the node image needs a newer kind.
 - [ ] `hack/e2e/cluster.sh`: `KIND_NODE_IMAGE`, with its digest, and `KUBEVIRT_VERSION` if the pinned KubeVirt does
       not support the new minor version. `CDI_VERSION` in `hack/e2e/image.sh` follows KubeVirt.
-- [ ] `Makefile`: `NODE_IMAGE_KUBERNETES_VERSION`.
-- [ ] The defaults and examples in `hack/nodeimage/`, `hack/e2e/controlplane-probe.sh`, and
-      `hack/e2e/nodeimage-probe*.sh`.
-- [ ] The defaults in `.github/workflows/control-plane-probe.yaml` and `.github/workflows/node-image-probe.yaml`.
-      The control plane probe also names the etcd versions that the Kubernetes version is released with and supports.
+- [ ] `hack/nodeimage/versions`: a line with the new version, last, so that the workflow `node-image` publishes a node
+      image for it ([ADR 0014](adr/0014-building-and-publishing-the-node-image.md)). The line of the old minor version
+      stays while the operator supports it.
+- [ ] The defaults and examples in `hack/nodeimage/` and `hack/e2e/controlplane-probe.sh`.
+- [ ] The defaults in `.github/workflows/control-plane-probe.yaml`. The control plane probe also names the etcd
+      versions that the Kubernetes version is released with and supports.
 - [ ] `config/samples/`: the version of the ControlPlane sample, and the etcd version of the Etcd sample if the new
       Kubernetes needs a newer etcd.
 - [ ] Every other place that names the tested version. Search the repository for the old minor version. A
