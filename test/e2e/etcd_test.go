@@ -776,9 +776,13 @@ func verifySingleCluster(t *testing.T, name string, members []machine, clientSec
 }
 
 // watchScaleUp follows the EtcdNode objects of the Etcd object name until it has replicas of them and all of them are
-// ready. It returns what broke ETCD-025 or ETCD-050 on the way: more than one member that is not ready at a time, more
-// members than replicas, or a member of existing that was removed.
-func watchScaleUp(t *testing.T, name string, replicas int, existing []string) []string {
+// ready. It returns what broke ETCD-025 or ETCD-050 on the way: a member that was added while the member before it was
+// not ready, as order saw it, more members than replicas, or a member of existing that was removed. It stops order.
+//
+// A member that is ready when the next one is added may be not ready for a moment afterwards. ETCD-025 allows that,
+// and it happens when a second member joins a cluster of one: the cluster has no quorum until the second member has
+// started (issue #563).
+func watchScaleUp(t *testing.T, name string, replicas int, existing []string, order *memberOrder) []string {
 	t.Helper()
 	var (
 		problems []string
@@ -809,9 +813,6 @@ func watchScaleUp(t *testing.T, name string, replicas int, existing []string) []
 				problems = append(problems, problem+": "+state)
 			}
 		}
-		if len(notReady) > 1 {
-			note("not ready", "more than one member is not ready at a time")
-		}
 		if len(active) > replicas {
 			note("too many", fmt.Sprintf("more than %d members exist", replicas))
 		}
@@ -823,6 +824,9 @@ func watchScaleUp(t *testing.T, name string, replicas int, existing []string) []
 		if len(active) == replicas && len(notReady) == 0 {
 			t.Logf("the Etcd object %s has %d ready members, after %d EtcdNode objects in all: %s",
 				name, replicas, len(seen), state)
+			problems = append(problems, order.stop(active)...)
+			t.Logf("the watch of the EtcdNode objects of the Etcd object %s saw %d events, and was resumed %d times",
+				name, order.events, order.resumed)
 			return problems
 		}
 		if time.Since(report) >= time.Minute {
@@ -1086,9 +1090,10 @@ func TestEtcdThreeMembers(t *testing.T) {
 		t.Fatalf("the Etcd object %s has the EtcdNode objects %v, want one", name, existing)
 	}
 
+	order := watchMemberOrder(t, name)
 	mustOutput(t, kubectl("-n", etcdNamespace, "patch", "etcd", name, "--type=merge",
 		"-p", `{"spec": {"replicas": 3}}`))
-	problems := watchScaleUp(t, name, 3, existing)
+	problems := watchScaleUp(t, name, 3, existing, order)
 	members := waitUntilSettled(t, name, 3)
 	logResourceUsage(t)
 	usage.stop(t, "creating a cluster of three members")
