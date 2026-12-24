@@ -94,7 +94,9 @@ does not add a digest to a reference that has none
 The base is pinned in `hack/nodeimage/base/Dockerfile`, a file of its own that nothing builds:
 `FROM quay.io/containerdisks/ubuntu:26.04@sha256:<digest>`. `hack/nodeimage/build.sh` reads its default base from
 there. Dependabot's configuration gets a `docker` entry for `/hack/nodeimage/base`, like the one for
-`/hack/e2e/boot-image`. Dependabot refreshes the digest under the unchanged tag, so no scheduled digest watcher is
+`/hack/e2e/boot-image`. GitHub lets the configuration of Dependabot be changed only on the default branch, so the
+entry comes in a pull request of its own right after the one that adds the workflow; until then, nothing proposes a
+new base. Dependabot refreshes the digest under the unchanged tag, so no scheduled digest watcher is
 added. If it turns out not to propose a republished 26.04, the watcher of option 2 is added then.
 
 A new base arrives as a pull request from Dependabot. It runs the workflow of the node image, which builds every
@@ -185,5 +187,5 @@ The workflow `node-image-probe` and its files under `hack/e2e/` served #476 and 
   cluster. The end-to-end tests of node pools close that gap when they are added to the test job.
 - The packages `node-image` and `node-image-candidate` are created by the first run. Their visibility is a setting of
   the owner: `node-image` has to be public for users to pull it without credentials.
-- Dependabot's configuration gets one more `docker` entry, and the repository one more scheduled workflow, both
-  changed only on the owner's request.
+- Dependabot's configuration gets one more `docker` entry, in a pull request of its own after the workflow, and the
+  repository one more scheduled workflow, both changed only on the owner's request.
