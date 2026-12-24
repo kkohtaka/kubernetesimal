@@ -83,6 +83,7 @@ func newControlPlane() *kubernetesimalv1alpha1.ControlPlane {
 			Version:     "v1.37.0",
 			EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: "etcd"},
 			ServiceCIDR: "10.96.0.0/16",
+			PodCIDR:     "10.244.0.0/16",
 		},
 	}
 }

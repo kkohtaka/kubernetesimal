@@ -40,6 +40,9 @@ type ControlPlaneSpecApplyConfiguration struct {
 	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
 	// cluster get their addresses. It cannot be changed.
 	ServiceCIDR *string `json:"serviceCIDR,omitempty"`
+	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
+	// their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.
+	PodCIDR *string `json:"podCIDR,omitempty"`
 	// ControlPlaneEndpoint is the endpoint at which the API server of the control plane is reached. The operator
 	// writes it.
 	ControlPlaneEndpoint *APIEndpointApplyConfiguration `json:"controlPlaneEndpoint,omitempty"`
@@ -80,6 +83,14 @@ func (b *ControlPlaneSpecApplyConfiguration) WithEtcdRef(value *LocalEtcdReferen
 // If called multiple times, the ServiceCIDR field is set to the value of the last call.
 func (b *ControlPlaneSpecApplyConfiguration) WithServiceCIDR(value string) *ControlPlaneSpecApplyConfiguration {
 	b.ServiceCIDR = &value
+	return b
+}
+
+// WithPodCIDR sets the PodCIDR field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PodCIDR field is set to the value of the last call.
+func (b *ControlPlaneSpecApplyConfiguration) WithPodCIDR(value string) *ControlPlaneSpecApplyConfiguration {
+	b.PodCIDR = &value
 	return b
 }
 
