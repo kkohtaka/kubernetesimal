@@ -61,6 +61,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 	"github.com/kkohtaka/kubernetesimal/ssh"
+	"github.com/kkohtaka/kubernetesimal/workloadclient"
 	//+kubebuilder:scaffold:imports
 )
 
@@ -249,6 +250,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		Tracer:          provider.Tracer("controlplane-controller"),
 		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
 		APIServerClient: apiserverclient.New(),
+		WorkloadClients: workloadclient.New(),
 		Clock:           clock.RealClock{},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")

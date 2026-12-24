@@ -1,0 +1,3 @@
+kind: Added
+body: 'A control plane now publishes in its workload cluster what kubeadm join reads: the ConfigMaps cluster-info, kubeadm-config, and kubelet-config, with the Roles and bindings that let joining nodes read them, request their client certificates, and have those approved and renewed automatically. A node can join with kubeadm join and a bootstrap token in the group system:bootstrappers:kubeadm:default-node-token. The operator writes these objects with the administrator''s kubeconfig once the control plane is available, writes their contents again when they are changed or deleted, and leaves them in the workload cluster when the ControlPlane object is deleted.'
+time: 2026-12-24T14:09:47.338231746Z
