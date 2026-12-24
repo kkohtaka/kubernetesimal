@@ -164,6 +164,48 @@ func TestIssueClientCertificate(t *testing.T) {
 	}
 }
 
+// TestIssueAPIServerKubeletClientCertificate issues the certificate with which kube-apiserver authenticates to
+// kubelets, as CP-140 of the control plane specification describes it: the common name
+// kube-apiserver-kubelet-client, no organization, signed by the cluster authority, valid for ten years, and valid for
+// client authentication, with its matching private key. The Secret that holds it is verified by the tests of the
+// reconciler.
+func TestIssueAPIServerKubeletClientCertificate(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	clock := WithClock(func() time.Time { return now })
+	caCertPEM, caKeyPEM, err := CreateCertificateAuthority("kubernetes", WithKeySize(testKeySize), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, caKey := parseCA(t, caCertPEM, caKeyPEM)
+
+	certPEM, keyPEM, err := IssueClientCertificate(
+		"kube-apiserver-kubelet-client", nil, caCert, caKey, WithKeySize(testKeySize), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, key := parseCertificate(t, certPEM), parsePrivateKey(t, keyPEM)
+
+	verify(t, cert, key, caCert, x509.ExtKeyUsageClientAuth, "")
+	if cert.Subject.CommonName != "kube-apiserver-kubelet-client" {
+		t.Errorf("the common name is %q, want %q", cert.Subject.CommonName, "kube-apiserver-kubelet-client")
+	}
+	if len(cert.Subject.Organization) != 0 {
+		t.Errorf("the organizations are %v, want none", cert.Subject.Organization)
+	}
+	if !slices.Equal(cert.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}) {
+		t.Errorf("the extended key usages are %v, want client authentication only", cert.ExtKeyUsage)
+	}
+	if !cert.NotBefore.Equal(now) {
+		t.Errorf("the certificate is valid from %v, want %v", cert.NotBefore, now)
+	}
+	if want := now.AddDate(10, 0, 0); !cert.NotAfter.Equal(want) {
+		t.Errorf("the certificate is valid until %v, want %v", cert.NotAfter, want)
+	}
+	if cert.KeyUsage&x509.KeyUsageCertSign != 0 {
+		t.Error("the certificate can sign certificates")
+	}
+}
+
 func TestIssuedCertificatesHaveDistinctRandomSerialNumbers(t *testing.T) {
 	caCert, caKey := newTestCA(t)
 	seen := map[string]bool{}
