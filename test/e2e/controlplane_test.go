@@ -703,6 +703,11 @@ func TestControlPlane(t *testing.T) {
 		verifyKubeletClient(t, c)
 	})
 
+	t.Run("[CP-132] no private key of an authority or of the service accounts is in a Secret or a ConfigMap of the "+
+		"workload cluster, or in the cloud-init data of a virtual machine", func(t *testing.T) {
+		verifyNoKeyOutside(t, c)
+	})
+
 	t.Run("[CP-070] [CP-071] with two replicas, the loss of one Pod of each component in turn fails no request of a "+
 		"client that lists the Namespaces once a second later than 30 seconds after it, moves the Lease within one "+
 		"minute, and is replaced within five minutes", func(t *testing.T) {

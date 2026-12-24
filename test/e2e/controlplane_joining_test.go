@@ -49,7 +49,8 @@ import (
 
 // The checks of this file verify the requirements of the revision of M4 of docs/specs/controlplane that change how
 // the components run, so that a node can join: bootstrap tokens (CP-120 to CP-123), signing (CP-130, CP-133), and
-// reaching kubelets (CP-142). TestControlPlane runs them on its control plane.
+// reaching kubelets (CP-142), and the part of CP-132 about the workload cluster and virtual machines.
+// TestControlPlane runs them on its control plane.
 
 const (
 	// bootstrapTokenWithin is the time within which CP-122 says that a key of cluster-info appears or disappears.
@@ -836,4 +837,235 @@ echo; echo "%[1]s END"
 				presented.SerialNumber, controlPlaneName)
 		}
 	}
+}
+
+// privateKeysIn returns every private key in PEM in a value, wherever it is in the value, such as in a cloud-config.
+func privateKeysIn(value []byte) []crypto.Signer {
+	var keys []crypto.Signer
+	for {
+		var block *pem.Block
+		block, value = pem.Decode(value)
+		if block == nil {
+			return keys
+		}
+		if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+			keys = append(keys, key)
+		} else if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+			if signer, ok := key.(crypto.Signer); ok {
+				keys = append(keys, signer)
+			}
+		} else if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
+			keys = append(keys, key)
+		}
+	}
+}
+
+// guardedKey is a private key that CP-132 keeps from the workload cluster and from virtual machines.
+type guardedKey struct {
+	name string
+	key  crypto.Signer
+}
+
+// findGuardedKeys returns the names of the guarded keys that a value holds, compared by their public keys.
+func findGuardedKeys(value []byte, guarded []guardedKey) []string {
+	var found []string
+	for _, key := range privateKeysIn(value) {
+		for _, g := range guarded {
+			if key.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(g.key.Public()) {
+				found = append(found, g.name)
+			}
+		}
+	}
+	return found
+}
+
+// secretValues returns the values of the data of a Secret in etcdNamespace, decoded.
+func secretValues(t *testing.T, name string) [][]byte {
+	t.Helper()
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", name, "-o", "jsonpath={.data}"))
+	var data map[string]string
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		t.Fatalf("the data of the Secret %s cannot be read: %v", name, err)
+	}
+	var values [][]byte
+	for key, encoded := range data {
+		value, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			t.Fatalf("the key %s of the Secret %s cannot be decoded: %v", key, name, err)
+		}
+		values = append(values, value)
+	}
+	return values
+}
+
+// verifyNoKeyOutside verifies the part of CP-132 that the envtest cannot see: none of the private keys of the
+// authorities and of the service accounts is in a Secret or a ConfigMap of the workload cluster, or in the cloud-init
+// data of a virtual machine.
+func verifyNoKeyOutside(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	guarded := readGuardedKeys(t)
+	verifyNoKeyInWorkloadCluster(t, c, guarded)
+	verifyNoKeyInVirtualMachines(t, guarded)
+}
+
+// readGuardedKeys reads the private keys of the authorities and of the service accounts of the control plane of the
+// test, and the one of the authority of its Etcd object.
+func readGuardedKeys(t *testing.T) []guardedKey {
+	t.Helper()
+	etcdKeyRef := strings.Fields(mustOutput(t, kubectl("-n", etcdNamespace, "get", "etcd", controlPlaneEtcd,
+		"-o", "jsonpath={.status.caPrivateKeyRef.name} {.status.caPrivateKeyRef.key}")))
+	if len(etcdKeyRef) != 2 {
+		t.Fatalf("the Etcd object %s names no private key of its authority: %v", controlPlaneEtcd, etcdKeyRef)
+	}
+	var guarded []guardedKey
+	for _, ref := range [][2]string{
+		{controlPlaneName + "-ca", "tls.key"},
+		{controlPlaneName + "-proxy", "tls.key"},
+		{controlPlaneName + "-sa", "tls.key"},
+		{etcdKeyRef[0], etcdKeyRef[1]},
+	} {
+		keys := privateKeysIn(readSecretData(t, ref[0], ref[1]))
+		if len(keys) != 1 {
+			t.Fatalf("the key %s of the Secret %s is not one private key", ref[1], ref[0])
+		}
+		guarded = append(guarded, guardedKey{name: ref[0] + "/" + ref[1], key: keys[0]})
+	}
+	return guarded
+}
+
+// workloadDataObject is a Secret or a ConfigMap of the workload cluster.
+type workloadDataObject struct {
+	Kind     string `json:"kind"`
+	Metadata struct {
+		Namespace string `json:"namespace"`
+		Name      string `json:"name"`
+	} `json:"metadata"`
+	Data       map[string]string `json:"data"`
+	BinaryData map[string]string `json:"binaryData"`
+}
+
+// values returns the values of an object by key, decoded.
+func (o workloadDataObject) values(t *testing.T) map[string][]byte {
+	t.Helper()
+	decode := func(key, value string) []byte {
+		decoded, err := base64.StdEncoding.DecodeString(value)
+		if err != nil {
+			t.Fatalf("the key %s of the %s %s/%s cannot be decoded: %v", key, o.Kind, o.Metadata.Namespace,
+				o.Metadata.Name, err)
+		}
+		return decoded
+	}
+	values := map[string][]byte{}
+	for key, value := range o.Data {
+		if o.Kind == "Secret" {
+			values[key] = decode(key, value)
+		} else {
+			values[key] = []byte(value)
+		}
+	}
+	for key, value := range o.BinaryData {
+		values[key] = decode(key, value)
+	}
+	return values
+}
+
+// verifyNoKeyInWorkloadCluster checks that no Secret and no ConfigMap of the workload cluster holds a guarded key.
+func verifyNoKeyInWorkloadCluster(t *testing.T, c controlPlaneClients, guarded []guardedKey) {
+	t.Helper()
+	raw := runWorkload(t, c.admin, "kubectl get secrets,configmaps --all-namespaces -o json")
+	var objects struct {
+		Items []workloadDataObject `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &objects); err != nil {
+		t.Fatalf("the Secrets and the ConfigMaps of the workload cluster cannot be read: %v", err)
+	}
+	if len(objects.Items) == 0 {
+		t.Fatal("the workload cluster has no Secrets and no ConfigMaps to look at")
+	}
+	for _, item := range objects.Items {
+		for key, value := range item.values(t) {
+			if found := findGuardedKeys(value, guarded); len(found) > 0 {
+				t.Errorf("the key %s of the %s %s/%s of the workload cluster holds %v", key, item.Kind,
+					item.Metadata.Namespace, item.Metadata.Name, found)
+			}
+		}
+	}
+}
+
+// verifyNoKeyInVirtualMachines checks that the cloud-init data of no virtual machine in etcdNamespace holds a guarded
+// key.
+func verifyNoKeyInVirtualMachines(t *testing.T, guarded []guardedKey) {
+	t.Helper()
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstances", "-o", "json"))
+	var vmis struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Volumes []struct {
+					CloudInitNoCloud     *cloudInitSource `json:"cloudInitNoCloud"`
+					CloudInitConfigDrive *cloudInitSource `json:"cloudInitConfigDrive"`
+				} `json:"volumes"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &vmis); err != nil {
+		t.Fatalf("the virtual machines cannot be read: %v", err)
+	}
+	if len(vmis.Items) == 0 {
+		t.Fatal("there is no virtual machine to look at")
+	}
+	for _, vmi := range vmis.Items {
+		var values [][]byte
+		for _, volume := range vmi.Spec.Volumes {
+			for _, source := range []*cloudInitSource{volume.CloudInitNoCloud, volume.CloudInitConfigDrive} {
+				if source != nil {
+					values = append(values, source.values(t)...)
+				}
+			}
+		}
+		if len(values) == 0 {
+			t.Errorf("the virtual machine %s has no cloud-init data", vmi.Metadata.Name)
+		}
+		for _, value := range values {
+			if found := findGuardedKeys(value, guarded); len(found) > 0 {
+				t.Errorf("the virtual machine %s is given %v", vmi.Metadata.Name, found)
+			}
+		}
+	}
+}
+
+// cloudInitSource is the cloud-init data of a volume of a virtual machine.
+type cloudInitSource struct {
+	UserData          string `json:"userData"`
+	UserDataBase64    string `json:"userDataBase64"`
+	NetworkData       string `json:"networkData"`
+	NetworkDataBase64 string `json:"networkDataBase64"`
+	UserDataSecretRef *struct {
+		Name string `json:"name"`
+	} `json:"secretRef"`
+	NetworkDataSecretRef *struct {
+		Name string `json:"name"`
+	} `json:"networkDataSecretRef"`
+}
+
+// values returns the cloud-init data of a source, inline or from Secrets in etcdNamespace.
+func (s *cloudInitSource) values(t *testing.T) [][]byte {
+	t.Helper()
+	values := [][]byte{[]byte(s.UserData), []byte(s.NetworkData)}
+	for _, encoded := range []string{s.UserDataBase64, s.NetworkDataBase64} {
+		decoded, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			t.Fatalf("the inline cloud-init data cannot be decoded: %v", err)
+		}
+		values = append(values, decoded)
+	}
+	if s.UserDataSecretRef != nil {
+		values = append(values, secretValues(t, s.UserDataSecretRef.Name)...)
+	}
+	if s.NetworkDataSecretRef != nil {
+		values = append(values, secretValues(t, s.NetworkDataSecretRef.Name)...)
+	}
+	return values
 }

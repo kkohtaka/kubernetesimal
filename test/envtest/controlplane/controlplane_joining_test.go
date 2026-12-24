@@ -28,6 +28,8 @@ import (
 	"context"
 	"crypto"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
 	"strings"
 	"time"
 
@@ -35,6 +37,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -81,6 +84,59 @@ func mountedSecretKeys(ctx context.Context, namespace string, template *corev1.P
 		}
 	}
 	return keys
+}
+
+// privateKeysIn returns every private key in PEM in a value, wherever it is in the value, such as in a cloud-config.
+func privateKeysIn(value []byte) []crypto.Signer {
+	var keys []crypto.Signer
+	for {
+		var block *pem.Block
+		block, value = pem.Decode(value)
+		if block == nil {
+			return keys
+		}
+		if key := parsePrivateKey(pem.EncodeToMemory(block)); key != nil {
+			keys = append(keys, key)
+		}
+	}
+}
+
+// cloudInitOf returns everything that a virtual machine is given as cloud-init data, inline or from Secrets.
+func cloudInitOf(ctx context.Context, vmi *kubevirtv1.VirtualMachineInstance) [][]byte {
+	var values [][]byte
+	fromSecret := func(ref *corev1.LocalObjectReference) {
+		if ref == nil {
+			return
+		}
+		var secret corev1.Secret
+		ExpectWithOffset(2, harness.K8sClient.Get(
+			ctx, types.NamespacedName{Namespace: vmi.Namespace, Name: ref.Name}, &secret,
+		)).To(Succeed())
+		for _, value := range secret.Data {
+			values = append(values, value)
+		}
+	}
+	inline := func(data, base64Data string) {
+		values = append(values, []byte(data))
+		decoded, err := base64.StdEncoding.DecodeString(base64Data)
+		ExpectWithOffset(2, err).NotTo(HaveOccurred())
+		values = append(values, decoded)
+	}
+	for _, volume := range vmi.Spec.Volumes {
+		if source := volume.CloudInitNoCloud; source != nil {
+			inline(source.UserData, source.UserDataBase64)
+			inline(source.NetworkData, source.NetworkDataBase64)
+			fromSecret(source.UserDataSecretRef)
+			fromSecret(source.NetworkDataSecretRef)
+		}
+		if source := volume.CloudInitConfigDrive; source != nil {
+			inline(source.UserData, source.UserDataBase64)
+			inline(source.NetworkData, source.NetworkDataBase64)
+			fromSecret(source.UserDataSecretRef)
+			fromSecret(source.NetworkDataSecretRef)
+		}
+	}
+	return values
 }
 
 // secretValue reads the value of "<secret>/<key>" of a namespace, and returns nil when there is none.
@@ -278,8 +334,24 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 					}
 				}
 
-				// Until the objects for joining of CP-150 to CP-153 (issue #517), the operator writes nothing into the
-				// workload cluster. It creates no virtual machine for a control plane, so no key reaches one.
+				// The virtual machines of the namespace are those of the members of the Etcd object, since the operator
+				// creates none for a control plane. The end-to-end test checks the objects of the workload cluster.
+				By("checking that the cloud-init data of no virtual machine holds a guarded key")
+				var vmis kubevirtv1.VirtualMachineInstanceList
+				Expect(harness.K8sClient.List(ctx, &vmis, client.InNamespace(namespace))).To(Succeed())
+				Expect(vmis.Items).NotTo(BeEmpty(), "the Etcd object has no virtual machine to look at")
+				for i := range vmis.Items {
+					values := cloudInitOf(ctx, &vmis.Items[i])
+					Expect(values).NotTo(BeEmpty(), "the virtual machine %s has no cloud-init data", vmis.Items[i].Name)
+					for _, value := range values {
+						for _, key := range privateKeysIn(value) {
+							for name, g := range guarded {
+								Expect(key.Public().(publicKey).Equal(g.Public())).To(BeFalse(),
+									"the virtual machine %s is given %s", vmis.Items[i].Name, name)
+							}
+						}
+					}
+				}
 			})
 	})
 })
