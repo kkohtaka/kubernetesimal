@@ -38,7 +38,8 @@ SOFTWARE.
 // A fifth fake, Writes, sits between the operator and the API server and lets a test make the operator's writes
 // fail. A sixth, GarbageCollector, finishes the deletions of Deployments in the foreground, which the garbage collector
 // of Kubernetes would finish once their Pods are gone. A seventh, Clock, is the clock that the control plane reconciler
-// is given. It runs as the real clock does, until a test moves it forward.
+// is given. It runs as the real clock does, until a test moves it forward. An eighth, WorkloadClusters, stands in for
+// the workload clusters of control planes with a second API server of envtest.
 //
 // What the fakes cannot show, such as a virtual machine that boots and an etcd that forms a cluster, is left to the
 // end-to-end tests.
@@ -97,6 +98,8 @@ var (
 	GarbageCollector *FakeGarbageCollector
 	// Clock is the clock of the control plane reconciler, which a test may move forward.
 	Clock *FakeClock
+	// WorkloadClusters are the workload clusters of the control planes.
+	WorkloadClusters *FakeWorkloadClusters
 
 	// OperatorErrors records the errors that the operator logs.
 	OperatorErrors = &ErrorRecorder{}
@@ -189,6 +192,7 @@ func startManager() {
 		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
 		KeySize:         2048,
 		APIServerClient: APIServers,
+		WorkloadClients: WorkloadClusters,
 		Clock:           Clock,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
@@ -292,6 +296,7 @@ func setUp() {
 	Clock = newFakeClock()
 	KubeVirt = newFakeKubeVirt()
 	GarbageCollector = newFakeGarbageCollector()
+	WorkloadClusters = newFakeWorkloadClusters()
 
 	startManager()
 }
@@ -304,4 +309,5 @@ func tearDown() {
 	ginkgo.By("tearing down the test environment")
 	err := TestEnv.Stop()
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	WorkloadClusters.stop()
 }

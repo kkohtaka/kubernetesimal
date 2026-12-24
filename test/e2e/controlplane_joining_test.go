@@ -295,33 +295,6 @@ func waitForClusterInfo(t *testing.T, admin clientPod, what string, check func(c
 	}
 }
 
-// ensureClusterInfo creates the ConfigMap cluster-info of the namespace kube-public with a kubeconfig for the
-// endpoint, unless it exists. The operator writes it from issue #517 on.
-func ensureClusterInfo(t *testing.T, c controlPlaneClients) {
-	t.Helper()
-	if _, ok := workloadCreationTime(t, c.admin, "-n", "kube-public", "configmap", "cluster-info"); ok {
-		return
-	}
-	authority := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.clusterCA.Raw})
-	kubeconfig := fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-- name: ""
-  cluster:
-    server: %s
-    certificate-authority-data: %s
-contexts: null
-users: null
-current-context: ""
-`, controlPlaneServer, base64.StdEncoding.EncodeToString(authority))
-	applyWorkloadObject(t, c.admin, map[string]any{
-		"apiVersion": "v1",
-		"kind":       "ConfigMap",
-		"metadata":   map[string]string{"name": "cluster-info", "namespace": "kube-public"},
-		"data":       map[string]string{"kubeconfig": kubeconfig},
-	})
-}
-
 // bootstrapTokenExists reports whether the Secret of a bootstrap token exists in the workload cluster.
 func bootstrapTokenExists(t *testing.T, admin clientPod, token bootstrapToken) bool {
 	t.Helper()
@@ -332,7 +305,7 @@ func bootstrapTokenExists(t *testing.T, admin clientPod, token bootstrapToken) b
 // verifyBootstrapSigningAndCleaning verifies CP-122 and CP-123.
 func verifyBootstrapSigningAndCleaning(t *testing.T, c controlPlaneClients) {
 	t.Helper()
-	ensureClusterInfo(t, c)
+	waitForObjectsForJoining(t, c)
 
 	// deleted is deleted by the test, expiring expires during the test, and stopped stops being for signing. Each
 	// signs cluster-info until then. lasting has no expiration, and unsigned is not for signing. stopped expires in an

@@ -55,6 +55,7 @@ import (
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
+	"github.com/kkohtaka/kubernetesimal/workloadclient"
 )
 
 // Reconciler reconciles a ControlPlane object.
@@ -78,6 +79,10 @@ type Reconciler struct {
 
 	// APIServerClient asks the API server of a control plane whether it is ready and for its version.
 	APIServerClient apiserverclient.Interface
+
+	// WorkloadClients gives the clients of the workload clusters, which the reconciler writes the objects for joining
+	// with (CP-150 to CP-155).
+	WorkloadClients workloadclient.Interface
 
 	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still
 	// valid, and that it issues a new one from. nil means the real clock.
