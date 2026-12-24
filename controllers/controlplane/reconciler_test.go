@@ -88,6 +88,18 @@ func newControlPlane() *kubernetesimalv1alpha1.ControlPlane {
 	}
 }
 
+// fakeWorkloadClients has no workload cluster: every client that it is asked for fails.
+type fakeWorkloadClients struct {
+	calls int
+}
+
+func (f *fakeWorkloadClients) Client(*corev1.Secret) (client.Client, error) {
+	f.calls++
+	return nil, errInjected
+}
+
+func (f *fakeWorkloadClients) Forget(types.NamespacedName) {}
+
 // newReconciler returns a reconciler with a fake API server that holds the objects.
 func newReconciler(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) *Reconciler {
 	t.Helper()
@@ -105,6 +117,7 @@ func newReconciler(t *testing.T, funcs interceptor.Funcs, objs ...client.Object)
 		Tracer:          noop.NewTracerProvider().Tracer("test"),
 		KeySize:         testKeySize,
 		APIServerClient: &fakeAPIServer{},
+		WorkloadClients: &fakeWorkloadClients{},
 	}
 }
 

@@ -737,6 +737,17 @@ func TestControlPlane(t *testing.T) {
 			verifyBootstrapSigningAndCleaning(t, c)
 		})
 
+	t.Run("[CP-150] [CP-151] [CP-152] [CP-153] the workload cluster has what kubeadm join reads: cluster-info for "+
+		"clients without credentials, kubeadm-config, and kubelet-config, and kubeadm join --dry-run reads them with "+
+		"a bootstrap token of the joining group", func(t *testing.T) {
+		verifyObjectsForJoining(t, c)
+	})
+
+	t.Run("[CP-131] the client certificate of a kubelet requested with a bootstrap token of the joining group, and "+
+		"its renewal by the node, are approved and signed by themselves, and no other request is", func(t *testing.T) {
+		verifyAutomaticApproval(t, c)
+	})
+
 	t.Run("[CP-130] the controller manager signs an approved request of each signer with the cluster authority, "+
 		"including the client certificate of a kubelet requested with a bootstrap token, and nothing that is not "+
 		"approved", func(t *testing.T) {
@@ -761,6 +772,11 @@ func TestControlPlane(t *testing.T) {
 	t.Run("[CP-114] a node created without a range gets a /24 of spec.podCIDR within one minute, and no two nodes "+
 		"that exist at the same time get overlapping ranges", func(t *testing.T) {
 		verifyNodeRanges(t, c)
+	})
+
+	t.Run("[CP-155] the objects for joining are the only objects of the workload cluster with an entry of the "+
+		"operator in metadata.managedFields", func(t *testing.T) {
+		verifyWritesOfTheOperator(t, c)
 	})
 
 	t.Run("[CP-070] [CP-071] with two replicas, the loss of one Pod of each component in turn fails no request of a "+
