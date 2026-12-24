@@ -42,8 +42,8 @@ adds:
   the tag of the Kubernetes version. The operator is tested with `v1.37.0`.
 - The `Etcd` object runs an etcd version that this Kubernetes version supports, such as `3.7.5`. The default of an
   `Etcd` object, `3.5.1`, is too old for it.
-- The Service range of the control plane does not overlap with the Services, the Pods, and the nodes of the cluster
-  the operator runs in.
+- The Service range and the Pod range of the control plane overlap neither each other nor the Services, the Pods, and
+  the nodes of the cluster the operator runs in.
 
 ## Try a control plane
 

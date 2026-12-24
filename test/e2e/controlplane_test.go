@@ -64,6 +64,10 @@ const (
 	// controlPlaneServiceCIDR is spec.serviceCIDR of the ControlPlane object. It does not overlap with the Services
 	// (10.96.0.0/12), the Pods (192.168.0.0/16), or the nodes of the kind cluster of the tests.
 	controlPlaneServiceCIDR = "10.128.0.0/16"
+	// controlPlanePodCIDR is spec.podCIDR of the ControlPlane object, the range of flannel's default configuration. It
+	// overlaps neither controlPlaneServiceCIDR nor the Services, the Pods, or the nodes of the kind cluster of the
+	// tests.
+	controlPlanePodCIDR = "10.244.0.0/16"
 	// controlPlaneServiceAddress is the first address of controlPlaneServiceCIDR after the network address.
 	controlPlaneServiceAddress = "10.128.0.1"
 	// controlPlaneWorkloadImage is the image of a Pod of the workload cluster. The workload cluster has no nodes, so
@@ -121,9 +125,10 @@ func createControlPlane(t *testing.T) {
 	t.Helper()
 	object := fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "ControlPlane",
 		"metadata": {"name": %q, "namespace": %q},
-		"spec": {"version": %q, "replicas": %d, "etcdRef": {"name": %q}, "serviceCIDR": %q}}`,
+		"spec": {"version": %q, "replicas": %d, "etcdRef": {"name": %q}, "serviceCIDR": %q,
+		"podCIDR": %q}}`,
 		controlPlaneName, etcdNamespace, controlPlaneVersion, controlPlaneReplicas, controlPlaneEtcd,
-		controlPlaneServiceCIDR)
+		controlPlaneServiceCIDR, controlPlanePodCIDR)
 	apply := kubectl("apply", "-f", "-")
 	apply.Stdin = strings.NewReader(object)
 	mustOutput(t, apply)

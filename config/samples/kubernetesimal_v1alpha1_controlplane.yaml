@@ -16,3 +16,7 @@ spec:
   # The addresses of the Services of the workload cluster. They must not overlap with the Services, the Pods, and the
   # nodes of the management cluster; this range does not overlap with those of a kind cluster with Calico.
   serviceCIDR: 10.128.0.0/16
+  # The addresses of the Pods of the workload cluster. Each node gets a /24 of it. It must not overlap with serviceCIDR,
+  # nor with the Services, the Pods, and the nodes of the management cluster; this range is the one of flannel's
+  # default configuration. It cannot be changed after the object is created.
+  podCIDR: 10.244.0.0/16

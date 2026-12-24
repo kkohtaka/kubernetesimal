@@ -38,8 +38,12 @@ import (
 // ControlPlaneVersion is the Kubernetes version of the ControlPlane objects of the tests.
 const ControlPlaneVersion = "v1.37.0"
 
+// ControlPlanePodCIDR is spec.podCIDR of the ControlPlane objects of the tests. It overlaps none of the service
+// networks that the tests use.
+const ControlPlanePodCIDR = "10.244.0.0/16"
+
 // NewControlPlane creates a ControlPlane object that names an Etcd object of its namespace and has the service
-// network serviceCIDR.
+// network serviceCIDR and the Pod network ControlPlanePodCIDR.
 func NewControlPlane(
 	ctx context.Context,
 	namespace, name, etcdName, serviceCIDR string,
@@ -50,6 +54,7 @@ func NewControlPlane(
 			Version:     ControlPlaneVersion,
 			EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: etcdName},
 			ServiceCIDR: serviceCIDR,
+			PodCIDR:     ControlPlanePodCIDR,
 		},
 	}
 	gomega.ExpectWithOffset(1, K8sClient.Create(ctx, &cp)).To(gomega.Succeed())

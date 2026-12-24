@@ -88,6 +88,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: etcdRef
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalEtcdReference
+    - name: podCIDR
+      type:
+        scalar: string
     - name: replicas
       type:
         scalar: numeric
