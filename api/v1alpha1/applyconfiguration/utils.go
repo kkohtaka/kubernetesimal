@@ -83,10 +83,18 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.EtcdSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("EtcdStatus"):
 		return &apiv1alpha1.EtcdStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("LocalControlPlaneReference"):
+		return &apiv1alpha1.LocalControlPlaneReferenceApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("LocalEtcdReference"):
 		return &apiv1alpha1.LocalEtcdReferenceApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("LocalPersistentVolumeClaimReference"):
 		return &apiv1alpha1.LocalPersistentVolumeClaimReferenceApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("NodePool"):
+		return &apiv1alpha1.NodePoolApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("NodePoolSpec"):
+		return &apiv1alpha1.NodePoolSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("NodePoolStatus"):
+		return &apiv1alpha1.NodePoolStatusApplyConfiguration{}
 
 	}
 	return nil

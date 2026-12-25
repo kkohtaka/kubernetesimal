@@ -1,0 +1,117 @@
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// LocalControlPlaneReference names a ControlPlane object in the namespace of the object that refers to it.
+// +structType=atomic
+type LocalControlPlaneReference struct {
+	// Name is the name of the ControlPlane object.
+	//+kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+}
+
+// NodePoolSpec defines the desired state of NodePool
+type NodePoolSpec struct {
+	// ControlPlaneRef names the ControlPlane object in the same namespace whose cluster the nodes join. It cannot be
+	// changed.
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.controlPlaneRef cannot be changed"
+	ControlPlaneRef LocalControlPlaneReference `json:"controlPlaneRef"`
+
+	// Replicas is the desired number of nodes.
+	//+kubebuilder:default=1
+	//+kubebuilder:validation:Minimum=0
+	//+optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// BootImage names the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+	BootImage BootImage `json:"bootImage"`
+}
+
+// NodePoolStatus defines the observed state of NodePool
+type NodePoolStatus struct {
+	// Replicas is the number of nodes.
+	//+optional
+	Replicas int32 `json:"replicas,omitempty"`
+
+	// ReadyReplicas is the number of nodes that are ready.
+	//+optional
+	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
+
+	// Conditions is a list of statuses respected to certain conditions.
+	//+listType=map
+	//+listMapKey=type
+	//+optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// The types of the conditions of a node pool (NP-050, NP-121, NP-133).
+const (
+	// NodePoolConditionTypeReady is True when the node pool has the desired number of nodes, all of them ready.
+	NodePoolConditionTypeReady = "Ready"
+	// NodePoolConditionTypeBootImageUpToDate is True when every node boots from spec.bootImage and is ready.
+	NodePoolConditionTypeBootImageUpToDate = "BootImageUpToDate"
+	// NodePoolConditionTypeNameConflict is True while an object with an expected name exists and is not owned by the
+	// operator.
+	NodePoolConditionTypeNameConflict = "NameConflict"
+)
+
+//+kubebuilder:object:root=true
+//+kubebuilder:subresource:status
+//+kubebuilder:ac:generate=true
+//+kubebuilder:validation:XValidation:rule="has(self.spec)",message="spec.bootImage and spec.controlPlaneRef.name must be set"
+//+kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 40",message="the name of a NodePool must be at most 40 characters long"
+//+kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="the name of a NodePool must consist of lower-case letters, digits, and hyphens only, and begin and end with a letter or a digit"
+//+kubebuilder:printcolumn:name="ControlPlane",type=string,JSONPath=`.spec.controlPlaneRef.name`
+//+kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`
+//+kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
+//+kubebuilder:printcolumn:name="BootImageUpToDate",type=string,JSONPath=`.status.conditions[?(@.type=="BootImageUpToDate")].status`
+//+kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+
+// NodePool is the Schema for the nodepools API. It describes a group of worker nodes that run as virtual machines and
+// join the cluster of a ControlPlane object.
+type NodePool struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   NodePoolSpec   `json:"spec,omitempty"`
+	Status NodePoolStatus `json:"status,omitempty"`
+}
+
+//+kubebuilder:object:root=true
+
+// NodePoolList contains a list of NodePool
+type NodePoolList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []NodePool `json:"items"`
+}
+
+func init() {
+	register(&NodePool{}, &NodePoolList{})
+}

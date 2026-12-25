@@ -446,6 +446,13 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sshPublicKeyRef
       type:
         namedType: io.k8s.api.core.v1.SecretKeySelector
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalControlPlaneReference
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+    elementRelationship: atomic
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalEtcdReference
   map:
     fields:
@@ -460,6 +467,54 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
     elementRelationship: atomic
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NodePool
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NodePoolSpec
+    - name: status
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NodePoolStatus
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NodePoolSpec
+  map:
+    fields:
+    - name: bootImage
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.BootImage
+    - name: controlPlaneRef
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalControlPlaneReference
+    - name: replicas
+      type:
+        scalar: numeric
+      default: 1
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NodePoolStatus
+  map:
+    fields:
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: readyReplicas
+      type:
+        scalar: numeric
+    - name: replicas
+      type:
+        scalar: numeric
 - name: io.k8s.api.core.v1.LocalObjectReference
   map:
     fields:
