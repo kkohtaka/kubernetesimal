@@ -27,6 +27,7 @@ package nodepools
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -199,14 +200,15 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 	})
 
 	// newHeldNode creates an available control plane and a node pool of one node, and holds the node back before the
-	// operator creates its first Secret, so that the spec can put an object in the way. It returns the pool, the
-	// name of the node, and the UID of its WorkerNode object, which owns the objects of the node. release lets the
-	// node go on.
+	// operator creates its first object, the Secret of its host key, so that the spec can put an object in the way.
+	// It returns the pool, the name of the node, and the UID of its WorkerNode object, which owns the objects of the
+	// node. release lets the node go on.
 	newHeldNode := func() (pool *kubernetesimalv1alpha1.NodePool, node string, owner types.UID, release func()) {
 		availableControlPlane(ctx, namespace)
+		harness.Writes.FailNamed(namespace, "Secret", func(name string) bool {
+			return strings.HasSuffix(name, "-ssh-host-keypair")
+		})
 		pool = newPool(ctx, namespace, 1, containerDisk(nodeImage))
-		harness.WaitForSecret(ctx, namespace, pool.Name+"-ssh-keypair")
-		harness.Writes.Fail(namespace, "Secret")
 		node = waitForWorkerNode(ctx, namespace)
 		nodes, err := workerNodes(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
