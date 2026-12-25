@@ -39,7 +39,8 @@ SOFTWARE.
 // fail. A sixth, GarbageCollector, finishes the deletions of Deployments in the foreground, which the garbage collector
 // of Kubernetes would finish once their Pods are gone. A seventh, Clock, is the clock that the control plane reconciler
 // is given. It runs as the real clock does, until a test moves it forward. An eighth, WorkloadClusters, stands in for
-// the workload clusters of control planes with a second API server of envtest.
+// the workload clusters of control planes with a second API server of envtest. A ninth, ManagementAddresses, gives the
+// control plane reconciler the addresses of the management cluster that a test chooses.
 //
 // What the fakes cannot show, such as a virtual machine that boots and an etcd that forms a cluster, is left to the
 // end-to-end tests.
@@ -100,6 +101,8 @@ var (
 	Clock *FakeClock
 	// WorkloadClusters are the workload clusters of the control planes.
 	WorkloadClusters *FakeWorkloadClusters
+	// ManagementAddresses are the addresses of the management cluster that the control plane reconciler sees.
+	ManagementAddresses *FakeManagementAddresses
 
 	// OperatorErrors records the errors that the operator logs.
 	OperatorErrors = &ErrorRecorder{}
@@ -194,6 +197,8 @@ func startManager() {
 		APIServerClient: APIServers,
 		WorkloadClients: WorkloadClusters,
 		Clock:           Clock,
+
+		ManagementAddresses: ManagementAddresses,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
 	ctx, cancel := context.WithCancel(suiteCtx)
@@ -297,6 +302,7 @@ func setUp() {
 	KubeVirt = newFakeKubeVirt()
 	GarbageCollector = newFakeGarbageCollector()
 	WorkloadClusters = newFakeWorkloadClusters()
+	ManagementAddresses = &FakeManagementAddresses{}
 
 	startManager()
 }

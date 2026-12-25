@@ -774,8 +774,8 @@ func TestControlPlane(t *testing.T) {
 		verifyNodeRanges(t, c)
 	})
 
-	t.Run("[CP-191] the objects for joining are the only objects of the workload cluster with an entry of the "+
-		"operator in metadata.managedFields", func(t *testing.T) {
+	t.Run("[CP-191] the objects for joining and the add-on objects are the only objects of the workload cluster "+
+		"with an entry of the operator in metadata.managedFields", func(t *testing.T) {
 		verifyWritesOfTheOperator(t, c)
 	})
 
