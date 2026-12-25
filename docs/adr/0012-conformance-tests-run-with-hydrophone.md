@@ -8,10 +8,10 @@
 M4 of the [roadmap](../roadmap.md) asks for Kubernetes conformance tests against a cluster that the operator created:
 a short smoke subset on every pull request, in a job of its own on GitHub-hosted runners (D13 of
 [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)), and the full suite on a schedule on the local dev
-machine ([ADR 0011](https://github.com/kkohtaka/kubernetesimal/pull/541)). Two tools run the suite and are accepted
-for a certification submission by `cncf/k8s-conformance`: [hydrophone](https://github.com/kubernetes-sigs/hydrophone)
-and [Sonobuoy](https://sonobuoy.io). Both start the same `e2e.test` from the image `registry.k8s.io/conformance`.
-
+machine ([ADR 0011](0011-scheduled-conformance-run-on-a-self-hosted-runner.md)). Two tools run the suite and are
+accepted for a certification submission by `cncf/k8s-conformance`:
+[hydrophone](https://github.com/kubernetes-sigs/hydrophone) and [Sonobuoy](https://sonobuoy.io). Both start the same
+`e2e.test` from the image `registry.k8s.io/conformance`.
 The breakdown of M4 adopted decision D11: hydrophone, if an experiment confirms it. That experiment is
 [#509](https://github.com/kkohtaka/kubernetesimal/issues/509). This record writes down its result and the decision.
 
