@@ -302,8 +302,10 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
 
 - **NP-070**: While the control plane of the node pool is not available, the operator creates no node, and removes no
   node that has joined, except when the `NodePool` object is being deleted (NP-111). Nodes that exist keep running,
-  and nodes that have not joined yet do not join. Within one minute after the control plane becomes available, the
-  operator continues, without any change to the `NodePool` object.
+  and nodes that have not joined yet do not join. Meanwhile the operator writes nothing into the workload cluster for
+  the node pool, which is what this specification says for node pools in the place of the last sentence of CP-154.
+  Within one minute after the control plane becomes available, the operator continues, without any change to the
+  `NodePool` object.
 - **NP-071**: A node pool whose control plane is not available, or whose virtual machines do not answer, does not
   hold up other node pools, `Etcd` objects, or `ControlPlane` objects. A node pool that is created while another one
   is in that state gets its nodes as it would otherwise.
@@ -353,8 +355,9 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
   Secrets of the bootstrap tokens of NP-081 to NP-083 in the namespace `kube-system`, it sets `spec.unschedulable` of
   `Node` objects of its nodes (NP-040), it creates evictions of Pods on its nodes (NP-040), and it deletes `Node`
   objects of its nodes (NP-043, NP-101). It changes no other object and no other field there, and none of a node that
-  is not one of its own. These writes are the node pool's, outside what CP-191 says of the objects that the operator
-  writes for a control plane.
+  is not one of its own. The operator makes these writes under a field manager other than
+  `kubernetesimal-controlplane-reconciler`, so they are not among the writes of reconciling a `ControlPlane` object
+  that CP-191 limits, and NP-089 is the list that CP-191 leaves to this specification.
 
 ### Changing the size
 
@@ -580,7 +583,7 @@ on them staying this way.
   virtual machine for as long as the join runs, and in the workload cluster until it is deleted or expires
   (NP-083). Whoever holds it can register a node under any name that is not taken yet (CP-120).
 - The virtual machines are on the Pod network of the management cluster, so every Pod there can reach their SSH
-  server and their kubelet, as CP-142 relies on.
+  server and their kubelet, not only through the tunnel of CP-175.
 
 ## Differences from the current behavior
 

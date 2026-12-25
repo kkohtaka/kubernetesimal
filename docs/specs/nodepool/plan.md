@@ -154,10 +154,13 @@ numbers continue after the owner's decisions of M4.
     The virtual machines are on the Pod network, which the operator's Pod reaches (precondition). The etcd layer has
     a Service of the type `NodePort` per member because etcd needs a stable name for its peers. A node needs none, so
     a node pool creates no Service, and no SSH port is opened on the nodes of the management cluster.
-29. **The node pool's writes into the workload cluster are listed (NP-089).** CP-191 of the revision of issue #513
-    ([pull request #556](https://github.com/kkohtaka/kubernetesimal/pull/556)) limits what the operator writes into
-    the workload cluster for a control plane, and leaves what another kind writes there to that kind's
-    specification. NP-089 is that list for node pools, so that both together say everything the operator writes
+29. **The node pool's writes into the workload cluster are listed (NP-089).** CP-191, from the revision of issue #513
+    ([pull request #556](https://github.com/kkohtaka/kubernetesimal/pull/556)), limits what reconciling a
+    `ControlPlane` object writes into the workload cluster, by the field manager
+    `kubernetesimal-controlplane-reconciler`, and leaves what another kind writes there to that kind's
+    specification. CP-154 does the same for what other kinds do while `Available` is `False`. NP-089 is that list
+    for node pools, made under a field manager of their own, and NP-070 says that nothing is written while the
+    control plane is not available, so that both specifications together say everything the operator writes
     there.
 
 **The size, lost virtual machines, and deletion**
@@ -415,7 +418,7 @@ one member, a `ControlPlane` object at the version of the node image (D16), flan
 | NP-030, NP-031, NP-040 | end-to-end | Change the image of a node pool of two nodes from one published image to another, with a Deployment and a PodDisruptionBudget of `minAvailable: 1` on it. The Deployment never has fewer than one available Pod, and both nodes are replaced. |
 | NP-040 to NP-043 | unit | The drain package against a fake clientset: which Pods are evicted, a refused eviction (429) keeps the virtual machine, a node that is not ready is not waited on, and the `Node` object is deleted last. |
 | NP-050, NP-051 | envtest | Each reason of the table, and the order between them. |
-| NP-070 | envtest | No VirtualMachineInstance while the `ControlPlane` object is missing and while `Available` is `False`; one within a minute after it becomes `True`. A node that exists stays when `Available` becomes `False`, and is not joined meanwhile. |
+| NP-070 | envtest | No VirtualMachineInstance while the `ControlPlane` object is missing and while `Available` is `False`; one within a minute after it becomes `True`. A node that exists stays when `Available` becomes `False`, is not joined meanwhile, and the second API server gets no write from the node pool meanwhile. |
 | NP-071 | envtest | A pool whose `CommandRunner` hangs, and a second pool that gets its nodes ready meanwhile. |
 | NP-072 | envtest | Restart the manager with a pool at its size: no `WorkerNode` and no VirtualMachineInstance is created or deleted. |
 | NP-080 | envtest | The names of the VirtualMachineInstances, the `hostname` in the cloud-config, and `--node-name` in the join command, for a name of 40 characters. |
@@ -425,7 +428,7 @@ one member, a `ControlPlane` object at the version of the node image (D16), flan
 | NP-081, NP-083 | end-to-end | The nodes join, and no bootstrap token of the operator is left in `kube-system` afterwards. |
 | NP-086, NP-087 | envtest and end-to-end | envtest checks the cloud-config and the host key check against a `CommandRunner` that presents another key. End-to-end logs in as the login user with the key, fails to log in as the default user of the image and with a password, and compares the host key with the Secret. |
 | NP-088 | envtest | The Secret's type, keys, and that it does not change after a reconcile. |
-| NP-089 | envtest | Lists every object of the second API server after a join, a scale-down, and a deletion, and checks the managed fields of the operator's field manager for the node pool against the list. |
+| NP-089 | envtest | Lists every object of the second API server after a join, a scale-down, and a deletion, and checks the managed fields of the node pool's field manager against the list, and that none of these writes is under `kubernetesimal-controlplane-reconciler`. |
 | NP-090 to NP-094 | envtest | Scale up from one to three: two `WorkerNode` objects appear before either is ready. Scale down from three to one with nodes in each state: the order of NP-092, one at a time, each drained. Zero and back. A change of `spec.replicas` during a replacement. A re-apply. |
 | NP-090, NP-091 | end-to-end | Scale the pool from two to three and back to two: a third `Node` becomes ready, and then one is drained and removed. This is the exit criterion of M4. |
 | NP-100, NP-101, NP-102 | envtest | Delete a VirtualMachineInstance, and set another to `Failed`: each node is removed, its `Node` object deleted, and a new one created. A `Node` that is not ready with a running virtual machine is left. |
