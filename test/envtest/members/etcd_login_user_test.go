@@ -174,7 +174,7 @@ var _ = Describe("The login user", func() {
 			all = append(all, m.CallsOf(name)...)
 		}
 		Expect(harness.Commands(all)).To(SatisfyAll(
-			ContainElement(harness.StartScript),
+			ContainElement(harness.SetupCommand),
 			ContainElement(harness.LeaveScript),
 		))
 		Expect(users(all)).To(HaveEach(harness.LoginUser))

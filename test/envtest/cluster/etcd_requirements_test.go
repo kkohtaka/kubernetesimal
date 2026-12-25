@@ -28,7 +28,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -508,6 +507,8 @@ var _ = Describe("An etcd cluster", func() {
 				e.Spec.Replicas = &replicas
 			})
 			first, address := harness.WaitForNode(ctx, namespace)
+			// The members after the first join as learners through the cluster, which lets them.
+			harness.AcceptMembershipChanges()
 
 			// The fake etcd answers for the addresses in this set, and the test adds to it one address at a time.
 			var (
@@ -919,35 +920,30 @@ var _ = Describe("An etcd cluster", func() {
 			Expect(harness.Machines.CallsTo(stuckAddress)).To(HaveLen(1))
 		})
 
-		It("gives the downloads in the scripts of a machine a time limit", func() {
+		It("gives the downloads in the setup script of a machine a time limit", func() {
 			harness.NewEtcd(ctx, namespace)
-			node, _ := harness.WaitForNode(ctx, namespace)
-			config := harness.GetCloudConfig(ctx, harness.GetVirtualMachine(ctx, node))
+			node, address := harness.WaitForNode(ctx, namespace)
 
-			files, ok := config["write_files"].([]any)
-			Expect(ok).To(BeTrue(), "the cloud-config writes no files")
-			var scripts int
-			for _, entry := range files {
-				file, ok := entry.(map[string]any)
-				Expect(ok).To(BeTrue())
-				path, _ := file["path"].(string)
-				if !strings.HasSuffix(path, ".sh") {
+			var script []byte
+			Eventually(func() []byte {
+				for _, call := range harness.Machines.CallsTo(address) {
+					if call.Command == harness.SetupCommand {
+						script = call.Stdin
+					}
+				}
+				return script
+			}, harness.Timeout, harness.Interval).ShouldNot(BeEmpty(), "the operator did not set up %s", node.Name)
+
+			var downloads int
+			for _, line := range strings.Split(string(script), "\n") {
+				if !strings.Contains(line, "curl ") {
 					continue
 				}
-				scripts++
-				content, _ := file["content"].(string)
-				script, err := base64.StdEncoding.DecodeString(content)
-				Expect(err).NotTo(HaveOccurred())
-
-				for _, line := range strings.Split(string(script), "\n") {
-					if !strings.Contains(line, "curl ") {
-						continue
-					}
-					Expect(line).To(ContainSubstring("--connect-timeout "), "in %s", path)
-					Expect(line).To(ContainSubstring("--max-time "), "in %s", path)
-				}
+				downloads++
+				Expect(line).To(ContainSubstring("--connect-timeout "))
+				Expect(line).To(ContainSubstring("--max-time "))
 			}
-			Expect(scripts).To(Equal(3))
+			Expect(downloads).To(Equal(1))
 		})
 	})
 })

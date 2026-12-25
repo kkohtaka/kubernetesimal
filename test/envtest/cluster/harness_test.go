@@ -85,7 +85,7 @@ var _ = Describe("The operator in envtest", func() {
 
 			// The operator may run the script more than once: see the note on commands.
 			calls := harness.Machines.CallsTo(address)
-			Expect(harness.Commands(calls)).To(HaveEach(harness.StartScript))
+			Expect(harness.Commands(calls)).To(HaveEach(harness.SetupCommand))
 			for _, call := range calls {
 				Expect(call.Port).To(Equal(22))
 				Expect(call.PrivateKey).To(Equal(keyPair.Data[corev1.SSHAuthPrivateKey]))
@@ -113,7 +113,7 @@ var _ = Describe("The operator in envtest", func() {
 				harness.Timeout,
 				harness.Interval,
 			).
-				Should(SatisfyAll(Not(BeEmpty()), HaveEach(harness.StartScript)))
+				Should(SatisfyAll(Not(BeEmpty()), HaveEach(harness.SetupCommand)))
 		})
 
 		It("tries again when the machine cannot be reached, and says so in the status", func() {
@@ -194,7 +194,7 @@ var _ = Describe("The operator in envtest", func() {
 				Should(ContainElement(harness.LeaveScript))
 			ran := harness.Commands(harness.Machines.CallsTo(address))
 			Expect(ran[len(ran)-1]).To(Equal(harness.LeaveScript))
-			Expect(ran[:len(ran)-1]).To(SatisfyAll(Not(BeEmpty()), HaveEach(harness.StartScript)))
+			Expect(ran[:len(ran)-1]).To(SatisfyAll(Not(BeEmpty()), HaveEach(harness.SetupCommand)))
 			Eventually(func() bool {
 				var vmi kubevirtv1.VirtualMachineInstance
 				err := harness.K8sClient.Get(
