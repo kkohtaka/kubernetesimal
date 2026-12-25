@@ -31,11 +31,14 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/kkohtaka/kubernetesimal/net/http"
@@ -139,6 +142,46 @@ func New() *Client {
 	return &Client{}
 }
 
+// newClient returns an etcd client of one endpoint. When the TLS configuration names a server, the client verifies
+// the certificate of the server under that name. The etcd client by itself verifies it under the host of the endpoint
+// and ignores ServerName, but the operator reaches etcd through the address of a Service, and the certificates of
+// members are valid for the name of the Service, not for its address.
+func newClient(endpoint string, tlsConfig *tls.Config) (*clientv3.Client, error) {
+	config := clientv3.Config{
+		Endpoints: []string{endpoint},
+		TLS:       tlsConfig,
+	}
+	if tlsConfig != nil && tlsConfig.ServerName != "" {
+		// The dial options of the configuration come after the credentials of the etcd client, so these replace them.
+		config.DialOptions = []grpc.DialOption{
+			grpc.WithTransportCredentials(serverNameCredentials{
+				TransportCredentials: credentials.NewTLS(tlsConfig),
+				serverName:           tlsConfig.ServerName,
+			}),
+		}
+	}
+	return clientv3.New(config)
+}
+
+// serverNameCredentials are TLS credentials that verify the server under a fixed name, whatever authority the
+// connection is made for.
+type serverNameCredentials struct {
+	credentials.TransportCredentials
+	serverName string
+}
+
+func (c serverNameCredentials) ClientHandshake(
+	ctx context.Context,
+	_ string,
+	conn net.Conn,
+) (net.Conn, credentials.AuthInfo, error) {
+	return c.TransportCredentials.ClientHandshake(ctx, c.serverName, conn)
+}
+
+func (c serverNameCredentials) Clone() credentials.TransportCredentials {
+	return serverNameCredentials{TransportCredentials: c.TransportCredentials.Clone(), serverName: c.serverName}
+}
+
 func (c *Client) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, error) {
 	return http.NewProber(
 		fmt.Sprintf("https://%s/health", address),
@@ -147,12 +190,7 @@ func (c *Client) Health(ctx context.Context, address string, tlsConfig *tls.Conf
 }
 
 func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.Config) ([]Member, error) {
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{
-			fmt.Sprintf("https://%s", address),
-		},
-		TLS: tlsConfig,
-	})
+	client, err := newClient(fmt.Sprintf("https://%s", address), tlsConfig)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create an etcd client: %w", err)
 	}
@@ -172,10 +210,7 @@ func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.
 func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error {
 	logger := log.FromContext(ctx)
 
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{clientURL},
-		TLS:       tlsConfig,
-	})
+	client, err := newClient(clientURL, tlsConfig)
 	if err != nil {
 		logger.Error(err, "Creating an etcd client to check member's health was failed.")
 		return err
@@ -192,12 +227,7 @@ func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *
 }
 
 func (c *Client) MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{
-			fmt.Sprintf("https://%s", address),
-		},
-		TLS: tlsConfig,
-	})
+	client, err := newClient(fmt.Sprintf("https://%s", address), tlsConfig)
 	if err != nil {
 		return fmt.Errorf("unable to create an etcd client: %w", err)
 	}
@@ -217,10 +247,7 @@ func (c *Client) MemberAddAsLearner(
 	tlsConfig *tls.Config,
 	peerURLs []string,
 ) ([]Member, error) {
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{fmt.Sprintf("https://%s", address)},
-		TLS:       tlsConfig,
-	})
+	client, err := newClient(fmt.Sprintf("https://%s", address), tlsConfig)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create an etcd client: %w", err)
 	}
@@ -236,10 +263,7 @@ func (c *Client) MemberAddAsLearner(
 }
 
 func (c *Client) MemberPromote(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{fmt.Sprintf("https://%s", address)},
-		TLS:       tlsConfig,
-	})
+	client, err := newClient(fmt.Sprintf("https://%s", address), tlsConfig)
 	if err != nil {
 		return fmt.Errorf("unable to create an etcd client: %w", err)
 	}
@@ -254,10 +278,7 @@ func (c *Client) MemberPromote(ctx context.Context, address string, tlsConfig *t
 }
 
 func (c *Client) Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error) {
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{clientURL},
-		TLS:       tlsConfig,
-	})
+	client, err := newClient(clientURL, tlsConfig)
 	if err != nil {
 		return false, fmt.Errorf("unable to create an etcd client: %w", err)
 	}
@@ -273,10 +294,7 @@ func (c *Client) Learner(ctx context.Context, clientURL string, tlsConfig *tls.C
 }
 
 func (c *Client) Leader(ctx context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{clientURL},
-		TLS:       tlsConfig,
-	})
+	client, err := newClient(clientURL, tlsConfig)
 	if err != nil {
 		return 0, fmt.Errorf("unable to create an etcd client: %w", err)
 	}
@@ -292,10 +310,7 @@ func (c *Client) Leader(ctx context.Context, clientURL string, tlsConfig *tls.Co
 }
 
 func (c *Client) MoveLeader(ctx context.Context, clientURL string, tlsConfig *tls.Config, transfereeID uint64) error {
-	client, err := clientv3.New(clientv3.Config{
-		Endpoints: []string{clientURL},
-		TLS:       tlsConfig,
-	})
+	client, err := newClient(clientURL, tlsConfig)
 	if err != nil {
 		return fmt.Errorf("unable to create an etcd client: %w", err)
 	}
