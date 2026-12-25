@@ -891,7 +891,8 @@ func CountVirtualMachines(ctx context.Context, namespace string) (int, error) {
 	return len(vmis.Items), nil
 }
 
-// SettledWithoutFirstMember is SettledAt, and also returns an error while a member is the first member of the cluster.
+// SettledWithoutFirstMember is SettledAt, and also returns an error while the EtcdNode of the first member of the
+// cluster exists.
 //
 // The operator replaces the first member of a new cluster once, which is a known limitation. It can do that after the
 // cluster has reached its size, so a cluster that SettledAt accepts can still be about to add a member and remove the
@@ -908,13 +909,16 @@ func SettledWithoutFirstMember(
 		if err := settled(); err != nil {
 			return err
 		}
-		for _, name := range m.Members() {
-			var node kubernetesimalv1alpha1.EtcdNode
-			if err := K8sClient.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name}, &node); err != nil {
-				return err
-			}
+		// The EtcdNode of the first member can outlive its place in the member list and its virtual machine for a
+		// moment, while it is finalized, so every EtcdNode of the namespace counts.
+		var nodes kubernetesimalv1alpha1.EtcdNodeList
+		if err := K8sClient.List(ctx, &nodes, client.InNamespace(m.Namespace)); err != nil {
+			return err
+		}
+		for _, node := range nodes.Items {
 			if node.Spec.AsFirstNode {
-				return fmt.Errorf("%s is the first member, which the operator has not replaced yet", name)
+				return fmt.Errorf("%s is the first member, which the operator has not replaced and deleted yet",
+					node.Name)
 			}
 		}
 		return nil
