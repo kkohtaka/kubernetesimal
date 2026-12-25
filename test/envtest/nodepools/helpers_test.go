@@ -210,6 +210,25 @@ func machines(
 	}
 }
 
+// bootSources returns the boot images of the VirtualMachineInstances of the nodes of a NodePool object, by name, and
+// an error unless each of them boots from exactly one image, as harness.BootSourceOf says. The virtual machines of the
+// etcd members of the namespace are left out.
+func bootSources(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) (map[string]harness.BootSource, error) {
+	found, err := machines(ctx, pool)()
+	if err != nil {
+		return nil, err
+	}
+	sources := map[string]harness.BootSource{}
+	for name, vmi := range found {
+		source, err := harness.BootSourceOf(vmi)
+		if err != nil {
+			return nil, fmt.Errorf("virtual machine %q: %w", name, err)
+		}
+		sources[name] = source
+	}
+	return sources, nil
+}
+
 // machineNames returns the sorted names of the VirtualMachineInstances of the nodes of a NodePool object.
 func machineNames(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) func() ([]string, error) {
 	return func() ([]string, error) {

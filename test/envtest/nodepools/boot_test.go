@@ -71,7 +71,7 @@ var _ = Describe("The boot image of the nodes", func() {
 		pool := newPool(ctx, namespace, 2, containerDisk(otherImage))
 
 		names := waitForMachines(ctx, pool, 2)
-		Expect(harness.BootSources(ctx, namespace)).To(Equal(map[string]harness.BootSource{
+		Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
 			names[0]: {ContainerDisk: otherImage},
 			names[1]: {ContainerDisk: otherImage},
 		}))
@@ -85,7 +85,7 @@ var _ = Describe("The boot image of the nodes", func() {
 
 		// BootSources fails unless each machine boots from an ephemeral volume that mounts the claim read-only.
 		names := waitForMachines(ctx, pool, 2)
-		Expect(harness.BootSources(ctx, namespace)).To(Equal(map[string]harness.BootSource{
+		Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
 			names[0]: {Claim: claim.Name},
 			names[1]: {Claim: claim.Name},
 		}))
@@ -126,7 +126,7 @@ var _ = Describe("The boot image of the nodes", func() {
 
 		newClaim(ctx, namespace, "node-image")
 		names := waitForMachines(ctx, pool, 1)
-		Expect(harness.BootSources(ctx, namespace)).To(Equal(map[string]harness.BootSource{
+		Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
 			names[0]: {Claim: "node-image"},
 		}))
 		Expect(generation()).To(Equal(before), "the test changed the NodePool object")

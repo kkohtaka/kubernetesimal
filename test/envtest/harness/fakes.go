@@ -677,6 +677,8 @@ type FakeWriteFailures struct {
 	mu       sync.Mutex
 	failing  map[string]bool
 	attempts map[string]int
+	// failingNames holds, for a kind in a namespace, which names of objects fail to be written.
+	failingNames map[string]func(name string) bool
 	// failingStatus and statusAttempts are as failing and attempts, for writes of the status.
 	failingStatus  map[string]bool
 	statusAttempts map[string]int
@@ -728,6 +730,7 @@ func newFakeWriteFailures() *FakeWriteFailures {
 	return &FakeWriteFailures{
 		failing:        map[string]bool{},
 		attempts:       map[string]int{},
+		failingNames:   map[string]func(string) bool{},
 		failingStatus:  map[string]bool{},
 		statusAttempts: map[string]int{},
 	}
@@ -743,6 +746,15 @@ func (w *FakeWriteFailures) Fail(namespace, kind string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failing[writeKey(namespace, kind)] = true
+}
+
+// FailNamed makes every creation, update, and patch of objects of a kind in a namespace whose names match fail, until
+// Reset is called. The kind is the name of the Go type, such as "Secret". A test uses it to hold the operator back
+// before an object whose name it does not know in advance.
+func (w *FakeWriteFailures) FailNamed(namespace, kind string, match func(name string) bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failingNames[writeKey(namespace, kind)] = match
 }
 
 // Attempts returns how many writes of a kind in a namespace have failed.
@@ -772,6 +784,7 @@ func (w *FakeWriteFailures) Reset() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failing = map[string]bool{}
+	w.failingNames = map[string]func(string) bool{}
 	w.failingStatus = map[string]bool{}
 	w.beforeDelete = nil
 	for _, hold := range w.holds {
@@ -795,6 +808,15 @@ func kindOf(obj client.Object) string {
 }
 
 func (w *FakeWriteFailures) check(obj client.Object) error {
+	key := writeKey(obj.GetNamespace(), kindOf(obj))
+	w.mu.Lock()
+	match := w.failingNames[key]
+	if match != nil && match(obj.GetName()) {
+		w.attempts[key]++
+		w.mu.Unlock()
+		return apierrors.NewInternalError(fmt.Errorf("the test makes writes of the %s %s fail", kindOf(obj), obj.GetName()))
+	}
+	w.mu.Unlock()
 	return w.checkKind(obj.GetNamespace(), kindOf(obj))
 }
 
