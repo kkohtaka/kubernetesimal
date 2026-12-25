@@ -20,6 +20,22 @@ This file is also the history of how the API broke, so entries are never removed
   because ... Existing objects that omit the field have to set it before upgrading.
 -->
 
+### 2026-12-25
+
+For the kind `Etcd`, whose members are set up without etcdadm, with an etcd that is downloaded against a pinned
+checksum (ETCD-130 and ETCD-142 of the [specification of etcd clusters](specs/etcd/spec.md), decision 26 of its
+[plan](specs/etcd/plan.md), issue #501):
+
+- `etcds.kubernetesimal.kkohtaka.org/v1alpha1: .spec.version: enum restriction added`: A version without a pinned
+  checksum is rejected by the schema, so that the user is told at once, also while the operator is not running,
+  instead of getting a member that is never set up. The accepted versions are every release of etcd from 3.5.0 to
+  3.5.37, from 3.6.0 to 3.6.18, and from 3.7.0 to 3.7.5; later releases are added with their checksums. Versions of
+  the form `MAJOR.MINOR.PATCH` outside that list, such as `3.4.20` or `3.8.0`, were accepted and no longer are. An
+  update that leaves `spec.version` as it is is still accepted, because the API server lets an unchanged value
+  through (the validation ratcheting of CRDs, on by default since Kubernetes 1.30), so an existing object with such a
+  version can still be changed in its other fields. Its members keep running, but the operator sets up no new member
+  for it until `spec.version` names a supported version.
+
 ### 2026-12-24
 
 For the kind `ControlPlane`, which gets the Pod network range of the workload cluster (CP-110 to CP-114 of the

@@ -1,0 +1,21 @@
+{{ define "etcd.yaml.tmpl" -}}
+name: {{ .Name | quote }}
+data-dir: /var/lib/etcd
+listen-client-urls: https://0.0.0.0:2379
+advertise-client-urls: {{ .ClientURL | quote }}
+listen-peer-urls: https://0.0.0.0:2380
+initial-advertise-peer-urls: {{ .PeerURL | quote }}
+initial-cluster: {{ .InitialCluster | quote }}
+initial-cluster-state: {{ .InitialClusterState }}
+initial-cluster-token: {{ .InitialClusterToken | quote }}
+client-transport-security:
+  cert-file: /etc/etcd/pki/server.crt
+  key-file: /etc/etcd/pki/server.key
+  trusted-ca-file: /etc/etcd/pki/ca.crt
+  client-cert-auth: true
+peer-transport-security:
+  cert-file: /etc/etcd/pki/peer.crt
+  key-file: /etc/etcd/pki/peer.key
+  trusted-ca-file: /etc/etcd/pki/ca.crt
+  client-cert-auth: true
+{{ end }}

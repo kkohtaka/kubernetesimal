@@ -1,0 +1,55 @@
+{{ define "setup-member.sh.tmpl" -}}
+#!/usr/bin/env bash
+#
+# Sets up the etcd member of this virtual machine. The operator runs it as root over SSH, as the standard input of
+# "bash -s", so that the private keys below are never on a command line. It can run more than once: it downloads etcd
+# only when /usr/local/bin/etcd does not report the version, and starting a running unit does not restart it.
+#
+# KUBERNETESIMAL_SETUP_ROOT, empty unless a test sets it, is the directory that the paths below are under.
+
+set -euo pipefail
+
+root="${KUBERNETESIMAL_SETUP_ROOT:-}"
+version={{ squote .Version }}
+archive={{ squote .ArchiveName }}
+url={{ squote .ArchiveURL }}
+checksum={{ squote .Checksum }}
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+
+# put MODE PATH writes the file whose contents are on the standard input in base64 to PATH under the root.
+put() {
+  base64 -d > "${work}/file"
+  install -m "$1" "${work}/file" "${root}$2"
+  rm -f "${work}/file"
+}
+
+have=$("${root}/usr/local/bin/etcd" --version 2>/dev/null || true)
+if [ "${have%%$'\n'*}" = "etcd Version: ${version}" ]; then
+  echo "etcd ${version} is installed: nothing to download"
+else
+  curl -fsSL --connect-timeout 10 --max-time 300 -o "${work}/${archive}" "${url}"
+  echo "${checksum}  ${work}/${archive}" | sha256sum -c -
+  install -d "${work}/etcd"
+  tar -xzf "${work}/${archive}" -C "${work}/etcd" --strip-components=1 \
+    "${archive%.tar.gz}/etcd" "${archive%.tar.gz}/etcdctl"
+  install -d -m 0755 "${root}/usr/local/bin"
+  install -m 0755 "${work}/etcd/etcd" "${work}/etcd/etcdctl" "${root}/usr/local/bin/"
+fi
+
+install -d -m 0755 "${root}/etc/etcd" "${root}/etc/etcd/pki" "${root}/etc/systemd/system"
+install -d -m 0700 "${root}/var/lib/etcd"
+{{- range .Files }}
+put {{ .Mode }} {{ .Path }} <<'KUBERNETESIMAL_FILE'
+{{ .Content }}
+KUBERNETESIMAL_FILE
+{{- end }}
+
+if command -v restorecon >/dev/null; then
+  restorecon -R "${root}/usr/local/bin" "${root}/etc/etcd" "${root}/var/lib/etcd" \
+    "${root}/etc/systemd/system/etcd.service"
+fi
+systemctl daemon-reload
+systemctl enable --now etcd.service
+{{ end }}

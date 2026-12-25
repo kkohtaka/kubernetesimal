@@ -88,7 +88,7 @@ func vmiClients(
 }
 
 func TestFinalizeVirtualMachineInstance(t *testing.T) {
-	node, _, _ := testEtcdNode()
+	node, _ := testEtcdNode()
 	machine := func() *kubevirtv1.VirtualMachineInstance {
 		return &kubevirtv1.VirtualMachineInstance{
 			ObjectMeta: metav1.ObjectMeta{

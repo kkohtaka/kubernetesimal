@@ -27,6 +27,7 @@ package etcdnode
 import (
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -51,12 +52,20 @@ import (
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
-// CommandRunner runs a command on the virtual machine of an etcd member. user is the user it logs in as, privateKey
-// the key it logs in with, and
-// hostKey the public host key that the machine is expected to have, as a line of an authorized_keys file. It returns
-// an *ssh.ConnectError when the machine could not be reached, and another error when the command ran and failed.
+// CommandRunner runs a command on the virtual machine of an etcd member, with stdin as its standard input. user is the
+// user it logs in as, privateKey the key it logs in with, and hostKey the public host key that the machine is expected
+// to have, as a line of an authorized_keys file. It returns an *ssh.ConnectError when the machine could not be
+// reached, and another error when the command ran and failed.
 type CommandRunner interface {
-	Run(ctx context.Context, user string, privateKey, hostKey []byte, address string, port int, command string) error
+	Run(
+		ctx context.Context,
+		user string,
+		privateKey, hostKey []byte,
+		address string,
+		port int,
+		command string,
+		stdin io.Reader,
+	) error
 }
 
 // Reconciler reconciles a EtcdNode object
@@ -71,6 +80,10 @@ type Reconciler struct {
 
 	// EtcdClient is how the reconciler talks to etcd clusters, to remove members from them.
 	EtcdClient etcdclient.Interface
+
+	// KeySize is the size in bits of the RSA private keys of the certificates of members. Zero means the default of
+	// the package pki.
+	KeySize int
 
 	// APIReader reads from the API server rather than from the cache. SetupWithManager sets it to the one of the
 	// manager when it is nil.
@@ -231,6 +244,10 @@ func (r *Reconciler) finalizeExternalResources(
 		return status, err
 	}
 
+	if err := finalizeMemberCertificates(ctx, r.Client, obj); err != nil {
+		return status, err
+	}
+
 	return status, nil
 }
 
@@ -268,7 +285,7 @@ func (r *Reconciler) reconcileExternalResources(
 		status.PeerServiceRef = serviceRef
 	}
 
-	if userDataRef, err := reconcileUserData(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
+	if userDataRef, err := reconcileUserData(ctx, r.Client, r.Scheme, obj, spec); err != nil {
 		return status, fmt.Errorf("unable to prepare a userdata: %w", err)
 	} else {
 		status.UserDataRef = userDataRef
@@ -283,7 +300,16 @@ func (r *Reconciler) reconcileExternalResources(
 	status.WithNameConflict(obj.GetGeneration(), "").DeepCopyInto(status)
 
 	if !status.IsProvisioned() {
-		if err := provisionEtcdMember(ctx, r.Client, r.CommandRunner, obj, spec, status); err != nil {
+		// The certificates of the member come before it is set up, and only then (ETCD-140, ETCD-160).
+		tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize)
+		if err != nil {
+			if k8s_object.AsNotOwned(err) != nil {
+				return status, err
+			}
+			status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
+			return status, fmt.Errorf("unable to prepare the certificates of an etcd member: %w", err)
+		}
+		if err := provisionEtcdMember(ctx, r.Client, r.CommandRunner, r.EtcdClient, obj, spec, status, tls); err != nil {
 			status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
 			return status, fmt.Errorf("unable to provision an etcd member: %w", err)
 		}

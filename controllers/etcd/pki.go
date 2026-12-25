@@ -98,7 +98,7 @@ func reconcileCACertificate(
 		}
 	}
 
-	certificate, privateKey, err := pki.CreateCACertificateAndPrivateKey(newCACertificateIssuerName(obj), pki.WithKeySize(keySize))
+	certificate, privateKey, err := pki.CreateCertificateAuthority(newCACertificateIssuerName(obj), pki.WithKeySize(keySize))
 	if err != nil {
 		return nil, nil, fmt.Errorf("unable to create a CA certificate for etcd: %w", err)
 	}
@@ -230,8 +230,9 @@ func reconcileClientCertificate(
 		return nil, nil, fmt.Errorf("unable to load a CA private key from a Secret: %w", err)
 	}
 
-	certificate, privateKey, err := pki.CreateClientCertificateAndPrivateKey(
+	certificate, privateKey, err := pki.IssueClientCertificate(
 		newClientCertificateName(obj),
+		nil,
 		caCert,
 		caPrivateKey,
 		pki.WithKeySize(keySize),
@@ -339,8 +340,9 @@ func reconcilePeerCertificate(
 		return nil, nil, fmt.Errorf("unable to load a CA private key from a Secret: %w", err)
 	}
 
-	certificate, privateKey, err := pki.CreateClientCertificateAndPrivateKey(
+	certificate, privateKey, err := pki.IssueClientCertificate(
 		newPeerCertificateName(obj),
+		nil,
 		caCert,
 		caPrivateKey,
 		pki.WithKeySize(keySize),

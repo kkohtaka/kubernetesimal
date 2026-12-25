@@ -50,9 +50,12 @@ type LocalPersistentVolumeClaimReference struct {
 // EtcdSpec defines the desired state of Etcd
 // +kubebuilder:validation:XValidation:rule="has(self.imagePersistentVolumeClaimRef) != has(self.bootImage)",message="exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage must be set"
 type EtcdSpec struct {
-	// Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH.
+	// Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH. It is one of the versions of
+	// etcd whose release archive the operator pins a checksum of, which etcdrelease.Checksums holds. An update is
+	// accepted when it leaves an earlier version that is not one of them unchanged.
 	//+kubebuilder:default="3.5.1"
 	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
+	//+kubebuilder:validation:Enum="3.5.0";"3.5.1";"3.5.2";"3.5.3";"3.5.4";"3.5.5";"3.5.6";"3.5.7";"3.5.8";"3.5.9";"3.5.10";"3.5.11";"3.5.12";"3.5.13";"3.5.14";"3.5.15";"3.5.16";"3.5.17";"3.5.18";"3.5.19";"3.5.20";"3.5.21";"3.5.22";"3.5.23";"3.5.24";"3.5.25";"3.5.26";"3.5.27";"3.5.28";"3.5.29";"3.5.30";"3.5.31";"3.5.32";"3.5.33";"3.5.34";"3.5.35";"3.5.36";"3.5.37";"3.6.0";"3.6.1";"3.6.2";"3.6.3";"3.6.4";"3.6.5";"3.6.6";"3.6.7";"3.6.8";"3.6.9";"3.6.10";"3.6.11";"3.6.12";"3.6.13";"3.6.14";"3.6.15";"3.6.16";"3.6.17";"3.6.18";"3.7.0";"3.7.1";"3.7.2";"3.7.3";"3.7.4";"3.7.5"
 	Version *string `json:"version,omitempty"`
 
 	// Replicas is the desired number of etcd replicas.

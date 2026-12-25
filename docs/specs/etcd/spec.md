@@ -778,30 +778,21 @@ a VirtualMachineInstance in the phase `Failed` or `Succeeded` (ETCD-174) uses th
 
 ## Differences from the current behavior
 
-The code meets every requirement above but those of members without etcdadm and of data disks, which the table names,
-and each of them is claimed by a test that passes.
+The code meets every requirement above but those of removing and upgrading members without etcdadm and of data disks,
+which the table names, and each of them is claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
-| Term "ready" | A learner is not distinguished: no member is a learner. |
-| ETCD-006, ETCD-130 | Any version of the form `MAJOR.MINOR.PATCH` is accepted. |
-| ETCD-102 | No Secret `member-tls-<member>` exists. |
-| ETCD-131 to ETCD-134, ETCD-136 | etcdadm issues the serving and peer certificates in the virtual machine, and the operator stores none for a member. |
-| ETCD-135 | Every certificate that the operator issues has the serial number 2019. |
-| ETCD-137 | The private key of the authority is in the cloud-init data and in the virtual machine of every member. |
-| ETCD-140 to ETCD-146 | etcdadm, downloaded without a checksum, sets up etcd, and downloads etcd itself. The scripts reach the virtual machine through the cloud-init data. |
-| ETCD-150, ETCD-151 | etcdadm adds a member from inside its virtual machine, as a voting member. |
-| ETCD-152 | etcdadm's own retries apply. |
-| ETCD-153 | A member is found in the member list only by its name. |
-| ETCD-154, ETCD-163 | The operator runs `leave-cluster.sh`, which runs `etcdadm reset`, as a best effort. |
-| ETCD-160 to ETCD-162 | No version without etcdadm exists yet. |
+| ETCD-153 | A member is found in the member list by its name. Only for a member that the operator did not record as set up is an entry without a name taken out by its peer URL, and only when the peer certificate of no other member names the same address. No test claims it yet. |
+| ETCD-154, ETCD-163 | The operator runs `leave-cluster.sh`, which runs `etcdadm reset`, as a best effort. A member set up without etcdadm has no such script, so etcd keeps running in its virtual machine until the virtual machine is deleted. |
+| ETCD-160 to ETCD-162 | No test claims them yet. The etcdadm members of a cluster that an earlier version set up are kept, and no command is run in their virtual machines. Members added to such a cluster join it as learners. No test in virtual machines has etcdadm members and new members in one cluster. |
 | ETCD-006, ETCD-170, ETCD-171 | The `Etcd` kind has no field `spec.dataDisk`. |
 | ETCD-060 | Holds for the fields that exist. |
 | ETCD-102 | No PersistentVolumeClaim exists for a member. |
 | ETCD-136 | The operator never issues the certificates of a member that is set up again, because it never sets one up again. |
 | ETCD-172, ETCD-173 | The data of etcd is always on the boot disk. |
 | ETCD-174, ETCD-175 | A member whose virtual machine is deleted gets a new one, which is not set up. A virtual machine that fails stays as it is. |
-| ETCD-176 | The operator records no identifier of a member's entry in the member list, and members join through etcdadm (ETCD-150, ETCD-151). |
+| ETCD-176 | The operator records no identifier of a member's entry in the member list. |
 | ETCD-179, ETCD-180 | No PersistentVolumeClaim exists for a member. |
 | ETCD-181 | No version with `spec.dataDisk` exists yet. |
 

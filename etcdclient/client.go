@@ -29,9 +29,12 @@ package etcdclient
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"time"
 
+	"go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -47,9 +50,46 @@ const (
 // Member is a member of an etcd cluster, as the cluster lists it.
 type Member struct {
 	// ID is what the cluster knows the member by, and what MemberRemove takes.
-	ID         uint64
+	ID uint64
+	// Name is empty while the member has not started.
 	Name       string
 	ClientURLs []string
+	PeerURLs   []string
+	// IsLearner says that the member is a learner, which does not count for the quorum.
+	IsLearner bool
+}
+
+// ErrRefusedForNow says that etcd refused a change of the membership for a moment: because a member has started too
+// recently, with the error "etcdserver: unhealthy cluster", or because a learner has not caught up with the leader
+// yet. The same change can succeed seconds later.
+var ErrRefusedForNow = errors.New("etcd refused the change of the membership for now")
+
+// IsRefusedForNow reports whether an error says that etcd refused a change of the membership for now.
+func IsRefusedForNow(err error) bool {
+	return errors.Is(err, ErrRefusedForNow)
+}
+
+// membershipError wraps an error of a change of the membership in ErrRefusedForNow when etcd refused the change for
+// now.
+func membershipError(err error) error {
+	if errors.Is(err, rpctypes.ErrUnhealthy) || errors.Is(err, rpctypes.ErrMemberLearnerNotReady) {
+		return fmt.Errorf("%w: %w", ErrRefusedForNow, err)
+	}
+	return err
+}
+
+func membersOf(members []*etcdserverpb.Member) []Member {
+	result := make([]Member, 0, len(members))
+	for _, member := range members {
+		result = append(result, Member{
+			ID:         member.ID,
+			Name:       member.Name,
+			ClientURLs: member.GetClientURLs(),
+			PeerURLs:   member.GetPeerURLs(),
+			IsLearner:  member.IsLearner,
+		})
+	}
+	return result
 }
 
 // Interface is what the operator asks of etcd.
@@ -65,7 +105,20 @@ type Interface interface {
 	MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error
 
 	// MemberRemove removes the member of an ID from the cluster that is reached at an address, given as host:port.
+	// An error that IsRefusedForNow recognizes says that etcd refused the removal for now.
 	MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error
+
+	// MemberAddAsLearner adds a learner with peer URLs to the cluster that is reached at an address, given as
+	// host:port, and returns the members of the cluster, the learner included. An error that IsRefusedForNow
+	// recognizes says that etcd refused the addition for now.
+	MemberAddAsLearner(ctx context.Context, address string, tlsConfig *tls.Config, peerURLs []string) ([]Member, error)
+
+	// MemberPromote promotes the learner of an ID in the cluster that is reached at an address, given as host:port,
+	// to a voting member. An error that IsRefusedForNow recognizes says that etcd refused the promotion for now.
+	MemberPromote(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error
+
+	// Learner asks the member at a client URL whether it is a learner, and returns an error when it does not answer.
+	Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error)
 
 	// Leader asks the member at a client URL which member it takes to be the leader of its cluster, and returns the
 	// ID of that member, or 0 when it knows of no leader. It returns an error when the member does not answer.
@@ -113,11 +166,7 @@ func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.
 	}
 	log.FromContext(ctx).V(4).Info("List etcd members.", "members", resp.Members)
 
-	members := make([]Member, 0, len(resp.Members))
-	for _, member := range resp.Members {
-		members = append(members, Member{ID: member.ID, Name: member.Name, ClientURLs: member.GetClientURLs()})
-	}
-	return members, nil
+	return membersOf(resp.Members), nil
 }
 
 func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error {
@@ -157,9 +206,70 @@ func (c *Client) MemberRemove(ctx context.Context, address string, tlsConfig *tl
 	removeCtx, removeCancel := context.WithTimeout(ctx, defaultRequestTimeout)
 	defer removeCancel()
 	if _, err := client.MemberRemove(removeCtx, id); err != nil {
-		return fmt.Errorf("unable to remove the etcd member %x: %w", id, err)
+		return fmt.Errorf("unable to remove the etcd member %x: %w", id, membershipError(err))
 	}
 	return nil
+}
+
+func (c *Client) MemberAddAsLearner(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+	peerURLs []string,
+) ([]Member, error) {
+	client, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{fmt.Sprintf("https://%s", address)},
+		TLS:       tlsConfig,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	addCtx, addCancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer addCancel()
+	resp, err := client.MemberAddAsLearner(addCtx, peerURLs)
+	if err != nil {
+		return nil, fmt.Errorf("unable to add an etcd learner: %w", membershipError(err))
+	}
+	return membersOf(resp.Members), nil
+}
+
+func (c *Client) MemberPromote(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {
+	client, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{fmt.Sprintf("https://%s", address)},
+		TLS:       tlsConfig,
+	})
+	if err != nil {
+		return fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	promoteCtx, promoteCancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer promoteCancel()
+	if _, err := client.MemberPromote(promoteCtx, id); err != nil {
+		return fmt.Errorf("unable to promote the etcd member %x: %w", id, membershipError(err))
+	}
+	return nil
+}
+
+func (c *Client) Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error) {
+	client, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{clientURL},
+		TLS:       tlsConfig,
+	})
+	if err != nil {
+		return false, fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	statusCtx, statusCancel := context.WithTimeout(ctx, defaultMemberStatusTimeout)
+	defer statusCancel()
+	resp, err := client.Status(statusCtx, clientURL)
+	if err != nil {
+		return false, fmt.Errorf("unable to get the status of the etcd member at %s: %w", clientURL, err)
+	}
+	return resp.IsLearner, nil
 }
 
 func (c *Client) Leader(ctx context.Context, clientURL string, tlsConfig *tls.Config) (uint64, error) {

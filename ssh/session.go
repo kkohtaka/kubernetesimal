@@ -29,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"sync"
@@ -127,9 +128,12 @@ func (c *hostKeyChecker) mismatch() error {
 	return c.err
 }
 
-// RunCommandOverSSHSession runs a command and waits for it. When the context ends first, it closes the connection,
-// which is the only way to stop waiting, and returns the error of the context.
-func RunCommandOverSSHSession(ctx context.Context, client *ssh.Client, cmd string) error {
+// RunCommandOverSSHSession runs a command with stdin as its standard input, and waits for it. A nil stdin gives the
+// command an empty standard input. When the context ends first, it closes the connection, which is the only way to
+// stop waiting, and returns the error of the context.
+//
+// The standard input is not logged: it can hold private keys.
+func RunCommandOverSSHSession(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) error {
 	logger := log.FromContext(ctx)
 
 	session, err := client.NewSession()
@@ -139,6 +143,7 @@ func RunCommandOverSSHSession(ctx context.Context, client *ssh.Client, cmd strin
 	defer func() { _ = session.Close() }()
 
 	var out, errOut bytes.Buffer
+	session.Stdin = stdin
 	session.Stdout = &out
 	session.Stderr = &errOut
 

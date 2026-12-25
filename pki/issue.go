@@ -52,8 +52,7 @@ func newSerialNumber() (*big.Int, error) {
 }
 
 // CreateCertificateAuthority creates a self-signed certificate authority with the common name, and its private key.
-// Unlike CreateCACertificateAndPrivateKey, it gives the certificate a random serial number. The certificate and the
-// key are returned in PEM.
+// It gives the certificate a random serial number. The certificate and the key are returned in PEM.
 func CreateCertificateAuthority(commonName string, opts ...Option) ([]byte, []byte, error) {
 	o := newOptions(opts)
 	serialNumber, err := newSerialNumber()

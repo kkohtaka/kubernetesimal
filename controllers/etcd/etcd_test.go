@@ -42,7 +42,7 @@ import (
 func TestGetEtcdTLSConfigReportsAClientPrivateKeyThatIsNotPreparedYet(t *testing.T) {
 	const namespace = "default"
 
-	caCertificate, _, err := pki.CreateCACertificateAndPrivateKey("ca", pki.WithKeySize(1024))
+	caCertificate, _, err := pki.CreateCertificateAuthority("ca", pki.WithKeySize(1024))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestGetEtcdTLSConfigReportsAClientPrivateKeyThatIsNotPreparedYet(t *testing
 func TestGetEtcdTLSConfigSkipsAMissingKey(t *testing.T) {
 	const namespace = "default"
 
-	caCertificate, _, err := pki.CreateCACertificateAndPrivateKey("ca", pki.WithKeySize(1024))
+	caCertificate, _, err := pki.CreateCertificateAuthority("ca", pki.WithKeySize(1024))
 	if err != nil {
 		t.Fatal(err)
 	}
