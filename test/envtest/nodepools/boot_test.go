@@ -22,7 +22,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-
 package nodepools
 
 import (
@@ -69,12 +68,12 @@ var _ = Describe("The boot image of the nodes", func() {
 
 	It("[NP-010] boots every node from the containerDisk of spec.bootImage, by its digest", func() {
 		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 2, containerDisk(nodeImage))
+		pool := newPool(ctx, namespace, 2, containerDisk(otherImage))
 
 		names := waitForMachines(ctx, pool, 2)
 		Expect(harness.BootSources(ctx, namespace)).To(Equal(map[string]harness.BootSource{
-			names[0]: {ContainerDisk: nodeImage},
-			names[1]: {ContainerDisk: nodeImage},
+			names[0]: {ContainerDisk: otherImage},
+			names[1]: {ContainerDisk: otherImage},
 		}))
 	})
 

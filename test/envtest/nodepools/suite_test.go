@@ -22,7 +22,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-
 // Package nodepools holds the envtest specs of node pools, docs/specs/nodepool/spec.md. See the package harness for
 // the operator and the fakes that the specs run against.
 package nodepools
