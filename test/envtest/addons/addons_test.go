@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+package addons
 
 import (
 	"context"
@@ -32,21 +32,18 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	. "github.com/onsi/gomega/gstruct"
+	"github.com/onsi/gomega/gstruct"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
@@ -54,7 +51,7 @@ import (
 
 // These tests claim the requirements of docs/specs/controlplane/spec.md about kube-proxy and cluster DNS in the
 // workload cluster: CP-160, CP-161, CP-163, CP-190, and CP-192 for their objects. The workload cluster is the second
-// API server of harness.WorkloadClusters, as in the tests of the objects for joining. No controller runs there, so the
+// API server of harness.WorkloadClusters, as in the tests of the objects for joining of the suite of control planes. No controller runs there, so the
 // tests show the objects, not what kube-proxy and CoreDNS do with them, which is CP-162.
 
 const (
@@ -64,8 +61,9 @@ const (
 	coreDNSImage = "registry.k8s.io/coredns/coredns:v1.14.6"
 	// serviceAccountCA and serviceAccountToken are the files in which the kubelet mounts the certificate of the
 	// cluster authority and the token of the ServiceAccount of a Pod.
-	serviceAccountCA    = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
-	serviceAccountToken = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	serviceAccountDir   = "/var/run/secrets/kubernetes.io/serviceaccount"
+	serviceAccountCA    = serviceAccountDir + "/" + corev1.ServiceAccountRootCAKey
+	serviceAccountToken = serviceAccountDir + "/" + corev1.ServiceAccountTokenKey
 	// insideServiceCIDR and insidePodCIDR are addresses inside joiningServiceCIDR and harness.ControlPlanePodCIDR,
 	// and outsideRanges is inside neither.
 	insideServiceCIDR = "10.112.16.1"
@@ -75,85 +73,27 @@ const (
 
 // addonObjects returns an empty object of each add-on object of kube-proxy and CoreDNS, with its namespace and name.
 func addonObjects() []client.Object {
-	named := func(obj client.Object, namespace, name string) client.Object {
-		obj.SetNamespace(namespace)
-		obj.SetName(name)
-		return obj
-	}
-	return []client.Object{
-		named(&corev1.ServiceAccount{}, "kube-system", "kube-proxy"),
-		named(&rbacv1.ClusterRoleBinding{}, "", "kubeadm:node-proxier"),
-		named(&corev1.ConfigMap{}, "kube-system", "kube-proxy"),
-		named(&appsv1.DaemonSet{}, "kube-system", "kube-proxy"),
-		named(&corev1.ServiceAccount{}, "kube-system", "coredns"),
-		named(&rbacv1.ClusterRole{}, "", "system:coredns"),
-		named(&rbacv1.ClusterRoleBinding{}, "", "system:coredns"),
-		named(&corev1.ConfigMap{}, "kube-system", "coredns"),
-		named(&appsv1.Deployment{}, "kube-system", "coredns"),
-		named(&corev1.Service{}, "kube-system", "kube-dns"),
-	}
+	return harness.AddonObjects()
 }
 
 // workloadObjectName returns how harness.WorkloadCall names an object of the workload cluster.
 func workloadObjectName(obj client.Object) string {
-	gvk, err := apiutil.GVKForObject(obj, clientgoscheme.Scheme)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return harness.WorkloadObjectName(gvk.Kind, obj.GetNamespace(), obj.GetName())
-}
-
-// namesOfAddonObjects returns the names of the add-on objects, as harness.WorkloadCall names them.
-func namesOfAddonObjects() []string {
-	var names []string
-	for _, obj := range addonObjects() {
-		names = append(names, workloadObjectName(obj))
-	}
-	return names
+	return harness.WorkloadObjectNameOf(obj)
 }
 
 // existingAddonObjects returns a function that returns the UID of each add-on object that exists, by its name.
 func existingAddonObjects(ctx context.Context) func() (map[string]types.UID, error) {
-	return func() (map[string]types.UID, error) {
-		existing := map[string]types.UID{}
-		for _, obj := range addonObjects() {
-			if err := getWorkload(ctx, obj); err != nil {
-				if apierrors.IsNotFound(err) {
-					continue
-				}
-				return nil, err
-			}
-			existing[workloadObjectName(obj)] = obj.GetUID()
-		}
-		return existing, nil
-	}
+	return existingObjects(ctx, addonObjects)
 }
 
 // deleteAddonObjects deletes every add-on object from the workload cluster, and waits until they are gone.
 func deleteAddonObjects(ctx context.Context) {
-	EventuallyWithOffset(1, func() (map[string]types.UID, error) {
-		for _, obj := range addonObjects() {
-			if err := client.IgnoreNotFound(workload().Delete(ctx, obj)); err != nil {
-				return nil, err
-			}
-		}
-		return existingAddonObjects(ctx)()
-	}, harness.Timeout, harness.Interval).Should(BeEmpty())
+	deleteObjects(ctx, addonObjects)
 }
 
 // waitForAllAddonObjects waits until every add-on object exists, at the latest until deadline.
 func waitForAllAddonObjects(ctx context.Context, deadline time.Time) map[string]types.UID {
-	var existing map[string]types.UID
-	EventuallyWithOffset(1, func() ([]string, error) {
-		var err error
-		existing, err = existingAddonObjects(ctx)()
-		var missing []string
-		for _, name := range namesOfAddonObjects() {
-			if _, ok := existing[name]; !ok {
-				missing = append(missing, name)
-			}
-		}
-		return missing, err
-	}, time.Until(deadline), harness.Interval).Should(BeEmpty(), "missing add-on objects")
-	return existing
+	return waitForAllObjects(ctx, addonObjects, deadline)
 }
 
 // availableWithAddons creates the served control plane "first", makes it Available, and waits until every object
@@ -222,7 +162,7 @@ func expectServiceAccountKubeconfig(document, namespace string) {
 	ExpectWithOffset(1, cluster.InsecureSkipTLSVerify).To(BeFalse())
 	user, ok := config.AuthInfos[context.AuthInfo]
 	ExpectWithOffset(1, ok).To(BeTrue(), "the kubeconfig has the user of its context")
-	ExpectWithOffset(1, *user).To(MatchFields(IgnoreExtras, Fields{
+	ExpectWithOffset(1, *user).To(gstruct.MatchFields(gstruct.IgnoreExtras, gstruct.Fields{
 		"TokenFile":             Equal(serviceAccountToken),
 		"Token":                 BeEmpty(),
 		"ClientCertificate":     BeEmpty(),
@@ -273,7 +213,7 @@ func expectKubeProxy(ctx context.Context, namespace string) {
 	ExpectWithOffset(1, ok).To(BeTrue(), "kube-proxy is given --config")
 	ExpectWithOffset(1, configFile).To(HavePrefix(mount+"/"), "kube-proxy reads its configuration from the ConfigMap")
 
-	cm, err := configMap(ctx, "kube-system", "kube-proxy")
+	cm, err := kubeSystemConfigMap(ctx, "kube-proxy")
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	key := strings.TrimPrefix(configFile, mount+"/")
 	ExpectWithOffset(1, cm.Data).To(HaveKey(key))
@@ -380,7 +320,7 @@ func expectCoreDNS(ctx context.Context) {
 	}
 	ExpectWithOffset(1, conf).To(Equal(mount+"/Corefile"), "CoreDNS reads the Corefile of the ConfigMap coredns")
 
-	cm, err := configMap(ctx, "kube-system", "coredns")
+	cm, err := kubeSystemConfigMap(ctx, "coredns")
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	ExpectWithOffset(1, cm.Data).To(HaveKey("Corefile"))
 	directives := corefileDirectives(cm.Data["Corefile"])
@@ -487,7 +427,7 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 			ds.Labels = map[string]string{"example.com/added": "label"}
 			Expect(workload().Update(ctx, ds)).To(Succeed())
 
-			corefile, err := configMap(ctx, "kube-system", "coredns")
+			corefile, err := kubeSystemConfigMap(ctx, "coredns")
 			Expect(err).NotTo(HaveOccurred())
 			corefile.Data["Corefile"] = ".:53 {\n    forward . 192.0.2.1\n}\n"
 			corefile.Data["other"] = "kept"
@@ -519,7 +459,7 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 			Expect(addonObjectsAsSpecified(ctx, namespace)()).To(Succeed())
 			Expect(getWorkload(ctx, ds)).To(Succeed())
 			Expect(ds.Labels).To(HaveKeyWithValue("example.com/added", "label"))
-			corefile, err = configMap(ctx, "kube-system", "coredns")
+			corefile, err = kubeSystemConfigMap(ctx, "coredns")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(corefile.Data).To(HaveKeyWithValue("other", "kept"))
 			Expect(getWorkload(ctx, deployment)).To(Succeed())
@@ -566,12 +506,7 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 
 			By("holding the ControlPlane object, and failing every call to the workload cluster")
 			setFinalizer(ctx, firstControlPlane(namespace), true)
-			DeferCleanup(func() {
-				cp := firstControlPlane(namespace)
-				if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cp), cp); err == nil {
-					setFinalizer(ctx, cp, false)
-				}
-			})
+			releaseOnCleanup(ctx, namespace)
 			harness.WorkloadClusters.Fail(errWorkloadCluster)
 
 			By("deleting the ControlPlane object")
@@ -670,7 +605,7 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 				Ports: []corev1.ServicePort{{
 					Name: "domain", Port: 53, Protocol: corev1.ProtocolUDP, TargetPort: intstr.FromInt32(5353),
 				}},
-				Selector:  map[string]string{"app": "someone-else"},
+				Selector: map[string]string{"app": "someone-else"},
 			},
 		}
 		Expect(workload().Create(ctx, service)).To(Succeed())
