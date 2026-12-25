@@ -704,6 +704,8 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 	}
 	runWorkload(t, c.admin, fmt.Sprintf("kubectl -n %s patch pod proxied --subresource=status --type=merge -p '%s'",
 		tunnelNamespace, podStatus))
+	// The API server proxies a Service only to an endpoint that names, in targetRef, a Pod with that address.
+	proxiedPod := map[string]string{"kind": "Pod", "name": "proxied", "namespace": tunnelNamespace}
 	applyWorkloadObject(t, c.admin, map[string]any{
 		"apiVersion": "v1", "kind": "Service",
 		"metadata": map[string]string{"name": "proxied", "namespace": tunnelNamespace},
@@ -713,7 +715,7 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 		"apiVersion": "v1", "kind": "Endpoints",
 		"metadata": map[string]string{"name": "proxied", "namespace": tunnelNamespace},
 		"subsets": []map[string]any{{
-			"addresses": []map[string]string{{"ip": httpAddress}},
+			"addresses": []map[string]any{{"ip": httpAddress, "targetRef": proxiedPod}},
 			"ports":     []map[string]any{{"name": "http", "port": 8080}},
 		}},
 	})
@@ -726,6 +728,7 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 		"addressType": "IPv4",
 		"endpoints": []map[string]any{{
 			"addresses": []string{httpAddress}, "conditions": map[string]bool{"ready": true},
+			"targetRef": proxiedPod,
 		}},
 		"ports": []map[string]any{{"name": "http", "port": 8080, "protocol": "TCP"}},
 	})
