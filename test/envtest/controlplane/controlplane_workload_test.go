@@ -138,6 +138,32 @@ func namesOfObjectsForJoining() []string {
 	return names
 }
 
+// namesOfAddonObjects returns the names of the add-on objects of kube-proxy and CoreDNS, as harness.WorkloadCall
+// names them. The suite test/envtest/addons tests them.
+func namesOfAddonObjects() []string {
+	var names []string
+	for _, obj := range harness.AddonObjects() {
+		names = append(names, harness.WorkloadObjectNameOf(obj))
+	}
+	return names
+}
+
+// waitForAllAddonObjects waits until every add-on object exists, at the latest until deadline.
+func waitForAllAddonObjects(ctx context.Context, deadline time.Time) {
+	EventuallyWithOffset(1, func() ([]string, error) {
+		var missing []string
+		for _, obj := range harness.AddonObjects() {
+			if err := getWorkload(ctx, obj); err != nil {
+				if !apierrors.IsNotFound(err) {
+					return nil, err
+				}
+				missing = append(missing, harness.WorkloadObjectNameOf(obj))
+			}
+		}
+		return missing, nil
+	}, time.Until(deadline), harness.Interval).Should(BeEmpty(), "missing add-on objects")
+}
+
 // workload returns a client of the workload cluster with the credentials of its administrator.
 func workload() client.Client {
 	return harness.WorkloadClusters.Admin()

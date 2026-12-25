@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+package addons
 
 import (
 	"context"
@@ -145,19 +145,17 @@ func selectedLabels(ctx context.Context, obj client.Object) map[string]string {
 
 // kubeProxyPod and coreDNSPod create a Pod of the DaemonSet kube-proxy on a node, and of the Deployment coredns, as
 // their controllers and the scheduler would, with a state of its container.
-func kubeProxyPod(ctx context.Context, node string, state podState) string {
+func kubeProxyPod(ctx context.Context, node string, state podState) {
 	name := "kube-proxy-" + node
 	createPod(ctx, name, selectedLabels(ctx, &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "kube-proxy"}}),
 		node, "kube-proxy")
 	setPodState(ctx, name, state)
-	return name
 }
 
-func coreDNSPod(ctx context.Context, name, node string, state podState) string {
+func coreDNSPod(ctx context.Context, name, node string, state podState) {
 	createPod(ctx, name, selectedLabels(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "coredns"}}),
 		node, "coredns")
 	setPodState(ctx, name, state)
-	return name
 }
 
 func createPod(ctx context.Context, name string, labels map[string]string, node, container string) {
@@ -384,12 +382,7 @@ var _ = Describe("The condition AddonsReady of a control plane", func() {
 			eventuallyAddonsReady(ctx, namespace,
 				haveAddonsReady(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonNoNodes, Not(BeEmpty())))
 			setFinalizer(ctx, firstControlPlane(namespace), true)
-			DeferCleanup(func() {
-				cp := firstControlPlane(namespace)
-				if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cp), cp); err == nil {
-					setFinalizer(ctx, cp, false)
-				}
-			})
+			releaseOnCleanup(ctx, namespace)
 			deleteControlPlane(ctx, namespace)
 			Eventually(addonsReadyOf(ctx, namespace), harness.Timeout, harness.Interval).Should(haveAddonsReady(
 				metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonDeleting, Not(BeEmpty())))
