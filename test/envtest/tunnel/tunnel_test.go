@@ -410,10 +410,13 @@ var _ = Describe("The tunnel of a control plane", func() {
 					[]string{"get", "list", "watch", "create", "update", "delete"}, userSubject(konnectivityServerUser))
 			})
 
+			// That the Pod of an agent is ready while the agent is connected, and not while the servers are gone, is
+			// shown with nodes, by the end-to-end test of node pools (#529), as the plan says of CP-173.
 			It("[CP-173] has the DaemonSet konnectivity-agent, which runs the agent of the version of the table on "+
 				"every node, on the network and with the name servers of the node, with a token of its "+
-				"ServiceAccount for the konnectivity servers, connected to the endpoint host on port 8132, and "+
-				"ready while it is connected", func() {
+				"ServiceAccount for the konnectivity servers, connected to the endpoint host on port 8132 with the "+
+				"cluster authority, serving the address of its node that the kubelet reports in status.hostIP, with "+
+				"a readiness probe on /readyz of the agent, and the Role on Leases", func() {
 				daemonSet := agentDaemonSet(ctx)
 				template := &daemonSet.Spec.Template
 				spec := &template.Spec
