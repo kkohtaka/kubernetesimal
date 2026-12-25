@@ -144,7 +144,9 @@ func TestInstall(t *testing.T) {
 	t.Run("[INST-003] every image that the manifests name can be pulled without credentials", func(t *testing.T) {
 		rendered := mustOutput(t, kubectl("kustomize", repositoryManifests))
 		images := map[string]bool{}
-		for _, match := range regexp.MustCompile(`(?m)^\s*(?:-\s+)?image:\s*["']?([^\s"']+)`).
+		// The value is on the same line as the key. A property of a CRD that is named image, such as
+		// spec.bootImage.containerDisk.image of Etcd, has its schema on the next lines, which name no image.
+		for _, match := range regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]+)?image:[ \t]*["']?([^\s"']+)`).
 			FindAllStringSubmatch(rendered, -1) {
 			images[match[1]] = true
 		}
