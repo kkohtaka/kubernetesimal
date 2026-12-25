@@ -135,35 +135,36 @@ func Listing(names ...string) func() ([]etcdclient.Member, error) {
 }
 
 // AcceptMembershipChanges makes the fake etcd add every learner that the operator asks for and promote it at once,
-// and list the learners that it added, through any address. A test that does not look at how members join, and that
-// answers health checks itself, uses it so that every member after the first can join.
+// and list the members that it added, named once they are promoted, for each cluster address on its own, since the clusters of earlier tests keep
+// running. A test that does not look at how members join, and that answers health checks itself, uses it so that
+// every member after the first can join.
 func AcceptMembershipChanges() {
 	var (
-		mu      sync.Mutex
-		members []etcdclient.Member
+		mu       sync.Mutex
+		clusters = map[string][]etcdclient.Member{}
+		lastID   uint64
 	)
-	list := func() []etcdclient.Member {
-		return append([]etcdclient.Member(nil), members...)
-	}
-	EtcdCluster.AnswerMemberList(func(string) ([]etcdclient.Member, error) {
+	EtcdCluster.AnswerMemberList(func(address string) ([]etcdclient.Member, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return list(), nil
+		return append([]etcdclient.Member(nil), clusters[address]...), nil
 	})
-	EtcdCluster.AnswerMemberAddAsLearner(func(_ string, peerURLs []string) ([]etcdclient.Member, error) {
+	EtcdCluster.AnswerMemberAddAsLearner(func(address string, peerURLs []string) ([]etcdclient.Member, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		members = append(members, etcdclient.Member{
-			ID: uint64(len(members) + 1), PeerURLs: peerURLs, IsLearner: true,
-		})
-		return list(), nil
+		lastID++
+		clusters[address] = append(clusters[address], etcdclient.Member{ID: lastID, PeerURLs: peerURLs, IsLearner: true})
+		return append([]etcdclient.Member(nil), clusters[address]...), nil
 	})
-	EtcdCluster.AnswerMemberPromote(func(_ string, id uint64) error {
+	EtcdCluster.AnswerMemberPromote(func(address string, id uint64) error {
 		mu.Lock()
 		defer mu.Unlock()
+		members := clusters[address]
 		for i := range members {
 			if members[i].ID == id {
+				// A learner is promoted once its etcd has started, which gives it a name in the member list.
 				members[i].IsLearner = false
+				members[i].Name = fmt.Sprintf("member-%d", id)
 				return nil
 			}
 		}
