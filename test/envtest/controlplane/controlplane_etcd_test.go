@@ -391,11 +391,15 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 			var cp kubernetesimalv1alpha1.ControlPlane
 			return harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "zeta"}, &cp)
 		}, harness.Timeout, harness.Interval).Should(Satisfy(apierrors.IsNotFound))
-		Eventually(func() (bool, error) {
-			return secretExists(ctx, namespace, "alpha"+etcdClientSuffix)
-		}, time.Minute, harness.Interval).Should(BeTrue())
-		Expect(availableOf(ctx, namespace, "alpha")()).NotTo(
-			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
+		// The operator creates the Secret in the same pass as it writes the condition, but writes the condition at the
+		// end of the pass, so the test waits for both within the minute.
+		Eventually(func(g Gomega) {
+			exists, err := secretExists(ctx, namespace, "alpha"+etcdClientSuffix)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(exists).To(BeTrue(), "the younger one has no etcd client certificate")
+			g.Expect(availableOf(ctx, namespace, "alpha")()).NotTo(
+				haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
+		}, time.Minute, harness.Interval).Should(Succeed())
 	})
 
 	It("[CP-023] gives the etcd cluster to the ControlPlane object whose name comes first in byte order, among "+
