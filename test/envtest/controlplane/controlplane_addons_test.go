@@ -667,7 +667,9 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 			},
 			Spec: corev1.ServiceSpec{
 				ClusterIP: joiningClusterDNS,
-				Ports:     []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt32(8080)}},
+				Ports: []corev1.ServicePort{{
+					Name: "domain", Port: 53, Protocol: corev1.ProtocolUDP, TargetPort: intstr.FromInt32(5353),
+				}},
 				Selector:  map[string]string{"app": "someone-else"},
 			},
 		}
