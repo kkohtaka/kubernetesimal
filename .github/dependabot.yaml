@@ -60,6 +60,14 @@ updates:
     schedule:
       interval: weekly
 
+  # The second boot image of the end-to-end tests, pinned by digest, which the scheduled workflow e2e-second-image
+  # tests against. Pull requests run the end-to-end tests on the reference image only: run the workflow on the
+  # branch of a pull request that changes this one, gh workflow run e2e-second-image.yaml --ref <branch>.
+  - package-ecosystem: docker
+    directory: /hack/e2e/boot-image-fedora
+    schedule:
+      interval: weekly
+
   # The base of the node image, pinned by digest (ADR 0014). Dependabot proposes a republished Ubuntu 26.04 as a new
   # digest under the same tag, and the next LTS release as a new tag. Its pull request runs the workflow node-image,
   # which builds and checks the node image on the proposed base, and the merge publishes it.
