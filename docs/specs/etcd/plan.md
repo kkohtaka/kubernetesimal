@@ -182,6 +182,95 @@ the owner's to overrule before the specification is approved.
     stays for the probes that still use a PersistentVolumeClaim (`node-image-probe`, `controlplane-probe`). A
     PersistentVolumeClaim stays covered by the envtest tests of ETCD-022; no end-to-end test boots from one any more.
 
+Decisions 24 to 41 were taken while drafting the revision for issue #499, members without etcdadm and without the
+private key of the authority, which follows [ADR 0010](../../adr/0010-what-replaces-etcdadm.md) and decision D5 of
+the breakdown of M4 (#495), both adopted by the owner. Each one is the owner's to overrule.
+
+24. **The certificates of a member are kept in a Secret of the member, `member-tls-<member>`, and the Secret is part
+    of the contract (ETCD-131, ETCD-136).** The alternative was to issue them in memory each time the member is set up,
+    and to keep nothing. A stored pair makes setting up again give the same files (ETCD-145), lets a user check what a
+    member presents, and is what the rotation of #504 and the persistent disks of #502 will replace or reuse. The
+    Secret then is an object with an expected name like the others of a member (ETCD-100 to ETCD-104). The private
+    keys of members are in the management cluster, as the host keys already are. The name follows
+    `ssh-host-keypair-<member>`, and the keys `ca.crt`, `server.crt`, `server.key`, `peer.crt`, and `peer.key` are
+    the file names in the guest. The type is `Opaque`, because `kubernetes.io/tls` holds one pair.
+25. **Both certificates are issued once the virtual machine has an address, at the same time (ETCD-131).** The peer
+    certificate has to name the address that peer traffic comes from, which ADR 0010 found. The serving certificate
+    could be issued earlier, but one moment for both keeps one Secret and one write. The contract holds only the names
+    of ETCD-016 and ETCD-133. The certificates also name what etcd and the tools in the guest use, as the design
+    below lists. The addresses of the member's Service and of the cluster Service, which etcdadm got as extra names,
+    are left out, because the operator verifies names, not addresses (decision 11).
+26. **A version without a pinned checksum is rejected by the schema (ETCD-130).** The alternatives were to accept it
+    and report a condition, or to let the member never become ready. Rejecting it tells the user at once, also while
+    the operator is not running, and keeps the check declarative, as `CLAUDE.md` prefers. It narrows the API, which
+    `make api-check` reports and `docs/api-breaking-changes.md` records. An update that leaves `spec.version` as it
+    is passes, so an existing object with another version can still be changed in other fields. A rollout to a
+    version that the operator cannot install would otherwise add a member that never becomes ready, and keep it,
+    because ETCD-061 removes no old member before the new one is ready.
+27. **The supported versions are every release of etcd 3.5, 3.6, and 3.7 published on GitHub by 2026-12-25: 3.5.0 to
+    3.5.37, 3.6.0 to 3.6.18, and 3.7.0 to 3.7.5 (ETCD-130).** They cover the default `3.5.1`, the `3.5.6` of the
+    end-to-end tests, the `3.6.18` of the experiment, and the `3.7.5` of the sample and the control plane. 3.4 is left
+    out: its last release predates the oldest etcd that Kubernetes v1.37 accepts by years, and the end-to-end tests
+    never ran it. Adding a later release is maintenance that needs no revision of this specification: its checksum and
+    its value in the enumeration, in one pull request, with a change file of the kind `Added`. No version is removed,
+    because that breaks objects that use it.
+28. **The binary is `/usr/local/bin/etcd`, an image provides it there, and a binary found in the image is not checked
+    against a checksum (ETCD-142, ETCD-143).** ADR 0010 left these to the specification. `/usr/local/bin` is the
+    experiment's path, outside the files of the distribution's packages. The guest tells that the image has the
+    version by the first line of `etcd --version`, as the experiment did. The image is the boot disk that the user
+    chose, pinned by digest for a containerDisk, and is trusted as much as the rest of the guest. A checksum of the
+    binary would reject an etcd that the image built or packaged itself. `etcdctl` comes from the archive too, as a
+    tool for the user, but nothing requires it when the image provides `etcd`.
+29. **A new member joins as a learner and is promoted (ETCD-151).** ADR 0010 left this to the specification, and the
+    experiment added voting members, as etcdadm does. A voting member that is added to a cluster of one member before
+    its etcd starts takes the quorum to two of two, so the cluster cannot serve until the new member runs, which
+    ETCD-061 forbids and which every replacement of a cluster of one member goes through. A learner does not count
+    for the quorum. etcd refuses to promote a learner that has not caught up, so the promotion is also the moment the
+    member has the data. The member becomes ready only as a voting member, which the revised term "ready" says, so
+    ETCD-025 and ETCD-061 wait for the promotion. etcd supports learners since 3.4, so every supported version does.
+30. **A refused membership change is tried again within ten seconds, quietly (ETCD-152).** The experiment saw
+    refusals for about six seconds after a member started. The operator returns a `RequeueError` with a delay of five
+    seconds, and logs nothing as an error, as it does for a machine that is still booting.
+31. **Nothing is run in the guest when a member leaves (ETCD-154, ETCD-163).** ADR 0010 decides it. The leave script
+    was a best effort that ran `etcdadm reset` right before the virtual machine was deleted, so it achieved nothing
+    that the deletion does not. This supersedes the part of decision 6 that keeps the command inside the virtual
+    machine.
+32. **An upgrade keeps the etcdadm members, and with them the private key of the authority, until they are replaced
+    (ETCD-160).** This is what decision 19 decided for the login user, for the same reason: replacing every member at
+    the upgrade rolls every cluster at a time that nobody chose. The alternatives were to replace them, or to delete
+    the key from their virtual machines over SSH. Deleting it would not be enough, since cloud-init keeps its data in
+    the guest, in `/var/lib/cloud`, and the Secret `userdata-<member>` would still hold the key. The change file of
+    #501 tells users that any change of ETCD-060 replaces the members and removes the key, and the exit criterion of
+    M2 holds for clusters whose members were all set up without etcdadm.
+33. **An etcdadm member that is not set up yet is set up without etcdadm (ETCD-161).** Its cloud-init data still
+    carries the scripts, but running them would keep etcdadm in the operator for this one case. The new setup needs
+    only the tools that the Fedora images of those versions have.
+34. **Everything for etcd reaches the guest over SSH, and nothing through cloud-init (ETCD-140, ETCD-146).** The
+    peer certificate cannot be in the cloud-init data, which exists before the address does, so the rest follows it
+    on the same path, and the cloud-config shrinks to the login user, the host key, and the password. The operator
+    writes one script to the standard input of `sudo bash -s` over the SSH session that ETCD-092 verifies, with the
+    files inside it, so no key is on a command line or in the cloud-init data.
+35. **etcd runs as `root` (ETCD-141).** etcdadm ran it as `root`, and so did the experiment. A user of its own would
+    need `useradd` in the contract on images and the ownership of the data directory, which persistent disks (#502)
+    will change again. It is listed as a known limitation.
+36. **The Secret `peer-<name>` stays unused, and only its serial number changes (ETCD-135).** Removing it, and its two
+    references in the status, is an incompatible API change for no gain to users. The known limitation stays.
+37. **Every certificate that the operator issues gets a random serial number of up to 128 bits (ETCD-135).** `pki`
+    already does this for the control plane (#440). The certificates that exist keep the serial number 2019, by
+    ETCD-014; nothing is reissued for it.
+38. **The `initial-cluster-token` of a cluster is the UID of its `Etcd` object.** It keeps two clusters that are
+    started from the same configuration apart, and needs no field. It only matters when the first member starts.
+39. **The template of the `EtcdNodeDeployment` does not change.** The internal `EtcdNode` kind keeps
+    `caPrivateKeyRef`, because the `EtcdNode` controller issues the member's certificates with it, in the management
+    cluster. So the hash of the template stays as it is, and the upgrade starts no rollout (ETCD-160), without the care
+    that ETCD-068 needed.
+40. **`write_files` leaves the requirements on an image, and `tar`, `install`, `mktemp`, and `sha256sum` join them.**
+    The cloud-config no longer writes files, and the tools are those that the installation script of ADR 0010 uses.
+    `curl`, `tar`, and `sha256sum` are needed only by an image without etcd, as ADR 0010 says.
+41. **"Ready" means a voting member, and the term changes rather than each requirement that uses it.** ETCD-025,
+    ETCD-040, ETCD-047, ETCD-048, ETCD-061, and ETCD-066 all mean a member that counts for the quorum, and none of them
+    is true of a learner. Today no member is ever a learner, so the change narrows nothing that holds.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -270,7 +359,8 @@ member that has started (ETCD-061), because etcd has no leader for about an elec
 and no member answers a health check as ready in the meantime. A member that does not answer is removed without
 being asked, and so is a member that has no other started member to hand the leadership to. While the leader does
 not hand over the leadership, the removal is retried. Then it tries the leave script inside the virtual machine, with a timeout, and ignores its failure.
-Then it deletes the virtual machine.
+Then it deletes the virtual machine. Issue #501 drops the leave script (decision 31), see
+[Members without etcdadm](#members-without-etcdadm-etcd-130-to-etcd-163).
 
 When the cluster cannot be reached at all, removal is retried. That can only last while the `Etcd` object exists,
 see the next section.
@@ -337,7 +427,8 @@ ETCD-065.
 
 ### Verifying the certificates of members (ETCD-016 to ETCD-019)
 
-The operator does not issue the certificates that members present. etcdadm issues them inside each virtual machine
+Until issue #501, the operator does not issue the certificates that members present; from then on it does, see
+[Members without etcdadm](#members-without-etcdadm-etcd-130-to-etcd-163). etcdadm issues them inside each virtual machine
 with the private key of the authority, which cloud-init gives it. The operator passes the extra names with
 `--server-cert-extra-sans`: the addresses of the member's Service and of the cluster Service,
 `<member>.<namespace>.svc`, `<member>.<namespace>`, `<name>.<namespace>.svc`, and `<name>.<namespace>`. The member's
@@ -734,6 +825,160 @@ manifest of CDI from its comment. `README.md` shows `spec.bootImage` and says th
 and a CEL rule are not among the changes it looks for, and every existing object passes the rule. The pull request
 lists the changes of the API for the owner anyway.
 
+### Members without etcdadm (ETCD-130 to ETCD-163)
+
+Today the `EtcdNode` controller renders a cloud-config that writes `start-cluster.sh`, `join-cluster.sh`,
+`leave-cluster.sh`, the certificate of the authority, and its private key into the guest. It then runs the start or
+the join script over SSH, through the member's Service, and etcdadm, which the script downloads without a checksum,
+downloads etcd, issues the serving and peer certificates with the private key, adds the member from inside the guest,
+and starts it. When a member is removed, the operator takes it out of the member list through the cluster and runs
+the leave script as a best effort. [ADR 0010](../../adr/0010-what-replaces-etcdadm.md) replaces all of that, and its
+experiment gives the files below.
+
+#### Supported versions and their checksums (ETCD-130, ETCD-142)
+
+- A new package `etcdrelease` holds `Checksums`, a map from a version without the `v` to the SHA-256 checksum of
+  `etcd-v<version>-linux-amd64.tar.gz`, and the URL of the release downloads. The map is in a file that a new script,
+  `hack/etcd-checksums.sh`, writes from the `SHA256SUMS` file of each release on GitHub. The script is run by hand
+  when a version is added (decision 27); it is not a check target of the `Makefile`.
+- `EtcdSpec.Version` in `api/v1alpha1/etcd_types.go` gets `+kubebuilder:validation:Enum` with the same versions, next
+  to the pattern and the default it has. The internal kinds get nothing.
+- A unit test of `etcdrelease` reads the enumeration of `spec.version` from the generated CRD in
+  `config/crd/bases/` and checks that it is exactly the set of keys of `Checksums`, so the two cannot drift apart.
+- An update that leaves `spec.version` as it is passes because of the validation ratcheting of CRDs, which the API
+  server applies to a value that did not change: on by default since Kubernetes 1.30 and generally available since
+  1.33. The envtest test of ETCD-130 runs against the version of the envtest assets, 1.37.
+
+`make api-check` reports the enumeration as an incompatible change of `spec.version`. Each line it prints is recorded
+in `docs/api-breaking-changes.md` with the text of decision 26.
+
+#### Issuing the certificates (ETCD-131 to ETCD-136)
+
+`pki` gets, in issue #500, a function that issues the serving and the peer certificate of one member from the
+certificate and the private key of the authority, with `issueCertificate` and its random serial numbers:
+
+- the serving certificate, for server authentication (and client authentication, which etcd's gateway uses when it
+  dials its own client port), with the DNS names `<member>.<namespace>.svc`, `<member>.<namespace>`,
+  `<name>.<namespace>.svc`, `<name>.<namespace>`, and `localhost`, and the IP addresses of the member and `127.0.0.1`;
+- the peer certificate, for server and client authentication, with the DNS name `<member>.<namespace>.svc` and the IP
+  address of the member.
+
+The function takes the names and the address as arguments, so `pki` knows nothing about members. The common name of
+both is the name of the member.
+
+The `Etcd` controller issues the authority, the client certificate, and the certificate of `peer-<name>` with
+`CreateCertificateAuthority` and `IssueClientCertificate`, which give random serial numbers, instead of
+`CreateCACertificateAndPrivateKey` and `CreateClientCertificateAndPrivateKey`, which give 2019 (ETCD-135). The old
+functions are then unused and are removed. A new authority no longer has extended key usages, which Go and etcd
+accept for an authority, and the certificates of ETCD-011 and of the control plane (CP-015) are checked against it as
+before.
+
+The `EtcdNode` controller gets a step `reconcileMemberCertificates` between the virtual machine and the setup:
+
+1. It waits, with a `RequeueError`, until the VirtualMachineInstance reports an address. The watch of the
+   VirtualMachineInstance that the controller already has wakes it.
+2. It reads the Secret `member-tls-<member>`. When it is missing, it reads the authority from the Secrets that
+   `caCertificateRef` and `caPrivateKeyRef` of its spec name, issues both certificates, and creates the Secret with
+   `k8s_secret.CreateOnlyIfNotExist` and a controller owner reference to the `EtcdNode`, so that it goes with the
+   member like the Secret of the host key (ETCD-136). A Secret that the `EtcdNode` does not own is a `NotOwnedError`,
+   as for the other objects of a member (ETCD-102).
+3. When the member is not set up yet and the address in `peer.crt` is not the address of the member, it deletes the
+   Secret and goes back to step 2 on the next pass (ETCD-136). Once `Provisioned` is `True` it never looks at the
+   address again; a virtual machine that is created again is not set up again, which is a known limitation that #502
+   addresses.
+
+#### What reaches the guest (ETCD-137, ETCD-140, ETCD-141, ETCD-144, ETCD-146)
+
+The cloud-config of `controllers/etcdnode/templates/cloud-init.tmpl` loses `write_files`, and `reconcileUserData`
+loses the scripts and the two Secrets of the authority that it reads. It keeps the login user, the password, and the
+host key. The Secret `userdata-<member>` of a new member therefore holds no certificate and no key of etcd
+(ETCD-137).
+
+`start-cluster.sh.tmpl`, `join-cluster.sh.tmpl`, and `leave-cluster.sh.tmpl` are replaced by two templates:
+
+- `setup-member.sh.tmpl`, the installation script of the experiment on #498, extended so that it can run more than
+  once (ETCD-145): it fetches etcd only when `etcd --version` does not report the version (ETCD-142, ETCD-143), writes
+  each file with `install` and a mode (`0600` for the keys, `0700` for `/var/lib/etcd`), runs `restorecon` when it
+  exists, runs `systemctl daemon-reload`, and runs `systemctl enable --now etcd`, which does not restart a running
+  unit. The files are heredocs in the script, base64 encoded, so the keys travel in the standard input of the
+  session and never on a command line (ETCD-146). The only URL that it fetches is the archive of the version, with
+  `curl -fsSL --connect-timeout 10 --max-time 300`, and it checks the pinned checksum with `sha256sum -c` before it
+  unpacks anything (ETCD-142, ETCD-144). A failed check exits with an error, which fails the setup, and the operator
+  tries again. The archive is unpacked into a directory from `mktemp -d`, which is removed afterwards.
+- `etcd.service.tmpl` and `etcd.yaml.tmpl`, the unit and the configuration of the experiment. The unit has
+  `Type=notify`, `Restart=on-failure`, `RestartSec=5`, `LimitNOFILE=65536`, and `WantedBy=multi-user.target`
+  (ETCD-141). The configuration has `name` (the name of the member, which is the name of its Service, as today),
+  `data-dir: /var/lib/etcd`, the listen URLs on `0.0.0.0`, the advertised URLs of ETCD-140, `initial-cluster`,
+  `initial-cluster-state`, `initial-cluster-token` (decision 38), and `client-transport-security` and
+  `peer-transport-security` with the files of ETCD-140 and `client-cert-auth: true` on both (ETCD-015, ETCD-134).
+
+A path prefix that defaults to the empty string lets the unit test of the script run it under a temporary directory.
+
+The command runner gets the script as the standard input of a command: `CommandRunner.Run` and `ssh.Runner.Run` take
+an `io.Reader`, and the command is `sudo bash -s`. The fake command runner of the envtest harness records the
+standard input of each call, as it records the user and the host key.
+
+The `EtcdNodeSpec` keeps all its fields (decision 39). `Version` selects the checksum.
+
+#### Adding a member (ETCD-150 to ETCD-152)
+
+`provisionEtcdMember` becomes these steps, after the Secret of the member:
+
+1. **The first member** (`spec.asFirstNode`): the configuration has `initial-cluster-state: new` and an
+   `initial-cluster` of itself. No call to etcd (ETCD-150).
+2. **Every other member**: the controller lists the members through the cluster Service. When an entry has the peer
+   URL of the member, it is reused, so a second pass adds nothing (ETCD-145). Otherwise it calls `MemberAddAsLearner`
+   with the peer URL. The configuration has `initial-cluster-state: existing` and an `initial-cluster` of the entries
+   that etcd returned, each under its name and peer URLs, and the member under its own name (ETCD-151). An entry
+   without a name other than the member's own cannot occur while members are added one at a time; if one does, the
+   step fails with an error and is tried again.
+3. **The setup**: the script over SSH, as above.
+4. **The promotion**: for every member but the first, the controller lists the members, and when the member is still a
+   learner, calls `MemberPromote`. `Provisioned` becomes `True` only after the promotion, or when the member list
+   shows a voting member.
+
+`etcdclient.Interface` gets `MemberAddAsLearner`, `MemberPromote`, and the peer URLs and the learner flag in `Member`.
+The errors `rpctypes.ErrUnhealthy` and `rpctypes.ErrMemberLearnerNotReady` of the etcd client, from `MemberAddAsLearner`,
+`MemberPromote`, and `MemberRemove`, become a `RequeueError` with a delay of five seconds, which is not logged as an
+error (ETCD-152). The `etcdclient` package tells them apart and the controller does not parse messages.
+
+A member that is a learner answers a status request, but the operator does not count it as ready (the term "ready"):
+the prober of an `EtcdNode` reads `IsLearner` from the status response of the member, which etcd has had since 3.4,
+and a learner makes `Ready` `False` with the reason `HealthCheckFailed` and a message that says it is a learner.
+
+#### Removing a member (ETCD-153, ETCD-154, ETCD-163)
+
+`removeEtcdMember` finds the entry of the member by its name, as today, or, when no entry has the name, by the peer URL
+in the `peer.crt` of its Secret, which finds a member that was added and never started (ETCD-153). `runLeaveScript`,
+`leaveClusterCommand`, and the leave template go (ETCD-154). The same holds for an etcdadm member, whose name is the
+name of its Service, as etcdadm was given it (ETCD-163).
+
+#### Upgrading (ETCD-160 to ETCD-162)
+
+Nothing in the upgrade path tells an etcdadm member apart, and nothing needs to:
+
+- A member that is set up has `Provisioned` `True`, and the controller does not run a step after the virtual machine
+  for it. Its Secret `member-tls-<member>` does not exist and is not created, because the step that creates it runs
+  only before the setup. The template of the `EtcdNodeDeployment` is unchanged (decision 39), so nothing is replaced
+  (ETCD-160).
+- A member that is not set up gets its Secret and is set up as any other (ETCD-161). Its cloud-init data, with the
+  scripts and the key, stays as it is, as for an earlier member.
+- An etcdadm member presents the certificates that etcdadm issued, from the same authority. etcdadm gave its peer
+  certificate the addresses of the guest, which is the address of the member, so the new members accept its peer
+  connections, and it accepts theirs (ETCD-162). The end-to-end check of this is the manual upgrade below.
+- `removeEtcdMember` finds an etcdadm member by name (ETCD-163).
+
+The cloud-init data of an etcdadm member is never rewritten, so ETCD-137 holds only for members that are not etcdadm
+members, as it says.
+
+#### Hand-over to the work that builds on this
+
+- **Rotation (#504)** replaces the certificates of a running member: it writes a new Secret `member-tls-<member>` and
+  sends the files with the same script path, and changes ETCD-136, which forbids that today.
+- **Persistent disks (#502)** keep the data of a member when its virtual machine is created again, with a new address.
+  The peer certificate and the peer URL then have to follow the address: a new certificate as in step 3 above, and a
+  `MemberUpdate` of the peer URL. That revision changes ETCD-136 for that case.
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -799,12 +1044,34 @@ writing the status of the objects the operator creates.
 | ETCD-027 | end-to-end | Every end-to-end test boots from the containerDisk of the reference image. The test of ETCD-020 claims it. |
 | ETCD-060, ETCD-067 | envtest | Changing the boot image from a claim to a containerDisk, from one reference to another, and back to a claim replaces every member, as the existing test of ETCD-060 counts them. Moving a claim from one field to the other keeps the UIDs of the virtual machines and of the `EtcdNode` objects, and adds and removes no member, for longer than a reconciliation takes. |
 | ETCD-068 | unit test and envtest | `TestComputeHashIsStable` keeps its pinned values and claims ETCD-068, with a new case for a containerDisk. An envtest test builds a cluster, records the names of its `EtcdNodeSet` objects and the UIDs of its virtual machines, restarts the manager, and checks that they are unchanged; the upgrade itself is the stable hash, since the test runs one build. |
+| ETCD-130, ETCD-006 | envtest and unit test | Schema tests in `api/v1alpha1`, with no manager running: each of `3.5.0`, `3.5.37`, `3.6.18`, and `3.7.5` is accepted, `3.4.20`, `3.5.38`, and `3.8.0` are rejected on create with `spec.version` in the error, and so is an update to one of them. A test of its own installs the CRD without the enumeration, creates an object with `3.4.20`, installs the generated CRD over it, and then updates `spec.replicas` without a change of `spec.version`, which is accepted, and `spec.version` to `3.4.21`, which is rejected. The unit test of `etcdrelease` compares the enumeration of the generated CRD with the pinned checksums. |
+| ETCD-131, ETCD-132, ETCD-133 | envtest | Holds back the address of the fake VirtualMachineInstance and checks that no Secret `member-tls-<member>` exists, then gives it one and reads the Secret: each certificate verifies against `ca.crt` of `ca-<name>` with the extended key usages of the requirement, under the names of ETCD-016 and of ETCD-133 and the address, and each key matches its certificate. The files that the fake command runner received are the same certificates. |
+| ETCD-132, ETCD-133, ETCD-134 | end-to-end | From a Pod, `openssl s_client` against port 2379 and port 2380 of each member, with `ca.crt`: the certificate presented on each port is `server.crt` or `peer.crt` of the member's Secret. A connection to port 2380 without a client certificate is refused. One member and three. |
+| ETCD-135 | envtest and unit test | Two `Etcd` objects of three members each: the serial numbers of the authorities, the client certificates, the certificates of `peer-<name>`, and the six serving and six peer certificates are pairwise distinct, positive, and at most 20 octets long. `pki` tests the same for many certificates issued in a row. |
+| ETCD-102, ETCD-100, ETCD-101, ETCD-103, ETCD-104 | envtest | The existing test of the objects of a member gets a case for `member-tls-<member>`: the test creates the Secret while the fake VirtualMachineInstance has no address yet, and checks that it is left as it is, that no command is run, the condition and the event, that the member is set up once the Secret is deleted, and that removing the member leaves it in place. |
+| ETCD-136 | envtest | Reads the Secret of a member that is set up, reconciles again, restarts the manager, changes the address of the fake VirtualMachineInstance, and reads it again: unchanged. A second case changes the address before the member is set up, and the setup gets a peer certificate with the new address. A third removes the member and waits for the Secret to go. |
+| ETCD-137 | envtest and end-to-end | envtest searches the Secret `userdata-<member>` and the standard input that the fake command runner received for the private key of the authority and of the client certificate, in PEM and in base64. End to end logs in to each member as the login user, and searches `/etc`, `/opt`, `/root`, `/home`, `/tmp`, `/usr/local`, `/var/lib`, and `/run` with `sudo grep -rF` for a line from the middle of each of the two private keys, and the Secrets `userdata-<member>` likewise. This is the end-to-end test that #501 asks for. |
+| ETCD-140, ETCD-141 | envtest and end-to-end | envtest runs the script that the fake command runner received through the unit test harness of the script, and checks the files and their modes, the unit, and the configuration, with the advertised URLs and the name. End to end checks, over SSH from a Pod, the paths, the owners and modes of the keys and of `/var/lib/etcd`, `systemctl is-enabled etcd`, `systemctl show -p Restart etcd`, and that etcd runs from `/usr/local/bin/etcd` with `--config-file=/etc/etcd/etcd.yaml`. |
+| ETCD-142, ETCD-143, ETCD-144 | unit test and end-to-end | A Go test runs `setup-member.sh` with `bash` under a temporary root, with `curl`, `systemctl`, and `restorecon` replaced by stubs that record their calls, and a small archive whose checksum the test pins: without a binary, the archive is fetched, checked, and installed; with an archive of another checksum, nothing is installed and the script fails; with a binary that reports the version, `curl` is not called; with one that reports another version, the archive is fetched. `curl` is called with no other URL. End to end, every member of the existing tests is set up from the download on the reference image (ETCD-021), and `command -v etcdadm` fails in it. |
+| ETCD-145 | envtest and unit test | A client interceptor fails the write of `Provisioned` once, so the member is set up twice: the fake etcd client records one addition, and the member list has one entry for it. The unit test of the script runs it twice against a running unit and records no restart. |
+| ETCD-146 | envtest | The commands that the fake command runner records contain no PEM block, and the private keys arrive only in the standard input. |
+| ETCD-150, ETCD-151 | envtest and end-to-end | The fake etcd client records each call: no change of the membership for the first member; for the others a learner addition with the peer URL before the setup, the configuration with the returned members, and a promotion after it. A learner is not ready, and the next member is not added and no old member is removed until the promotion (ETCD-025, ETCD-061). End to end, the member lists of the existing tests of three members have no learner when the cluster is ready. |
+| ETCD-152 | envtest | The fake etcd client refuses the addition, the promotion, and the removal with `ErrUnhealthy`, and the promotion with `ErrMemberLearnerNotReady`, a few times each, and records the time of each call: no two attempts are more than ten seconds apart, the operator logs no error, and the change completes. |
+| ETCD-153 | envtest | The fake command runner fails the setup of the second member for good after its addition, and the test decreases `spec.replicas`: the entry without a name, found by its peer URL, is removed before the virtual machine is deleted. |
+| ETCD-154, ETCD-163 | envtest | The fake command runner records no call while a member is removed or the `Etcd` object is deleted, for members of both kinds. |
+| ETCD-160, ETCD-161, ETCD-162 | envtest, and by hand | As ETCD-123: builds a cluster of three members, stops the manager, turns the members into etcdadm members by giving their user data the cloud-config of v0.1.0 and deleting their Secrets `member-tls-<member>`, and starts the manager again. The UIDs stay the same, no member is added or removed, and no command is run. A second case keeps one member from being set up before the stop: it is set up without etcdadm and becomes ready. A third increases `spec.replicas` and changes `spec.version`: the new members are set up as ETCD-140 says. The pull request of the second step also upgrades a cluster of three members from the released v0.1.0 once by hand on the local dev machine, adds a member, replaces all members by a change of `spec.version` while reading a key, and records the result in its description, since that is where etcdadm members and new members meet for real. |
 | ETCD-125 | envtest | Continues the test of ETCD-123: `spec.replicas` is increased, and the new member has a cloud-config as in ETCD-120 and ETCD-122 and is set up as the login user. A second case changes `spec.version`, and every new member is set up as the login user. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
 login on the console and the preconditions under "Background" are not verified automatically. The requirements on
 an image are verified by the end-to-end tests for the reference image only; ETCD-120 to ETCD-122 check the parts
 that the operator relies on.
+
+The tests that exist and claim requirements that this revision leaves as they are, but that read the scripts of
+etcdadm, change with the implementation and keep their claims: the envtest harness finds the setup by the command
+`sudo bash -s` instead of the paths of the scripts, and the tests of ETCD-090 to ETCD-094 and ETCD-121 to ETCD-125
+see the setup script instead of the start and join scripts, and no leave script. The leave script of ETCD-124 goes,
+and the test of ETCD-124 checks the setup as `fedora` only.
 
 An upgrade from v0.1.0 is not an end-to-end test, since it would need a second boot image whose default user is
 `fedora` in every run. The tests of ETCD-123 to ETCD-125 make earlier members by removing the annotation, which is
@@ -889,12 +1156,61 @@ it in two pull requests, after the reference image:
 
 The requirements on an image above are written for any boot source, and do not change with it.
 
+Issue #499 revised this specification for members without etcdadm and without the private key of the authority
+(decisions 24 to 41). Three more issues do it, after this revision:
+
+1. **#500, the certificates of a member in `pki`.** The function that issues the serving and the peer certificate,
+   with its unit tests, written first. Nothing calls it yet, so it claims no requirement and changes nothing for users.
+   Label: `skip-changelog`.
+2. **#501, first pull request: starting and joining.** The tests first: ETCD-130 to ETCD-137, ETCD-140 to ETCD-146,
+   ETCD-150 to ETCD-152, and the revised ETCD-006 and ETCD-102, and the end-to-end tests of ETCD-132 to ETCD-134,
+   ETCD-137, and ETCD-140 to ETCD-144. Then `etcdrelease` and `hack/etcd-checksums.sh`, the enumeration of
+   `spec.version`, the random serial numbers, the Secret of the member, the cloud-config without files, the setup
+   script, the unit and the configuration, the standard input of the command runner, the learner and its promotion,
+   and the prober that does not count a learner. The pull request lists the API change and records it in
+   `docs/api-breaking-changes.md`. A change file of the kind `Security` that says that no virtual machine and no
+   cloud-init Secret of a new member holds the private key of the authority, that etcd is fetched with a pinned
+   checksum, and which versions `spec.version` accepts. #496 has merged before, as #501 says.
+3. **#501, second pull request: leaving and the upgrade.** The tests of ETCD-153, ETCD-154, and ETCD-160 to ETCD-163
+   first. Then the removal by peer URL, the removal of the leave script, of the etcdadm version and of every mention
+   of etcdadm in the code, and the manual upgrade from v0.1.0. A change file of the kind `Changed` that says that
+   existing members are kept with the key until a change of the version, the image, or the password Secret replaces
+   them. Sets the specification to `implemented`, unless another revision is open.
+
+Between the two pull requests, a member that the first one set up still gets the best-effort leave script when it is
+removed. The script is not in its virtual machine, so the command fails and the failure is ignored, as before. No
+release is made between them, so that no release has members that it cannot remove cleanly; if one is, nothing
+breaks.
+
+The revisions for persistent disks (#502) and rotation (#504) build on this one and wait for it, so that only one
+revision of this specification is open at a time.
+
 After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
 which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue
 of its own for the owner to request. Fedora 45, which the end-to-end tests use today, is the natural second
 distribution.
 
 ## Risks
+
+- **Learners.** That a learner answers a status request with `IsLearner`, that `MemberAddAsLearner` is not refused by
+  `--strict-reconfig-check` while the promotion is, and that a learner of 3.5.0 behaves as one of 3.7.5 are known
+  from the documentation and the source of etcd, not from the experiment, which added voting members. The first
+  pull request of #501 shows it end to end for the version of the tests, and its description reports it. If a
+  learner does not work as described, the work stops and is reported, because ETCD-151 and decision 29 depend on it.
+- **etcdadm members in a mixed cluster.** That an etcdadm member accepts the peer connections of a member that the
+  operator set up, and the reverse, is read from the code of etcdadm v0.1.5 and from ADR 0010, and shown only by the
+  manual upgrade of #501. If they do not, ETCD-162 cannot hold, and the work stops and is reported.
+- **The validity of the certificates of etcdadm members.** etcdadm issues its certificates with the code of kubeadm,
+  which gives leaf certificates one year, not ten. This was not checked. If it is so, etcdadm members created by
+  v0.1.0 stop serving one year after they were created, which the rotation of #504 does not cover for certificates
+  that the operator did not issue. The manual upgrade of #501 reads the validity of an etcdadm member's certificate
+  and reports it.
+- **Validation ratcheting.** ETCD-130 lets an unchanged version through only on a management cluster that applies
+  the validation ratcheting of CRDs, on by default since Kubernetes 1.30. On an older one, every update of an object
+  with a version outside the enumeration is rejected. No minimum Kubernetes version is specified for the management
+  cluster; the envtest assets and the end-to-end tests use recent ones.
+- **The download from GitHub.** Every end-to-end run downloads the archive once per member from GitHub, as etcdadm
+  did, checked now. An outage of GitHub fails a run, as it does today.
 
 - **etcdadm.** Whether it sets up client certificate authentication, what addresses it advertises, and how its
   commands behave when repeated, is not known from this repository. Step 6 is where that shows. If it cannot do what

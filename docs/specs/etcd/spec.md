@@ -45,7 +45,9 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - A containerDisk that `spec.bootImage.containerDisk.image` names is a container image in the layout that KubeVirt
   expects of a containerDisk: one disk image, in `qcow2` or raw format, under `/disk/`. The nodes of the Kubernetes
   cluster can pull it with the credentials that they have; pull Secrets cannot be set.
-- The virtual machines can download from `github.com`.
+- Unless the boot image contains etcd of the version of `spec.version` as ETCD-143 says, the virtual machines can
+  download the release archives of etcd from `https://github.com/etcd-io/etcd/releases/download/` and from the hosts
+  that GitHub redirects these downloads to.
 
 ### Requirements on an image
 
@@ -57,20 +59,40 @@ tests and the sample use, is named in the [plan](plan.md#the-reference-image), n
   systemd.
 - The image runs cloud-init, which reads the cloud-config of the virtual machine from the NoCloud data source, and
   supports in it: `users` with `name`, `ssh_authorized_keys`, `sudo`, `shell`, and `lock_passwd`; `chpasswd` with
-  `expire` and `users`, where a password is given in plain text; `ssh_pwauth`; `ssh_keys` and `ssh_deletekeys`; and
-  `write_files`. cloud-init 22.3 or later does.
+  `expire` and `users`, where a password is given in plain text; `ssh_pwauth`; and `ssh_keys` and `ssh_deletekeys`.
+  cloud-init 22.3 or later does.
 - The image has no user named `kubernetesimal`, the login user of ETCD-120.
 - The image has an SSH server that supports Ed25519 host keys, and starts accepting connections only after
   cloud-init has installed the host keys that the cloud-config gives it.
-- The image has `sudo`, `bash`, and `curl`.
+- The image has `sudo` and `bash`, and its systemd runs a service of `Type=notify`.
+- The directories `/usr/local/bin`, `/etc`, `/etc/systemd/system`, and `/var/lib` are writable by `root`.
+- Unless the image contains etcd of the version of `spec.version` as ETCD-143 says, the image has `curl`, `tar` that
+  can read an archive compressed with gzip, and `install`, `mktemp`, and `sha256sum` that behave as those of GNU
+  coreutils, including `sha256sum -c`.
+
+The image needs no container runtime, no etcdadm, and no tool that issues certificates, such as OpenSSL.
 
 An earlier member (see [Terms](#terms)) booted from an image that met the preconditions of the version that created
-it, which included a default user `fedora` that may use `sudo` without a password. ETCD-124 relies on that.
+it, which included a default user `fedora` that may use `sudo` without a password. ETCD-124 relies on that. An
+etcdadm member that is not set up when the operator is upgraded booted from an image that also has the tools of the
+list above, as the Fedora images that those versions were used with do. ETCD-161 relies on that.
 
 ### Terms
 
 - A **member** is one virtual machine that runs one etcd process which belongs to the cluster.
-- A member is **ready** when its own etcd answers a health check.
+- A member is **ready** when its own etcd answers a health check and is a voting member of the cluster, not a
+  learner.
+- The **authority** of the cluster is the certificate authority of ETCD-010, and the **private key of the authority**
+  is the `tls.key` of the Secret `ca-<name>`.
+- The **address** of a member is the IPv4 address that the VirtualMachineInstance of the member reports in
+  `status.interfaces`, as in ETCD-035.
+- A member is **set up** once etcd has been started in its virtual machine: by the operator, as ETCD-140 says, or by
+  etcdadm, for an etcdadm member.
+- An **etcdadm member** is a member that an earlier version of the operator set up with etcdadm. v0.1.0 and every
+  version before it set up every member with etcdadm, so every earlier member is an etcdadm member.
+- A **supported version** is an etcd version for which the operator pins the SHA-256 checksum of its release
+  archive, as ETCD-142 says. The supported versions are at least every release of etcd from 3.5.0 to 3.5.37, from
+  3.6.0 to 3.6.18, and from 3.7.0 to 3.7.5.
 - The **cluster Service** is the Service that has the name of the `Etcd` object.
 - The **client certificate** is the certificate in the Secret `api-client-<name>`.
 - The **boot image** of an `Etcd` object is the image that its specification names for the virtual machines: the
@@ -86,8 +108,9 @@ it, which included a default user `fedora` that may use `sudo` without a passwor
   derived from the name of the `Etcd` object or of a member: the Secrets `ca-<name>`, `api-client-<name>`,
   `peer-<name>`, and `ssh-keypair-<name>`, the cluster Service, the EndpointSlice `<name>`, and for each member its
   virtual machine (the VirtualMachineInstance `<member>`), the Secret `userdata-<member>` that holds its cloud-init
-  data, the Secret `ssh-host-keypair-<member>`, and the Service `<member>`, where `<member>` is the name of the
-  member. The objects of the internal kinds are not among them, see [Out of scope](#out-of-scope).
+  data, the Secret `ssh-host-keypair-<member>`, the Secret `member-tls-<member>` of ETCD-131, and the Service
+  `<member>`, where `<member>` is the name of the member. The objects of the internal kinds are not among them, see
+  [Out of scope](#out-of-scope).
 - The **login user** is the user `kubernetesimal` that the operator creates in the virtual machine of a member, see
   ETCD-120.
 - An **earlier member** is a member whose virtual machine was created by a version of the operator that did not
@@ -114,8 +137,8 @@ objects are in the namespace of that object.
   its `name` is missing or empty. The error names the field.
 - **ETCD-005**: Creating or updating an `Etcd` object is rejected when `spec.replicas` is less than one. The error
   names the field `spec.replicas`.
-- **ETCD-006**: The defaults of ETCD-001 and ETCD-002 and the rejections of ETCD-003 to ETCD-005, ETCD-007, and
-  ETCD-008 also apply while the operator is not running.
+- **ETCD-006**: The defaults of ETCD-001 and ETCD-002 and the rejections of ETCD-003 to ETCD-005, ETCD-007,
+  ETCD-008, and ETCD-130 also apply while the operator is not running.
 - **ETCD-007**: Creating or updating an `Etcd` object is rejected when it sets neither or both of
   `spec.imagePersistentVolumeClaimRef` and `spec.bootImage`. The message of the error names both fields. It is also
   rejected when `spec.bootImage` is set and does not set exactly one of `containerDisk` and `persistentVolumeClaim`.
@@ -130,6 +153,14 @@ objects are in the namespace of that object.
 - **ETCD-009**: Updating an `Etcd` object may change between `spec.imagePersistentVolumeClaimRef` and
   `spec.bootImage`, and within `spec.bootImage` from one kind of source to the other, to any value that ETCD-004,
   ETCD-007, and ETCD-008 accept.
+- **ETCD-130**: Creating an `Etcd` object is rejected when `spec.version` is not a supported version. Updating an
+  `Etcd` object is rejected when it changes `spec.version` to a version that is not supported. An update that leaves
+  `spec.version` as it is is not rejected because of it, also when that version is not supported. The error names
+  the field `spec.version`.
+
+  Note: an `Etcd` object that an earlier version accepted can have a version that is not supported, such as `3.4.20`.
+  Its members that are set up keep running, but the operator sets up no new member for it, by ETCD-142, so it cannot
+  grow or replace a member until `spec.version` is changed to a supported version.
 
 ### Credentials
 
@@ -375,8 +406,8 @@ specification could not be replaced, not even after the user fixes the specifica
   past it. While one of the objects whose names are derived from the name of the `Etcd` object is not owned, the
   operator adds, removes, and replaces no members. While the cloud-init Secret, the Secret
   `ssh-host-keypair-<member>`, or the Service of a member is not owned, the operator creates no virtual machine for
-  that member. While the virtual machine of a member is not owned, the member is not set up and does not become
-  ready. Within one minute after the object is gone, the operator continues and creates an object of its own in its
+  that member. While the virtual machine of a member or its Secret `member-tls-<member>` is not owned, the member is
+  not set up and does not become ready. Within one minute after the object is gone, the operator continues and creates an object of its own in its
   place, without any change to the `Etcd` object.
 - **ETCD-103**: While an object with an expected name is not owned by the operator, the condition `NameConflict` of
   the `Etcd` object is `True`, and its message names the kind and the name of that object. When the condition becomes
@@ -416,6 +447,108 @@ for example the move from a Fedora image to the reference image of the [plan](pl
 then, the console password of an earlier member, if `spec.loginPasswordSecretKeySelector` was set when it was
 created, belongs to the user `fedora`, because its cloud-config is not changed. A cluster that is created after the
 upgrade has no earlier members.
+
+### The certificates of a member
+
+The operator issues the certificates of every member that it sets up, in the management cluster. The private key of
+the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcdadm.md) decides.
+
+- **ETCD-131**: For each member, the operator creates the Secret `member-tls-<member>`, where `<member>` is the name of
+  the member, after the member has an address, and not before. Its key `ca.crt` is the certificate of the authority,
+  `server.crt` and `server.key` are the serving certificate of ETCD-132 and its private key, and `peer.crt` and
+  `peer.key` are the peer certificate of ETCD-133 and its private key, all in PEM format.
+- **ETCD-132**: The serving certificate is signed by the authority, is valid for server authentication under the
+  names of ETCD-016, and is the certificate that a member set up by the operator presents on port 2379.
+- **ETCD-133**: The peer certificate is signed by the authority, is valid for server authentication and for client
+  authentication, and is valid for the IP address that was the address of the member when the certificate was issued
+  and for the name `<member>.<namespace>.svc`. A member set up by the operator presents it on port 2380, and when it
+  connects to the port 2380 of another member.
+- **ETCD-134**: A member set up by the operator accepts connections on port 2380 only from clients that present a
+  certificate signed by the authority. A connection without a certificate is refused.
+- **ETCD-135**: No two of the certificates that the operator issues have the same serial number, whether they belong
+  to the same `Etcd` object or to different ones: the authority of ETCD-010, the client certificate of ETCD-011, the
+  certificate of the Secret `peer-<name>`, and the serving and peer certificates of every member. Every serial number
+  is positive and at most 20 octets long.
+
+  Note: a certificate that exists when the operator is upgraded keeps its serial number, by ETCD-014. Before this
+  requirement, every certificate that the operator issued had the serial number 2019.
+- **ETCD-136**: Once a member is set up, the operator does not change its Secret `member-tls-<member>` for as long as
+  the member exists, and deletes it with the member, unless it does not own it (ETCD-104). When the address of a
+  member that is not set up yet is no longer the address that its peer certificate names, the operator issues the
+  certificates of the Secret again before it sets the member up.
+- **ETCD-137**: Neither the private key of the authority nor the private key of the client certificate of ETCD-011 is
+  in the virtual machine or in the Secret `userdata-<member>` of a member that is not an etcdadm member. An etcdadm
+  member keeps what the version that created it put there, also when the operator sets it up (ETCD-161), see the note
+  under ETCD-163.
+
+### Setting up a member
+
+- **ETCD-140**: The operator sets up a member only after its Secret `member-tls-<member>` exists, and only over SSH,
+  as ETCD-092 allows. Once a member is set up, its virtual machine has: the etcd binary of `spec.version` as
+  `/usr/local/bin/etcd`; the certificate of the authority and the certificates and private keys of ETCD-131 in
+  `/etc/etcd/pki/`, as `ca.crt`, `server.crt`, `server.key`, `peer.crt`, and `peer.key`, where the two private keys
+  are owned by `root` and can be read by no other user; the configuration of etcd in `/etc/etcd/etcd.yaml`; and the
+  data of etcd in `/var/lib/etcd`, a directory that only `root` can enter. The member advertises the client URL
+  `https://<address>:2379` and the peer URL `https://<address>:2380`, where `<address>` is the address of the member,
+  and its name in the member list is the name of the member.
+- **ETCD-141**: In the virtual machine of a member that the operator set up, etcd runs as the systemd unit
+  `etcd.service`. The unit is enabled, so that etcd starts again when the virtual machine reboots, and it restarts
+  etcd when etcd exits with an error.
+- **ETCD-142**: When `/usr/local/bin/etcd` in the virtual machine of a member that is being set up does not exist, or
+  does not report the version of `spec.version` as ETCD-143 says, the virtual machine downloads the archive
+  `etcd-v<version>-linux-amd64.tar.gz` of that version from the release of etcd on GitHub, and installs `etcd` and
+  `etcdctl` from it into `/usr/local/bin` only when its SHA-256 checksum is the one that the operator pins for that
+  version. An archive with any other checksum is not installed, the member is not set up and does not become ready,
+  and the operator tries again. For a version without a pinned checksum, nothing is downloaded or installed, and the
+  member is not set up.
+- **ETCD-143**: When the first line that `/usr/local/bin/etcd --version` prints in the virtual machine of a member that
+  is being set up is `etcd Version: <version>`, where `<version>` is the version of `spec.version`, the virtual machine
+  downloads nothing, and that binary is used as it is.
+- **ETCD-144**: Setting up a member downloads nothing into its virtual machine but the archive of ETCD-142. In
+  particular, no etcdadm is downloaded, installed, or run.
+- **ETCD-145**: When the operator sets up a member again, as it does when it could not record that the member was
+  set up, the member list of the cluster keeps exactly one entry for the member, and an etcd that already runs in its
+  virtual machine keeps running without a restart.
+- **ETCD-146**: The private keys of ETCD-131 reach the virtual machine of a member only through the SSH connection of
+  ETCD-140, and are never part of the command line of a process in the virtual machine.
+
+### Adding and removing members
+
+- **ETCD-150**: A member that the operator creates before the cluster has become ready for the first time starts as a
+  new cluster of one member, whose configuration names only that member. The operator makes no change to the
+  membership of a cluster for it. By ETCD-025 and ETCD-064 there is one such member at a time.
+- **ETCD-151**: Every member that the operator creates after the cluster has become ready for the first time is added to the member list through the cluster Service before its etcd starts,
+  as a learner with the peer URL of ETCD-140. Its etcd then starts with the members that etcd returned for the
+  addition, and joins the existing cluster. The operator promotes the learner to a voting member once etcd accepts the
+  promotion. Until then, the member is not ready.
+- **ETCD-152**: When etcd refuses to add, promote, or remove a member because a member has started too recently,
+  with the error `etcdserver: unhealthy cluster`, or refuses to promote a learner because the learner has not caught up
+  with the leader yet, the operator tries again no later than ten seconds after each refusal, without any change to
+  the `Etcd` object, and does not log the refusal as an error of the operator.
+- **ETCD-153**: When a member is removed after it was added to the member list but before its etcd started, its entry
+  in the member list, which has the peer URL of ETCD-140 and no name, is taken out of the member list before the
+  virtual machine is deleted, as ETCD-052 says.
+- **ETCD-154**: When a member is removed, or its `Etcd` object is deleted, the operator runs no command in its virtual
+  machine. A member leaves the member list only through the cluster, as ETCD-052 and ETCD-053 say.
+
+### Upgrading from a version that set up members with etcdadm
+
+- **ETCD-160**: When the operator is upgraded from a version that set up members with etcdadm, the etcdadm members are
+  kept. No member is replaced or removed, no virtual machine is created again, and no command is run in the virtual
+  machine of a member that is set up, because of the upgrade. Their etcd keeps running as etcdadm set it up.
+- **ETCD-161**: An etcdadm member that was not set up when the operator was upgraded is set up as ETCD-131 to ETCD-146
+  and ETCD-150 to ETCD-152 say, and becomes ready.
+- **ETCD-162**: In a cluster that has etcdadm members, every member that the operator adds after the upgrade, because
+  `spec.replicas` is increased or because members are replaced (ETCD-060), is set up as ETCD-131 to ETCD-146 and
+  ETCD-150 to ETCD-152 say, and joins the cluster. The etcdadm members and the new members accept each other's peer
+  connections, and ETCD-061 holds throughout a replacement of etcdadm members.
+- **ETCD-163**: An etcdadm member is removed as ETCD-154 says: no `etcdadm reset` and no other command is run in its
+  virtual machine.
+
+Note: the operator does not replace etcdadm members by itself, by ETCD-160, so an etcdadm member keeps the private key
+of the authority in its virtual machine and in its Secret `userdata-<member>` until it is replaced. Any change of
+ETCD-060 replaces every member of the cluster, and once none of its members is an etcdadm member, no virtual machine
+of the cluster holds the key. A cluster that is created after the upgrade has no etcdadm members.
 
 ## API changes
 
@@ -491,6 +624,21 @@ gives each virtual machine, and its name is fixed.
 ETCD-090 to ETCD-094 change no API: the Secret of ETCD-091 has a name that is derived from the name of the member, and
 no status field names it.
 
+- `spec.version` of the `Etcd` kind accepts only the supported versions (ETCD-130): every release of etcd from 3.5.0 to
+  3.5.37, from 3.6.0 to 3.6.18, and from 3.7.0 to 3.7.5, as an enumeration in the schema. The pattern of ETCD-003 and
+  the default of ETCD-001 stay. Versions of the form `MAJOR.MINOR.PATCH` outside that list, such as `3.4.20` or
+  `3.8.0`, were accepted and no longer are, except in an update that leaves `spec.version` as it is, which the API
+  server lets through because the value did not change. This is an incompatible change, recorded in
+  `docs/api-breaking-changes.md`.
+- The `spec.version` of the internal kinds is not restricted.
+
+A version of etcd that is released later is added to the enumeration together with its checksum, as the
+[plan](plan.md#supported-versions-and-their-checksums) describes. Adding a value is a compatible change. No value is
+removed.
+
+ETCD-131 to ETCD-163 change no other API: the Secret of ETCD-131 has a name that is derived from the name of the
+member, and no status field names it. The internal `EtcdNode` kind keeps its fields, see the plan.
+
 ## Permission changes
 
 Apart from ETCD-103, the operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
@@ -509,10 +657,14 @@ cloud-init data of a member.
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 need no new permission: a containerDisk volume of a
 VirtualMachineInstance needs none, and the operator already creates VirtualMachineInstances.
 
+ETCD-130 to ETCD-163 need no new permission: the operator already creates, reads, and deletes Secrets, reads
+VirtualMachineInstances, and talks to etcd with the client certificate, and changing the membership of a cluster is
+done through the etcd API, not through Kubernetes.
+
 ## Differences from the current behavior
 
-The code meets every requirement above but those of `spec.bootImage`, and each of them is claimed by a test that
-passes.
+The code meets every requirement above but those of `spec.bootImage` and those of members without etcdadm, which the
+table names, and each of them is claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
@@ -524,11 +676,29 @@ passes.
 | ETCD-060 | Holds for `spec.imagePersistentVolumeClaimRef` only. |
 | ETCD-067 | Holds trivially, as there is only one field. |
 | ETCD-068 | No version with `spec.bootImage` exists yet. |
+| Term "ready" | A learner is not distinguished: no member is a learner. |
+| ETCD-006, ETCD-130 | Any version of the form `MAJOR.MINOR.PATCH` is accepted. |
+| ETCD-102 | No Secret `member-tls-<member>` exists. |
+| ETCD-131 to ETCD-134, ETCD-136 | etcdadm issues the serving and peer certificates in the virtual machine, and the operator stores none for a member. |
+| ETCD-135 | Every certificate that the operator issues has the serial number 2019. |
+| ETCD-137 | The private key of the authority is in the cloud-init data and in the virtual machine of every member. |
+| ETCD-140 to ETCD-146 | etcdadm, downloaded without a checksum, sets up etcd, and downloads etcd itself. The scripts reach the virtual machine through the cloud-init data. |
+| ETCD-150, ETCD-151 | etcdadm adds a member from inside its virtual machine, as a voting member. |
+| ETCD-152 | etcdadm's own retries apply. |
+| ETCD-153 | A member is found in the member list only by its name. |
+| ETCD-154, ETCD-163 | The operator runs `leave-cluster.sh`, which runs `etcdadm reset`, as a best effort. |
+| ETCD-160 to ETCD-162 | No version without etcdadm exists yet. |
 
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
 revised, on 2026-12-23 for issue #506, when `Etcd` got the boot image of the node pools, as the owner had decided on
 2026-12-19 (decision 2 of the [node pool plan](../nodepool/plan.md#decided-by-the-owner)), together with the rows of
 the table above.
+
+The term "ready" and ETCD-006 and ETCD-102 were revised, and ETCD-130 to ETCD-137, ETCD-140 to ETCD-146, ETCD-150 to
+ETCD-154, and ETCD-160 to ETCD-163 added, on 2026-12-25 for issue #499, when the operator was specified to set up
+members without etcdadm and without the private key of the authority, as
+[ADR 0010](../../adr/0010-what-replaces-etcdadm.md) decides, together with the rows of the table above. The
+requirements on an image and the preconditions on downloads were revised at the same time.
 
 The end-to-end tests of
 ETCD-023, ETCD-120, and ETCD-122 run on the reference image since 2026-12-22, when the end-to-end tests and the sample
@@ -568,14 +738,16 @@ on them staying this way.
 
 **Security**
 
-- The private key of the certificate authority is copied into every virtual machine, and is readable in the Secret
-  that holds the cloud-init data of each one. So is the private host key of each member (ETCD-090).
-- Certificates are valid for ten years and are never renewed. All certificates of a cluster have the same serial
-  number.
+- The private host key of each member (ETCD-090) is readable in the Secret that holds the cloud-init data of the
+  member.
+- An etcdadm member keeps the private key of the authority in its virtual machine and in the Secret that holds its
+  cloud-init data until it is replaced, see the note under ETCD-163.
+- The certificates that the operator issues are valid for ten years and are never renewed. The certificates that
+  etcdadm issued for an etcdadm member are not renewed either.
+- etcd runs as `root` in the virtual machine of a member.
 - The cluster Service and a Service per member are of the type `NodePort`, so the etcd and SSH ports of every member
   are reachable on every node of the Kubernetes cluster.
-- The tool that sets up etcd, etcdadm, is downloaded into every virtual machine when it starts, without a checksum.
-  It is no longer maintained.
+- Unless the boot image contains etcd, a member needs to download etcd from GitHub when it is set up.
 
 **Resilience**
 
@@ -604,6 +776,6 @@ on them staying this way.
 ## Open questions
 
 None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
-overruled: for issue #506, decisions 21 to 23. The owner decided that `Etcd` gets `spec.bootImage` next to
+overruled: for issue #506, decisions 21 to 23, and for issue #499, decisions 24 to 41. The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20). The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
 default user of the image is not created, on 2026-12-19 for issue #473 (decisions 18 and 19).
