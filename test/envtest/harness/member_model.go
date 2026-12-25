@@ -62,8 +62,9 @@ const (
 // cluster state "new". Every other member joins the member list as a learner when the operator asks the cluster to
 // add one with the peer URL of its machine, and has no name there until the operator runs the setup script on its
 // machine with the state "existing", which starts it. A started member answers a health check once the test makes it
-// ready, and the cluster promotes a learner to a voting member only when it has started and is ready: before that, it
-// refuses for now, as etcd does with a learner that has not caught up. A member leaves the member list when the
+// ready. The cluster promotes a learner to a voting member only once it has started: before that, it refuses for now,
+// as etcd does with a learner that has not caught up. A learner with no data to catch up on, as in these tests, is in
+// sync with the leader as soon as its etcd runs. A member leaves the member list when the
 // operator asks the cluster to remove it. The leave script of etcdadm is not on the machines of the members that the
 // setup script set up, so it fails there.
 //
@@ -131,8 +132,8 @@ type MemberModel struct {
 	RefuseAdditions  int
 	RefusePromotions int
 	RefuseRemovals   int
-	// RefuseLaggingPromotions is how many requests to promote a learner that has started and is ready the cluster
-	// refuses for now because the learner has not caught up with the leader, before it accepts one.
+	// RefuseLaggingPromotions is how many requests to promote a started learner the cluster refuses for now, because
+	// the learner has not caught up with the leader, before it accepts one.
 	RefuseLaggingPromotions int
 	// NoChangeWhileLearner turns on the rule of ETCD-151, with ETCD-025 and ETCD-061: while a member is a learner, no
 	// other member is added and no member is removed.
@@ -393,8 +394,8 @@ func (m *MemberModel) promote(address string, id uint64) error {
 			m.RefusePromotions--
 			return unhealthy(fmt.Sprintf("unable to promote the etcd member %x", id))
 		}
-		if !m.started[name] || !m.Ready[name] || m.RefuseLaggingPromotions > 0 {
-			if m.started[name] && m.Ready[name] {
+		if !m.started[name] || m.RefuseLaggingPromotions > 0 {
+			if m.started[name] {
 				m.RefuseLaggingPromotions--
 			}
 			return fmt.Errorf("unable to promote the etcd member %x: %w: etcdserver: can only promote a learner "+
