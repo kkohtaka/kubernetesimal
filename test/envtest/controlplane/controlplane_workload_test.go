@@ -574,6 +574,36 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			Expect(role.Labels).To(HaveKeyWithValue("example.com/added", "label"))
 		})
 
+		It("[CP-154] writes an object for joining again within one minute after it is deleted, also when writing "+
+			"it failed before", func() {
+			By("making every request to the workload cluster fail, and deleting an object for joining")
+			harness.WorkloadClusters.Fail(errWorkloadCluster)
+			failedSince := time.Now()
+			Expect(workload().Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+				Namespace: "kube-system", Name: "kubelet-config",
+			}})).To(Succeed())
+
+			By("waiting until a pass of the operator has tried to write, and failed")
+			Eventually(func() []harness.WorkloadCall {
+				var failed []harness.WorkloadCall
+				for _, call := range harness.WorkloadClusters.CallsFor(namespace, "first") {
+					if call.At.After(failedSince) {
+						failed = append(failed, call)
+					}
+				}
+				return failed
+			}, writtenWithin, harness.Interval).ShouldNot(BeEmpty())
+			existing, err := existingObjectsForJoining(ctx)()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(existing).NotTo(HaveKey("ConfigMap kube-system/kubelet-config"))
+
+			By("answering requests again")
+			harness.WorkloadClusters.Fail(nil)
+			deadline := time.Now().Add(writtenWithin)
+			waitForAllObjectsForJoining(ctx, deadline)
+			Eventually(objectsForJoiningAsSpecified(ctx, namespace), time.Until(deadline), harness.Interval).Should(Succeed())
+		})
+
 		It("[CP-191] has an entry of the operator in metadata.managedFields of the objects for joining and of no "+
 			"other object of the workload cluster, and writes no other object", func() {
 			By("letting the operator write an object again")
@@ -709,6 +739,15 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			Subjects: []rbacv1.Subject{groupSubject("system:authenticated")},
 		}
 		Expect(workload().Create(ctx, kubeletConfigBinding)).To(Succeed())
+		bootstrapBinding := &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "kubeadm:kubelet-bootstrap",
+				Annotations: map[string]string{"example.com/created": "first"},
+			},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "view"},
+			Subjects: []rbacv1.Subject{groupSubject("system:authenticated")},
+		}
+		Expect(workload().Create(ctx, bootstrapBinding)).To(Succeed())
 
 		By("making the control plane Available")
 		servedControlPlane(ctx, namespace)
@@ -726,5 +765,7 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 		Expect(getNodes.Annotations).To(HaveKeyWithValue("example.com/created", "first"))
 		Expect(getWorkload(ctx, kubeletConfigBinding)).To(Succeed())
 		Expect(kubeletConfigBinding.Labels).To(HaveKeyWithValue("example.com/created", "first"))
+		Expect(getWorkload(ctx, bootstrapBinding)).To(Succeed())
+		Expect(bootstrapBinding.Annotations).To(HaveKeyWithValue("example.com/created", "first"))
 	})
 })
