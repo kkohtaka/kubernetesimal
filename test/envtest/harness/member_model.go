@@ -26,11 +26,9 @@ package harness
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -45,11 +43,10 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
+	"github.com/kkohtaka/kubernetesimal/test/setupscript"
 )
 
 const (
-	joinScript = "sudo /opt/bin/join-cluster.sh"
-
 	// BuildWithin is how long a test lets the operator build or change a cluster. Every member waits for the probe
 	// of its machine, which comes every five seconds while the member is not ready.
 	BuildWithin = 5 * time.Minute
@@ -59,19 +56,23 @@ const (
 	Settle = 2 * time.Second
 )
 
-// etcdVersionPattern finds the etcd version in the scripts that set up etcd on a member.
-var etcdVersionPattern = regexp.MustCompile(`--version=([0-9]+\.[0-9]+\.[0-9]+)`)
-
-// MemberModel plays the part of the etcd cluster of one Etcd object, as its members see it. A member joins the
-// member list when the operator runs the start or the join script on its machine. It leaves the member list when the
-// operator asks the cluster to remove it, or runs the leave script on its machine, which removes it as well. A member
-// answers a health check once the test makes it ready. The cluster answers health checks and member lists through its
-// Service while one of its members is ready, and removes a member through its Service while another member is ready,
-// since the Service no longer reaches a member that is being removed.
+// MemberModel plays the part of the etcd cluster of one Etcd object, as its members see it.
 //
-// The model lets a member join a cluster that has no members, which etcd does not. That matters only for the first
-// member of a new cluster, which the operator may remove before its replacement has joined: see
-// https://github.com/kkohtaka/kubernetesimal/issues/350.
+// The first member joins the member list when the operator runs the setup script on its machine with the initial
+// cluster state "new". Every other member joins the member list as a learner when the operator asks the cluster to
+// add one with the peer URL of its machine, and has no name there until the operator runs the setup script on its
+// machine with the state "existing", which starts it. A started member answers a health check once the test makes it
+// ready, and the cluster promotes a learner to a voting member only when it has started and is ready: before that, it
+// refuses for now, as etcd does with a learner that has not caught up. A member leaves the member list when the
+// operator asks the cluster to remove it. The leave script of etcdadm is not on the machines of the members that the
+// setup script set up, so it fails there.
+//
+// The cluster answers health checks and member lists through its Service while one of its voting members is ready,
+// and removes a member through its Service while another voting member is ready, since the Service no longer reaches
+// a member that is being removed. It adds a learner while no voting member is ready as well, which etcd does not.
+// That, and that it takes the first member out of the member list when the operator deletes the machine of a member
+// that is the only one left, matter only for the first member of a new cluster, which the operator may remove before
+// its replacement has joined: see https://github.com/kkohtaka/kubernetesimal/issues/350.
 //
 // One ready member is the leader. A member that is not ready does not stay the leader, and the cluster elects the ready
 // member that joined first when it needs a leader. So the leader is an old member while a replacement goes on, until
@@ -90,6 +91,12 @@ type MemberModel struct {
 	mu sync.Mutex
 	// listed holds the names of the members in the member list.
 	listed map[string]bool
+	// started holds the names of the members on whose machines the setup script started etcd.
+	started map[string]bool
+	// learners holds the names of the members that are learners.
+	learners map[string]bool
+	// peerURLs holds the peer URL of each member in the member list, by name.
+	peerURLs map[string]string
 	// Ready holds the names of the members whose etcd answers.
 	Ready map[string]bool
 	// leaving holds the names of the members whose leave script is running.
@@ -112,6 +119,24 @@ type MemberModel struct {
 	transfers []string
 	// RefuseLeaderMove makes the leader refuse to hand the leadership to another member.
 	RefuseLeaderMove bool
+	// promoted holds the names of the members that the cluster promoted from learners, in order.
+	promoted []string
+	// additions holds the names of the members that the cluster added as learners, in order.
+	additions []string
+	// SetupFails makes the setup script fail on every machine, without starting etcd.
+	SetupFails bool
+	// RefuseAdditions, RefusePromotions, and RefuseRemovals are how many requests to add a learner, to promote one,
+	// and to remove a member the cluster refuses for now before it accepts one, as etcd does with
+	// "etcdserver: unhealthy cluster" while a member has started too recently.
+	RefuseAdditions  int
+	RefusePromotions int
+	RefuseRemovals   int
+	// RefuseLaggingPromotions is how many requests to promote a learner that has started and is ready the cluster
+	// refuses for now because the learner has not caught up with the leader, before it accepts one.
+	RefuseLaggingPromotions int
+	// NoChangeWhileLearner turns on the rule of ETCD-151, with ETCD-025 and ETCD-061: while a member is a learner, no
+	// other member is added and no member is removed.
+	NoChangeWhileLearner bool
 
 	// calls holds the commands that the operator ran on the machines of the cluster, by the name of the member, in
 	// order.
@@ -139,7 +164,7 @@ type MemberModel struct {
 // NewEtcdWithModel creates an Etcd object, as NewEtcd does, together with the model of its cluster.
 //
 // The model answers for the machines and the cluster before the object exists, so that it records every script that
-// the operator runs, the start script of the first member included. The cluster address is known only once the
+// the operator runs, the setup script of the first member included. The cluster address is known only once the
 // operator has created the cluster Service, so the model learns it then. Until it does, the cluster does not answer
 // through its Service, which is what a cluster without a ready member does.
 func NewEtcdWithModel(
@@ -155,6 +180,9 @@ func NewEtcdWithModel(
 		leaving:   map[string]bool{},
 		ids:       map[string]uint64{},
 		calls:     map[string][]CommandCall{},
+		started:   map[string]bool{},
+		learners:  map[string]bool{},
+		peerURLs:  map[string]string{},
 	}
 	Machines.Answer(m.Run)
 	EtcdCluster.AnswerHealth(m.health)
@@ -163,6 +191,9 @@ func NewEtcdWithModel(
 	EtcdCluster.AnswerMemberRemove(m.memberRemove)
 	EtcdCluster.AnswerLeader(m.leaderAt)
 	EtcdCluster.AnswerMoveLeader(m.moveLeader)
+	EtcdCluster.AnswerMemberAddAsLearner(m.addLearner)
+	EtcdCluster.AnswerMemberPromote(m.promote)
+	EtcdCluster.AnswerLearner(m.learnerAt)
 	Writes.BeforeDelete(m.BeforeDelete)
 
 	e := NewEtcd(ctx, namespace, changes...)
@@ -175,6 +206,12 @@ func (m *MemberModel) Set(change func(*MemberModel)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	change(m)
+}
+
+// NameOfMachine returns the name of the member of a namespace whose machine the operator reaches at an address, the
+// cluster address of the member's peer Service, or nothing.
+func NameOfMachine(ctx context.Context, namespace, address string) string {
+	return (&MemberModel{ctx: ctx, Namespace: namespace}).NameAt(address)
 }
 
 // NameAt returns the name of the member of the cluster whose machine has an address, or nothing for a machine of
@@ -219,21 +256,171 @@ func (m *MemberModel) Run(call CommandCall) error {
 	m.calls[name] = append(m.calls[name], call)
 	m.mu.Unlock()
 	switch call.Command {
-	case StartScript, joinScript:
-		m.join(name)
+	case SetupCommand:
+		m.mu.Lock()
+		fails := m.SetupFails
+		m.mu.Unlock()
+		if fails {
+			return errors.New("the setup script failed: the test makes it fail")
+		}
+		return m.setUp(name, call.Stdin)
 	case LeaveScript:
-		m.leave(name)
+		return errors.New("bash: line 1: /opt/bin/leave-cluster.sh: No such file or directory")
 	}
 	return nil
 }
 
-func (m *MemberModel) join(name string) {
+// setUp is what the setup script does on the machine of a member: it starts etcd there with its configuration.
+func (m *MemberModel) setUp(name string, script []byte) error {
+	config, _, err := ParseSetup(script)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.listed[name] {
-		// The operator ran the script again on a machine whose member has joined already.
-		return
+	if config.Name != name {
+		m.violate("the machine of %s started etcd under the name %s", name, config.Name)
 	}
+	switch config.InitialClusterState {
+	case "new":
+		if m.listed[name] {
+			// The operator ran the script again on a machine whose member has started already.
+			return nil
+		}
+		for other := range m.listed {
+			m.violate("%s started a new cluster while %s was in the member list", name, other)
+		}
+		m.joinLocked(name, config.InitialAdvertisePeerURLs)
+		m.started[name] = true
+	case "existing":
+		if !m.listed[name] {
+			m.violate("%s started without being added to the member list", name)
+			return errors.New("etcd: member has not been added to the cluster")
+		}
+		if config.InitialAdvertisePeerURLs != m.peerURLs[name] {
+			m.violate("%s started with the peer URL %s, but was added with %s", name,
+				config.InitialAdvertisePeerURLs, m.peerURLs[name])
+		}
+		m.started[name] = true
+	default:
+		m.violate("%s started with the initial cluster state %q", name, config.InitialClusterState)
+	}
+	return nil
+}
+
+// unhealthy returns the error with which etcd refuses a change of the membership while a member has started too
+// recently, as the etcd client of the operator returns it.
+func unhealthy(what string) error {
+	return fmt.Errorf("%s: %w: etcdserver: unhealthy cluster", what, etcdclient.ErrRefusedForNow)
+}
+
+// nameOfPeerURL returns the name of the member whose machine has the address of a peer URL, or nothing.
+func (m *MemberModel) nameOfPeerURL(peerURL string) string {
+	address := strings.TrimSuffix(strings.TrimPrefix(peerURL, "https://"), ":2380")
+	var vmis kubevirtv1.VirtualMachineInstanceList
+	if err := K8sClient.List(m.ctx, &vmis, client.InNamespace(m.Namespace)); err != nil {
+		return ""
+	}
+	for i := range vmis.Items {
+		if AddressOf(&vmis.Items[i]) != address {
+			continue
+		}
+		for _, owner := range vmis.Items[i].OwnerReferences {
+			if owner.Kind == "EtcdNode" {
+				return owner.Name
+			}
+		}
+	}
+	return ""
+}
+
+// addLearner is what the cluster does when the operator asks it through its Service to add a learner.
+func (m *MemberModel) addLearner(address string, peerURLs []string) ([]etcdclient.Member, error) {
+	if len(peerURLs) != 1 {
+		return nil, fmt.Errorf("unable to add an etcd learner: the fake cluster takes one peer URL, not %v", peerURLs)
+	}
+	name := m.nameOfPeerURL(peerURLs[0])
+	m.mu.Lock()
+	down := m.clusterAddress == "" || address != m.clusterAddress || m.ClusterDown
+	if down {
+		m.mu.Unlock()
+		return nil, errors.New("unable to add an etcd learner: the fake cluster does not answer")
+	}
+	if m.RefuseAdditions > 0 {
+		m.RefuseAdditions--
+		m.mu.Unlock()
+		return nil, unhealthy("unable to add an etcd learner")
+	}
+	if name == "" {
+		m.violate("the operator added a learner with the peer URL %s, which no machine of the cluster has",
+			peerURLs[0])
+		m.mu.Unlock()
+		return nil, errors.New("unable to add an etcd learner: the fake cluster knows no machine of the peer URL")
+	}
+	for other, url := range m.peerURLs {
+		if url == peerURLs[0] {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("unable to add an etcd learner: etcdserver: Peer URLs already exists (%s)", other)
+		}
+	}
+	if m.NoChangeWhileLearner {
+		for learner := range m.learners {
+			m.violate("%s was added while %s was a learner", name, learner)
+		}
+	}
+	m.joinLocked(name, peerURLs[0])
+	m.learners[name] = true
+	m.additions = append(m.additions, name)
+	m.mu.Unlock()
+	return m.memberList(address)
+}
+
+// promote is what the cluster does when the operator asks it through its Service to promote a learner.
+func (m *MemberModel) promote(address string, id uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.clusterAddress == "" || address != m.clusterAddress || m.ClusterDown {
+		return fmt.Errorf("unable to promote the etcd member %x: the fake cluster does not answer", id)
+	}
+	for name, i := range m.ids {
+		if i != id || !m.listed[name] {
+			continue
+		}
+		if !m.learners[name] {
+			return fmt.Errorf("unable to promote the etcd member %x: etcdserver: can only promote a learner member", id)
+		}
+		if m.RefusePromotions > 0 {
+			m.RefusePromotions--
+			return unhealthy(fmt.Sprintf("unable to promote the etcd member %x", id))
+		}
+		if !m.started[name] || !m.Ready[name] || m.RefuseLaggingPromotions > 0 {
+			if m.started[name] && m.Ready[name] {
+				m.RefuseLaggingPromotions--
+			}
+			return fmt.Errorf("unable to promote the etcd member %x: %w: etcdserver: can only promote a learner "+
+				"member which is in sync with leader", id, etcdclient.ErrRefusedForNow)
+		}
+		delete(m.learners, name)
+		m.promoted = append(m.promoted, name)
+		return nil
+	}
+	return fmt.Errorf("unable to promote the etcd member %x: etcdserver: member not found", id)
+}
+
+// learnerAt is what the member at a client URL answers when it is asked whether it is a learner.
+func (m *MemberModel) learnerAt(clientURL string) (bool, error) {
+	name := m.NameAt(strings.TrimPrefix(clientURL, "https://"))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if name == "" || !m.listed[name] || !m.started[name] || !m.Ready[name] {
+		return false, fmt.Errorf("unable to get the status of the etcd member at %s: the fake member does not answer",
+			clientURL)
+	}
+	return m.learners[name], nil
+}
+
+// joinLocked puts a member with a peer URL in the member list. The caller holds the lock.
+func (m *MemberModel) joinLocked(name, peerURL string) {
 	if m.JoinOnlyWhenReady {
 		for other := range m.listed {
 			if !m.Ready[other] {
@@ -242,6 +429,7 @@ func (m *MemberModel) join(name string) {
 		}
 	}
 	m.listed[name] = true
+	m.peerURLs[name] = peerURL
 	m.lastID++
 	m.ids[name] = m.lastID
 	if m.MaxMembers > 0 && len(m.listed) > m.MaxMembers {
@@ -275,8 +463,7 @@ func (m *MemberModel) leave(name string) {
 		return
 	}
 	wasLeader := m.currentLeader() == name
-	delete(m.listed, name)
-	delete(m.Ready, name)
+	m.dropLocked(name)
 	m.Left = append(m.Left, name)
 	if wasLeader {
 		m.leader = ""
@@ -291,15 +478,29 @@ func (m *MemberModel) leave(name string) {
 	}
 }
 
+// dropLocked takes a member out of the member list. The caller holds the lock.
+func (m *MemberModel) dropLocked(name string) {
+	delete(m.listed, name)
+	delete(m.Ready, name)
+	delete(m.started, name)
+	delete(m.learners, name)
+	delete(m.peerURLs, name)
+}
+
+// votes says whether a member is a voting member that answers. The caller holds the lock.
+func (m *MemberModel) votes(name string) bool {
+	return m.listed[name] && m.started[name] && !m.learners[name] && m.Ready[name]
+}
+
 // currentLeader returns the name of the leader, or nothing while the cluster has no ready member. A leader that is not
 // ready or not in the member list is replaced by the ready member that joined first. The caller holds the lock.
 func (m *MemberModel) currentLeader() string {
-	if m.leader != "" && m.listed[m.leader] && m.Ready[m.leader] {
+	if m.leader != "" && m.votes(m.leader) {
 		return m.leader
 	}
 	m.leader = ""
 	for name := range m.listed {
-		if m.Ready[name] && (m.leader == "" || m.ids[name] < m.ids[m.leader]) {
+		if m.votes(name) && (m.leader == "" || m.ids[name] < m.ids[m.leader]) {
 			m.leader = name
 		}
 	}
@@ -316,7 +517,7 @@ func (m *MemberModel) leaderAt(clientURL string) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	name := nameOfURL(clientURL)
-	if !m.listed[name] || !m.Ready[name] {
+	if !m.listed[name] || !m.started[name] || !m.Ready[name] {
 		return 0, fmt.Errorf("unable to get the status of the etcd member at %s: the fake member does not answer",
 			clientURL)
 	}
@@ -328,7 +529,7 @@ func (m *MemberModel) moveLeader(clientURL string, transfereeID uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	name := nameOfURL(clientURL)
-	if !m.listed[name] || !m.Ready[name] {
+	if !m.listed[name] || !m.started[name] || !m.Ready[name] {
 		return fmt.Errorf("unable to move the leadership: the fake member at %s does not answer", clientURL)
 	}
 	if m.RefuseLeaderMove {
@@ -338,7 +539,7 @@ func (m *MemberModel) moveLeader(clientURL string, transfereeID uint64) error {
 		return errors.New("unable to move the leadership: etcdserver: not leader")
 	}
 	for transferee, id := range m.ids {
-		if id == transfereeID && transferee != name && m.listed[transferee] && m.Ready[transferee] {
+		if id == transfereeID && transferee != name && m.votes(transferee) {
 			m.leader = transferee
 			m.transfers = append(m.transfers, name)
 			return nil
@@ -361,11 +562,11 @@ func (m *MemberModel) HandedOver() []string {
 	return append([]string(nil), m.transfers...)
 }
 
-// readyCount is the number of ready members in the member list. The caller holds the lock.
+// readyCount is the number of ready voting members in the member list. The caller holds the lock.
 func (m *MemberModel) readyCount() int {
 	count := 0
 	for name := range m.listed {
-		if m.Ready[name] {
+		if m.votes(name) {
 			count++
 		}
 	}
@@ -389,7 +590,7 @@ func (m *MemberModel) health(address string) (bool, error) {
 	name := m.NameAt(address)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return name != "" && m.listed[name] && m.Ready[name], nil
+	return name != "" && m.listed[name] && m.started[name] && m.Ready[name], nil
 }
 
 func (m *MemberModel) memberList(address string) ([]etcdclient.Member, error) {
@@ -402,9 +603,14 @@ func (m *MemberModel) memberList(address string) ([]etcdclient.Member, error) {
 	var members []etcdclient.Member
 	for _, name := range m.Members() {
 		m.mu.Lock()
-		id := m.ids[name]
+		member := etcdclient.Member{ID: m.ids[name], PeerURLs: []string{m.peerURLs[name]}, IsLearner: m.learners[name]}
+		if m.started[name] {
+			// A member that has not started has no name and no client URLs in the member list.
+			member.Name = name
+			member.ClientURLs = []string{MemberURL(name)}
+		}
 		m.mu.Unlock()
-		members = append(members, etcdclient.Member{ID: id, Name: name, ClientURLs: []string{MemberURL(name)}})
+		members = append(members, member)
 	}
 	return members, nil
 }
@@ -420,7 +626,7 @@ func (m *MemberModel) memberRemove(address string, id uint64) error {
 	}
 	answers := false
 	for other := range m.listed {
-		answers = answers || (other != name && m.Ready[other])
+		answers = answers || (other != name && m.votes(other))
 	}
 	if m.clusterAddress == "" || address != m.clusterAddress || m.ClusterDown || !answers {
 		m.mu.Unlock()
@@ -429,6 +635,18 @@ func (m *MemberModel) memberRemove(address string, id uint64) error {
 	if name == "" {
 		m.mu.Unlock()
 		return fmt.Errorf("unable to remove the etcd member %x: etcdserver: member not found", id)
+	}
+	if m.RefuseRemovals > 0 {
+		m.RefuseRemovals--
+		m.mu.Unlock()
+		return unhealthy(fmt.Sprintf("unable to remove the etcd member %x", id))
+	}
+	if m.NoChangeWhileLearner {
+		for learner := range m.learners {
+			if learner != name {
+				m.violate("%s was removed while %s was a learner", name, learner)
+			}
+		}
 	}
 	m.Removals++
 	m.mu.Unlock()
@@ -456,6 +674,47 @@ func (m *MemberModel) BeforeDelete(obj client.Object) {
 	if m.LeaveBeforeMachineGoes && m.listed[name] {
 		m.violate("the virtual machine of %s was deleted while %s was in the member list", name, name)
 	}
+	if m.listed[name] && len(m.listed) == 1 {
+		// The first member of a new cluster, which no other member can remove: see the comment of MemberModel.
+		m.dropLocked(name)
+		m.Left = append(m.Left, name)
+		if m.leader == name {
+			m.leader = ""
+		}
+	}
+}
+
+// Promoted returns the names of the members that the cluster promoted from learners to voting members, in order.
+func (m *MemberModel) Promoted() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.promoted...)
+}
+
+// Added returns the names of the members that the cluster added as learners, in order.
+func (m *MemberModel) Added() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.additions...)
+}
+
+// Learners returns the names of the members that are learners, sorted.
+func (m *MemberModel) Learners() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var names []string
+	for name := range m.learners {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Started says whether the setup script started etcd on the machine of the member of a name.
+func (m *MemberModel) Started(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.started[name]
 }
 
 // RemovedThroughTheCluster returns the number of members that the operator removed through the cluster.
@@ -515,20 +774,21 @@ func (m *MemberModel) RecordedViolations() []string {
 	return append([]string(nil), m.violations...)
 }
 
-// notReady returns a member in the member list that is not ready and that mayBeReady accepts, or nothing.
+// notReady returns a member in the member list that has started, is not ready, and that mayBeReady accepts, or
+// nothing.
 func (m *MemberModel) notReady(mayBeReady func(string) bool) string {
 	for _, name := range m.Members() {
 		m.mu.Lock()
-		ready := m.Ready[name]
+		ready, started := m.Ready[name], m.started[name]
 		m.mu.Unlock()
-		if !ready && mayBeReady(name) {
+		if started && !ready && mayBeReady(name) {
 			return name
 		}
 	}
 	return ""
 }
 
-// Drive makes members ready one at a time, as they join, until done returns no error. It makes only members ready
+// Drive makes members ready one at a time, as they start, until done returns no error. It makes only members ready
 // that mayBeReady accepts. Before it makes a member ready, it waits a moment, in which the operator could add or
 // remove another member.
 func (m *MemberModel) Drive(mayBeReady func(string) bool, done func() error) {
@@ -551,52 +811,74 @@ func (m *MemberModel) Drive(mayBeReady func(string) bool, done func() error) {
 // AnyMember lets every member become ready.
 func AnyMember(string) bool { return true }
 
-// MemberVersion returns the etcd version that the operator gave the member of a name, which the scripts in the
-// cloud-init data of its machine install.
+// MemberVersion returns the etcd version that the operator installed on the machine of the member of a name, which is
+// the version of the last setup script that it ran there.
 func MemberVersion(ctx context.Context, namespace, name string) (string, error) {
+	script, err := LastSetupScript(ctx, namespace, name)
+	if err != nil {
+		return "", err
+	}
+	_, parsed, err := ParseSetup(script)
+	if err != nil {
+		return "", err
+	}
+	return parsed.Version, nil
+}
+
+// LastSetupScript returns the last setup script that the operator ran on the machine of the member of a name.
+func LastSetupScript(ctx context.Context, namespace, name string) ([]byte, error) {
 	var node kubernetesimalv1alpha1.EtcdNode
 	if err := K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &node); err != nil {
-		return "", err
+		return nil, err
 	}
-	if node.Status.UserDataRef == nil {
-		return "", fmt.Errorf("the machine of %s has no cloud-init data yet", name)
+	if node.Status.PeerServiceRef == nil {
+		return nil, fmt.Errorf("%s has no peer Service yet", name)
 	}
-	var userData corev1.Secret
+	var service corev1.Service
 	if err := K8sClient.Get(
 		ctx,
-		types.NamespacedName{Namespace: namespace, Name: node.Status.UserDataRef.Name},
-		&userData,
+		types.NamespacedName{Namespace: namespace, Name: node.Status.PeerServiceRef.Name},
+		&service,
 	); err != nil {
-		return "", err
+		return nil, err
 	}
-	// The scripts are files that the cloud-config writes, encoded in base64.
-	var config struct {
-		WriteFiles []struct {
-			Encoding string `json:"encoding"`
-			Content  string `json:"content"`
-			Path     string `json:"path"`
-		} `json:"write_files"`
-	}
-	if err := yaml.Unmarshal(userData.Data["userdata"], &config); err != nil {
-		return "", err
-	}
-	for _, file := range config.WriteFiles {
-		if file.Path != "/opt/bin/start-cluster.sh" && file.Path != "/opt/bin/join-cluster.sh" {
-			continue
-		}
-		content := []byte(file.Content)
-		if file.Encoding == "b64" {
-			decoded, err := base64.StdEncoding.DecodeString(file.Content)
-			if err != nil {
-				return "", err
-			}
-			content = decoded
-		}
-		if found := etcdVersionPattern.FindSubmatch(content); found != nil {
-			return string(found[1]), nil
+	var script []byte
+	for _, call := range Machines.CallsTo(service.Spec.ClusterIP) {
+		if call.Command == SetupCommand {
+			script = call.Stdin
 		}
 	}
-	return "", fmt.Errorf("the cloud-init data of %s names no etcd version", name)
+	if script == nil {
+		return nil, fmt.Errorf("the operator has not set up the machine of %s yet", name)
+	}
+	return script, nil
+}
+
+// MemberConfig is the part of the configuration of etcd that the tests look at.
+type MemberConfig struct {
+	Name                     string `json:"name"`
+	InitialCluster           string `json:"initial-cluster"`
+	InitialClusterState      string `json:"initial-cluster-state"`
+	InitialClusterToken      string `json:"initial-cluster-token"`
+	InitialAdvertisePeerURLs string `json:"initial-advertise-peer-urls"`
+	AdvertiseClientURLs      string `json:"advertise-client-urls"`
+}
+
+// ParseSetup reads a setup script, and the configuration of etcd that it writes.
+func ParseSetup(script []byte) (*MemberConfig, *setupscript.Script, error) {
+	parsed, err := setupscript.Parse(script)
+	if err != nil {
+		return nil, nil, err
+	}
+	file, ok := parsed.Files[EtcdConfigPath]
+	if !ok {
+		return nil, nil, fmt.Errorf("the setup script writes no %s", EtcdConfigPath)
+	}
+	var config MemberConfig
+	if err := yaml.Unmarshal(file.Content, &config); err != nil {
+		return nil, nil, err
+	}
+	return &config, parsed, nil
 }
 
 // CountVirtualMachines returns the number of VirtualMachineInstance objects of a namespace.

@@ -142,12 +142,53 @@ type cluster struct {
 	removed []uint64
 	// leader is what Status answers as the leader, and what MoveLeader changes.
 	leader uint64
+	// learner is what Status answers as whether the member is a learner.
+	learner bool
+	// refuse is the error with which the cluster refuses MemberAdd, MemberPromote, and MemberRemove, when it is set.
+	refuse error
+	// added holds the peer URLs and the learner flag of every MemberAdd, in order.
+	added []*etcdserverpb.MemberAddRequest
+	// promoted holds the IDs of every MemberPromote, in order.
+	promoted []uint64
+}
+
+func (c *cluster) MemberAdd(
+	_ context.Context,
+	req *etcdserverpb.MemberAddRequest,
+) (*etcdserverpb.MemberAddResponse, error) {
+	if c.refuse != nil {
+		return nil, c.refuse
+	}
+	c.added = append(c.added, req)
+	member := &etcdserverpb.Member{ID: uint64(100 + len(c.added)), PeerURLs: req.PeerURLs, IsLearner: req.IsLearner}
+	c.members = append(c.members, member)
+	return &etcdserverpb.MemberAddResponse{Header: &etcdserverpb.ResponseHeader{}, Member: member, Members: c.members}, nil
+}
+
+func (c *cluster) MemberPromote(
+	_ context.Context,
+	req *etcdserverpb.MemberPromoteRequest,
+) (*etcdserverpb.MemberPromoteResponse, error) {
+	if c.refuse != nil {
+		return nil, c.refuse
+	}
+	for _, member := range c.members {
+		if member.ID == req.ID {
+			c.promoted = append(c.promoted, req.ID)
+			member.IsLearner = false
+			return &etcdserverpb.MemberPromoteResponse{Header: &etcdserverpb.ResponseHeader{}, Members: c.members}, nil
+		}
+	}
+	return nil, status.Error(codes.NotFound, "etcdserver: member not found")
 }
 
 func (c *cluster) MemberRemove(
 	_ context.Context,
 	req *etcdserverpb.MemberRemoveRequest,
 ) (*etcdserverpb.MemberRemoveResponse, error) {
+	if c.refuse != nil {
+		return nil, c.refuse
+	}
 	for i, member := range c.members {
 		if member.ID == req.ID {
 			c.removed = append(c.removed, req.ID)
@@ -163,7 +204,8 @@ func (c *cluster) MemberList(context.Context, *etcdserverpb.MemberListRequest) (
 }
 
 func (c *cluster) Status(context.Context, *etcdserverpb.StatusRequest) (*etcdserverpb.StatusResponse, error) {
-	return &etcdserverpb.StatusResponse{Header: &etcdserverpb.ResponseHeader{}, Version: "3.5.1", Leader: c.leader}, nil
+	return &etcdserverpb.StatusResponse{Header: &etcdserverpb.ResponseHeader{}, Version: "3.5.1", Leader: c.leader,
+		IsLearner: c.learner}, nil
 }
 
 func (c *cluster) MoveLeader(
@@ -292,6 +334,20 @@ func TestMemberListReturnsTheMembersOfTheCluster(t *testing.T) {
 	}, members)
 }
 
+func TestMemberListReturnsThePeerURLsAndWhetherAMemberIsALearner(t *testing.T) {
+	address, tlsConfig := startCluster(t, &cluster{members: []*etcdserverpb.Member{
+		{ID: 1, Name: "member-a", PeerURLs: []string{"https://10.0.0.1:2380"}},
+		{ID: 2, PeerURLs: []string{"https://10.0.0.2:2380"}, IsLearner: true},
+	}})
+
+	members, err := etcdclient.New().MemberList(context.Background(), address, tlsConfig)
+	require.NoError(t, err)
+	assert.Equal(t, []etcdclient.Member{
+		{ID: 1, Name: "member-a", PeerURLs: []string{"https://10.0.0.1:2380"}},
+		{ID: 2, PeerURLs: []string{"https://10.0.0.2:2380"}, IsLearner: true},
+	}, members)
+}
+
 func TestMemberListReportsAClusterThatDoesNotAnswerTheCall(t *testing.T) {
 	address, tlsConfig := startCluster(t, nil)
 
@@ -366,4 +422,119 @@ func TestMoveLeaderReportsAMoveThatTheMemberRefuses(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "unable to move the leadership to the etcd member 3: "), "got %v", err)
 	assert.Equal(t, uint64(1), c.leader)
+}
+
+func TestMemberAddAsLearnerAddsALearnerWithThePeerURLs(t *testing.T) {
+	c := &cluster{members: []*etcdserverpb.Member{
+		{ID: 1, Name: "member-a", PeerURLs: []string{"https://10.0.0.1:2380"}},
+	}}
+	address, tlsConfig := startCluster(t, c)
+
+	members, err := etcdclient.New().MemberAddAsLearner(context.Background(), address, tlsConfig,
+		[]string{"https://10.0.0.2:2380"})
+	require.NoError(t, err)
+	require.Len(t, c.added, 1)
+	assert.Equal(t, []string{"https://10.0.0.2:2380"}, c.added[0].PeerURLs)
+	assert.True(t, c.added[0].IsLearner)
+	assert.Equal(t, []etcdclient.Member{
+		{ID: 1, Name: "member-a", PeerURLs: []string{"https://10.0.0.1:2380"}},
+		{ID: 101, PeerURLs: []string{"https://10.0.0.2:2380"}, IsLearner: true},
+	}, members)
+}
+
+func TestMemberPromotePromotesTheLearnerOfTheID(t *testing.T) {
+	c := &cluster{members: []*etcdserverpb.Member{
+		{ID: 1, Name: "member-a"},
+		{ID: 2, Name: "member-b", IsLearner: true},
+	}}
+	address, tlsConfig := startCluster(t, c)
+
+	require.NoError(t, etcdclient.New().MemberPromote(context.Background(), address, tlsConfig, 2))
+	assert.Equal(t, []uint64{2}, c.promoted)
+	assert.False(t, c.members[1].IsLearner)
+}
+
+func TestMemberPromoteReportsAMemberThatTheClusterDoesNotHave(t *testing.T) {
+	address, tlsConfig := startCluster(t, &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}}})
+
+	err := etcdclient.New().MemberPromote(context.Background(), address, tlsConfig, 2)
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "unable to promote the etcd member 2: "), "got %v", err)
+	assert.False(t, etcdclient.IsRefusedForNow(err))
+}
+
+func TestMemberAddAsLearnerReportsAClusterThatDoesNotAnswerTheCall(t *testing.T) {
+	address, tlsConfig := startCluster(t, nil)
+
+	_, err := etcdclient.New().MemberAddAsLearner(context.Background(), address, tlsConfig,
+		[]string{"https://10.0.0.2:2380"})
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "unable to add an etcd learner: "), "got %v", err)
+	assert.False(t, etcdclient.IsRefusedForNow(err))
+}
+
+// The errors with which etcd refuses a change of the membership for a few seconds, as the gRPC server of etcd sends
+// them: rpctypes.ErrGRPCUnhealthy and rpctypes.ErrGRPCMemberLearnerNotReady.
+var (
+	errUnhealthy       = status.Error(codes.Unavailable, "etcdserver: unhealthy cluster")
+	errLearnerNotReady = status.Error(codes.FailedPrecondition,
+		"etcdserver: can only promote a learner member which is in sync with leader")
+	errNotLearner = status.Error(codes.FailedPrecondition, "etcdserver: can only promote a learner member")
+)
+
+func TestARefusalForNowIsToldApartFromOtherErrors(t *testing.T) {
+	t.Run("an unhealthy cluster refuses an addition, a promotion, and a removal for now", func(t *testing.T) {
+		c := &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}}, refuse: errUnhealthy}
+		address, tlsConfig := startCluster(t, c)
+		client := etcdclient.New()
+
+		_, err := client.MemberAddAsLearner(context.Background(), address, tlsConfig, []string{"https://10.0.0.2:2380"})
+		require.Error(t, err)
+		assert.True(t, etcdclient.IsRefusedForNow(err), "the addition: %v", err)
+
+		err = client.MemberPromote(context.Background(), address, tlsConfig, 1)
+		require.Error(t, err)
+		assert.True(t, etcdclient.IsRefusedForNow(err), "the promotion: %v", err)
+
+		err = client.MemberRemove(context.Background(), address, tlsConfig, 1)
+		require.Error(t, err)
+		assert.True(t, etcdclient.IsRefusedForNow(err), "the removal: %v", err)
+	})
+
+	t.Run("a learner that has not caught up is refused a promotion for now", func(t *testing.T) {
+		c := &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a", IsLearner: true}},
+			refuse: errLearnerNotReady}
+		address, tlsConfig := startCluster(t, c)
+
+		err := etcdclient.New().MemberPromote(context.Background(), address, tlsConfig, 1)
+		require.Error(t, err)
+		assert.True(t, etcdclient.IsRefusedForNow(err), "got %v", err)
+	})
+
+	t.Run("another refusal is not one for now", func(t *testing.T) {
+		c := &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}}, refuse: errNotLearner}
+		address, tlsConfig := startCluster(t, c)
+
+		err := etcdclient.New().MemberPromote(context.Background(), address, tlsConfig, 1)
+		require.Error(t, err)
+		assert.False(t, etcdclient.IsRefusedForNow(err), "got %v", err)
+		assert.False(t, etcdclient.IsRefusedForNow(nil))
+	})
+}
+
+func TestLearnerReportsWhetherTheMemberIsALearner(t *testing.T) {
+	for _, learner := range []bool{true, false} {
+		address, tlsConfig := startCluster(t, &cluster{learner: learner})
+
+		got, err := etcdclient.New().Learner(context.Background(), "https://"+address, tlsConfig)
+		require.NoError(t, err)
+		assert.Equal(t, learner, got)
+	}
+}
+
+func TestLearnerReportsAMemberThatDoesNotAnswerTheCall(t *testing.T) {
+	address, tlsConfig := startCluster(t, nil)
+
+	_, err := etcdclient.New().Learner(context.Background(), "https://"+address, tlsConfig)
+	assert.Error(t, err)
 }

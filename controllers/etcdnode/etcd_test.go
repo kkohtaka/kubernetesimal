@@ -35,6 +35,7 @@ import (
 	"encoding/pem"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"math/big"
 	"testing"
 	"time"
@@ -217,7 +218,7 @@ type recordingRunner struct {
 	commands []string
 }
 
-func (r *recordingRunner) Run(context.Context, string, []byte, []byte, string, int, string) error {
+func (r *recordingRunner) Run(context.Context, string, []byte, []byte, string, int, string, io.Reader) error {
 	r.commands = append(r.commands, leaveClusterCommand)
 	return nil
 }
@@ -502,7 +503,9 @@ type addressRunner struct {
 	addresses []string
 }
 
-func (r *addressRunner) Run(_ context.Context, _ string, _, _ []byte, address string, port int, _ string) error {
+func (r *addressRunner) Run(
+	_ context.Context, _ string, _, _ []byte, address string, port int, _ string, _ io.Reader,
+) error {
 	r.addresses = append(r.addresses, fmt.Sprintf("%s:%d", address, port))
 	return nil
 }
@@ -522,10 +525,16 @@ func TestSSHUsesThePortOfTheService(t *testing.T) {
 
 	t.Run("setting a member up", func(t *testing.T) {
 		node, spec, status := removalNode()
-		c := removalClient(t, objectsWithPorts(t), "", "", false)
+		// The first member, which asks nothing of etcd.
+		spec.AsFirstNode = true
+		objects := append(objectsWithPorts(t), &kubernetesimalv1alpha1.Etcd{
+			ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "etcd", UID: "etcd-uid"},
+		})
+		c := removalClient(t, objects, "", "", false)
 		runner := &addressRunner{}
 
-		checkError(t, provisionEtcdMember(context.Background(), c, runner, node, spec, status), "", false)
+		err := provisionEtcdMember(context.Background(), c, runner, nil, node, spec, status, &memberTLS{address: "10.244.0.10"})
+		checkError(t, err, "", false)
 		if want := []string{"10.0.0.2:2222"}; fmt.Sprint(runner.addresses) != fmt.Sprint(want) {
 			t.Errorf("ran commands at %v, want %v", runner.addresses, want)
 		}
