@@ -44,9 +44,11 @@ func memberTLSSecretOf(member string) string {
 }
 
 // curlPeerCertificatesCommand is curlCertificatesCommand against port 2380 of a member, with the client certificate of
-// clientSecret unless it is empty, which also prints "<label> EXIT <code>" with the exit code of curl.
+// clientSecret unless it is empty, which also prints "<label> EXIT <code>" with the exit code of curl. It speaks
+// HTTP/1.1: the peer port of etcd answers its HTTP handlers only over HTTP/1.1, and curl that offers HTTP/2 fails
+// after the TLS handshake with an error of the HTTP/2 framing layer.
 func curlPeerCertificatesCommand(label string, to target, clientSecret string) string {
-	options := fmt.Sprintf("--cacert /secrets/%s/tls.crt --resolve %s:2380:%s ", to.caSecret, to.host, to.address)
+	options := fmt.Sprintf("--http1.1 --cacert /secrets/%s/tls.crt --resolve %s:2380:%s ", to.caSecret, to.host, to.address)
 	if clientSecret != "" {
 		options += fmt.Sprintf("--cert /secrets/%[1]s/tls.crt --key /secrets/%[1]s/tls.key ", clientSecret)
 	}
