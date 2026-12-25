@@ -626,6 +626,10 @@ type controlPlaneClients struct {
 	clusterCA *x509.Certificate
 	// availableSince is when the control plane became available, by its condition Available.
 	availableSince time.Time
+	// kubelet is the address of the stand-in kubelet of CP-142.
+	kubelet string
+	// agent is the stand-in agent of CP-172 to CP-175, which is connected to the konnectivity servers.
+	agent standInAgent
 }
 
 // TestControlPlane creates an etcd cluster of three members and a control plane of two replicas on it, and verifies
@@ -759,10 +763,38 @@ func TestControlPlane(t *testing.T) {
 		verifyServiceAccountTokenSecrets(t, c)
 	})
 
+	t.Run("[CP-171] every konnectivity server accepts connections on port 8132 of the Service under the endpoint "+
+		"name with the certificate of <name>-apiserver-tls", func(t *testing.T) {
+		verifyKonnectivityPort(t, c)
+	})
+
+	// Every connection of the API server to a kubelet goes through the tunnel (CP-171), so the stand-in kubelet is
+	// reached through the stand-in agent, which names its address.
+	c.kubelet = startStandInKubelet(t)
+	c.agent = startTunnel(t, c)
+
+	t.Run("[CP-172] a konnectivity server accepts an agent with a token of kube-system/konnectivity-agent and the "+
+		"audience system:konnectivity-server, and no agent with a token of another ServiceAccount, of another "+
+		"audience, or without a token", func(t *testing.T) {
+		verifyAgentAuthentication(t, c)
+	})
+
 	t.Run("[CP-142] every replica of the API server reaches a kubelet at the internal address of its node with the "+
 		"certificate of <name>-apiserver-kubelet-client", func(t *testing.T) {
 		verifyKubeletClient(t, c)
 	})
+
+	t.Run("[CP-174] an agent is connected to the konnectivity server of every ready replica within one minute after "+
+		"it becomes ready, and to a new replica within one minute after spec.replicas grows, without a replica "+
+		"being restarted", func(t *testing.T) {
+		verifyServerCount(t, c)
+	})
+
+	t.Run("[CP-171] [CP-175] every replica of the API server reaches a kubelet, a Pod, a Service, a webhook, and an "+
+		"aggregated API server of the workload cluster through the tunnel, and none of them without an agent",
+		func(t *testing.T) {
+			verifyTunnel(t, c)
+		})
 
 	t.Run("[CP-132] no private key of an authority or of the service accounts is in a Secret or a ConfigMap of the "+
 		"workload cluster, or in the cloud-init data of a virtual machine", func(t *testing.T) {

@@ -149,9 +149,9 @@ func TestReconcileCreatesTheSecrets(t *testing.T) {
 	if result, err := reconcile(t, r); err != nil || result.RequeueAfter != waitDelay {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
-	// The Secrets of CP-010 to CP-014, CP-016, CP-017, and CP-140, and the administrator's kubeconfig.
-	if names := secretNames(t, r.Client); len(names) != 9 {
-		t.Errorf("the Secrets are %v, want nine", names)
+	// The Secrets of CP-010 to CP-014, CP-016, CP-017, CP-140, and CP-170, and the administrator's kubeconfig.
+	if names := secretNames(t, r.Client); len(names) != 10 {
+		t.Errorf("the Secrets are %v, want ten", names)
 	}
 }
 

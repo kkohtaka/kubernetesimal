@@ -506,11 +506,11 @@ func verifyAutomaticApproval(t *testing.T, c controlPlaneClients) {
 
 // verifyWritesOfTheOperator verifies CP-191: every object of the workload cluster with an entry of the operator in
 // metadata.managedFields is an object of the control plane in the workload cluster, an object for joining or an
-// add-on object, and every such object has one.
+// add-on object, of kube-proxy and CoreDNS or of the tunnel, and every object for joining has one.
 func verifyWritesOfTheOperator(t *testing.T, c controlPlaneClients) {
 	t.Helper()
 	waitForObjectsForJoining(t, c)
-	for _, object := range addonObjects {
+	for _, object := range append(append([]string{}, addonObjects...), tunnelObjects...) {
 		waitForWorkloadObject(t, c.admin, time.Minute, workloadObjectArgs(object)...)
 	}
 	out := runWorkload(t, c.admin, `for resource in $(kubectl api-resources --verbs=list -o name); do
@@ -550,7 +550,7 @@ done`)
 	}
 	// An object that the operator writes with no field of its own, such as a ServiceAccount of the add-ons, has no
 	// entry of it. Every object for joining has fields for joining, and so an entry.
-	allowed := append(append([]string{}, objectsForJoining...), addonObjects...)
+	allowed := append(append(append([]string{}, objectsForJoining...), addonObjects...), tunnelObjects...)
 	for _, name := range managed {
 		if !slices.Contains(allowed, name) {
 			t.Errorf("%s has an entry of the operator, and is no object of the control plane in the workload cluster",
