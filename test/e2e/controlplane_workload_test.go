@@ -36,7 +36,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -548,11 +548,18 @@ done`)
 			}
 		}
 	}
-	sort.Strings(managed)
-	want := append(append([]string{}, objectsForJoining...), addonObjects...)
-	sort.Strings(want)
-	if !reflect.DeepEqual(managed, want) {
-		t.Errorf("the objects of the workload cluster with an entry of the operator are\n%s\nwant\n%s",
-			strings.Join(managed, "\n"), strings.Join(want, "\n"))
+	// An object that the operator writes with no field of its own, such as a ServiceAccount of the add-ons, has no
+	// entry of it. Every object for joining has fields for joining, and so an entry.
+	allowed := append(append([]string{}, objectsForJoining...), addonObjects...)
+	for _, name := range managed {
+		if !slices.Contains(allowed, name) {
+			t.Errorf("%s has an entry of the operator, and is no object of the control plane in the workload cluster",
+				name)
+		}
+	}
+	for _, name := range objectsForJoining {
+		if !slices.Contains(managed, name) {
+			t.Errorf("the object for joining %s has no entry of the operator", name)
+		}
 	}
 }

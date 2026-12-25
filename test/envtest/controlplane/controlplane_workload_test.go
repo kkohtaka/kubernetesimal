@@ -619,7 +619,11 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			waitForAllAddonObjects(ctx, time.Now().Add(writtenWithin))
 			waitForPass(namespace)
 
-			Expect(managedByOperator(ctx)).To(ConsistOf(objectsOfTheControlPlane))
+			// An object that the operator writes with no field of its own, such as a ServiceAccount of the add-ons,
+			// has no entry of it. Every object for joining has fields for joining, and so an entry.
+			managed := managedByOperator(ctx)
+			Expect(managed).To(HaveEach(BeElementOf(objectsOfTheControlPlane)))
+			Expect(managed).To(ContainElements(namesOfObjectsForJoining()))
 			writes := writesFor(namespace)
 			Expect(writes).NotTo(BeEmpty())
 			for _, call := range writes {
