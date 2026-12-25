@@ -59,6 +59,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodeset"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
+	"github.com/kkohtaka/kubernetesimal/managementaddress"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 	"github.com/kkohtaka/kubernetesimal/ssh"
 	"github.com/kkohtaka/kubernetesimal/workloadclient"
@@ -252,6 +253,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		APIServerClient: apiserverclient.New(),
 		WorkloadClients: workloadclient.New(),
 		Clock:           clock.RealClock{},
+		// No add-on is installed while a range of a control plane contains one of these (CP-163).
+		ManagementAddresses: managementaddress.New(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")
 		return 1

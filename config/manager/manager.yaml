@@ -33,6 +33,12 @@ spec:
         - --metrics-bind-address=127.0.0.1:8080
         image: controller:latest
         name: manager
+        env:
+        # The address of the Pod, which a range of a control plane must not contain (CP-163).
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
         securityContext:
           allowPrivilegeEscalation: false
         livenessProbe:
