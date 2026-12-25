@@ -465,13 +465,16 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   connects to the port 2380 of another member.
 - **ETCD-134**: A member set up by the operator accepts connections on port 2380 only from clients that present a
   certificate signed by the authority. A connection without a certificate is refused.
-- **ETCD-135**: No two of the certificates that the operator issues have the same serial number, whether they belong
-  to the same `Etcd` object or to different ones: the authority of ETCD-010, the client certificate of ETCD-011, the
-  certificate of the Secret `peer-<name>`, and the serving and peer certificates of every member. Every serial number
-  is positive and at most 20 octets long.
+- **ETCD-135**: Every certificate that the operator issues, the authority of ETCD-010, the client certificate of
+  ETCD-011, the certificate of the Secret `peer-<name>`, and the serving and peer certificates of every member, gets a
+  serial number that no other certificate that the operator has issued has, whether that certificate belongs to the
+  same `Etcd` object or to another one. In particular, no certificate that the operator issues gets the serial number
+  2019. Every such serial number is positive and at most 20 octets long.
 
-  Note: a certificate that exists when the operator is upgraded keeps its serial number, by ETCD-014. Before this
-  requirement, every certificate that the operator issued had the serial number 2019.
+  Note: a certificate that exists when the operator is upgraded keeps its serial number, by ETCD-014, and is not
+  issued again. Before this requirement, every certificate that the operator issued had the serial number 2019, so in
+  a cluster that was created before the upgrade the authority, the client certificate, and the certificate of
+  `peer-<name>` still share it. ETCD-135 is about the certificates issued after the upgrade.
 - **ETCD-136**: Once a member is set up, the operator does not change its Secret `member-tls-<member>` for as long as
   the member exists, and deletes it with the member, unless it does not own it (ETCD-104). When the address of a
   member that is not set up yet is no longer the address that its peer certificate names, the operator issues the
