@@ -80,6 +80,10 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodeset"
+	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
+	"github.com/kkohtaka/kubernetesimal/controllers/workernode"
+	"github.com/kkohtaka/kubernetesimal/controllers/workernodedeployment"
+	"github.com/kkohtaka/kubernetesimal/controllers/workernodeset"
 	//+kubebuilder:scaffold:imports
 )
 
@@ -200,6 +204,34 @@ func startManager() {
 		Clock:           Clock,
 
 		ManagementAddresses: ManagementAddresses,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+
+	// The controllers of node pools, which main.go does not start until node pools are complete (step 6 of
+	// docs/specs/nodepool/plan.md).
+	gomega.ExpectWithOffset(1, (&nodepool.Reconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Tracer:   tracer,
+		Recorder: mgr.GetEventRecorder("nodepool-controller"),
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&workernodedeployment.Reconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Tracer: tracer,
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&workernodeset.Reconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Tracer: tracer,
+		Expectations: expectations.NewUIDTrackingControllerExpectations(
+			expectations.NewControllerExpectations(),
+		),
+	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(1, (&workernode.Reconciler{
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		Tracer:          tracer,
+		WorkloadClients: WorkloadClusters,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
 	ctx, cancel := context.WithCancel(suiteCtx)

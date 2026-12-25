@@ -25,6 +25,7 @@ SOFTWARE.
 package ssh
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -74,4 +75,22 @@ func GenerateKeyPair(opts ...func(*KeyPairOption)) ([]byte, []byte, error) {
 	}
 
 	return newPrivateKeyPEM(privateKey), ssh.MarshalAuthorizedKey(publicKey), nil
+}
+
+// GenerateEd25519KeyPair generates an Ed25519 key pair from the randomness of random. It returns the private key as
+// an OpenSSH PEM block, and the public key as a line of an authorized_keys file.
+func GenerateEd25519KeyPair(random io.Reader) ([]byte, []byte, error) {
+	publicKey, privateKey, err := ed25519.GenerateKey(random)
+	if err != nil {
+		return nil, nil, fmt.Errorf("unable to generate an Ed25519 key: %w", err)
+	}
+	block, err := ssh.MarshalPrivateKey(privateKey, "")
+	if err != nil {
+		return nil, nil, fmt.Errorf("unable to encode an Ed25519 private key: %w", err)
+	}
+	sshPublicKey, err := ssh.NewPublicKey(publicKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("unable to encode an Ed25519 public key: %w", err)
+	}
+	return pem.EncodeToMemory(block), ssh.MarshalAuthorizedKey(sshPublicKey), nil
 }

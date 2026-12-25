@@ -1,0 +1,280 @@
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// Package workernodeset holds the controller of WorkerNodeSet objects, ported from the one of EtcdNodeSet objects
+// (decision 34 of docs/specs/nodepool/plan.md). Unlike etcd members, nodes join a cluster independently, so a
+// WorkerNodeSet creates all of its missing WorkerNode objects at once (NP-090).
+package workernodeset
+
+import (
+	"context"
+	"fmt"
+	"sort"
+
+	"go.opentelemetry.io/otel/trace"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controller/expectations"
+	"github.com/kkohtaka/kubernetesimal/intconv"
+	"github.com/kkohtaka/kubernetesimal/observability/tracing"
+)
+
+// Reconciler reconciles a WorkerNodeSet object.
+type Reconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+
+	Tracer trace.Tracer
+
+	Expectations *expectations.UIDTrackingControllerExpectations
+}
+
+func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	logger := log.FromContext(ctx).WithValues("workernodeset", req.NamespacedName)
+	ctx = log.IntoContext(ctx, logger)
+	ctx = tracing.NewContext(ctx, r.Tracer)
+	ctx, span := tracing.FromContext(ctx).Start(ctx, "Reconcile")
+	defer span.End()
+
+	var set kubernetesimalv1alpha1.WorkerNodeSet
+	if err := r.Get(ctx, req.NamespacedName, &set); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.Expectations.DeleteExpectations(req.String())
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	if !set.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+
+	status, err := r.reconcileWorkerNodes(ctx, &set)
+	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
+	err = errors.WithStatusError(err, r.updateStatus(ctx, &set, status))
+	if err != nil {
+		if errors.ShouldRequeue(err) {
+			return ctrl.Result{RequeueAfter: errors.GetDelay(err)}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, nil
+}
+
+// reconcileWorkerNodes brings the number of WorkerNode objects of a set to its replicas. It creates all of the missing
+// ones at once. It deletes at most one, and only when none is being deleted, so that nodes are removed one at a time.
+func (r *Reconciler) reconcileWorkerNodes(
+	ctx context.Context,
+	set *kubernetesimalv1alpha1.WorkerNodeSet,
+) (*kubernetesimalv1alpha1.WorkerNodeSetStatus, error) {
+	ctx, span := tracing.FromContext(ctx).Start(ctx, "reconcileWorkerNodes")
+	defer span.End()
+
+	key := client.ObjectKeyFromObject(set).String()
+	nodes, err := getControlledWorkerNodes(ctx, r.Client, set)
+	if err != nil {
+		return set.Status.DeepCopy(), err
+	}
+	var active []*kubernetesimalv1alpha1.WorkerNode
+	deleting := 0
+	for _, node := range nodes {
+		if node.DeletionTimestamp.IsZero() {
+			active = append(active, node)
+		} else {
+			deleting++
+		}
+	}
+	if !r.Expectations.SatisfiedExpectations(key) {
+		return syncStatus(set, active), nil
+	}
+
+	replicas := int(*set.Spec.Replicas)
+	switch {
+	case len(active) < replicas:
+		created, err := r.createWorkerNodes(ctx, set, key, replicas-len(active))
+		return syncStatus(set, append(active, created...)), err
+	case len(active) > replicas && deleting == 0:
+		return syncStatus(set, active), r.deleteWorkerNode(ctx, key, pickWorkerNodeToDelete(active))
+	}
+	return syncStatus(set, active), nil
+}
+
+func (r *Reconciler) createWorkerNodes(
+	ctx context.Context,
+	set *kubernetesimalv1alpha1.WorkerNodeSet,
+	key string,
+	count int,
+) ([]*kubernetesimalv1alpha1.WorkerNode, error) {
+	if err := r.Expectations.ExpectCreations(key, count); err != nil {
+		return nil, fmt.Errorf("unable to increment creation expectations: %w", err)
+	}
+	var created []*kubernetesimalv1alpha1.WorkerNode
+	for i := 0; i < count; i++ {
+		node := &kubernetesimalv1alpha1.WorkerNode{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: set.Name + "-",
+				Namespace:    set.Namespace,
+				Labels:       set.Spec.Template.Labels,
+			},
+			Spec: *set.Spec.Template.Spec.DeepCopy(),
+		}
+		if err := ctrl.SetControllerReference(set, node, r.Scheme); err != nil {
+			return created, err
+		}
+		if err := r.Create(ctx, node); err != nil {
+			// The creations that are left will not be observed, so the expectations are lowered here.
+			for j := i; j < count; j++ {
+				r.Expectations.CreationObserved(key)
+			}
+			return created, fmt.Errorf("unable to create WorkerNode: %w", err)
+		}
+		log.FromContext(ctx).Info("WorkerNode was created.", "node", node.Name)
+		created = append(created, node)
+	}
+	return created, nil
+}
+
+func (r *Reconciler) deleteWorkerNode(ctx context.Context, key string, node *kubernetesimalv1alpha1.WorkerNode) error {
+	nodeKey := client.ObjectKeyFromObject(node).String()
+	if err := r.Expectations.ExpectDeletions(key, []string{nodeKey}); err != nil {
+		return fmt.Errorf("unable to increment deletion expectations: %w", err)
+	}
+	if err := r.Delete(ctx, node); err != nil {
+		// The deletion will not be observed, so the expectation is lowered here.
+		r.Expectations.DeletionObserved(key, nodeKey)
+		return client.IgnoreNotFound(err)
+	}
+	log.FromContext(ctx).Info("WorkerNode is being deleted.", "node", nodeKey)
+	return nil
+}
+
+// pickWorkerNodeToDelete returns the WorkerNode to delete first: one that is not ready, and otherwise the newest one.
+func pickWorkerNodeToDelete(nodes []*kubernetesimalv1alpha1.WorkerNode) *kubernetesimalv1alpha1.WorkerNode {
+	sorted := append([]*kubernetesimalv1alpha1.WorkerNode(nil), nodes...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Status.IsReady() != sorted[j].Status.IsReady() {
+			return !sorted[i].Status.IsReady()
+		}
+		if !sorted[i].CreationTimestamp.Equal(&sorted[j].CreationTimestamp) {
+			return sorted[j].CreationTimestamp.Before(&sorted[i].CreationTimestamp)
+		}
+		return sorted[i].Name > sorted[j].Name
+	})
+	return sorted[0]
+}
+
+// getControlledWorkerNodes returns the WorkerNode objects that a set controls, including the ones being deleted.
+func getControlledWorkerNodes(
+	ctx context.Context,
+	c client.Client,
+	set *kubernetesimalv1alpha1.WorkerNodeSet,
+) ([]*kubernetesimalv1alpha1.WorkerNode, error) {
+	var list kubernetesimalv1alpha1.WorkerNodeList
+	if err := c.List(ctx, &list, client.InNamespace(set.Namespace)); err != nil {
+		return nil, fmt.Errorf("unable to list WorkerNodes: %w", err)
+	}
+	var nodes []*kubernetesimalv1alpha1.WorkerNode
+	for i := range list.Items {
+		if metav1.IsControlledBy(&list.Items[i], set) {
+			nodes = append(nodes, &list.Items[i])
+		}
+	}
+	return nodes, nil
+}
+
+func syncStatus(
+	set *kubernetesimalv1alpha1.WorkerNodeSet,
+	active []*kubernetesimalv1alpha1.WorkerNode,
+) *kubernetesimalv1alpha1.WorkerNodeSetStatus {
+	status := &kubernetesimalv1alpha1.WorkerNodeSetStatus{
+		Replicas:           intconv.ClampToInt32(len(active)),
+		ObservedGeneration: set.Generation,
+	}
+	for _, node := range active {
+		if node.Status.IsReady() {
+			status.ReadyReplicas++
+		}
+	}
+	return status
+}
+
+func (r *Reconciler) updateStatus(
+	ctx context.Context,
+	set *kubernetesimalv1alpha1.WorkerNodeSet,
+	status *kubernetesimalv1alpha1.WorkerNodeSetStatus,
+) error {
+	if apiequality.Semantic.DeepEqual(status, &set.Status) {
+		return nil
+	}
+	patch := client.MergeFrom(set.DeepCopy())
+	status.DeepCopyInto(&set.Status)
+	if err := r.Status().Patch(ctx, set, patch); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	return nil
+}
+
+// SetupWithManager sets up the controller with the Manager.
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		Named("workernodeset-reconciler").
+		For(
+			&kubernetesimalv1alpha1.WorkerNodeSet{},
+			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
+		).
+		Owns(
+			&kubernetesimalv1alpha1.WorkerNode{},
+			builder.WithPredicates(
+				predicate.ResourceVersionChangedPredicate{},
+				predicate.Funcs{
+					CreateFunc: func(ce event.CreateEvent) bool {
+						if ownerRef := metav1.GetControllerOf(ce.Object); ownerRef != nil {
+							r.Expectations.CreationObserved(
+								client.ObjectKey{Namespace: ce.Object.GetNamespace(), Name: ownerRef.Name}.String())
+						}
+						return true
+					},
+					DeleteFunc: func(de event.DeleteEvent) bool {
+						if ownerRef := metav1.GetControllerOf(de.Object); ownerRef != nil {
+							r.Expectations.DeletionObserved(
+								client.ObjectKey{Namespace: de.Object.GetNamespace(), Name: ownerRef.Name}.String(),
+								client.ObjectKeyFromObject(de.Object).String())
+						}
+						return true
+					},
+				},
+			),
+		).
+		Complete(r)
+}
