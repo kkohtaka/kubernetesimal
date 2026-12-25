@@ -22,7 +22,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-
 package nodepools
 
 import (
@@ -71,6 +70,8 @@ const (
 	imageDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	// nodeImage is the containerDisk that the node pools of these specs boot from, unless a spec says otherwise.
 	nodeImage = "registry.example:5000/kubernetesimal/node-image:v1.37.0@" + imageDigest
+	// otherImage is a containerDisk of another repository, referenced by its digest alone.
+	otherImage = "quay.io/containerdisks/ubuntu@" + imageDigest
 )
 
 // containerDisk returns a boot image of a containerDisk.

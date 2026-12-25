@@ -22,7 +22,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-
 package nodepools
 
 import (
@@ -224,9 +223,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 		description string
 		object      func(namespace, node string) *foreignObject
 	}{
-		{"the virtual machine of a node", func(namespace, node string) *foreignObject {
-			return foreignVirtualMachine(namespace, node)
-		}},
+		{"the virtual machine of a node", foreignVirtualMachine},
 		{"the cloud-init Secret of a node", func(namespace, node string) *foreignObject {
 			return foreignSecret(namespace, node+"-userdata")
 		}},
