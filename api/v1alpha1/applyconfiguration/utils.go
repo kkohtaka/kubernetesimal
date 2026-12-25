@@ -41,6 +41,10 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 	// Group=kubernetesimal.kkohtaka.org, Version=v1alpha1
 	case v1alpha1.SchemeGroupVersion.WithKind("APIEndpoint"):
 		return &apiv1alpha1.APIEndpointApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("BootImage"):
+		return &apiv1alpha1.BootImageApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ContainerDiskSource"):
+		return &apiv1alpha1.ContainerDiskSourceApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlane"):
 		return &apiv1alpha1.ControlPlaneApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneInitializationStatus"):

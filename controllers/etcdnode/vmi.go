@@ -452,7 +452,7 @@ func reconcileVirtualMachineInstance(
 		k8s_object.WithLabel("app.kubernetes.io/instance", newVirtualMachineInstanceName(obj)),
 		k8s_object.WithLabel("app.kubernetes.io/part-of", "etcd"),
 		k8s_object.WithOwner(obj, scheme),
-		k8s_vmi.WithEphemeralVolumeSource(spec.ImagePersistentVolumeClaimRef.Name),
+		bootVolumeSource(spec),
 		k8s_vmi.WithUserDataSecret(status.UserDataRef),
 		k8s_vmi.WithReadinessTCPProbe(&corev1.TCPSocketAction{
 			Port: intstr.FromInt(serviceContainerPortSSH),
@@ -464,6 +464,15 @@ func reconcileVirtualMachineInstance(
 			Name: vmi.Name,
 		}, nil
 	}
+}
+
+// bootVolumeSource returns the boot volume of the virtual machine of an EtcdNode: the containerDisk of the spec when it
+// names one, and else a copy of the PersistentVolumeClaim of the spec.
+func bootVolumeSource(spec *kubernetesimalv1alpha1.EtcdNodeSpec) k8s_object.ObjectOption {
+	if spec.ContainerDiskImage != "" {
+		return k8s_vmi.WithContainerDiskVolumeSource(spec.ContainerDiskImage)
+	}
+	return k8s_vmi.WithEphemeralVolumeSource(spec.ImagePersistentVolumeClaimRef.Name)
 }
 
 // finalizeVirtualMachineInstance deletes the VirtualMachineInstance of an EtcdNode, and returns a RequeueError until it

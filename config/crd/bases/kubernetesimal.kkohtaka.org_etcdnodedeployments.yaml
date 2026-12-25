@@ -194,10 +194,15 @@ spec:
                         - key
                         type: object
                         x-kubernetes-map-type: atomic
+                      containerDiskImage:
+                        description: |-
+                          ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
+                          ImagePersistentVolumeClaimRef names a claim.
+                        type: string
                       imagePersistentVolumeClaimRef:
                         description: |-
                           ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-                          to boot VirtualMachines.
+                          to boot VirtualMachines. It is empty when ContainerDiskImage is set.
                         properties:
                           name:
                             default: ""
@@ -308,7 +313,6 @@ spec:
                     - asFirstNode
                     - caCertificateRef
                     - caPrivateKeyRef
-                    - imagePersistentVolumeClaimRef
                     - serviceRef
                     - sshPrivateKeyRef
                     - sshPublicKeyRef

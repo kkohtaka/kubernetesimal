@@ -27,11 +27,23 @@ lists what the operator expects from the cluster it runs in. In short:
 - The network plugin delivers traffic between a Pod and a virtual machine that is attached to the Pod network with
   KubeVirt's bridge binding. Calico does; kindnet, the default of kind, does not. See
   [ADR 0003](docs/adr/0003-end-to-end-tests-on-hosted-runners.md).
-- A PersistentVolumeClaim in the namespace of the `Etcd` object holds a bootable `amd64` disk image that meets the
+- A bootable `amd64` disk image that meets the
   [requirements on an image](docs/specs/etcd/spec.md#requirements-on-an-image): it runs systemd, cloud-init, and an
-  SSH server, and has `sudo`, `bash`, and `curl`. The virtual machines boot from copies of it. The reference image,
-  which the end-to-end tests and the sample use, is Ubuntu 26.04 LTS from the containerDisk
-  `quay.io/containerdisks/ubuntu:26.04` of the KubeVirt project, pinned by digest.
+  SSH server, and has `sudo`, `bash`, and `curl`. The virtual machines boot from copies of it. `spec.bootImage` of
+  the `Etcd` object names it, either as a containerDisk by digest, which the nodes can pull, or as a
+  PersistentVolumeClaim in the namespace of the `Etcd` object:
+
+  ```yaml
+  spec:
+    bootImage:
+      containerDisk:
+        image: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+  ```
+
+  `spec.imagePersistentVolumeClaimRef` still names a PersistentVolumeClaim as before, until the API becomes
+  `v1beta1`; an `Etcd` object sets exactly one of the two fields. The reference image, which the end-to-end tests and
+  the sample use, is Ubuntu 26.04 LTS from the containerDisk `quay.io/containerdisks/ubuntu:26.04` of the KubeVirt
+  project, pinned by digest.
 - Each virtual machine requests 2 GiB of memory.
 - The virtual machines can download from `github.com`.
 
@@ -67,42 +79,12 @@ about 10 GiB of memory for the three etcd virtual machines and the cluster.
    kubectl -n kubernetesimal wait deployment kubernetesimal-controller-manager --for=condition=Available --timeout=5m
    ```
 
-3. Install the Containerized Data Importer, and import the boot image of the etcd virtual machines into the
-   namespace of the samples, together with the Secret of their login password.
+3. Create the namespace of the samples, and the Secret of the login password of the etcd virtual machines. The
+   virtual machines boot from the containerDisk of the reference image that the sample names.
 
    ```sh
-   cdi=https://github.com/kubevirt/containerized-data-importer/releases/download/v1.66.1
-   kubectl create -f "${cdi}/cdi-operator.yaml" -f "${cdi}/cdi-cr.yaml"
-   kubectl -n cdi wait cdi cdi --for=condition=Available --timeout=15m
    kubectl create namespace kubernetesimal-test
-   kubectl apply -f - <<EOF
-   apiVersion: cdi.kubevirt.io/v1beta1
-   kind: DataVolume
-   metadata:
-     name: ubuntu-26-04
-     namespace: kubernetesimal-test
-     annotations:
-       cdi.kubevirt.io/storage.bind.immediate.requested: "true"
-   spec:
-     source:
-       registry:
-         url: docker://quay.io/containerdisks/ubuntu@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
-     pvc:
-       accessModes:
-         - ReadWriteOnce
-       resources:
-         requests:
-           storage: 8Gi
-   ---
-   apiVersion: v1
-   kind: Secret
-   metadata:
-     name: etcd-sample-password
-     namespace: kubernetesimal-test
-   stringData:
-     password: change-me
-   EOF
-   kubectl -n kubernetesimal-test wait datavolume ubuntu-26-04 --for=condition=Ready --timeout=15m
+   kubectl -n kubernetesimal-test create secret generic etcd-sample-password --from-literal=password=change-me
    ```
 
 4. Create the etcd cluster and the control plane. The control plane waits until the etcd cluster is ready, and is

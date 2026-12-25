@@ -46,8 +46,14 @@ type EtcdNodeSpec struct {
 	Version string `json:"version"`
 
 	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines.
-	ImagePersistentVolumeClaimRef corev1.LocalObjectReference `json:"imagePersistentVolumeClaimRef"`
+	// to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+	// +optional
+	ImagePersistentVolumeClaimRef corev1.LocalObjectReference `json:"imagePersistentVolumeClaimRef,omitempty"`
+
+	// ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
+	// ImagePersistentVolumeClaimRef names a claim.
+	// +optional
+	ContainerDiskImage string `json:"containerDiskImage,omitempty"`
 
 	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
 	// virtual machines.

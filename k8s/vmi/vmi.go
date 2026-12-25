@@ -75,7 +75,32 @@ func newDefaultVirtualMachineInstance() kubevirtv1.VirtualMachineInstance {
 	}
 }
 
+// WithEphemeralVolumeSource boots the virtual machine from a copy of the image in a PersistentVolumeClaim, which it
+// mounts read-only.
 func WithEphemeralVolumeSource(claimName string) k8s_object.ObjectOption {
+	return withBootVolume(kubevirtv1.VolumeSource{
+		Ephemeral: &kubevirtv1.EphemeralVolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: claimName,
+				ReadOnly:  true,
+			},
+		},
+	})
+}
+
+// WithContainerDiskVolumeSource boots the virtual machine from a containerDisk, the container image of the given
+// reference. KubeVirt pulls it by the reference as it is, and a containerDisk volume is ephemeral: what the virtual
+// machine writes is not written to the image.
+func WithContainerDiskVolumeSource(image string) k8s_object.ObjectOption {
+	return withBootVolume(kubevirtv1.VolumeSource{
+		ContainerDisk: &kubevirtv1.ContainerDiskSource{
+			Image: image,
+		},
+	})
+}
+
+// withBootVolume adds the boot volume with the given source, and its disk on the virtio bus.
+func withBootVolume(source kubevirtv1.VolumeSource) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		vmi, ok := o.(*kubevirtv1.VirtualMachineInstance)
 		if !ok {
@@ -87,15 +112,8 @@ func WithEphemeralVolumeSource(claimName string) k8s_object.ObjectOption {
 			}
 		}
 		vmi.Spec.Volumes = append(vmi.Spec.Volumes, kubevirtv1.Volume{
-			Name: DiskKeyForBoot,
-			VolumeSource: kubevirtv1.VolumeSource{
-				Ephemeral: &kubevirtv1.EphemeralVolumeSource{
-					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-						ClaimName: claimName,
-						ReadOnly:  true,
-					},
-				},
-			},
+			Name:         DiskKeyForBoot,
+			VolumeSource: source,
 		})
 		vmi.Spec.Domain.Devices.Disks = append(vmi.Spec.Domain.Devices.Disks, kubevirtv1.Disk{
 			Name: DiskKeyForBoot,

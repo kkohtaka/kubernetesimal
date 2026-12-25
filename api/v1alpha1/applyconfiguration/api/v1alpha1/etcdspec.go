@@ -39,8 +39,12 @@ type EtcdSpecApplyConfiguration struct {
 	// Replicas is the desired number of etcd replicas.
 	Replicas *int32 `json:"replicas,omitempty"`
 	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines.
+	// to boot VirtualMachines. Exactly one of it and BootImage is set. BootImage can name the same claim; this field
+	// stays until the API is promoted to v1beta1.
 	ImagePersistentVolumeClaimRef *LocalPersistentVolumeClaimReferenceApplyConfiguration `json:"imagePersistentVolumeClaimRef,omitempty"`
+	// BootImage is the disk image that the virtual machines boot from: a containerDisk or a PersistentVolumeClaim.
+	// Exactly one of it and ImagePersistentVolumeClaimRef is set.
+	BootImage *BootImageApplyConfiguration `json:"bootImage,omitempty"`
 	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
 	// virtual machines.
 	LoginPasswordSecretKeySelector *v1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
@@ -73,6 +77,14 @@ func (b *EtcdSpecApplyConfiguration) WithReplicas(value int32) *EtcdSpecApplyCon
 // If called multiple times, the ImagePersistentVolumeClaimRef field is set to the value of the last call.
 func (b *EtcdSpecApplyConfiguration) WithImagePersistentVolumeClaimRef(value *LocalPersistentVolumeClaimReferenceApplyConfiguration) *EtcdSpecApplyConfiguration {
 	b.ImagePersistentVolumeClaimRef = value
+	return b
+}
+
+// WithBootImage sets the BootImage field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the BootImage field is set to the value of the last call.
+func (b *EtcdSpecApplyConfiguration) WithBootImage(value *BootImageApplyConfiguration) *EtcdSpecApplyConfiguration {
+	b.BootImage = value
 	return b
 }
 

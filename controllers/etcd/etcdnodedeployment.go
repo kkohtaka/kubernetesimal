@@ -76,10 +76,9 @@ func reconcileEtcdNodeDeployment(
 			Labels: newEtcdNodeTemplateSpecLabels(e),
 		},
 		Spec: kubernetesimalv1alpha1.EtcdNodeSpec{
-			Version: spec.VersionOrDefault(),
-			ImagePersistentVolumeClaimRef: corev1.LocalObjectReference{
-				Name: spec.ImagePersistentVolumeClaimRef.Name,
-			},
+			Version:                        spec.VersionOrDefault(),
+			ImagePersistentVolumeClaimRef:  corev1.LocalObjectReference{Name: spec.ImageClaimName()},
+			ContainerDiskImage:             spec.ContainerDiskImage(),
 			LoginPasswordSecretKeySelector: spec.LoginPasswordSecretKeySelector,
 			CACertificateRef:               *status.CACertificateRef,
 			CAPrivateKeyRef:                *status.CAPrivateKeyRef,

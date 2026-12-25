@@ -52,10 +52,50 @@ spec:
           spec:
             description: EtcdSpec defines the desired state of Etcd
             properties:
+              bootImage:
+                description: |-
+                  BootImage is the disk image that the virtual machines boot from: a containerDisk or a PersistentVolumeClaim.
+                  Exactly one of it and ImagePersistentVolumeClaimRef is set.
+                properties:
+                  containerDisk:
+                    description: ContainerDisk is a container image that holds the
+                      disk image, which every virtual machine boots from a copy of.
+                    properties:
+                      image:
+                        description: |-
+                          Image is the reference of the container image by digest, optionally with a tag before the digest, such as
+                          quay.io/containerdisks/ubuntu:26.04@sha256:<64 hexadecimal digits>. The nodes pull it with the credentials that
+                          they have.
+                        maxLength: 512
+                        pattern: ^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$
+                        type: string
+                    required:
+                    - image
+                    type: object
+                  persistentVolumeClaim:
+                    description: |-
+                      PersistentVolumeClaim names a PersistentVolumeClaim that holds the disk image, which every virtual machine boots
+                      from a copy of. Several virtual machines use it at the same time, and none writes to it.
+                    properties:
+                      name:
+                        description: Name is the name of the PersistentVolumeClaim.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+                x-kubernetes-validations:
+                - message: exactly one of containerDisk and persistentVolumeClaim
+                    must be set
+                  rule: '[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x,
+                    x).size() == 1'
               imagePersistentVolumeClaimRef:
                 description: |-
                   ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-                  to boot VirtualMachines.
+                  to boot VirtualMachines. Exactly one of it and BootImage is set. BootImage can name the same claim; this field
+                  stays until the API is promoted to v1beta1.
                 properties:
                   name:
                     description: Name is the name of the PersistentVolumeClaim.
@@ -102,9 +142,11 @@ spec:
                   the form MAJOR.MINOR.PATCH.
                 pattern: ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
                 type: string
-            required:
-            - imagePersistentVolumeClaimRef
             type: object
+            x-kubernetes-validations:
+            - message: exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage
+                must be set
+              rule: has(self.imagePersistentVolumeClaimRef) != has(self.bootImage)
           status:
             description: EtcdStatus defines the observed state of Etcd
             properties:
