@@ -171,7 +171,8 @@ var _ = Describe("An Etcd object, while the operator is not running", func() {
 			})
 		}
 
-		for _, version := range []string{"3.5.6", "0.0.0", "10.20.30"} {
+		// The form alone no longer makes a version acceptable: ETCD-130 accepts only the supported versions.
+		for _, version := range []string{"3.5.6", "3.6.18", "3.7.5"} {
 			It(fmt.Sprintf("[ETCD-003] [ETCD-006] is accepted with the version %q", version), func() {
 				Expect(k8sClient.Create(ctx, newEtcdObject(with("version", version)))).To(Succeed())
 			})
