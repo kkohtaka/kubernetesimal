@@ -37,6 +37,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -184,6 +185,8 @@ func (r *Reconciler) doReconcile(
 	if !obj.GetDeletionTimestamp().IsZero() {
 		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonDeleting,
 			"the ControlPlane object is being deleted")
+		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
+			kubernetesimalv1alpha1.ControlPlaneReasonDeleting, "the ControlPlane object is being deleted")
 		if finalizer.HasFinalizer(obj) {
 			err = r.finalize(ctx, obj)
 			if err == nil {
@@ -216,16 +219,41 @@ func (r *Reconciler) doReconcile(
 	// answers (CP-062).
 	if !waiting {
 		r.observeAPIServer(ctx, obj, spec, status)
-		// The objects for joining are written while the control plane is Available, and nothing else waits for them.
-		// A failure is retried on the next pass (CP-154).
-		if meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
-			if joiningErr := r.writeObjectsForJoining(ctx, obj, spec); joiningErr != nil {
-				log.FromContext(ctx).Error(joiningErr,
-					"The objects for joining could not be written to the workload cluster.")
-			}
-		}
 	}
+	r.reconcileWorkloadCluster(ctx, obj, spec, status)
 	return status, err
+}
+
+// reconcileWorkloadCluster writes the objects of the control plane into the workload cluster while the control plane
+// is Available, and sets the condition AddonsReady. Nothing else waits for them, and a failure is retried on the next
+// pass (CP-154, CP-182, CP-190).
+func (r *Reconciler) reconcileWorkloadCluster(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+) {
+	if !meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
+		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
+			kubernetesimalv1alpha1.ControlPlaneReasonWorkloadUnreachable, "the condition Available is False")
+		return
+	}
+	logger := log.FromContext(ctx)
+	if err := r.writeObjectsForJoining(ctx, obj, spec); err != nil {
+		logger.Error(err, "The objects for joining could not be written to the workload cluster.")
+	}
+	// No add-on is installed while a range contains a management address (CP-163).
+	if overlap := managementAddressInRanges(r.ManagementAddresses.Addresses(), spec); overlap != "" {
+		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
+			kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap, overlap)
+		return
+	}
+	if err := r.writeAddonObjects(ctx, obj, spec); err != nil {
+		logger.Error(err, "The add-on objects could not be written to the workload cluster.")
+	}
+	if err := r.observeAddons(ctx, obj, status); err != nil {
+		logger.V(2).Info("The add-ons of the workload cluster could not be read.", "reason", err)
+	}
 }
 
 // reconcileParts creates or updates the objects of a control plane in order, and stops at the first one that cannot

@@ -49,8 +49,8 @@ import (
 const ReconcilerFieldManager = "kubernetesimal-controlplane-reconciler"
 
 // ownedStatus returns the fields of a status that the reconciler writes: the number of ready replicas, the version,
-// the initialization, and the conditions Available and NameConflict. Every field that has been set once is sent again
-// on every write, so that a write never removes it (CP-063).
+// the initialization, and the conditions Available, NameConflict, and AddonsReady. Every field that has been set once
+// is sent again on every write, so that a write never removes it (CP-063).
 func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
 	owned := ac.ControlPlaneStatus().WithReadyReplicas(status.ReadyReplicas)
 	if status.Version != nil {
@@ -62,6 +62,7 @@ func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlP
 	for _, conditionType := range []string{
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeNameConflict,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady,
 	} {
 		condition := meta.FindStatusCondition(status.Conditions, conditionType)
 		if condition == nil {
