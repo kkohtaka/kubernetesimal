@@ -82,7 +82,7 @@ type Reconciler struct {
 	APIServerClient apiserverclient.Interface
 
 	// WorkloadClients gives the clients of the workload clusters, which the reconciler writes the objects for joining
-	// with (CP-150 to CP-155).
+	// with (CP-150 to CP-154, CP-156, and CP-191).
 	WorkloadClients workloadclient.Interface
 
 	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still

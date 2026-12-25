@@ -570,7 +570,7 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			Expect(role.Labels).To(HaveKeyWithValue("example.com/added", "label"))
 		})
 
-		It("[CP-155] has an entry of the operator in metadata.managedFields of the objects for joining and of no "+
+		It("[CP-191] has an entry of the operator in metadata.managedFields of the objects for joining and of no "+
 			"other object of the workload cluster, and writes no other object", func() {
 			By("letting the operator write an object again")
 			Expect(workload().Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
