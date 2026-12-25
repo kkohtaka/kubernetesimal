@@ -100,6 +100,8 @@ func (r *Reconciler) reconcileEndpoint(
 		k8s_object.WithOwner(obj, r.Scheme),
 		k8s_service.WithType(corev1.ServiceTypeClusterIP),
 		k8s_service.WithPort(apiServerPortName, apiServerPort, apiServerPort),
+		// The konnectivity servers accept agents behind the same Service (CP-171).
+		k8s_service.WithPort(konnectivityPortName, konnectivityPort, konnectivityPort),
 	}
 	for key, value := range componentLabels(obj, apiServerComponent) {
 		opts = append(opts, k8s_service.WithSelector(key, value))
@@ -183,7 +185,8 @@ func ownerReference(obj client.Object) *metav1ac.OwnerReferenceApplyConfiguratio
 }
 
 // apiServerDeployment returns the Deployment that runs the API server of a control plane, whose etcd cluster has the
-// authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-050, CP-120, CP-142).
+// authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-050, CP-120, CP-142), with a
+// konnectivity server next to it, which it sends every connection into the workload cluster to (CP-171).
 func apiServerDeployment(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
@@ -198,6 +201,9 @@ func apiServerDeployment(
 	proxyCA := secretVolume{name: "proxy-ca", secret: name + frontProxyAuthoritySuffix, key: corev1.TLSCertKey}
 	proxyClient := secretVolume{name: "front-proxy-client", secret: name + frontProxyClientSuffix}
 	kubeletClient := secretVolume{name: "kubelet-client", secret: name + kubeletClientSuffix}
+	egress := secretVolume{name: "egress-selector", secret: name + egressSelectorSuffix}
+	konnectivityKubeconfig := secretVolume{name: "konnectivity-kubeconfig", secret: name + konnectivityServerSuffix}
+	socket := corev1ac.VolumeMount().WithName(konnectivitySocketVolume).WithMountPath(konnectivitySocketDir)
 
 	command := []string{
 		"kube-apiserver",
@@ -231,6 +237,8 @@ func apiServerDeployment(
 		"--kubelet-client-certificate=" + kubeletClient.file(corev1.TLSCertKey),
 		"--kubelet-client-key=" + kubeletClient.file(corev1.TLSPrivateKeyKey),
 		"--kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname",
+		// Every connection into the workload cluster goes through the konnectivity server (CP-171).
+		"--egress-selector-config-file=" + egress.file(egressSelectorKey),
 	}
 
 	container := corev1ac.Container().
@@ -259,10 +267,19 @@ func apiServerDeployment(
 			WithReadOnlyRootFilesystem(true).
 			WithCapabilities(corev1ac.Capabilities().
 				WithDrop("ALL").
-				WithAdd("NET_BIND_SERVICE")))
+				WithAdd("NET_BIND_SERVICE"))).
+		WithVolumeMounts(socket)
 
-	return componentDeployment(obj, spec, apiServerComponent, container,
-		etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient, kubeletClient)
+	deployment := componentDeployment(obj, spec, apiServerComponent, container,
+		etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient, kubeletClient, egress)
+	kubeconfigVolume, _ := konnectivityKubeconfig.apply()
+	deployment.Spec.Template.Spec.
+		WithVolumes(
+			corev1ac.Volume().WithName(konnectivitySocketVolume).WithEmptyDir(corev1ac.EmptyDirVolumeSource()),
+			kubeconfigVolume,
+		).
+		WithContainers(konnectivityServer(serving, konnectivityKubeconfig, socket))
+	return deployment
 }
 
 // reconcileAPIServer creates or updates the Deployment of the API server of a control plane.
@@ -276,6 +293,9 @@ func (r *Reconciler) reconcileAPIServer(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileAPIServer")
 	defer span.End()
 
+	if err := r.reconcileEgressSelector(ctx, obj); err != nil {
+		return err
+	}
 	return k8s_deployment.Apply(ctx, r.Client, obj, apiServerDeployment(obj, spec, etcdAuthority),
 		ReconcilerFieldManager)
 }

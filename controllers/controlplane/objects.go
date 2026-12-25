@@ -95,6 +95,7 @@ func expectedObjects(obj client.Object) []expectedObject {
 		secret(controllerManagerKubeconfigSuffix),
 		secret(schedulerKubeconfigSuffix),
 		secret(kubeletClientSuffix),
+		secret(konnectivityServerSuffix),
 		{
 			kind:      "Service",
 			name:      name + apiServerServiceSuffix,
@@ -103,6 +104,8 @@ func expectedObjects(obj client.Object) []expectedObject {
 		},
 		secret(adminKubeconfigSuffix),
 		secret(etcdClientSuffix),
+		// The egress configuration of the API server is one of the objects that run the components.
+		secret(egressSelectorSuffix),
 		deployment(apiServerComponent, stopAPIServer),
 		deployment(controllerManagerComponent, stopControllerManagerAndScheduler),
 		deployment(schedulerComponent, stopControllerManagerAndScheduler),

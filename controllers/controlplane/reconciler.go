@@ -187,6 +187,8 @@ func (r *Reconciler) doReconcile(
 			"the ControlPlane object is being deleted")
 		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonDeleting, "the ControlPlane object is being deleted")
+		setTunnelReady(status, obj.GetGeneration(), metav1.ConditionFalse,
+			kubernetesimalv1alpha1.ControlPlaneReasonDeleting, "the ControlPlane object is being deleted")
 		if finalizer.HasFinalizer(obj) {
 			err = r.finalize(ctx, obj)
 			if err == nil {
@@ -225,7 +227,7 @@ func (r *Reconciler) doReconcile(
 }
 
 // reconcileWorkloadCluster writes the objects of the control plane into the workload cluster while the control plane
-// is Available, and sets the condition AddonsReady. Nothing else waits for them, and a failure is retried on the next
+// is Available, and sets the conditions AddonsReady and TunnelReady. Nothing else waits for them, and a failure is retried on the next
 // pass (CP-154, CP-182, CP-190).
 func (r *Reconciler) reconcileWorkloadCluster(
 	ctx context.Context,
@@ -235,6 +237,8 @@ func (r *Reconciler) reconcileWorkloadCluster(
 ) {
 	if !meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
 		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
+			kubernetesimalv1alpha1.ControlPlaneReasonWorkloadUnreachable, "the condition Available is False")
+		setTunnelReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonWorkloadUnreachable, "the condition Available is False")
 		return
 	}
@@ -246,10 +250,15 @@ func (r *Reconciler) reconcileWorkloadCluster(
 	if overlap := managementAddressInRanges(r.ManagementAddresses.Addresses(), spec); overlap != "" {
 		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap, overlap)
+		setTunnelReady(status, obj.GetGeneration(), metav1.ConditionFalse,
+			kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap, overlap)
 		return
 	}
 	if err := r.writeAddonObjects(ctx, obj, spec); err != nil {
 		logger.Error(err, "The add-on objects could not be written to the workload cluster.")
+	}
+	if err := r.writeTunnelObjects(ctx, obj, spec); err != nil {
+		logger.Error(err, "The objects of the tunnel could not be written to the workload cluster.")
 	}
 	if err := r.observeAddons(ctx, obj, status); err != nil {
 		logger.V(2).Info("The add-ons of the workload cluster could not be read.", "reason", err)
