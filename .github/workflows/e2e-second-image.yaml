@@ -1,0 +1,129 @@
+name: e2e-second-image
+
+# Runs the end-to-end tests of etcd clusters every week against the second boot image, Fedora 45 of
+# hack/e2e/boot-image-fedora/Dockerfile, so that the contract on an image of ADR 0009 is not only as true as the
+# reference image that pull requests test. Pull requests do not run it. A failure on main opens an issue assigned to
+# the owner, or comments on the one that is still open. Whoever fixes the failure closes the issue. See issue #474.
+#
+# To test a pull request that changes the second image, such as one of Dependabot, run it on the branch:
+#   gh workflow run e2e-second-image.yaml --ref <branch>
+# A run on another branch than main reports nothing, but its result shows on the commit.
+
+on:
+  schedule:
+    # Tuesdays at 04:23 UTC. Off the full hour, when GitHub delays or drops scheduled runs most often, and on another
+    # day than the vulnerabilities workflow.
+    - cron: '23 4 * * 2'
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  e2e:
+    name: Run the end-to-end tests of etcd clusters on the second image
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+
+    env:
+      # Read by hack/e2e/image.sh, which imports the image, and by the tests, which check its default user.
+      E2E_BOOT_IMAGE: fedora
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The runners offer hardware virtualization, but not to the user that the job runs as. See ADR 0003.
+      - name: Make /dev/kvm usable
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Create a cluster with KubeVirt
+        run: hack/e2e/cluster.sh
+      - name: Install the operator
+        run: make e2e E2E_RUN='^TestInstall$'
+      - name: Import the second boot image of the etcd virtual machines
+        run: hack/e2e/image.sh
+      - name: Run the tests of etcd clusters
+        run: make e2e E2E_RUN='^TestEtcd'
+      # The same as in the e2e job of the main workflow, for the objects of the etcd tests.
+      - name: Collect diagnostics
+        if: ${{ failure() }}
+        run: |
+          section() { echo; echo "::group::$1"; }
+          section "Nodes and Pods"
+          kubectl get nodes -o wide || true
+          kubectl get pods -A -o wide || true
+          echo "::endgroup::"
+          section "Operator"
+          kubectl -n kubernetesimal describe deployment,pods || true
+          # The probers log several lines every few seconds while etcd is not up, which buries everything else.
+          kubectl -n kubernetesimal logs deployment/kubernetesimal-controller-manager --all-containers --tail=-1 \
+            | grep -v -e etcd-client -e etcd-prober -e etcdnode-prober -e '^\s' | cut -c1-600 | tail -n 300 || true
+          echo "::endgroup::"
+          section "Objects of the operator"
+          kubectl get etcd,etcdnodedeployment,etcdnodeset,etcdnode -A -o yaml || true
+          echo "::endgroup::"
+          section "Objects of the etcd tests"
+          kubectl -n e2e-etcd get datavolume,pvc,secret,service,endpointslice -o wide || true
+          echo "::endgroup::"
+          section "Virtual machines"
+          kubectl -n e2e-etcd get vmi -o yaml || true
+          kubectl -n e2e-etcd describe pods || true
+          echo "::endgroup::"
+          section "Events"
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 150 || true
+          echo "::endgroup::"
+          section "Guest consoles"
+          for pod in $(kubectl get pods -A -l kubevirt.io=virt-launcher -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{end}'); do
+            echo "--- ${pod}"
+            kubectl -n "${pod%%/*}" logs "${pod#*/}" -c guest-console-log --tail=150 2>&1 || true
+          done
+          echo "::endgroup::"
+
+  report:
+    name: Report a failure
+
+    needs:
+      - e2e
+
+    # Only runs of main report: a manual run on a branch shows its result on the branch.
+    if: ${{ failure() && github.ref == 'refs/heads/main' }}
+
+    runs-on: ubuntu-24.04
+
+    # This job checks out nothing and runs no code of the repository, so the only job that can write issues does
+    # not run the tests.
+    permissions:
+      issues: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The end-to-end tests of etcd clusters fail on the second boot image
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    steps:
+      - name: Open or update the issue of the failure
+        run: |
+          body="The run ${RUN_URL} of the workflow e2e-second-image failed on ${GITHUB_SHA}: the end-to-end tests of
+          etcd clusters do not pass on the second boot image of hack/e2e/boot-image-fedora/Dockerfile. Either the
+          image no longer meets the contract on an image of the etcd specification, or the operator relies on
+          something that only the reference image has. See ADR 0009 and issue #474. Close this issue when a run
+          passes again."
+          number=$(gh issue list --state open --search "in:title \"${TITLE}\"" --json number,title \
+            --jq "map(select(.title == \"${TITLE}\")) | .[0].number // empty")
+          if [ -n "${number}" ]; then
+            gh issue comment "${number}" --body "The run ${RUN_URL} failed again, on ${GITHUB_SHA}."
+          else
+            gh issue create --title "${TITLE}" --body "${body}" --assignee kkohtaka
+          fi
