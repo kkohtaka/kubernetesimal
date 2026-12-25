@@ -25,8 +25,8 @@ SOFTWARE.
 */
 
 // The tests of this file verify the specification in docs/specs/etcd, with real virtual machines and a real etcd.
-// They need the operator, which TestInstall installs, and the boot image in the namespace etcdNamespace, which
-// hack/e2e/image.sh imports.
+// They need the operator, which TestInstall installs. The virtual machines boot from the containerDisk of the
+// reference image, which hack/e2e/boot-image/Dockerfile pins.
 package e2e
 
 import (
@@ -52,11 +52,12 @@ import (
 )
 
 const (
-	// etcdNamespace holds the Etcd objects of the tests, and nothing else of the operator. hack/e2e/image.yaml
-	// creates it, together with the boot image.
+	// etcdNamespace holds the Etcd objects of the tests, and nothing else of the operator. applyEtcd creates it.
 	etcdNamespace = "e2e-etcd"
-	// bootImageClaim is the PersistentVolumeClaim that holds the boot image.
-	bootImageClaim = "boot-image"
+	// bootImageDockerfile names the boot image of the virtual machines in its FROM line, by tag and digest: the
+	// reference image of docs/specs/etcd/plan.md. It is the one place where the image is pinned, and Dependabot
+	// proposes its updates.
+	bootImageDockerfile = "hack/e2e/boot-image/Dockerfile"
 	// etcdVersion is the version that the tests ask for. It is not the default, so that ETCD-021 shows that the
 	// operator follows spec.version.
 	etcdVersion = "3.5.6"
@@ -220,11 +221,13 @@ func createEtcdWithoutPassword(t *testing.T, name string, replicas int) {
 	applyEtcd(t, name, etcdVersion, replicas, false)
 }
 
-// applyEtcd creates an Etcd object in etcdNamespace with the boot image, and, when withPassword is set, a Secret
-// <name>-password with loginPassword that spec.loginPasswordSecretKeySelector names.
+// applyEtcd creates an Etcd object in etcdNamespace, and the namespace if it does not exist yet. The object names the
+// containerDisk of bootImage in spec.bootImage. When withPassword is set, it also creates a Secret <name>-password with
+// loginPassword that spec.loginPasswordSecretKeySelector names.
 func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bool) {
 	t.Helper()
-	var objects []string
+	objects := []string{fmt.Sprintf(`{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": %q}}`,
+		etcdNamespace)}
 	selector := ""
 	if withPassword {
 		objects = append(objects, fmt.Sprintf(`{"apiVersion": "v1", "kind": "Secret",
@@ -236,12 +239,83 @@ func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bo
 	objects = append(objects, fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "Etcd",
 		"metadata": {"name": %q, "namespace": %q},
 		"spec": {"version": %q, "replicas": %d,
-			"imagePersistentVolumeClaimRef": {"name": %q}%s}}`,
-		name, etcdNamespace, version, replicas, bootImageClaim, selector))
+			"bootImage": {"containerDisk": {"image": %q}}%s}}`,
+		name, etcdNamespace, version, replicas, bootImage(t), selector))
 	for _, object := range objects {
 		apply := kubectl("apply", "-f", "-")
 		apply.Stdin = strings.NewReader(object)
 		mustOutput(t, apply)
+	}
+}
+
+// bootImage returns the reference of the boot image of the virtual machines, as the FROM line of bootImageDockerfile
+// names it: with its tag and its digest, which ETCD-008 accepts.
+func bootImage(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repositoryRoot, bootImageDockerfile))
+	if err != nil {
+		t.Fatalf("the boot image cannot be read: %v", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "FROM" {
+			return fields[1]
+		}
+	}
+	t.Fatalf("%s names no image in a FROM line", bootImageDockerfile)
+	return ""
+}
+
+// verifyBootImage checks ETCD-027 on the virtual machines of members: each boots from a containerDisk with exactly
+// the reference of bootImage, attached as its first disk, and has no volume of a PersistentVolumeClaim, so that what
+// a member writes to its boot disk is not written to the image.
+func verifyBootImage(t *testing.T, members []machine) {
+	t.Helper()
+	want := bootImage(t)
+	for _, m := range members {
+		var vmi struct {
+			Spec struct {
+				Domain struct {
+					Devices struct {
+						Disks []struct {
+							Name string `json:"name"`
+						} `json:"disks"`
+					} `json:"devices"`
+				} `json:"domain"`
+				Volumes []struct {
+					Name          string `json:"name"`
+					ContainerDisk *struct {
+						Image string `json:"image"`
+					} `json:"containerDisk"`
+					Ephemeral             any `json:"ephemeral"`
+					PersistentVolumeClaim any `json:"persistentVolumeClaim"`
+					DataVolume            any `json:"dataVolume"`
+				} `json:"volumes"`
+			} `json:"spec"`
+		}
+		raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstance", m.Name, "-o", "json"))
+		if err := json.Unmarshal([]byte(raw), &vmi); err != nil {
+			t.Fatalf("the virtual machine %s cannot be read: %v", m.Name, err)
+		}
+		var disks []string
+		for _, v := range vmi.Spec.Volumes {
+			if v.Ephemeral != nil || v.PersistentVolumeClaim != nil || v.DataVolume != nil {
+				t.Errorf("the virtual machine %s has the volume %s of a PersistentVolumeClaim", m.Name, v.Name)
+			}
+			if v.ContainerDisk == nil {
+				continue
+			}
+			disks = append(disks, v.Name)
+			if v.ContainerDisk.Image != want {
+				t.Errorf("the virtual machine %s boots from %s, not %s", m.Name, v.ContainerDisk.Image, want)
+			}
+		}
+		if len(disks) != 1 {
+			t.Errorf("the virtual machine %s has %d containerDisk volumes %v, not one", m.Name, len(disks), disks)
+			continue
+		}
+		if d := vmi.Spec.Domain.Devices.Disks; len(d) == 0 || d[0].Name != disks[0] {
+			t.Errorf("the first disk of the virtual machine %s is not the containerDisk %s", m.Name, disks[0])
+		}
 	}
 }
 
@@ -1127,8 +1201,10 @@ func TestEtcdThreeMembers(t *testing.T) {
 		}
 	})
 
-	t.Run("[ETCD-020] the three members form a single cluster", func(t *testing.T) {
+	t.Run("[ETCD-020][ETCD-027] the three members form a single cluster, and boot from the containerDisk of "+
+		"spec.bootImage", func(t *testing.T) {
 		verifySingleCluster(t, name, members, clientSecret)
+		verifyBootImage(t, members)
 	})
 
 	t.Run("[ETCD-015] every member accepts the client certificate, and refuses a connection without a certificate "+
