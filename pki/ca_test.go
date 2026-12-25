@@ -78,7 +78,7 @@ func TestKeySize(t *testing.T) {
 		{name: "with a size of 2048", opts: []Option{WithKeySize(2048)}, want: 2048},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			caPEM, caKeyPEM, err := CreateCACertificateAndPrivateKey("ca", tc.opts...)
+			caPEM, caKeyPEM, err := CreateCertificateAuthority("ca", tc.opts...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +87,7 @@ func TestKeySize(t *testing.T) {
 			}
 
 			caCert, caKey := parseCA(t, caPEM, caKeyPEM)
-			_, keyPEM, err := CreateClientCertificateAndPrivateKey("client", caCert, caKey, tc.opts...)
+			_, keyPEM, err := IssueClientCertificate("client", nil, caCert, caKey, tc.opts...)
 			if err != nil {
 				t.Fatal(err)
 			}

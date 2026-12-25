@@ -27,25 +27,4 @@ ssh_keys:
 {{ .HostPrivateKey | trim | indent 4 }}
   ed25519_public: {{ .HostPublicKey }}
 {{- end }}
-write_files:
-- encoding: b64
-  content: {{ .StartClusterScript }}
-  path: /opt/bin/start-cluster.sh
-  permissions: '0755'
-- encoding: b64
-  content: {{ .JoinClusterScript }}
-  path: /opt/bin/join-cluster.sh
-  permissions: '0755'
-- encoding: b64
-  content: {{ .LeaveClusterScript }}
-  path: /opt/bin/leave-cluster.sh
-  permissions: '0755'
-- encoding: b64
-  content: {{ .CACertificate }}
-  path: /etc/etcd/pki/ca.crt
-  permissions: '0444'
-- encoding: b64
-  content: {{ .CAPrivateKey }}
-  path: /etc/etcd/pki/ca.key
-  permissions: '0400'
 {{ end }}

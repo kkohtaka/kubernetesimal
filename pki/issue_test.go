@@ -40,7 +40,7 @@ const testKeySize = 1024
 // newTestCA returns a certificate authority for the tests.
 func newTestCA(t *testing.T) (*x509.Certificate, *rsa.PrivateKey) {
 	t.Helper()
-	certPEM, keyPEM, err := CreateCACertificateAndPrivateKey("ca", WithKeySize(testKeySize))
+	certPEM, keyPEM, err := CreateCertificateAuthority("ca", WithKeySize(testKeySize))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,11 +261,8 @@ func TestValidityAndClock(t *testing.T) {
 				"client": func() ([]byte, []byte, error) {
 					return IssueClientCertificate("c", nil, caCert, caKey, opts...)
 				},
-				"etcd client": func() ([]byte, []byte, error) {
-					return CreateClientCertificateAndPrivateKey("c", caCert, caKey, opts...)
-				},
 				"authority": func() ([]byte, []byte, error) {
-					return CreateCACertificateAndPrivateKey("ca", opts...)
+					return CreateCertificateAuthority("ca", opts...)
 				},
 			} {
 				certPEM, _, err := create()

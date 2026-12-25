@@ -26,6 +26,7 @@ package etcdnode
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"time"
 
@@ -123,7 +124,10 @@ func (r *Prober) doReconcile(
 		return status, nil
 	}
 
-	if probed, err := probeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); err != nil {
+	if probed, err := probeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); stderrors.Is(err, errMemberIsLearner) {
+		// A learner is not ready (the term "ready"). That is a state of the member, not an error of the operator.
+		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
+	} else if err != nil {
 		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to probe an etcd member: %w", err)
 	} else {

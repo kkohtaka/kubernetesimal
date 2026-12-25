@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -88,7 +89,7 @@ func NewRunner() *Runner {
 	}
 }
 
-// Run connects to a machine, logs in as user, and runs one command on it. hostKey is the public Ed25519 host key that the machine is
+// Run connects to a machine, logs in as user, and runs one command on it, with stdin as its standard input. hostKey is the public Ed25519 host key that the machine is
 // expected to have, as a line of an authorized_keys file. Run returns an error before it dials when hostKey cannot be
 // read, a HostKeyError when the SSH server of the machine did not prove that it holds hostKey, a ConnectError when it
 // could not connect otherwise, and another error when the command ran and failed, or did not finish in time.
@@ -99,6 +100,7 @@ func (r *Runner) Run(
 	address string,
 	port int,
 	command string,
+	stdin io.Reader,
 ) error {
 	expected, _, _, _, err := ssh.ParseAuthorizedKey(hostKey)
 	if err != nil {
@@ -119,7 +121,7 @@ func (r *Runner) Run(
 
 	commandCtx, cancelCommand := context.WithTimeout(ctx, orDefault(r.CommandTimeout, DefaultCommandTimeout))
 	defer cancelCommand()
-	return RunCommandOverSSHSession(commandCtx, client, command)
+	return RunCommandOverSSHSession(commandCtx, client, command, stdin)
 }
 
 func orDefault(timeout, fallback time.Duration) time.Duration {

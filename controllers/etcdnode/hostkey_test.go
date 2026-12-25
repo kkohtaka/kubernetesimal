@@ -77,7 +77,7 @@ func TestGenerateHostKey(t *testing.T) {
 }
 
 func TestReconcileHostKey(t *testing.T) {
-	node, _, _ := testEtcdNode()
+	node, _ := testEtcdNode()
 	scheme := hostKeyScheme(t)
 
 	t.Run("a member without user data gets a new key, and keeps it", func(t *testing.T) {
@@ -121,7 +121,7 @@ func TestReconcileHostKey(t *testing.T) {
 }
 
 func TestFinalizeHostKey(t *testing.T) {
-	node, _, _ := testEtcdNode()
+	node, _ := testEtcdNode()
 	c := testClient(t, []client.Object{ownedByTestNode(testSecret(newHostKeySecretName(node), sshPublicKeyKey, "key"))}, "", "")
 	for i := 0; i < 2; i++ {
 		if err := finalizeHostKey(context.Background(), c, node); err != nil {

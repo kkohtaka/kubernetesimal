@@ -81,7 +81,7 @@ func testService(name, clusterIP string) *corev1.Service {
 	}
 }
 
-func testEtcdNode() (*kubernetesimalv1alpha1.EtcdNode, *kubernetesimalv1alpha1.EtcdNodeSpec, *kubernetesimalv1alpha1.EtcdNodeStatus) {
+func testEtcdNode() (*kubernetesimalv1alpha1.EtcdNode, *kubernetesimalv1alpha1.EtcdNodeSpec) {
 	node := &kubernetesimalv1alpha1.EtcdNode{
 		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "node", UID: testNodeUID},
 	}
@@ -93,10 +93,7 @@ func testEtcdNode() (*kubernetesimalv1alpha1.EtcdNode, *kubernetesimalv1alpha1.E
 		LoginPasswordSecretKeySelector: &password,
 		ServiceRef:                     corev1.LocalObjectReference{Name: "etcd"},
 	}
-	status := &kubernetesimalv1alpha1.EtcdNodeStatus{
-		PeerServiceRef: &corev1.LocalObjectReference{Name: "peer"},
-	}
-	return node, spec, status
+	return node, spec
 }
 
 // testClient serves objects, except those named in missing, and fails to get the one named failing.
@@ -157,8 +154,6 @@ func checkError(t *testing.T, err error, want string, wantRequeue bool) {
 func TestGetUserDataSecrets(t *testing.T) {
 	objects := []client.Object{
 		testSecret("ssh", "ssh.pub", "public key"),
-		testSecret("ca-cert", "tls.crt", "certificate"),
-		testSecret("ca-key", "tls.key", "private key"),
 		testSecret("password", "password", "secret"),
 	}
 	for _, tc := range []struct {
@@ -171,10 +166,6 @@ func TestGetUserDataSecrets(t *testing.T) {
 		{name: "all Secrets exist"},
 		{name: "no SSH public key", missing: "ssh", want: "waiting for an SSH public key prepared", wantRequeue: true},
 		{name: "the SSH public key fails", failing: "ssh", want: "unable to get an SSH public key"},
-		{name: "no CA certificate", missing: "ca-cert", want: "waiting for a CA certificate prepared", wantRequeue: true},
-		{name: "the CA certificate fails", failing: "ca-cert", want: "unable to get a CA certificate"},
-		{name: "no CA private key", missing: "ca-key", want: "waiting for a CA private key prepared", wantRequeue: true},
-		{name: "the CA private key fails", failing: "ca-key", want: "unable to get a CA private key"},
 		// ETCD-026: a password Secret that does not exist yet is waited for, like the other Secrets.
 		{name: "no login password", missing: "password", want: "waiting for a login password prepared", wantRequeue: true},
 		{name: "the login password fails", failing: "password", want: "unable to get a login password"},
@@ -190,7 +181,7 @@ func TestGetUserDataSecrets(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			node, spec, _ := testEtcdNode()
+			node, spec := testEtcdNode()
 			served := objects
 			if tc.missingKey != "" {
 				served = nil
@@ -210,21 +201,16 @@ func TestGetUserDataSecrets(t *testing.T) {
 			}
 			want := userDataSecrets{
 				publicKey:     []byte("public key"),
-				caCertificate: []byte("certificate"),
-				caPrivateKey:  []byte("private key"),
 				loginPassword: "secret",
 			}
-			if string(got.publicKey) != string(want.publicKey) ||
-				string(got.caCertificate) != string(want.caCertificate) ||
-				string(got.caPrivateKey) != string(want.caPrivateKey) ||
-				got.loginPassword != want.loginPassword {
+			if string(got.publicKey) != string(want.publicKey) || got.loginPassword != want.loginPassword {
 				t.Errorf("got %+v, want %+v", got, want)
 			}
 		})
 	}
 
 	t.Run("no login password is asked for", func(t *testing.T) {
-		node, spec, _ := testEtcdNode()
+		node, spec := testEtcdNode()
 		spec.LoginPasswordSecretKeySelector = nil
 		c := testClient(t, objects, "password", "")
 
@@ -234,60 +220,6 @@ func TestGetUserDataSecrets(t *testing.T) {
 			t.Errorf("got the login password %q, want none", got.loginPassword)
 		}
 	})
-}
-
-func TestGetUserDataServices(t *testing.T) {
-	for _, tc := range []struct {
-		name             string
-		etcdIP, peerIP   string
-		missing, failing string
-		want             string
-		wantRequeue      bool
-	}{
-		{name: "both Services have a cluster IP", etcdIP: "10.0.0.1", peerIP: "10.0.0.2"},
-		{
-			name: "no etcd Service", etcdIP: "10.0.0.1", peerIP: "10.0.0.2", missing: "etcd",
-			want: "waiting for the etcd Service prepared", wantRequeue: true,
-		},
-		{
-			name: "the etcd Service fails", etcdIP: "10.0.0.1", peerIP: "10.0.0.2", failing: "etcd",
-			want: "unable to get a service test/etcd",
-		},
-		{
-			name: "the etcd Service has no cluster IP", peerIP: "10.0.0.2",
-			want: "waiting for a cluster IP of the etcd Service prepared", wantRequeue: true,
-		},
-		{
-			name: "no peer Service", etcdIP: "10.0.0.1", peerIP: "10.0.0.2", missing: "peer",
-			want: "waiting for the etcd peer Service prepared", wantRequeue: true,
-		},
-		{
-			name: "the peer Service fails", etcdIP: "10.0.0.1", peerIP: "10.0.0.2", failing: "peer",
-			want: "unable to get a peer service test/peer",
-		},
-		{
-			name: "the peer Service has no cluster IP", etcdIP: "10.0.0.1",
-			want: "waiting for a cluster IP of the etcd peer Service prepared", wantRequeue: true,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			node, spec, status := testEtcdNode()
-			objects := []client.Object{testService("etcd", tc.etcdIP), testService("peer", tc.peerIP)}
-			c := testClient(t, objects, tc.missing, tc.failing)
-
-			service, peerService, err := getUserDataServices(context.Background(), c, node, spec, status)
-			checkError(t, err, tc.want, tc.wantRequeue)
-			if tc.want != "" {
-				return
-			}
-			if service.Name != "etcd" || service.Spec.ClusterIP != tc.etcdIP {
-				t.Errorf("got the Service %s with the cluster IP %q", service.Name, service.Spec.ClusterIP)
-			}
-			if peerService.Name != "peer" || peerService.Spec.ClusterIP != tc.peerIP {
-				t.Errorf("got the peer Service %s with the cluster IP %q", peerService.Name, peerService.Spec.ClusterIP)
-			}
-		})
-	}
 }
 
 func TestGetLoginUser(t *testing.T) {
@@ -334,7 +266,7 @@ func TestGetLoginUser(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			node, _, _ := testEtcdNode()
+			node, _ := testEtcdNode()
 			var objects []client.Object
 			if tc.userData != nil {
 				objects = append(objects, tc.userData)

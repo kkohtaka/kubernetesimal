@@ -34,7 +34,9 @@ import (
 //
 // EtcdSpec defines the desired state of Etcd
 type EtcdSpecApplyConfiguration struct {
-	// Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH.
+	// Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH. It is one of the versions of
+	// etcd whose release archive the operator pins a checksum of, which etcdrelease.Checksums holds. An update is
+	// accepted when it leaves an earlier version that is not one of them unchanged.
 	Version *string `json:"version,omitempty"`
 	// Replicas is the desired number of etcd replicas.
 	Replicas *int32 `json:"replicas,omitempty"`
