@@ -97,6 +97,26 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.NodePoolSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("NodePoolStatus"):
 		return &apiv1alpha1.NodePoolStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNode"):
+		return &apiv1alpha1.WorkerNodeApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeDeployment"):
+		return &apiv1alpha1.WorkerNodeDeploymentApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeDeploymentSpec"):
+		return &apiv1alpha1.WorkerNodeDeploymentSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeDeploymentStatus"):
+		return &apiv1alpha1.WorkerNodeDeploymentStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeSet"):
+		return &apiv1alpha1.WorkerNodeSetApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeSetSpec"):
+		return &apiv1alpha1.WorkerNodeSetSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeSetStatus"):
+		return &apiv1alpha1.WorkerNodeSetStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeSpec"):
+		return &apiv1alpha1.WorkerNodeSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeStatus"):
+		return &apiv1alpha1.WorkerNodeStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeTemplateSpec"):
+		return &apiv1alpha1.WorkerNodeTemplateSpecApplyConfiguration{}
 
 	}
 	return nil

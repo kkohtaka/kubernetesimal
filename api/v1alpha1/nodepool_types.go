@@ -81,6 +81,29 @@ const (
 	NodePoolConditionTypeNameConflict = "NameConflict"
 )
 
+// The reasons of the conditions of a node pool (NP-121, NP-133).
+const (
+	// NodePoolReasonNodesReady is the reason of Ready when it is True.
+	NodePoolReasonNodesReady = "NodesReady"
+	// NodePoolReasonControlPlaneNotFound is the reason of Ready while the ControlPlane object does not exist, or is
+	// being deleted.
+	NodePoolReasonControlPlaneNotFound = "ControlPlaneNotFound"
+	// NodePoolReasonControlPlaneNotAvailable is the reason of Ready while the condition Available of the ControlPlane
+	// object is not True.
+	NodePoolReasonControlPlaneNotAvailable = "ControlPlaneNotAvailable"
+	// NodePoolReasonNodeNotReady is the reason of Ready while a node exists that is not ready.
+	NodePoolReasonNodeNotReady = "NodeNotReady"
+	// NodePoolReasonScalingUp is the reason of Ready while the number of nodes is less than the desired number.
+	NodePoolReasonScalingUp = "ScalingUp"
+	// NodePoolReasonScalingDown is the reason of Ready while the number of nodes is greater than the desired number,
+	// or a node is being removed.
+	NodePoolReasonScalingDown = "ScalingDown"
+	// NodePoolReasonObjectNotOwned is the reason of NameConflict when it is True.
+	NodePoolReasonObjectNotOwned = "ObjectNotOwned"
+	// NodePoolReasonNoConflict is the reason of NameConflict when it is False.
+	NodePoolReasonNoConflict = "NoConflict"
+)
+
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
 //+kubebuilder:ac:generate=true

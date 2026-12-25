@@ -1,0 +1,205 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: workernodesets.kubernetesimal.kkohtaka.org
+spec:
+  group: kubernetesimal.kkohtaka.org
+  names:
+    kind: WorkerNodeSet
+    listKind: WorkerNodeSetList
+    plural: workernodesets
+    singular: workernodeset
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.replicas
+      name: Desired Replicas
+      type: integer
+    - jsonPath: .status.replicas
+      name: Current Replicas
+      type: integer
+    - jsonPath: .status.readyReplicas
+      name: Ready Replicas
+      type: integer
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          WorkerNodeSet is the Schema for the workernodesets API. It keeps a number of WorkerNode objects of one template.
+          Only the operator creates its objects.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: WorkerNodeSetSpec defines the desired state of WorkerNodeSet
+            properties:
+              replicas:
+                default: 1
+                description: Replicas is the number of desired WorkerNode objects.
+                format: int32
+                minimum: 0
+                type: integer
+              template:
+                description: Template describes the WorkerNode objects that are created
+                  when there are fewer than Replicas.
+                properties:
+                  metadata:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                  spec:
+                    description: Spec is the specification of the WorkerNode objects.
+                    properties:
+                      bootImage:
+                        description: BootImage is the disk image that the virtual
+                          machine of the node boots from.
+                        properties:
+                          containerDisk:
+                            description: ContainerDisk is a container image that holds
+                              the disk image, which every virtual machine boots from
+                              a copy of.
+                            properties:
+                              image:
+                                description: |-
+                                  Image is the reference of the container image by digest, optionally with a tag before the digest, such as
+                                  quay.io/containerdisks/ubuntu:26.04@sha256:<64 hexadecimal digits>. The nodes pull it with the credentials that
+                                  they have.
+                                maxLength: 512
+                                pattern: ^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$
+                                type: string
+                            required:
+                            - image
+                            type: object
+                          persistentVolumeClaim:
+                            description: |-
+                              PersistentVolumeClaim names a PersistentVolumeClaim that holds the disk image, which every virtual machine boots
+                              from a copy of. Several virtual machines use it at the same time, and none writes to it.
+                            properties:
+                              name:
+                                description: Name is the name of the PersistentVolumeClaim.
+                                minLength: 1
+                                type: string
+                            required:
+                            - name
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of containerDisk and persistentVolumeClaim
+                            must be set
+                          rule: '[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x,
+                            x).size() == 1'
+                      controlPlaneRef:
+                        description: ControlPlaneRef names the ControlPlane object
+                          whose cluster the node joins.
+                        properties:
+                          name:
+                            description: Name is the name of the ControlPlane object.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      sshPrivateKeyRef:
+                        description: SSHPrivateKeyRef is a reference to a Secret key
+                          that holds the SSH private key that the operator logs in
+                          with.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      sshPublicKeyRef:
+                        description: SSHPublicKeyRef is a reference to a Secret key
+                          that holds the SSH public key of SSHPrivateKeyRef.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                    required:
+                    - bootImage
+                    - controlPlaneRef
+                    - sshPrivateKeyRef
+                    - sshPublicKeyRef
+                    type: object
+                type: object
+            type: object
+          status:
+            description: WorkerNodeSetStatus defines the observed state of WorkerNodeSet
+            properties:
+              observedGeneration:
+                description: ObservedGeneration is the generation of the WorkerNodeSet
+                  that the status was computed for.
+                format: int64
+                type: integer
+              readyReplicas:
+                description: ReadyReplicas is the number of those WorkerNode objects
+                  that are ready.
+                format: int32
+                minimum: 0
+                type: integer
+              replicas:
+                description: Replicas is the number of WorkerNode objects of the set
+                  that are not being deleted.
+                format: int32
+                minimum: 0
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
