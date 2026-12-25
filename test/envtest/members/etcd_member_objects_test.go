@@ -26,7 +26,6 @@ package members
 
 import (
 	"context"
-	"encoding/base64"
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
@@ -40,7 +39,7 @@ import (
 
 // These tests pin details of the objects that the operator creates for a member, which no requirement of
 // docs/specs/etcd/spec.md names, and which issue #389 found wrong: the labels by which the member's Service selects
-// its virtual machine, and where the markers of the cloud-init data and of the scripts are.
+// its virtual machine, and where the marker of the cloud-init data is.
 
 var _ = Describe("The objects of a member", func() {
 	var (
@@ -77,7 +76,7 @@ var _ = Describe("The objects of a member", func() {
 			service.Spec.Selector, vmi.Labels)
 	})
 
-	It("start the cloud-init data and every script with its marker on the first line", func() {
+	It("start the cloud-init data with its marker on the first line, and write no scripts with it", func() {
 		harness.NewEtcd(ctx, namespace)
 		node, _ := harness.WaitForNode(ctx, namespace)
 		Expect(node.Status.UserDataRef).NotTo(BeNil())
@@ -86,28 +85,10 @@ var _ = Describe("The objects of a member", func() {
 		userData := harness.GetSecret(ctx, namespace, node.Status.UserDataRef.Name).Data["userdata"]
 		Expect(string(userData)).To(HavePrefix("#cloud-config\n"))
 
-		// The kernel runs a script with the interpreter of its first line only when that line starts with "#!".
-		var config struct {
-			WriteFiles []struct {
-				Encoding string `json:"encoding"`
-				Content  string `json:"content"`
-				Path     string `json:"path"`
-			} `json:"write_files"`
-		}
+		// The operator gives a machine its scripts over SSH, on the standard input of bash, and not in the
+		// cloud-init data (ETCD-137).
+		var config map[string]any
 		Expect(yaml.Unmarshal(userData, &config)).To(Succeed())
-		scripts := map[string]string{}
-		for _, file := range config.WriteFiles {
-			Expect(file.Encoding).To(Equal("b64"), "the file %s", file.Path)
-			content, err := base64.StdEncoding.DecodeString(file.Content)
-			Expect(err).NotTo(HaveOccurred(), "the file %s", file.Path)
-			scripts[file.Path] = string(content)
-		}
-		for _, path := range []string{
-			"/opt/bin/start-cluster.sh",
-			"/opt/bin/join-cluster.sh",
-			"/opt/bin/leave-cluster.sh",
-		} {
-			Expect(scripts).To(HaveKeyWithValue(path, HavePrefix("#!/usr/bin/env bash\n")), "the script %s", path)
-		}
+		Expect(config).NotTo(HaveKey("write_files"))
 	})
 })
