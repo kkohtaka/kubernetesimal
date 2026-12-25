@@ -166,6 +166,7 @@ func startManager() {
 		Tracer:        tracer,
 		CommandRunner: Machines,
 		EtcdClient:    EtcdCluster,
+		KeySize:       2048,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 	gomega.ExpectWithOffset(1, (&etcdnode.Prober{
 		Client:     mgr.GetClient(),

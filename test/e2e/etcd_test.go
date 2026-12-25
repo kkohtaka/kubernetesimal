@@ -1101,6 +1101,22 @@ func TestEtcdOneMember(t *testing.T) {
 		verifyClusterService(t, name, clientSecret)
 	})
 
+	t.Run("[ETCD-132][ETCD-133][ETCD-134] every member presents the serving certificate of its Secret member-tls on "+
+		"port 2379 and the peer certificate on port 2380, which refuses a connection without a certificate",
+		func(t *testing.T) {
+			verifyMemberPorts(t, name, members, clientSecret)
+		})
+
+	t.Run("[ETCD-137] neither the private key of the authority nor that of the client certificate is in a virtual "+
+		"machine or in a cloud-init Secret", func(t *testing.T) {
+		verifyNoAuthorityKey(t, name, members)
+	})
+
+	t.Run("[ETCD-140][ETCD-141][ETCD-142][ETCD-144] every member runs the downloaded etcd of spec.version as the "+
+		"unit etcd.service, with its files in place and no etcdadm", func(t *testing.T) {
+		verifyMemberSetup(t, name, members, etcdVersion)
+	})
+
 	t.Run("[ETCD-090] the SSH server of the member presents the Ed25519 host key that the operator generated for "+
 		"it", func(t *testing.T) {
 		verifyHostKeys(t, members)
@@ -1233,6 +1249,26 @@ func TestEtcdThreeMembers(t *testing.T) {
 	t.Run("[ETCD-031] a client that connects to the cluster Service with the client certificate reaches a ready "+
 		"member", func(t *testing.T) {
 		verifyClusterService(t, name, clientSecret)
+	})
+
+	t.Run("[ETCD-132][ETCD-133][ETCD-134] every member presents the serving certificate of its Secret member-tls on "+
+		"port 2379 and the peer certificate on port 2380, which refuses a connection without a certificate",
+		func(t *testing.T) {
+			verifyMemberPorts(t, name, members, clientSecret)
+		})
+
+	t.Run("[ETCD-137] neither the private key of the authority nor that of the client certificate is in a virtual "+
+		"machine or in a cloud-init Secret", func(t *testing.T) {
+		verifyNoAuthorityKey(t, name, members)
+	})
+
+	t.Run("[ETCD-140][ETCD-141][ETCD-142][ETCD-144] every member runs the downloaded etcd of spec.version as the "+
+		"unit etcd.service, with its files in place and no etcdadm", func(t *testing.T) {
+		verifyMemberSetup(t, name, members, etcdVersion)
+	})
+
+	t.Run("[ETCD-151] no member of the cluster of three members is a learner", func(t *testing.T) {
+		verifyNoLearner(t, name, members, clientSecret)
 	})
 
 	t.Run("[ETCD-090] the SSH server of every member presents the Ed25519 host key that the operator generated for "+

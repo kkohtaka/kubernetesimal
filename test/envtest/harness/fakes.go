@@ -30,12 +30,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"reflect"
 	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -163,6 +165,8 @@ func (k *FakeKubeVirt) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // CommandCall is one command that the operator ran on a machine. User is the user that the operator logged in as.
+// Stdin is what the operator gave the command on its standard input, which is nil when it gave nothing. At is when
+// the operator ran it.
 type CommandCall struct {
 	User       string
 	PrivateKey []byte
@@ -170,6 +174,8 @@ type CommandCall struct {
 	Address    string
 	Port       int
 	Command    string
+	Stdin      []byte
+	At         time.Time
 }
 
 // FakeCommandRunner stands in for SSH. It records every command, and answers it with what the test decides. Until a
@@ -194,7 +200,15 @@ func (r *FakeCommandRunner) Run(
 	address string,
 	port int,
 	command string,
+	stdin io.Reader,
 ) error {
+	var input []byte
+	if stdin != nil {
+		var err error
+		if input, err = io.ReadAll(stdin); err != nil {
+			return fmt.Errorf("unable to read the standard input of a command: %w", err)
+		}
+	}
 	call := CommandCall{
 		User:       user,
 		PrivateKey: append([]byte(nil), privateKey...),
@@ -202,6 +216,8 @@ func (r *FakeCommandRunner) Run(
 		Address:    address,
 		Port:       port,
 		Command:    command,
+		Stdin:      input,
+		At:         time.Now(),
 	}
 
 	r.mu.Lock()
@@ -268,6 +284,9 @@ const (
 	EtcdMethodMemberRemove = "MemberRemove"
 	EtcdMethodLeader       = "Leader"
 	EtcdMethodMoveLeader   = "MoveLeader"
+	EtcdMethodAddLearner   = "MemberAddAsLearner"
+	EtcdMethodPromote      = "MemberPromote"
+	EtcdMethodLearner      = "Learner"
 )
 
 // FakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
@@ -287,6 +306,9 @@ type FakeEtcdClient struct {
 	memberRemove func(address string, id uint64) error
 	leader       func(clientURL string) (uint64, error)
 	moveLeader   func(clientURL string, transfereeID uint64) error
+	addLearner   func(address string, peerURLs []string) ([]etcdclient.Member, error)
+	promote      func(address string, id uint64) error
+	learner      func(clientURL string) (bool, error)
 }
 
 var _ etcdclient.Interface = (*FakeEtcdClient)(nil)
@@ -460,6 +482,92 @@ func (c *FakeEtcdClient) MoveLeader(
 	return moveLeader(clientURL, transfereeID)
 }
 
+func (c *FakeEtcdClient) MemberAddAsLearner(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+	peerURLs []string,
+) ([]etcdclient.Member, error) {
+	if err := c.record(ctx, EtcdMethodAddLearner, address, tlsConfig); err != nil {
+		return nil, err
+	}
+
+	c.Mu.Lock()
+	addLearner := c.addLearner
+	c.Mu.Unlock()
+	if addLearner == nil {
+		return nil, errors.New("unable to add an etcd learner: the fake cluster does not answer")
+	}
+	return addLearner(address, append([]string(nil), peerURLs...))
+}
+
+func (c *FakeEtcdClient) MemberPromote(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {
+	if err := c.record(ctx, EtcdMethodPromote, address, tlsConfig); err != nil {
+		return err
+	}
+
+	c.Mu.Lock()
+	promote := c.promote
+	c.Mu.Unlock()
+	if promote == nil {
+		return fmt.Errorf("unable to promote the etcd member %x: the fake cluster does not answer", id)
+	}
+	return promote(address, id)
+}
+
+// Learner answers that the member is a voting member until a test decides otherwise, so that a member whose health
+// check succeeds is ready, as it was before members joined as learners.
+func (c *FakeEtcdClient) Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error) {
+	if err := c.record(ctx, EtcdMethodLearner, clientURL, tlsConfig); err != nil {
+		return false, err
+	}
+
+	c.Mu.Lock()
+	learner := c.learner
+	c.Mu.Unlock()
+	if learner == nil {
+		return false, nil
+	}
+	return learner(clientURL)
+}
+
+// AnswerMemberAddAsLearner decides what the cluster behind an address does when it is asked to add a learner, from
+// now on.
+func (c *FakeEtcdClient) AnswerMemberAddAsLearner(
+	addLearner func(address string, peerURLs []string) ([]etcdclient.Member, error),
+) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.addLearner = addLearner
+}
+
+// AnswerMemberPromote decides what the cluster behind an address does when it is asked to promote a learner, from now
+// on.
+func (c *FakeEtcdClient) AnswerMemberPromote(promote func(address string, id uint64) error) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.promote = promote
+}
+
+// AnswerLearner decides which members say that they are learners, by their client URLs, from now on. A nil function
+// makes every member say that it is a voting member.
+func (c *FakeEtcdClient) AnswerLearner(learner func(clientURL string) (bool, error)) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.learner = learner
+}
+
+// Methods returns the kinds of the requests that were made, in order, with the target of each, as "method target".
+func (c *FakeEtcdClient) Methods() []string {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	var methods []string
+	for _, call := range c.Calls {
+		methods = append(methods, call.Method+" "+call.Target)
+	}
+	return methods
+}
+
 // AnswerHealth decides which addresses are healthy from now on.
 func (c *FakeEtcdClient) AnswerHealth(health func(address string) (bool, error)) {
 	c.Mu.Lock()
@@ -543,6 +651,9 @@ func ResetFakes() {
 	EtcdCluster.AnswerMemberRemove(nil)
 	EtcdCluster.AnswerLeader(nil)
 	EtcdCluster.AnswerMoveLeader(nil)
+	EtcdCluster.AnswerMemberAddAsLearner(nil)
+	EtcdCluster.AnswerMemberPromote(nil)
+	EtcdCluster.AnswerLearner(nil)
 	EtcdCluster.StopPresenting()
 	APIServers.reset()
 	GarbageCollector.reset()
@@ -573,6 +684,44 @@ type FakeWriteFailures struct {
 	beforeDelete func(client.Object)
 	// holds are the writes of the status that tests hold back, until they are released.
 	holds []*StatusWriteHold
+	// failures are the writes of the status that tests make fail once.
+	failures []*statusFailure
+}
+
+// statusFailure is one write of the status that fails.
+type statusFailure struct {
+	namespace string
+	kind      string
+	match     func([]metav1.Condition) bool
+	failed    chan struct{}
+}
+
+// FailStatusOnce makes the next write of the status of an object of a kind in a namespace that sets the conditions that
+// match accepts fail, once. The channel that it returns is closed when the write has failed.
+func (w *FakeWriteFailures) FailStatusOnce(
+	namespace, kind string,
+	match func([]metav1.Condition) bool,
+) <-chan struct{} {
+	failure := &statusFailure{namespace: namespace, kind: kind, match: match, failed: make(chan struct{})}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failures = append(w.failures, failure)
+	return failure.failed
+}
+
+// takeFailure says whether a write of the given conditions fails, and takes the failure that makes it fail off the
+// list.
+func (w *FakeWriteFailures) takeFailure(namespace, kind string, conditions []metav1.Condition) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for i, failure := range w.failures {
+		if failure.namespace == namespace && failure.kind == kind && failure.match(conditions) {
+			w.failures = append(w.failures[:i:i], w.failures[i+1:]...)
+			close(failure.failed)
+			return true
+		}
+	}
+	return false
 }
 
 func newFakeWriteFailures() *FakeWriteFailures {
@@ -629,6 +778,7 @@ func (w *FakeWriteFailures) Reset() {
 		hold.Release()
 	}
 	w.holds = nil
+	w.failures = nil
 }
 
 // BeforeDelete tells a function about every object that the operator deletes from now on, before the object is
@@ -693,7 +843,11 @@ func (w *FakeWriteFailures) writeStatus(
 	if err != nil {
 		return err
 	}
-	hold := w.takeHold(namespace, kind, writtenConditions(data))
+	conditions := writtenConditions(data)
+	if w.takeFailure(namespace, kind, conditions) {
+		return apierrors.NewInternalError(fmt.Errorf("the test makes this write of the status of a %s fail", kind))
+	}
+	hold := w.takeHold(namespace, kind, conditions)
 	if hold == nil {
 		return write()
 	}

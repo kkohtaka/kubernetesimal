@@ -133,3 +133,40 @@ func Listing(names ...string) func() ([]etcdclient.Member, error) {
 		return members, nil
 	}
 }
+
+// AcceptMembershipChanges makes the fake etcd add every learner that the operator asks for and promote it at once,
+// and list the learners that it added, through any address. A test that does not look at how members join, and that
+// answers health checks itself, uses it so that every member after the first can join.
+func AcceptMembershipChanges() {
+	var (
+		mu      sync.Mutex
+		members []etcdclient.Member
+	)
+	list := func() []etcdclient.Member {
+		return append([]etcdclient.Member(nil), members...)
+	}
+	EtcdCluster.AnswerMemberList(func(string) ([]etcdclient.Member, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return list(), nil
+	})
+	EtcdCluster.AnswerMemberAddAsLearner(func(_ string, peerURLs []string) ([]etcdclient.Member, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		members = append(members, etcdclient.Member{
+			ID: uint64(len(members) + 1), PeerURLs: peerURLs, IsLearner: true,
+		})
+		return list(), nil
+	})
+	EtcdCluster.AnswerMemberPromote(func(_ string, id uint64) error {
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range members {
+			if members[i].ID == id {
+				members[i].IsLearner = false
+				return nil
+			}
+		}
+		return fmt.Errorf("unable to promote the etcd member %x: etcdserver: member not found", id)
+	})
+}

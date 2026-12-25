@@ -525,6 +525,9 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 		description string
 		// conflict creates the Etcd object and the object in the way of its member, and lets the member go on.
 		conflict func() (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode, *foreignObject, any)
+		// afterMachine says that the operator creates the object after the virtual machine, so that the virtual
+		// machine is created while the object is in the way.
+		afterMachine bool
 	}{
 		{
 			description: "the virtual machine of a member",
@@ -563,6 +566,19 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 				release()
 				return e, node, foreign, before
 			},
+		},
+		{
+			// The operator creates the Secret only once the virtual machine has an address (ETCD-131), so the
+			// Secret is in the way before the member has a virtual machine.
+			description: "the Secret member-tls of a member",
+			conflict: func() (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode, *foreignObject, any) {
+				e, node := newHeldMember()
+				foreign := foreignSecret(namespace, "member-tls-"+node.Name)
+				before := foreign.create(ctx)
+				release()
+				return e, node, foreign, before
+			},
+			afterMachine: true,
 		},
 	}
 
@@ -609,7 +625,11 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 				return calls
 			}
 			Consistently(foreign.state(ctx), noProgressFor, harness.Interval).Should(Equal(before))
-			Consistently(ownMachine, noProgressFor, harness.Interval).Should(BeEmpty())
+			if m.afterMachine {
+				Expect(ownMachine()).To(Equal(node.UID))
+			} else {
+				Consistently(ownMachine, noProgressFor, harness.Interval).Should(BeEmpty())
+			}
 			Expect(commands()).To(BeEmpty())
 			Expect(harness.EtcdStatus(ctx, e)()).To(SatisfyAll(
 				HaveField("ReadyReplicas", int32(0)),

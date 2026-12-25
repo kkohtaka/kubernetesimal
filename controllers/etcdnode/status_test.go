@@ -28,6 +28,7 @@ import (
 	"context"
 	"crypto/tls"
 	stderrors "errors"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -55,11 +56,18 @@ type healthCluster struct {
 	healthy bool
 	err     error
 	checks  int
+	// learner is what the member answers when it is asked whether it is a learner, and learnerErr fails that.
+	learner    bool
+	learnerErr error
 }
 
 func (c *healthCluster) Health(context.Context, string, *tls.Config) (bool, error) {
 	c.checks++
 	return c.healthy, c.err
+}
+
+func (c *healthCluster) Learner(context.Context, string, *tls.Config) (bool, error) {
+	return c.learner, c.learnerErr
 }
 
 // probedNode returns a provisioned EtcdNode, with its spec and status, and a client that serves what probing its
@@ -174,6 +182,35 @@ func TestProberWritesReadyInTheStandardForm(t *testing.T) {
 		if !failed.HasBecomeReady() {
 			t.Error("the member is no longer one that has become ready, want it to stay one")
 		}
+	})
+}
+
+func TestProberDoesNotCountALearnerAsReady(t *testing.T) {
+	node, spec, status, c := probedNode(t)
+	ctx := context.Background()
+
+	t.Run("a learner that answers a health check is not ready, and the message says why", func(t *testing.T) {
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true, learner: true}}
+		newStatus, err := prober.doReconcile(ctx, node, spec, status.DeepCopy())
+		checkError(t, err, "", false)
+		condition := expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady,
+			metav1.ConditionFalse, kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
+		if !strings.Contains(condition.Message, "learner") {
+			t.Errorf("the message is %q, want one that says that the member is a learner", condition.Message)
+		}
+		if newStatus.HasBecomeReady() {
+			t.Error("a learner has become ready, want it not to")
+		}
+	})
+
+	t.Run("a member that does not say whether it is a learner is not ready", func(t *testing.T) {
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{
+			healthy: true, learnerErr: stderrors.New("the fake member does not answer"),
+		}}
+		newStatus, err := prober.doReconcile(ctx, node, spec, status.DeepCopy())
+		checkError(t, err, "the fake member does not answer", false)
+		expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionFalse,
+			kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
 	})
 }
 

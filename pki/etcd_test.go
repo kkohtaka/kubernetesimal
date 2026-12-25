@@ -28,6 +28,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/asn1"
+	"fmt"
 	"math/big"
 	"net"
 	"slices"
@@ -289,4 +290,49 @@ func TestIssueEtcdMemberCertificatesFails(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEveryCertificateOfAnEtcdClusterGetsASerialNumberOfItsOwn(t *testing.T) {
+	t.Run("[ETCD-135] authorities, client certificates, and the certificates of members issued in a row have "+
+		"distinct, positive serial numbers of at most 20 octets, and none is 2019", func(t *testing.T) {
+		seen := map[string]bool{}
+		check := func(what string, cert *x509.Certificate) {
+			t.Helper()
+			serial := cert.SerialNumber
+			encoded, err := asn1.Marshal(serial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case serial.Sign() <= 0:
+				t.Errorf("the serial number %v of %s is not positive", serial, what)
+			case len(encoded)-2 > 20:
+				t.Errorf("the serial number %v of %s is longer than 20 octets", serial, what)
+			case serial.Cmp(big.NewInt(2019)) == 0:
+				t.Errorf("%s has the serial number 2019", what)
+			case seen[serial.String()]:
+				t.Errorf("the serial number %v of %s was issued before", serial, what)
+			}
+			seen[serial.String()] = true
+		}
+		// Two Etcd objects, each with an authority, a client certificate, the certificate of peer-<name>, and three
+		// members.
+		for cluster := 0; cluster < 2; cluster++ {
+			caCert, caKey := newTestEtcdCA(t)
+			check("an authority", caCert)
+			for _, name := range []string{"client", "peer"} {
+				certPEM, _, err := IssueClientCertificate(name, nil, caCert, caKey, WithKeySize(testKeySize))
+				if err != nil {
+					t.Fatal(err)
+				}
+				check("the certificate "+name, parseCertificate(t, certPEM))
+			}
+			for member := 0; member < 3; member++ {
+				server, _, peer, _ := issueTestMember(t, testMember(fmt.Sprintf("10.244.%d.%d", cluster, member+1)),
+					caCert, caKey)
+				check("a serving certificate", server)
+				check("a peer certificate", peer)
+			}
+		}
+	})
 }
