@@ -48,3 +48,18 @@ const (
 	// ControlPlaneReasonAddonsReady is the reason of AddonsReady when it is True.
 	ControlPlaneReasonAddonsReady = "AddonsReady"
 )
+
+// The condition TunnelReady of a control plane says whether the agents of the tunnel run on every node of its workload
+// cluster (CP-180). It exists once the condition Available has been True for the first time. Its reasons are those of
+// AddonsReady while the object is being deleted, while Available is False, while a range contains a management
+// address, and while there is no node, and these.
+const (
+	// ControlPlaneConditionTypeTunnelReady is True while every node of the workload cluster has a ready Pod of the
+	// DaemonSet konnectivity-agent.
+	ControlPlaneConditionTypeTunnelReady = "TunnelReady"
+	// ControlPlaneReasonAgentsNotReady is the reason of TunnelReady while a node has no ready Pod of the DaemonSet
+	// konnectivity-agent.
+	ControlPlaneReasonAgentsNotReady = "AgentsNotReady"
+	// ControlPlaneReasonAgentsReady is the reason of TunnelReady when it is True.
+	ControlPlaneReasonAgentsReady = "AgentsReady"
+)

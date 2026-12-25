@@ -57,6 +57,8 @@ const (
 	kubeletClientSuffix               = "-apiserver-kubelet-client"
 	controllerManagerKubeconfigSuffix = "-controller-manager"
 	schedulerKubeconfigSuffix         = "-scheduler"
+	konnectivityServerSuffix          = "-konnectivity-server"
+	egressSelectorSuffix              = "-egress-selector"
 	apiServerServiceSuffix            = "-apiserver"
 )
 
@@ -76,6 +78,7 @@ const (
 	kubeletClientName       = "kube-apiserver-kubelet-client"
 	controllerManagerName   = "system:kube-controller-manager"
 	schedulerName           = "system:kube-scheduler"
+	konnectivityServerName  = "system:konnectivity-server"
 )
 
 // endpointHost returns the name of the Service of the API server of a control plane in the management cluster.
@@ -120,8 +123,9 @@ func (r *Reconciler) keyOptions() []pki.Option {
 
 // reconcileSecrets creates the Secrets of a control plane that need nothing but the ControlPlane object: the two
 // authorities, the key pair of the service accounts, the certificates of the API server and of the front proxy, the
-// kubeconfigs of the controller manager and of the scheduler, and the API server's client certificate for kubelets
-// (CP-010 to CP-014, CP-016, CP-017, CP-140). A Secret that exists is left as it is (CP-019, CP-141).
+// kubeconfigs of the controller manager, of the scheduler, and of the konnectivity servers, and the API server's
+// client certificate for kubelets (CP-010 to CP-014, CP-016, CP-017, CP-140, CP-170). A Secret that exists is left as
+// it is (CP-019, CP-141, CP-170).
 func (r *Reconciler) reconcileSecrets(
 	ctx context.Context,
 	obj client.Object,
@@ -185,9 +189,12 @@ func (r *Reconciler) reconcileSecrets(
 	}
 
 	caPEM := clusterAuthority.Data[corev1.TLSCertKey]
+	// The certificate of the konnectivity servers has no organization either: a ClusterRoleBinding and a RoleBinding
+	// of the workload cluster give its user what the servers need (CP-172).
 	for suffix, user := range map[string]string{
 		controllerManagerKubeconfigSuffix: controllerManagerName,
 		schedulerKubeconfigSuffix:         schedulerName,
+		konnectivityServerSuffix:          konnectivityServerName,
 	} {
 		if _, err := r.ensureSecret(ctx, obj, name+suffix, corev1.SecretTypeOpaque,
 			func() (map[string][]byte, error) {

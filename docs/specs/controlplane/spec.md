@@ -872,9 +872,6 @@ claimed by a test that passes.
 | Requirement | Today |
 |---|---|
 | CP-162 | No test claims it until the end-to-end test of node pools (issue #529). The pull request of issue #518 showed it by hand. |
-| CP-170 to CP-175 | There is no tunnel. The API server reaches kubelets directly, and no Pod, Service, webhook, or aggregated API server of the workload cluster. |
-| CP-180 to CP-182 | The condition `TunnelReady` does not exist. |
-| CP-190, CP-192 | There are no add-on objects of the tunnel (CP-172, CP-173). |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -884,6 +881,8 @@ D8 and D10 there and the measurements of issue #508. The row of CP-110 to CP-114
 for joining (issue #517), which CP-131 also needs. The rows of CP-150 to CP-154, CP-156, and CP-191 were removed on
 the same day, for issue #517, and the rows of CP-160 to CP-163, CP-180 to CP-182, CP-190, and CP-192 were narrowed to
 what the tunnel and the nodes still need, when the operator came to install kube-proxy and cluster DNS (issue #518).
+The rows of CP-170 to CP-175, CP-180 to CP-182, CP-190, and CP-192 were removed on the same day, when the operator
+came to run the tunnel (issue #519).
 
 ## Open questions
 

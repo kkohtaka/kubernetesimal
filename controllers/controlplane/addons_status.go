@@ -64,8 +64,8 @@ func setAddonsReady(
 }
 
 // observeAddons reads the nodes and the Pods of kube-system of the workload cluster from its API server, and sets the
-// condition AddonsReady from them (CP-180, CP-181). A read that fails leaves the condition as it was, and is retried on
-// the next pass.
+// conditions AddonsReady and TunnelReady from them (CP-180, CP-181). A read that fails leaves the conditions as they
+// were, and is retried on the next pass.
 func (r *Reconciler) observeAddons(
 	ctx context.Context,
 	obj client.Object,
@@ -85,6 +85,8 @@ func (r *Reconciler) observeAddons(
 	}
 	conditionStatus, reason, message := addonsReady(nodes.Items, pods.Items)
 	setAddonsReady(status, obj.GetGeneration(), conditionStatus, reason, message)
+	conditionStatus, reason, message = tunnelReady(nodes.Items, pods.Items)
+	setTunnelReady(status, obj.GetGeneration(), conditionStatus, reason, message)
 	return nil
 }
 
