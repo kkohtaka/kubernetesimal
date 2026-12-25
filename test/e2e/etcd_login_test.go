@@ -47,8 +47,9 @@ const (
 )
 
 // imageDefaultUsers are the default users of the boot images of hack/e2e, which cloud-init creates when a
-// cloud-config does not list its users, by the value of E2E_BOOT_IMAGE that hack/e2e/image.sh imports: the reference
-// image, Ubuntu 26.04, when it is empty, and the second image of hack/e2e/boot-image-<name>/Dockerfile otherwise.
+// cloud-config does not list its users, by the value of E2E_BOOT_IMAGE that selects the boot image (see
+// bootImageDockerfile): the reference image, Ubuntu 26.04, when it is empty, and the second image of
+// hack/e2e/boot-image-<name>/Dockerfile otherwise.
 // ETCD-122 says that the default user is not created.
 var imageDefaultUsers = map[string]string{
 	"":       "ubuntu",
