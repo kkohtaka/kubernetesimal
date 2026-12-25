@@ -25,8 +25,8 @@ SOFTWARE.
 */
 
 // The tests of this file verify the specification in docs/specs/etcd, with real virtual machines and a real etcd.
-// They need the operator, which TestInstall installs. The virtual machines boot from the containerDisk of the
-// reference image, which hack/e2e/boot-image/Dockerfile pins.
+// They need the operator, which TestInstall installs. The virtual machines boot from the containerDisk of the boot
+// image that E2E_BOOT_IMAGE selects, see bootImageDockerfile.
 package e2e
 
 import (
@@ -54,10 +54,7 @@ import (
 const (
 	// etcdNamespace holds the Etcd objects of the tests, and nothing else of the operator. applyEtcd creates it.
 	etcdNamespace = "e2e-etcd"
-	// bootImageDockerfile names the boot image of the virtual machines in its FROM line, by tag and digest: the
-	// reference image of docs/specs/etcd/plan.md. It is the one place where the image is pinned, and Dependabot
-	// proposes its updates.
-	bootImageDockerfile = "hack/e2e/boot-image/Dockerfile"
+
 	// etcdVersion is the version that the tests ask for. It is not the default, so that ETCD-021 shows that the
 	// operator follows spec.version.
 	etcdVersion = "3.5.6"
@@ -248,20 +245,32 @@ func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bo
 	}
 }
 
+// bootImageDockerfile returns the Dockerfile that names the boot image of the virtual machines in its FROM line, by
+// tag and digest, which is the one place where the image is pinned, and Dependabot proposes its updates. It is
+// hack/e2e/boot-image/Dockerfile, the reference image of docs/specs/etcd/plan.md, when E2E_BOOT_IMAGE is empty, and
+// hack/e2e/boot-image-<name>/Dockerfile, a second image, when it names one.
+func bootImageDockerfile() string {
+	if name := os.Getenv("E2E_BOOT_IMAGE"); name != "" {
+		return "hack/e2e/boot-image-" + name + "/Dockerfile"
+	}
+	return "hack/e2e/boot-image/Dockerfile"
+}
+
 // bootImage returns the reference of the boot image of the virtual machines, as the FROM line of bootImageDockerfile
 // names it: with its tag and its digest, which ETCD-008 accepts.
 func bootImage(t *testing.T) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repositoryRoot, bootImageDockerfile))
+	dockerfile := bootImageDockerfile()
+	data, err := os.ReadFile(filepath.Join(repositoryRoot, dockerfile))
 	if err != nil {
-		t.Fatalf("the boot image cannot be read: %v", err)
+		t.Fatalf("E2E_BOOT_IMAGE=%s names no boot image: %v", os.Getenv("E2E_BOOT_IMAGE"), err)
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "FROM" {
 			return fields[1]
 		}
 	}
-	t.Fatalf("%s names no image in a FROM line", bootImageDockerfile)
+	t.Fatalf("%s names no image in a FROM line", dockerfile)
 	return ""
 }
 
