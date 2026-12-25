@@ -223,7 +223,8 @@ five minutes before, until ten years later.
   valid for ten years, and valid for client authentication. Its `tls.key` is the matching private key.
 - **CP-015**: Once the `Etcd` object is ready as CP-020 says, the operator creates the Secret
   `<name>-apiserver-etcd-client` of the type `kubernetes.io/tls`. Its `tls.crt` is a certificate with the common name
-  `kube-apiserver-etcd-client` that is signed by the etcd authority, valid for ten years, and valid for client
+  `kube-apiserver-etcd-client` that is signed by the etcd authority, valid for the time that ETCD-190 of the
+  [etcd specification](../etcd/spec.md) gives the client certificate of an `Etcd` object, and valid for client
   authentication. Its `tls.key` is the matching private key, which is not the key of the client certificate of the
   `Etcd` object (ETCD-011). The operator changes neither the `Etcd` object nor a Secret that belongs to it.
 - **CP-016**: The operator creates the Secret `<name>-controller-manager` of the type `Opaque`. Its `value` is a
@@ -236,7 +237,8 @@ five minutes before, until ten years later.
 - **CP-018**: No two certificates that the operator issues for control planes have the same serial number, whether
   they belong to the same control plane or to different ones, and whichever authority signed them.
 - **CP-019**: Once the Secrets of CP-010 to CP-017 exist, the operator does not change their contents, however often
-  the `ControlPlane` object is reconciled or changed.
+  the `ControlPlane` object is reconciled or changed, except that the operator replaces the certificate of CP-015 as
+  CP-024 says.
 
 ### Waiting for etcd
 
@@ -260,6 +262,13 @@ five minutes before, until ten years later.
   and its condition `Available` is `False` with the reason `EtcdInUse` and a message that names the `ControlPlane`
   object that has the etcd cluster. The control plane that has the etcd cluster is not affected by the others. Within
   one minute after it is gone, the next one by the same order continues as CP-020 says.
+- **CP-024**: Within one minute after the certificate in the Secret `<name>-apiserver-etcd-client` becomes due, as the
+  etcd specification defines it, the operator replaces `tls.crt` and `tls.key` of that Secret with a new certificate,
+  as CP-015 says, and a new private key. It does so while the `Etcd` object exists and its status names the
+  certificate and the private key of its authority, also while its condition `Ready` is not `True`. No replica of the
+  API server is restarted or replaced because of it, and the API server keeps answering reads and writes. Once the
+  replaced certificate has expired, the API server still reaches the etcd cluster, also after etcd has been restarted
+  in the virtual machine of every member, which closes the connections that the API server opened before.
 
 ### The API server
 
@@ -800,7 +809,8 @@ should rely on them staying this way.
 - The administrator's certificate is in the group `system:masters`, which the API server lets do everything whatever
   the RBAC rules of the workload cluster say. A certificate that was replaced (CP-054), or copied out of the Secret,
   cannot be revoked and is accepted until it expires.
-- The authorities and the certificates of the components are valid for ten years and are never renewed.
+- The authorities and the certificates of the components are valid for ten years and are never renewed, except the
+  etcd client certificate of CP-015, which CP-024 replaces. Certificates are replaced only while the operator runs.
 - Everything in the management cluster that reaches the Service reaches the API server, and the API server answers
   requests without credentials as Kubernetes does by default, such as for `/version` and `/healthz`.
 - Secrets of the workload cluster are not encrypted in the etcd cluster.
@@ -872,6 +882,7 @@ claimed by a test that passes.
 | Requirement | Today |
 |---|---|
 | CP-162 | No test claims it until the end-to-end test of node pools (issue #529). The pull request of issue #518 showed it by hand. |
+| CP-015, CP-019, CP-024 | The certificate of CP-015 is valid for ten years and is never replaced. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -883,6 +894,9 @@ the same day, for issue #517, and the rows of CP-160 to CP-163, CP-180 to CP-182
 what the tunnel and the nodes still need, when the operator came to install kube-proxy and cluster DNS (issue #518).
 The rows of CP-170 to CP-175, CP-180 to CP-182, CP-190, and CP-192 were removed on the same day, when the operator
 came to run the tunnel (issue #519).
+CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
+replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
+CP-024.
 
 ## Open questions
 

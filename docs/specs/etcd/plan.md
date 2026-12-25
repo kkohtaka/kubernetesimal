@@ -360,6 +360,102 @@ set it. Each one is the owner's to overrule.
     set up before the upgrade have no `provisionedVirtualMachineInstanceUID`, and the operator records the UID of their
     current virtual machine without setting them up, so that the upgrade does not look like a comeback.
 
+Decisions 57 to 74 were taken while drafting the revision for issue #504, the rotation of certificates, which follows
+decision D6 of the breakdown of M4 (#495), adopted by the owner: the leaf certificates of the etcd layer are rotated,
+the serving and peer certificates of members, the operator's client certificate, and the API server's etcd client
+certificate (CP-024 of the control plane specification), and the authority is not. Each one is the owner's to
+overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
+
+57. **The validity is 365 days, and a certificate is replaced once less than a third of it is left (ETCD-190, the
+    term "due").** A certificate is then replaced about every eight months, about four months before it expires,
+    which leaves a replacement that keeps failing months to be noticed (decision 67). One year is what kubeadm and
+    etcdadm give leaf certificates. The alternatives were 90 days, as cert-manager does, which replaces more often for
+    no gain against an attacker who can read the Secrets anyway, and keeping ten years and renewing late, which leaves
+    the code of the replacement unused for years.
+58. **The validity is a flag of the operator, `--etcd-certificate-validity`, one for all four kinds of certificates,
+    and not a field of the API (ETCD-190).** The issue asks how a test shortens the validity, and a flag does it
+    without an API change. It applies to every cluster of the operator, which is what an administrator sets a policy
+    for. A field such as `spec.certificates.validity` of `Etcd` can be added later, compatibly, with the flag as its
+    default. A setting only for tests was rejected, because tests should run what users run.
+59. **The validity is at least ten minutes (ETCD-191).** ETCD-192 and ETCD-193 give one minute to issue a certificate
+    that is due and one more to install it, and both have to fit in the third of the validity that is left when it
+    becomes due, which is 3 minutes 20 seconds at ten minutes. The envtest tests give the reconcilers a shorter
+    validity directly, past the flag, so that they need not wait minutes.
+60. **A certificate that is valid for longer than the validity from now is due too (the term "due").** Without this,
+    the ten-year certificates of the versions before would be replaced only after six years and eight months. With
+    it, the upgrade replaces each of them once (the client certificate, the certificates of the members of #501, and
+    the one of CP-015), and an administrator who lowers the validity gets it at once, which the end-to-end test of
+    #505 uses. The replacement restarts nothing (ETCD-194), so this rolls no cluster, unlike what decisions 19 and 32
+    reject. Raising the validity takes effect at the next replacement. A certificate just issued ends the validity
+    after the moment it was issued, so it is never due by this clause.
+61. **A new certificate is valid from five minutes before it is issued (ETCD-190).** It is installed into a running
+    cluster within a minute, and a guest whose clock is a little behind that of the management cluster would refuse a
+    peer certificate that is not valid yet. CP-010 to CP-017 already allow five minutes. Today's certificates are
+    valid from the moment they are issued, which did not matter while they were installed only when a member started.
+62. **An etcdadm member is rotated in place, like any other member (ETCD-193).** etcdadm v0.1.5, which the operator used
+    until #501, issues its leaf certificates for 365 days (`certificateValidity` in
+    `certs/pkiutil/pki_helpers.go`) and keeps them in `/etc/etcd/pki/` as `server.crt`, `server.key`, `peer.crt`, and
+    `peer.key` (`DefaultCertificateDir`, `EtcdServerCertName`, and `EtcdPeerCertName` in `constants/constants.go`, read
+    from the module source of `sigs.k8s.io/etcdadm@v0.1.5` while drafting), the paths of ETCD-140. Without a
+    replacement, every etcdadm member stops being accepted by its peers and clients one year after it was set up, so
+    the clusters of v0.1.0 (released on 2026-12-17) would fail from 2027-12 on. The operator logs in as the user that
+    it already uses for the member (ETCD-121, ETCD-124), writes the four files, and creates the Secret
+    `member-tls-<member>` that the member did not have. The alternatives were to replace etcdadm members by new ones
+    when their certificates become due, which rolls the cluster at a time that nobody chose, as decisions 19 and 32
+    reject, and which the controllers cannot do for one member without the order of ETCD-061; or to leave them to the
+    user, with a known limitation that says that they stop working after a year unless a change of ETCD-060 replaces
+    them first.
+63. **Whether the certificates of an etcdadm member are due is read from the certificate it presents on port 2379
+    (the term "certificates of a member").** It has no Secret until its first replacement, and the serving and the peer
+    certificate that etcdadm issued were issued together, with the same validity. So ETCD-160 still holds at the
+    upgrade: nothing is run in an etcdadm member unless its certificates are due by then.
+64. **The replacement runs a script of its own that writes only the four files, not the setup script again
+    (ETCD-193, ETCD-194).** The setup script would write the configuration and the unit of ETCD-140 into an etcdadm
+    member, which etcdadm configured differently, and would rerun the parts for the binary and the data disk for
+    nothing. The script fails, before it writes anything, when one of the four files does not exist, so that it never
+    writes a file that the etcd of the guest does not read. It writes each file next to its target and renames it into
+    place, so etcd never reads half a file.
+65. **The members of a cluster are rotated independently, not one at a time (ETCD-193).** A replacement restarts
+    nothing, so there is no availability to protect by an order, and an order would let one member that does not
+    answer hold up the others until their certificates expire.
+66. **The Secret is written before the files are installed, and the `EtcdNode` records which certificate is installed
+    (ETCD-193).** A new private key that is only in memory would be lost when the operator restarts between issuing
+    and installing. The internal `EtcdNodeStatus` gets `installedCertificateSerial`, the serial number of the serving
+    certificate that was last installed, in hexadecimal; the operator installs whenever the Secret holds another one.
+    A member that comes back gets what the Secret holds (ETCD-175), so a replacement that was not installed before
+    its virtual machine was gone is installed then.
+67. **No status field, condition, or event says that a replacement fails (ETCD-193).** A failure is logged as an error
+    and tried again, and the member stays ready while its old certificate is valid. A user notices it before the
+    certificate expires only in the log, or by reading the end of the validity of the certificates in the Secrets, as
+    the specification says after ETCD-198 and under "Known limitations". Once a certificate has expired, `Ready` or
+    `MembersHealthy` is `False` (ETCD-017, ETCD-018). The alternatives were an event of the type `Warning` on the
+    `Etcd` object for each failed attempt, a condition such as `CertificatesCurrent`, or a status field with the
+    earliest end of validity. Each is an addition that can come later without breaking anything, when someone needs
+    it.
+68. **The client certificate keeps the name of its Secret (ETCD-192).** The references of ETCD-013, the `EtcdNode`
+    objects, and every Secret volume of a user keep pointing at the right object, and a volume gets the new contents
+    from the kubelet. A new Secret per replacement would show the old and the new certificate side by side, at the
+    cost of changing references and leaving Secrets to clean up.
+69. **The API server picks up its new certificate from its Secret volume, without a restart (CP-024).** The Secret is
+    mounted without `subPath` (`controllers/controlplane/apiserver.go`), so the kubelet updates the files, and the API
+    server reads them for every connection to etcd that it opens, as the design below verifies. Rolling the
+    Deployment instead interrupts a control plane of one replica. CP-024 does not wait for `Ready` of the `Etcd`
+    object, as CP-020 does for the first certificate: the replicas already run against the cluster, and need the new
+    certificate whatever the state of etcd.
+70. **The certificate of `peer-<name>` is not replaced, and stays valid for ten years (ETCD-190).** It is used for
+    nothing (decision 36), and D6 does not list it.
+71. **Nothing is replaced for a member that is not set up, that is being removed, or that waits to be set up again,
+    nor while the `Etcd` object is being deleted (ETCD-198).** A member that is not set up gets fresh certificates when
+    it is set up (ETCD-197), and ETCD-154 already forbids commands in a member that is removed.
+72. **Certificates that are due when a member is set up are issued again first (ETCD-197).** A member that comes back
+    after a long time, with a data disk, would otherwise start with a certificate that expires a minute later, or
+    already has. This extends the rule of ETCD-136 and ETCD-175, which issue again for a new address.
+73. **`base64`, `install`, `mktemp`, and `mv` join the requirements on an image for every image.** The replacement uses
+    them whether or not the image contains etcd. The setup script of #499 already uses `base64` and `install` in every
+    case, although the list named `install` and `mktemp` only for an image without etcd; the new bullet covers both.
+74. **No record under `docs/adr`.** The validity, the flag, and the rule for "due" can each be changed later in this
+    specification without breaking a cluster, since the next replacement follows the new rule.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -1211,6 +1307,166 @@ the virtual machine is gone, which the step before already waited for. The `Etcd
 `storageClassName`. `test/e2e/etcd_test.go` sets the same on every `Etcd` object that it creates (decision 55).
 `README.md` shows the field.
 
+### Rotating certificates (ETCD-190 to ETCD-198, CP-024)
+
+Today every certificate that the operator issues is valid for ten years (`pki`'s default window), and no controller
+looks at a certificate again once its Secret exists (ETCD-014, ETCD-136, CP-019).
+
+#### What a running etcd, the API server, and the operator do with a replaced certificate
+
+This was verified while drafting, in the source of the pinned versions, and is what ETCD-194, ETCD-196, and CP-024
+rely on:
+
+- **etcd reads its certificate and key files for every TLS handshake.** `TLSInfo.baseConfig` in
+  `go.etcd.io/etcd/client/pkg/v3/transport/listener.go` leaves `tls.Config.Certificates` empty and sets `GetCertificate`
+  and `GetClientCertificate` to functions that call `tlsutil.NewCert(CertFile, KeyFile)` each time. This is so in the
+  module source of the oldest and the newest supported version of each minor version: v3.5.0 (lines 408 and 431),
+  v3.5.37 (513 and 536), v3.6.0 (474 and 493), v3.6.18 (499 and 518), v3.7.0 (474 and 493), and v3.7.5 (499 and 518),
+  which is the code that the etcd binary of that version is built from. The client listener (`embed/serve.go`, through
+  `TLSInfo.ServerConfig`), the peer listener (`embed/etcd.go`, `PeerTLSInfo.ServerConfig`), and the peer transport that
+  dials other members (`etcdserver/api/rafthttp/util.go`, `NewTimeoutTransport`, which uses `ClientConfig`) all use it,
+  as read in `go.etcd.io/etcd/server/v3@v3.5.0`. The trusted authority (`ClientCAs`, `RootCAs`) is read once at the
+  start, which does not matter, because the authority is not replaced. The documentation of etcd says the same for every
+  version since v3.2.0, in "Notes for TLS authentication" of the security guide
+  (`content/en/docs/v3.5/op-guide/security.md` and `v3.6` of the repository `etcd-io/website`: "TLS certificates get
+  reloaded on every client connection. This is useful when replacing expiry certs without stopping etcd servers"), which
+  covers etcdadm members of 3.4, which the source was not read for.
+- **A connection keeps the certificate it was opened with.** TLS checks the validity of a certificate only during the
+  handshake, so a connection that was opened with the old certificate keeps working after it expires, and the next
+  connection gets the new one. A long-lived peer stream or gRPC connection is therefore no problem, and ETCD-196 is
+  tested by restarting etcd, which forces new connections.
+- **kube-apiserver reads its etcd client certificate for every connection.** `newETCD3Client` in
+  `k8s.io/apiserver@v0.37.0/pkg/storage/storagebackend/factory/etcd3.go` builds a `transport.TLSInfo` of etcd from
+  `--etcd-certfile` and `--etcd-keyfile` and calls `ClientConfig`, so it uses the same `GetClientCertificate`. The files
+  come from the Secret volume of CP-015, which the kubelet updates within its sync period plus the time to live of its
+  cache, about one to two minutes, swapping all keys at once through the symbolic link `..data`.
+- **The operator builds its TLS configuration from the Secrets for every request** (`controllers/etcd/etcd.go` and
+  `controllers/etcdnode/etcd.go`), through the cached client, so it presents the new client certificate from the first
+  request after the cache sees the change.
+- **A handshake that falls between two renames fails once.** etcd reads the certificate and the key with two separate
+  reads, and the script renames them one after the other, so a handshake in the microseconds between the two sees a
+  certificate and a key that do not match, and fails. The etcd client library and `etcdctl` wait for a connection that
+  is ready by default (`defaultWaitForReady = grpc.WaitForReady(true)` in
+  `go.etcd.io/etcd/client/v3@v3.7.5/options.go`), and the peers dial again, so no request fails because of it, which
+  ETCD-195 tests.
+
+#### The validity and the rule for "due" (ETCD-190, ETCD-191)
+
+- `pki` gets an option `WithBackdate(d)`, which makes `window()` return `now - d` as the start, and leaves the end at
+  `now + validity`. The member certificates, the client certificate, and the certificate of CP-015 are issued with
+  `WithValidity(validity)` and `WithBackdate(5 * time.Minute)`. The authority and `peer-<name>` keep the default.
+- `pki` gets `IsDue(cert *x509.Certificate, validity time.Duration, now time.Time) bool`, true when
+  `cert.NotAfter.Sub(now) < validity/3` or `cert.NotAfter.Sub(now) > validity`, and `DueAt(cert, validity) time.Time`,
+  `cert.NotAfter.Add(-validity/3)`, for the delay of the next reconciliation. A certificate that does not parse is
+  treated as due, so that a damaged Secret that the operator owns is repaired by the next replacement.
+- `main.go` gets the flag `--etcd-certificate-validity`, a `time.Duration` with the default `8760h`, and rejects a value
+  below ten minutes after parsing, with an error that names the flag, before the manager starts. The flag package
+  already rejects a value that is not a duration with the name of the flag. The value goes to the `Etcd`, `EtcdNode`,
+  and `ControlPlane` reconcilers as a field `CertificateValidity`, which the envtest harness sets directly.
+
+Each reconciler that owns one of these certificates returns `ctrl.Result{RequeueAfter: time.Until(DueAt(...))}` when
+nothing is due, capped at one hour against jumps of the clock, so that a certificate is looked at again when it becomes
+due. A new validity takes effect when the operator restarts with it, because every object is reconciled then. The one
+minute of ETCD-192, ETCD-193, and CP-024 comes from that delay, not from a periodic resync.
+
+#### The client certificate (ETCD-192)
+
+`reconcileClientCertificate` in `controllers/etcd/pki.go` reads the Secret `api-client-<name>` as today. When it is
+owned by the `Etcd` object, is not being deleted, and its `tls.crt` is due, it issues a new certificate with
+`IssueClientCertificate` and the options above, and updates `tls.crt` and `tls.key` of the same Secret with `Update`,
+with the resource version that it read, so that a concurrent change makes it read again. A Secret that the `Etcd`
+object does not own is left alone, as today (ETCD-100). Nothing else changes: the references and the `EtcdNode`
+objects name the same Secret, and the template of the `EtcdNodeDeployment` holds only references, so no rollout
+starts.
+
+#### The certificates of a member (ETCD-193, ETCD-197, ETCD-198)
+
+`reconcileMemberCertificates` of #499 gets one more reason to issue again: the certificates in the Secret are due
+(ETCD-197). It runs before every setup, the first and the one of a comeback, so a member is never set up with due
+certificates. After a setup succeeds, the controller writes `status.installedCertificateSerial` from the `server.crt`
+that the setup installed.
+
+A new step, `rotateMemberCertificates`, runs after the setup, when `Provisioned` is `True`, the UID of the
+VirtualMachineInstance is `status.provisionedVirtualMachineInstanceUID` (so the member is not waiting for a comeback,
+ETCD-198), and neither the `EtcdNode` nor the `Etcd` object is being deleted:
+
+1. **Is something due?** When the Secret `member-tls-<member>` exists, from its `server.crt` and `peer.crt`. When it
+   does not, which is so only for an etcdadm member (decision 63), from the certificate that the member presents on
+   port 2379: `etcdclient` gets `ServingCertificate(ctx, address, tlsConfig) (*x509.Certificate, error)`, a plain
+   `crypto/tls` handshake with the authority as `RootCAs` and `<member>.<namespace>.svc` as `ServerName`, so that the
+   gRPC client's check of the IP address that PR #581 found does not apply. A member that does not answer is tried
+   again after one minute, with a `RequeueError`.
+2. **Issue.** When something is due, the controller issues both certificates for the address of the member, as
+   `reconcileMemberCertificates` does, and updates the Secret, or creates it with the controller owner reference to the
+   `EtcdNode` for an etcdadm member. A Secret that the `EtcdNode` does not own is a `NotOwnedError` (ETCD-100 to
+   ETCD-103), and nothing is replaced.
+3. **Install.** When `server.crt` in the Secret has another serial number than `status.installedCertificateSerial`, the
+   controller runs `rotate-certificates.sh` over SSH, as `sudo bash -s` with the script as the standard input, as the
+   user that it uses for the setup of that member (the login user, or `fedora` for an earlier member). When the
+   script succeeds, it writes `status.installedCertificateSerial`. When it fails, the controller logs the error and
+   returns a `RequeueError` with a delay of 30 seconds.
+
+A member that was set up by a version before this one has no `installedCertificateSerial`. When its Secret exists,
+the controller records the serial number of the Secret's `server.crt` without running anything, as decision 56 does
+for the UID, because the setup installed exactly that. Its certificates are then due by decision 60, and are replaced
+by the steps above.
+
+`controllers/etcdnode/templates/rotate-certificates.sh.tmpl`:
+
+```bash
+set -euo pipefail
+root="${KUBERNETESIMAL_SETUP_ROOT:-}"
+pki="${root}/etc/etcd/pki"
+for f in server.crt server.key peer.crt peer.key; do
+  [ -f "${pki}/${f}" ] || { echo "${pki}/${f} does not exist" >&2; exit 3; }
+done
+# put NAME MODE: writes the base64 on the standard input next to the target, then renames it into place.
+put() {
+  tmp=$(mktemp "${pki}/.$1.XXXXXX")
+  base64 -d > "${tmp}"
+  chmod "$2" "${tmp}"
+  chown root:root "${tmp}"
+  mv -f "${tmp}" "${pki}/$1"
+}
+put server.key 0600 <<'KUBERNETESIMAL_FILE'
+...
+KUBERNETESIMAL_FILE
+# server.crt 0644, peer.key 0600, peer.crt 0644, in this order
+if command -v restorecon >/dev/null; then restorecon "${pki}"/*; fi
+```
+
+It runs no `systemctl` and touches nothing else. The `chown` is left out under a test root. The command runner, the
+standard input, and the fake command runner of the envtest harness are those of #499. `test/setupscript` gets the same
+harness for this script, so that envtest runs the script that the fake command runner received under a temporary
+root and checks the files and their modes.
+
+The prober is unchanged: it verifies every member with the authority and the name of ETCD-018 on every probe, so it
+accepts the new certificate as it accepted the old one, and reports an expired one.
+
+#### The etcd client certificate of the API server (CP-024)
+
+`reconcileEtcdClient` in `controllers/controlplane/etcd.go` keeps creating the Secret through `ensureSecret` and
+`readyEtcd` as CP-020 says. When the Secret exists, is owned by the `ControlPlane` object, and its `tls.crt` is due, it
+reads the `Etcd` object without the check of `Ready`, takes the authority from `caCertificateRef` and
+`caPrivateKeyRef` of its status, issues a new certificate with `IssueClientCertificate` and the options above, and
+updates the Secret. When the `Etcd` object is gone or names no authority, it waits with a `RequeueError` of one
+minute. The Deployment of the API server holds the name of the Secret, not a hash of its contents, so its template does
+not change and no replica is replaced. The paragraph of the control plane plan that says that no Secret changes
+(CP-019) is revised accordingly.
+
+#### Tests with a short validity
+
+envtest gives the reconcilers a validity of one minute, so that a certificate becomes due 40 seconds after it was
+issued, and tests that a certificate valid for longer than the validity is due by restarting the manager with a
+validity of one hour over certificates issued for 365 days. Waiting is bounded by the timeouts of the tests, not by a
+fake clock: `pki` already takes a clock, but the fake etcd and the real TLS handshakes of ETCD-017 and ETCD-018 verify
+against the real time.
+
+The end-to-end test of #505 sets `--etcd-certificate-validity=10m` on the Deployment of the operator before it creates
+the `Etcd` object, and removes it at the end. The first certificates are then due after 6 minutes 40 seconds and
+expire after 10 minutes, so one test sees a replacement and the expiry of the replaced certificates in about twelve
+minutes. The test of CP-024 does the same in the end-to-end test of the control plane.
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -1307,6 +1563,15 @@ writing the status of the objects the operator creates.
 | ETCD-060 | envtest | The existing test of ETCD-060 gets cases that set `spec.dataDisk`, change its size, and remove it: each replaces every member. |
 | ETCD-102, ETCD-100, ETCD-101, ETCD-103, ETCD-104 | envtest | The existing test of the objects of a member gets a case for `data-<member>`, created by the test before the operator: no virtual machine is created for the member, the condition and the event name the claim, the operator continues once it is deleted, and removing the member leaves it in place. |
 | ETCD-136 | envtest | The existing test keeps its cases, which change the address without a comeback. ETCD-175 covers the exception. |
+| ETCD-190 | unit test and envtest | `pki` tests `WithBackdate` and `WithValidity` together. envtest records the time before and after each Secret is written and parses the client certificate and the certificates of three members: each starts five minutes before a moment in that interval and ends the validity after it, once with the default of 365 days and once with a validity given to the reconcilers. The authority and `peer-<name>` still end ten years after they start. |
+| ETCD-191 | unit test | Runs `newFlagSet` and the check after parsing: no flag gives 8760h; `10m` and `720h` are accepted; `abc`, `9m59s`, and `-1h` make `run` return a status other than zero with `etcd-certificate-validity` in its error output. |
+| ETCD-192 | envtest | With a validity of one minute: within one minute after the client certificate becomes due, the Secret `api-client-<name>` holds another certificate and another key, of the same name and type, the references of the status are unchanged, and the `tls.Config` that the fake etcd client receives after that carries the new certificate. A second case restarts the manager with a validity of one hour over a certificate of 365 days: it is replaced at once (decision 60). A third case holds the Secret with a finalizer of the test and deletes the `Etcd` object: nothing is replaced (ETCD-198). |
+| ETCD-193, ETCD-197, ETCD-198 | envtest | With a validity of one minute and three members: within one minute after their certificates become due, each Secret `member-tls-<member>` holds new certificates for the address of the member, and the fake command runner receives `rotate-certificates.sh` for that member, as its user, with those files in the standard input; the script, run under a temporary root by the harness of `test/setupscript`, writes exactly the four files with their modes. The fake command runner fails the first installation of one member: the Secret keeps the new certificates, and the script is run again. An etcdadm member, made as in the test of ETCD-160, presents through the fake `ServingCertificate` a certificate that is due: the Secret is created, and the script runs as `fedora` for an earlier member. A member whose Secret is due before it is set up gets new certificates in its setup (ETCD-197). No script is recorded for a member that is not set up, that is removed, whose virtual machine was created again without a data disk, or of an `Etcd` object that is being deleted (ETCD-198). |
+| ETCD-193, ETCD-194, ETCD-195, ETCD-196 | end-to-end | The test of #505, with three members and `--etcd-certificate-validity=10m`: a Pod runs `etcdctl` once a second through the cluster Service with the client certificate it read at the start, writing a key and reading it back, and the test fails on the first failure (ETCD-195). Over SSH from a Pod, `systemctl show etcd.service -p MainPID -p NRestarts` of each member is read before and after; the member list with its identifiers and the UIDs of the virtual machines are compared; and `status.readyReplicas` is sampled every few seconds and never drops (ETCD-194). After the replacement, `openssl s_client` against port 2379 and port 2380 of each member shows the certificates of its Secret (ETCD-193). Once the replaced certificates have expired, the same check verifies against the authority at the current time and `MembersHealthy` is `True`; then etcd is restarted in one member, which is ready again within two minutes under the same identifier, which needs the peers to present their new peer certificates (ETCD-196, ETCD-193). Data written before is read after (ETCD-195). |
+| ETCD-194 | envtest | During the replacements of the case of ETCD-193, the fake etcd client records no addition, removal, or promotion, the fake command runner records no setup, and the UIDs of the virtual machines and of the `EtcdNode` objects stay the same. |
+| ETCD-146 | envtest | The existing test also checks the commands of the replacement: no PEM block on a command line, and the keys only in the standard input. |
+| ETCD-014, ETCD-136 | envtest | The existing tests keep their cases with the default validity, under which nothing becomes due during a test. The cases of ETCD-192 and ETCD-193 cover the exceptions. |
+| ETCD-160 | envtest | The existing test runs with etcdadm members whose presented certificates are not due, and still records no command; the case of ETCD-193 covers the exception. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
 login on the console and the preconditions under "Background" are not verified automatically. The requirements on
@@ -1453,6 +1718,28 @@ Step 2 depends on step 1. Both need the setup without etcdadm of #501, because t
 and its certificates. Rotation (#504) also changes ETCD-136: whichever revision comes second keeps the exception of
 ETCD-175.
 
+Issue #504 revised this specification for the rotation of certificates (decisions 57 to 74), and CP-015, CP-019,
+and CP-024 of the control plane specification with it. Issue #505 implements it after both pull requests of #501, in
+two pull requests:
+
+1. **The validity, the flag, and the client certificates.** The tests of ETCD-190 for the client certificate,
+   ETCD-191, ETCD-192, the client certificate part of ETCD-198, and CP-024, with its end-to-end test, first. Then
+   `WithBackdate`, `IsDue`, `DueAt`, the flag, the replacement of the client certificate of ETCD-011, and the one of
+   CP-015. A change file of the kind `Added` that names the flag and its default, says that the client certificates
+   are replaced before they expire without a restart, and that the certificates of earlier versions are replaced once
+   after the upgrade. No API change and no permission change.
+2. **The certificates of members.** The tests of ETCD-190 for members, ETCD-193 to ETCD-198, and of the revised
+   ETCD-146 and ETCD-160 first, with the end-to-end test of ETCD-193 to ETCD-196, which is the last exit criterion of
+   M2 that #505 names. Then `installedCertificateSerial`, `ServingCertificate`, the step `rotateMemberCertificates`,
+   the script, and the reissue before a setup. The pull request lists the internal API change. It also replaces the
+   certificates of an etcdadm member of a cluster that v0.1.0 created, by hand on the local dev machine, on Fedora
+   45, with a short validity, and records the result in its description, as #501 does for the upgrade. A change file
+   of the kind `Added` that says that the certificates of members, those that etcdadm issued included, are replaced
+   before they expire, without a restart. Sets the specification to `implemented`, unless another revision is open.
+
+The case of ETCD-197 for a member that comes back needs step 2 of #503; whichever of the two pull requests comes
+second claims it. Step 1 does not depend on #501, but waits for it, because both change `controllers/etcd/pki.go`.
+
 After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
 which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue
 of its own for the owner to request. Fedora 45, which the end-to-end tests use today, is the natural second
@@ -1492,10 +1779,28 @@ distribution.
   operator set up, and the reverse, is read from the code of etcdadm v0.1.5 and from ADR 0010, and shown only by the
   manual upgrade of #501. If they do not, ETCD-162 cannot hold, and the work stops and is reported.
 - **The validity of the certificates of etcdadm members.** etcdadm issues its certificates with the code of kubeadm,
-  which gives leaf certificates one year, not ten. This was not checked. If it is so, etcdadm members created by
-  v0.1.0 stop serving one year after they were created, which the rotation of #504 does not cover for certificates
-  that the operator did not issue. The manual upgrade of #501 reads the validity of an etcdadm member's certificate
-  and reports it.
+  which gives leaf certificates one year, not ten. The draft of #504 verified this in the source of etcdadm v0.1.5
+  (`certificateValidity` in `certs/pkiutil/pki_helpers.go`): etcdadm members created by v0.1.0 stop serving one year
+  after they were set up, unless they are replaced. ETCD-193 replaces their serving and peer certificates in place
+  (decision 62). The manual upgrade of #501 still reads the validity of an etcdadm member's certificate and reports
+  it.
+- **Replacing a file under a running etcd.** That etcd, the API server, and the operator pick up a replaced
+  certificate without a restart is read from their source and the documentation of etcd (see
+  [Rotating certificates](#rotating-certificates-etcd-190-to-etcd-198-cp-024)), not tried. The end-to-end test of #505
+  shows it for the version of the tests. If a member keeps presenting the old certificate, the work stops and is
+  reported, because ETCD-194 forbids the restart that would hide it.
+- **A handshake between two renames.** If ETCD-195 fails because a handshake sees a certificate and a key that do not
+  match, the fallback is one file per pair that holds both, which `tls.X509KeyPair` reads when `cert-file` and
+  `key-file` name the same file. That changes the files of ETCD-140 and the configuration of etcdadm members, so it
+  would be a revision of this specification.
+- **Versions of etcd before 3.2.** etcd reads its certificates for every connection only since 3.2.0. An `Etcd` object
+  that an earlier version accepted with a version before 3.2, which ETCD-130 no longer accepts for a new object, would
+  keep presenting the old certificate until etcd restarts. No such cluster is known, and the end-to-end tests never
+  ran one.
+- **The kubelet and the Secret volume of the API server.** That the kubelet updates the files of a Secret volume
+  within about two minutes is the documented behavior of Kubernetes, with its default sync period and cache. A
+  management cluster that changed those defaults to longer than a third of the validity would let the API server
+  present an expired certificate.
 - **Validation ratcheting.** ETCD-130 lets an unchanged version through only on a management cluster that applies
   the validation ratcheting of CRDs, on by default since Kubernetes 1.30. On an older one, every update of an object
   with a version outside the enumeration is rejected. No minimum Kubernetes version is specified for the management

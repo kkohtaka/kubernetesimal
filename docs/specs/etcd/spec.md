@@ -73,6 +73,8 @@ tests and the sample use, is named in the [plan](plan.md#the-reference-image), n
 - Unless the image contains etcd of the version of `spec.version` as ETCD-143 says, the image has `curl`, `tar` that
   can read an archive compressed with gzip, and `install`, `mktemp`, and `sha256sum` that behave as those of GNU
   coreutils, including `sha256sum -c`.
+- The image has `base64`, `install`, `mktemp`, and `mv` that behave as those of GNU coreutils, whether or not it
+  contains etcd. The replacement of the certificates of a member (ETCD-193) uses them.
 - When `spec.dataDisk` is set, the image has `blkid`, `mkfs.ext4`, and `mountpoint`, its kernel mounts ext4 file
   systems, and its udev creates the link `/dev/disk/by-id/virtio-<serial>` for a virtio disk that has a serial number.
 
@@ -135,6 +137,13 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
   internal object of the member, for the objects of a member. These are the entries that the operator sets when it
   creates the objects. An object without such an entry, such as one that a user created, is not owned by the
   operator, whatever its labels or contents.
+- The **validity** is the time for which the operator issues the client certificate of ETCD-011 and the serving and
+  peer certificates of members, as ETCD-190 says.
+- A certificate is **due** when less than a third of the validity is left until the end of its validity, or when the
+  end of its validity is more than the validity after the current time.
+- The **certificates of a member** are the serving and the peer certificate in its Secret `member-tls-<member>`. For
+  an etcdadm member that has no such Secret, it is the certificate that the member presents on port 2379. The
+  certificates of a member are due when one of them is due.
 
 ## Requirements
 
@@ -194,7 +203,7 @@ objects are in the namespace of that object.
 - **ETCD-013**: The status of the `Etcd` object names these Secrets and their keys in `caCertificateRef`,
   `caPrivateKeyRef`, `clientCertificateRef`, `clientPrivateKeyRef`, `sshPrivateKeyRef`, and `sshPublicKeyRef`.
 - **ETCD-014**: Once the Secrets of ETCD-010 to ETCD-012 exist, the operator does not change their contents, however
-  often the `Etcd` object is reconciled or changed.
+  often the `Etcd` object is reconciled or changed, except that it replaces the client certificate as ETCD-192 says.
 - **ETCD-015**: A member accepts client connections only from clients that present a certificate signed by the
   certificate authority of ETCD-010. A connection with the client certificate of ETCD-011 is accepted, and one
   without a certificate is refused.
@@ -495,9 +504,9 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   a cluster that was created before the upgrade the authority, the client certificate, and the certificate of
   `peer-<name>` still share it. ETCD-135 is about the certificates issued after the upgrade.
 - **ETCD-136**: Once a member is set up, the operator does not change its Secret `member-tls-<member>` for as long as
-  the member exists, except as ETCD-175 says, and deletes it with the member, unless it does not own it (ETCD-104).
-  When the address of a member that is not set up yet is no longer the address that its peer certificate names, the
-  operator issues the certificates of the Secret again before it sets the member up.
+  the member exists, except as ETCD-175, ETCD-193, and ETCD-197 say, and deletes it with the member, unless it does
+  not own it (ETCD-104). When the address of a member that is not set up yet is no longer the address that its peer
+  certificate names, the operator issues the certificates of the Secret again before it sets the member up.
 - **ETCD-137**: Neither the private key of the authority nor the private key of the client certificate of ETCD-011 is
   in the virtual machine or in the Secret `userdata-<member>` of a member that is not an etcdadm member. An etcdadm
   member keeps what the version that created it put there, also when the operator sets it up (ETCD-161), see the note
@@ -532,7 +541,7 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   set up, the member list of the cluster keeps exactly one entry for the member, and an etcd that already runs in its
   virtual machine keeps running without a restart.
 - **ETCD-146**: The private keys of ETCD-131 reach the virtual machine of a member only through the SSH connection of
-  ETCD-140, and are never part of the command line of a process in the virtual machine.
+  ETCD-140 or of ETCD-193, and are never part of the command line of a process in the virtual machine.
 
 ### Adding and removing members
 
@@ -557,7 +566,8 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
 
 - **ETCD-160**: When the operator is upgraded from a version that set up members with etcdadm, the etcdadm members are
   kept. No member is replaced or removed, no virtual machine is created again, and no command is run in the virtual
-  machine of a member that is set up, because of the upgrade. Their etcd keeps running as etcdadm set it up.
+  machine of a member that is set up, because of the upgrade. Their etcd keeps running as etcdadm set it up. Only
+  certificates that are due are replaced in them, as ETCD-193 says.
 - **ETCD-161**: An etcdadm member that was not set up when the operator was upgraded is set up as ETCD-131 to ETCD-146
   and ETCD-150 to ETCD-152 say, and becomes ready.
 - **ETCD-162**: In a cluster that has etcdadm members, every member that the operator adds after the upgrade, because
@@ -634,6 +644,66 @@ decided by the reclaim policy of its storage class, not by the operator.
 An etcdadm member and an earlier member have no data disk, because the versions that created them did not have
 `spec.dataDisk`. Setting `spec.dataDisk` on an `Etcd` object replaces every member by ETCD-060, so it is also how an
 existing cluster moves its data onto data disks.
+
+### Rotating certificates
+
+The operator replaces the leaf certificates of a cluster before they expire, without restarting etcd: the client
+certificate of ETCD-011, and the serving and peer certificates of every member, including an etcdadm member. A running
+etcd reads its certificate files again for every new connection, so it presents a replaced certificate from the next
+connection on. The authority of ETCD-010 is not replaced (see [Known limitations](#known-limitations)). The control
+plane specification replaces the etcd client certificate of the API server in the same way (CP-024).
+
+- **ETCD-190**: The client certificate of ETCD-011 and the serving and peer certificates of a member are valid from
+  five minutes before the time at which the operator issues them until the validity after that time. The validity is
+  365 days, unless the operator is started with the flag `--etcd-certificate-validity`, whose value is a duration in
+  the format of Go's `time.ParseDuration`, such as `720h`; the validity is then that duration. The authority of
+  ETCD-010 and the certificate of the Secret `peer-<name>` stay valid for ten years.
+- **ETCD-191**: When `--etcd-certificate-validity` is not a duration, or is less than ten minutes, the operator does not
+  start: it exits with a status other than zero, and its error names the flag.
+- **ETCD-192**: Within one minute after the client certificate in the Secret `api-client-<name>` becomes due, the
+  operator replaces `tls.crt` and `tls.key` of that Secret with a new certificate, as ETCD-011 and ETCD-190 say, and a
+  new private key. The Secret keeps its name and its type, the references of ETCD-013 stay as they are, and the
+  operator presents the new certificate in every connection to etcd that it opens from then on.
+- **ETCD-193**: Within one minute after the certificates of a member that is set up become due, the operator issues a
+  new serving and a new peer certificate for the member, with new private keys, as ETCD-132, ETCD-133, and ETCD-190
+  say, for the address of the member, and writes them into its Secret `member-tls-<member>`. For an etcdadm member that
+  has no such Secret, it creates the Secret as ETCD-131 says. It then installs them over SSH, as ETCD-092 allows and as
+  the user of ETCD-121 or ETCD-124, as `/etc/etcd/pki/server.crt`, `server.key`, `peer.crt`, and `peer.key` in the
+  virtual machine of the member, with the owners and the modes of ETCD-140. Within one minute after the Secret holds
+  the new certificates, while the SSH server of the member answers, the member presents the new serving certificate on
+  port 2379, and the new peer certificate on port 2380 and when it connects to the port 2380 of another member.
+  When the installation fails, the Secret keeps the new certificates, and the operator tries again.
+- **ETCD-194**: Replacing the client certificate or the certificates of a member restarts no etcd: the main process of
+  the unit `etcd.service` in the virtual machine of every member keeps its process identifier, and systemd counts no
+  restart of the unit. No member is added, removed, or replaced, no virtual machine is created again, the member list
+  does not change, and no member that is ready stops being ready, because of it.
+- **ETCD-195**: While the operator replaces certificates as ETCD-192 and ETCD-193 say, a client in the Kubernetes
+  cluster that runs `etcdctl` of the version of `spec.version` against the cluster Service once a second, each time
+  writing a new key and reading it back, with the client certificate that it read from the Secret `api-client-<name>`
+  when it started, succeeds every time, also after that certificate has been replaced and until it expires. Every key
+  that was written to the cluster before can be read from it afterwards.
+- **ETCD-196**: Once the certificates that the operator replaced have expired, and without a restart of etcd since the
+  replacement, every member answers a client that verifies its certificate as ETCD-016 says and presents the new
+  client certificate, and the condition `MembersHealthy` stays `True`. When etcd in the virtual machine of one member
+  is restarted after that, which makes the other members open new peer connections to it and it to them, the member is
+  ready again within two minutes, under the same name and member identifier.
+- **ETCD-197**: When the operator sets up a member, for the first time or again as ETCD-174 says, and the certificates
+  in its Secret `member-tls-<member>` are due, it issues them again, as ETCD-193 says, before it sets the member up. The
+  virtual machine of a member that is set up never gets certificates that are due at that time.
+- **ETCD-198**: The operator replaces no certificate of a member that is not set up, that is being removed, or whose
+  virtual machine was created again after it had started and has not been set up again (ETCD-177, ETCD-178), and no
+  certificate of an `Etcd` object that is being deleted. It runs no command in the virtual machine of such a member
+  for it, as ETCD-154 says for a member that is removed.
+
+Certificates that a version before this one issued were valid for ten years. They are due by the term "due", so after
+the upgrade the operator replaces each of them once, as ETCD-192 and ETCD-193 say, and ETCD-194 holds for that too.
+The certificates that etcdadm issued for an etcdadm member are valid for one year, so they are replaced once less
+than a third of the validity is left on them.
+
+A user notices a replacement that keeps failing only before a certificate expires by reading the log of the operator,
+or by comparing the end of the validity of the certificates in the Secrets with the current time. The status of the
+`Etcd` object says nothing about it until a certificate has expired. From then on, ETCD-017 and ETCD-018 make the
+condition `Ready` or `MembersHealthy` `False`, because the operator does not accept an expired certificate.
 
 ## API changes
 
@@ -749,6 +819,11 @@ spec:
     storageClassName: standard   # optional: the default storage class when unset
 ```
 
+ETCD-190 to ETCD-198 change no field of the `Etcd` kind. The validity is a flag of the operator,
+`--etcd-certificate-validity`, not a field, and the install manifests do not set it, so the default of 365 days
+applies. The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateSerial`, as the plan
+describes, which is not incompatible in the sense of `make api-check`.
+
 ## Permission changes
 
 Apart from ETCD-103, the operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
@@ -776,10 +851,13 @@ ETCD-172 to ETCD-180 need the operator to manage PersistentVolumeClaims. The `Et
 `update` nor `patch`, because a claim is never changed, and nothing on PersistentVolumes or storage classes. Deleting
 a VirtualMachineInstance in the phase `Failed` or `Succeeded` (ETCD-174) uses the verb `delete` that it has.
 
+ETCD-190 to ETCD-198 need no new permission: the `Etcd` and the `EtcdNode` controllers already create and update
+Secrets, and the certificates reach the virtual machines over SSH.
+
 ## Differences from the current behavior
 
-The code meets every requirement above but those of removing and upgrading members without etcdadm and of data disks,
-which the table names, and each of them is claimed by a test that passes.
+The code meets every requirement above but those of removing and upgrading members without etcdadm, of data disks,
+and of rotating certificates, which the table names, and each of them is claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
@@ -795,6 +873,7 @@ which the table names, and each of them is claimed by a test that passes.
 | ETCD-176 | The operator records no identifier of a member's entry in the member list. |
 | ETCD-179, ETCD-180 | No PersistentVolumeClaim exists for a member. |
 | ETCD-181 | No version with `spec.dataDisk` exists yet. |
+| ETCD-014, ETCD-136, ETCD-190 to ETCD-198 | Every certificate that the operator issues is valid for ten years and is never replaced. The operator has no flag `--etcd-certificate-validity`. |
 
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
 revised, on 2026-12-23 for issue #506, when `Etcd` got the boot image of the node pools, as the owner had decided on
@@ -812,6 +891,11 @@ ETCD-170 to ETCD-181 were added, and ETCD-006, ETCD-060, ETCD-102, ETCD-136, and
 names" revised, on 2026-12-25 for issue #502, when the data of members was specified to be kept on persistent disks, as
 decision D7 of the breakdown of M4 (#495) adopted, together with the rows of the table above. The requirements on an
 image and the preconditions were revised at the same time.
+
+ETCD-190 to ETCD-198 and the terms "validity", "due", and "certificates of a member" were added, and ETCD-014,
+ETCD-136, ETCD-146, and ETCD-160 revised, on 2026-12-25 for issue #504, when the leaf certificates of the etcd layer
+were specified to be replaced before they expire, as decision D6 of the breakdown of M4 (#495) adopted, together with
+the row of the table above. The requirements on an image were revised at the same time.
 
 The end-to-end tests of
 ETCD-023, ETCD-120, and ETCD-122 run on the reference image since 2026-12-22, when the end-to-end tests and the sample
@@ -855,8 +939,28 @@ on them staying this way.
   member.
 - An etcdadm member keeps the private key of the authority in its virtual machine and in the Secret that holds its
   cloud-init data until it is replaced, see the note under ETCD-163.
-- The certificates that the operator issues are valid for ten years and are never renewed. The certificates that
-  etcdadm issued for an etcdadm member are not renewed either.
+- The authority of ETCD-010 is valid for ten years and is never replaced. Once it has expired, no certificate that it
+  signed is accepted, and replacing the leaf certificates does not help. Authorities are rotated in M6, as decision D6
+  of the breakdown of M4 (#495) says.
+- A certificate that was replaced is not revoked: it is accepted until it expires, which is at least a third of the
+  validity after it was replaced. The same holds for a copy of a private key that someone took out of a Secret.
+- A client of a user that copied the client certificate out of the Secret `api-client-<name>` has to read it again
+  before the copy expires. One that reads it from a volume of the Secret gets the new one when the kubelet updates the
+  volume.
+- Certificates are replaced only while the operator runs, and those of a member only while its SSH server answers.
+  When that is not so for longer than a third of the validity, a certificate expires, and the members, the operator,
+  or the API server of a control plane stop accepting the one that presents it.
+- A replacement that keeps failing is seen only in the log of the operator, or by reading the end of the validity of
+  the certificates in the Secrets, until a certificate expires. Nothing in the status of the `Etcd` object or in an
+  event says so before.
+- The certificate of the Secret `peer-<name>` is valid for ten years and is never replaced. It is used for nothing.
+- In the virtual machine of an etcdadm member, the client certificates that etcdadm issued for `etcdctl` and for an
+  API server, `etcdctl-etcd-client.crt` and `apiserver-etcd-client.crt` in `/etc/etcd/pki/`, are not replaced, and
+  expire one year after the member was set up. The operator uses neither.
+- The serving certificate that etcdadm issued for an etcdadm member also names the addresses of the cluster Service
+  and of the member's Service. The certificate that replaces it names only what the serving certificate of ETCD-132
+  names, so a client that verifies such a member by the address of a Service no longer accepts it afterwards, as it
+  would not accept a member that replaced it.
 - etcd runs as `root` in the virtual machine of a member.
 - The cluster Service and a Service per member are of the type `NodePort`, so the etcd and SSH ports of every member
   are reachable on every node of the Kubernetes cluster.
@@ -898,7 +1002,7 @@ on them staying this way.
 ## Open questions
 
 None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
-overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, and for issue #502, decisions 42
-to 56. The owner decided that `Etcd` gets `spec.bootImage` next to
+overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, for issue #502, decisions 42
+to 56, and for issue #504, decisions 57 to 74. The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20). The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
 default user of the image is not created, on 2026-12-19 for issue #473 (decisions 18 and 19).
