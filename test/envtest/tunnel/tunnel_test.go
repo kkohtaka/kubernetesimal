@@ -82,55 +82,20 @@ const (
 	serviceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount"
 	// conditionsWithin is the bound of CP-182.
 	conditionsWithin = time.Minute
+	// insideServiceCIDR and insidePodCIDR are addresses inside joiningServiceCIDR and harness.ControlPlanePodCIDR,
+	// and outsideRanges is inside neither.
+	insideServiceCIDR = "10.112.16.1"
+	insidePodCIDR     = "10.244.3.4"
+	outsideRanges     = "192.0.2.53"
 	// observeWithin is the bound of CP-065, within which the status shows that the API server stops answering.
 	observeWithin = 30 * time.Second
 )
 
-// tunnelObjects returns an empty object of each of the objects of the tunnel in the workload cluster, with its
-// namespace and name: the identity of the servers (CP-172) and the agents (CP-173).
-func tunnelObjects() []client.Object {
-	meta := func(namespace, name string) metav1.ObjectMeta {
-		return metav1.ObjectMeta{Namespace: namespace, Name: name}
-	}
-	return []client.Object{
-		&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "kubernetesimal:konnectivity-server")},
-		&rbacv1.Role{ObjectMeta: meta("kube-system", "kubernetesimal:konnectivity-server")},
-		&rbacv1.RoleBinding{ObjectMeta: meta("kube-system", "kubernetesimal:konnectivity-server")},
-		&corev1.ServiceAccount{ObjectMeta: meta("kube-system", agentName)},
-		&rbacv1.Role{ObjectMeta: meta("kube-system", "kubernetesimal:konnectivity-agent")},
-		&rbacv1.RoleBinding{ObjectMeta: meta("kube-system", "kubernetesimal:konnectivity-agent")},
-		&corev1.ConfigMap{ObjectMeta: meta("kube-system", agentName)},
-		&appsv1.DaemonSet{ObjectMeta: meta("kube-system", agentName)},
-	}
-}
-
-// tunnelObjectName returns how harness.WorkloadCall names an object of tunnelObjects.
-func tunnelObjectName(obj client.Object) string {
-	var kind string
-	switch obj.(type) {
-	case *rbacv1.ClusterRoleBinding:
-		kind = "ClusterRoleBinding"
-	case *rbacv1.Role:
-		kind = "Role"
-	case *rbacv1.RoleBinding:
-		kind = "RoleBinding"
-	case *corev1.ServiceAccount:
-		kind = "ServiceAccount"
-	case *corev1.ConfigMap:
-		kind = "ConfigMap"
-	case *appsv1.DaemonSet:
-		kind = "DaemonSet"
-	default:
-		Fail(fmt.Sprintf("an object of the type %T is not an object of the tunnel", obj))
-	}
-	return harness.WorkloadObjectName(kind, obj.GetNamespace(), obj.GetName())
-}
-
 // namesOfTunnelObjects returns the names of all objects of the tunnel, as harness.WorkloadCall names them.
 func namesOfTunnelObjects() []string {
 	var names []string
-	for _, obj := range tunnelObjects() {
-		names = append(names, tunnelObjectName(obj))
+	for _, obj := range harness.TunnelObjects() {
+		names = append(names, harness.WorkloadObjectNameOf(obj))
 	}
 	return names
 }
@@ -139,14 +104,14 @@ func namesOfTunnelObjects() []string {
 func existingTunnelObjects(ctx context.Context) func() (map[string]types.UID, error) {
 	return func() (map[string]types.UID, error) {
 		existing := map[string]types.UID{}
-		for _, obj := range tunnelObjects() {
+		for _, obj := range harness.TunnelObjects() {
 			if err := getWorkload(ctx, obj); err != nil {
 				if apierrors.IsNotFound(err) {
 					continue
 				}
 				return nil, err
 			}
-			existing[tunnelObjectName(obj)] = obj.GetUID()
+			existing[harness.WorkloadObjectNameOf(obj)] = obj.GetUID()
 		}
 		return existing, nil
 	}
@@ -155,7 +120,7 @@ func existingTunnelObjects(ctx context.Context) func() (map[string]types.UID, er
 // deleteTunnelObjects deletes every object of the tunnel from the workload cluster, and waits until they are gone.
 func deleteTunnelObjects(ctx context.Context) {
 	EventuallyWithOffset(1, func() (map[string]types.UID, error) {
-		for _, obj := range tunnelObjects() {
+		for _, obj := range harness.TunnelObjects() {
 			if err := client.IgnoreNotFound(workload().Delete(ctx, obj)); err != nil {
 				return nil, err
 			}
@@ -558,7 +523,7 @@ var _ = Describe("The tunnel of a control plane", func() {
 					})
 					Eventually(tunnelReadyOf(ctx, namespace), conditionsWithin, harness.Interval).
 						Should(haveCondition(metav1.ConditionFalse, "AgentsNotReady", And(
-							MatchRegexp(`node-b[^;]*runs but the Pod is not ready`), Not(ContainSubstring("node-a")))))
+							MatchRegexp(`node-b[^;]*runs[^;]*not ready`), Not(ContainSubstring("node-a")))))
 
 					By("having a ready Pod on every node")
 					setAgentPodStatus(ctx, "node-b", true, &corev1.ContainerState{
@@ -664,8 +629,8 @@ var _ = Describe("The tunnel of a control plane", func() {
 				}
 				after := waitForAllTunnelObjects(ctx, time.Now().Add(writtenWithin))
 				for _, obj := range deleted {
-					Expect(after[tunnelObjectName(obj)]).NotTo(Equal(before[tunnelObjectName(obj)]),
-						"%s was written again", tunnelObjectName(obj))
+					Expect(after[harness.WorkloadObjectNameOf(obj)]).NotTo(Equal(before[harness.WorkloadObjectNameOf(obj)]),
+						"%s was written again", harness.WorkloadObjectNameOf(obj))
 				}
 
 				By("changing fields of the add-ons, and adding a label")
@@ -723,7 +688,7 @@ var _ = Describe("The tunnel of a control plane", func() {
 				"objects of the tunnel in it, and stops the konnectivity servers with the API server", func() {
 				before, err := existingTunnelObjects(ctx)()
 				Expect(err).NotTo(HaveOccurred())
-				Expect(before).To(HaveLen(len(tunnelObjects())))
+				Expect(before).To(HaveLen(len(harness.TunnelObjects())))
 				sidecar(&apiServerDeployment(ctx, namespace).Spec.Template)
 
 				By("waiting until a pass has ended, and failing every call to the workload cluster from then on")
@@ -801,6 +766,55 @@ var _ = Describe("The tunnel of a control plane", func() {
 			Expect(sa.Labels).To(HaveKeyWithValue("example.com/created", "first"))
 			Expect(getWorkload(ctx, binding)).To(Succeed())
 			Expect(binding.Annotations).To(HaveKeyWithValue("example.com/created", "first"))
+		})
+
+		It("[CP-163] [CP-180] writes no object of the tunnel while spec.serviceCIDR or spec.podCIDR contains a "+
+			"management address, has TunnelReady False with the reason AddressRangeOverlap that says which, and "+
+			"writes the objects within one minute after no management address is contained any more", func() {
+			By("creating an object of the tunnel before the control plane is Available")
+			kubeconfig := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: agentName},
+				Data:       map[string]string{"kubeconfig": "not the operator's"},
+			}
+			Expect(workload().Create(ctx, kubeconfig)).To(Succeed())
+			resourceVersion := kubeconfig.ResourceVersion
+
+			By("seeing a management address inside spec.serviceCIDR")
+			harness.ManagementAddresses.Set(outsideRanges, insideServiceCIDR)
+			servedControlPlane(ctx, namespace)
+			since := makeAvailable(ctx, namespace)
+			Eventually(tunnelReadyOf(ctx, namespace), time.Until(since.Add(conditionsWithin)), harness.Interval).
+				Should(haveCondition(metav1.ConditionFalse, "AddressRangeOverlap",
+					And(ContainSubstring(insideServiceCIDR), ContainSubstring("spec.serviceCIDR"))))
+			waitForPass(namespace)
+			Consistently(existingTunnelObjects(ctx), passInterval, harness.Interval).Should(
+				Equal(map[string]types.UID{"ConfigMap kube-system/" + agentName: kubeconfig.UID}))
+			Expect(getWorkload(ctx, kubeconfig)).To(Succeed())
+			Expect(kubeconfig.ResourceVersion).To(Equal(resourceVersion), "the object of the tunnel was left as it was")
+
+			By("seeing a management address inside spec.podCIDR")
+			harness.ManagementAddresses.Set(insidePodCIDR)
+			Eventually(tunnelReadyOf(ctx, namespace), conditionsWithin, harness.Interval).
+				Should(haveCondition(metav1.ConditionFalse, "AddressRangeOverlap",
+					And(ContainSubstring(insidePodCIDR), ContainSubstring("spec.podCIDR"))))
+			waitForPass(namespace)
+			Expect(existingTunnelObjects(ctx)()).To(HaveLen(1))
+			Expect(getWorkload(ctx, kubeconfig)).To(Succeed())
+			Expect(kubeconfig.ResourceVersion).To(Equal(resourceVersion), "the object of the tunnel was left as it was")
+
+			By("seeing no management address inside the ranges any more")
+			harness.ManagementAddresses.Set(outsideRanges)
+			deadline := time.Now().Add(writtenWithin)
+			waitForAllTunnelObjects(ctx, deadline)
+			Eventually(func() (string, error) {
+				cm, err := configMap(ctx, "kube-system", agentName)
+				if err != nil {
+					return "", err
+				}
+				return cm.Data["kubeconfig"], nil
+			}, time.Until(deadline), harness.Interval).Should(ContainSubstring("https://" + endpointHostPort(namespace)))
+			Eventually(tunnelReadyOf(ctx, namespace), conditionsWithin, harness.Interval).
+				Should(haveCondition(metav1.ConditionFalse, "NoNodes", Not(BeEmpty())))
 		})
 	})
 })

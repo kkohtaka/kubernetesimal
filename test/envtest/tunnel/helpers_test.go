@@ -283,7 +283,7 @@ func configMap(ctx context.Context, namespace, name string) (*corev1.ConfigMap, 
 // deleteObjectsForJoining deletes every object for joining from the workload cluster, and waits until they are gone.
 func deleteObjectsForJoining(ctx context.Context) {
 	EventuallyWithOffset(1, func() (map[string]types.UID, error) {
-		for _, obj := range objectsForJoining() {
+		for _, obj := range harness.ObjectsForJoining() {
 			if err := client.IgnoreNotFound(workload().Delete(ctx, obj)); err != nil {
 				return nil, err
 			}
@@ -396,45 +396,19 @@ func servingCertificateOf(ctx context.Context, namespace string) tls.Certificate
 	return certificate
 }
 
-// objectsForJoining returns an empty object of each of the objects for joining, with its namespace and name.
-func objectsForJoining() []client.Object {
-	named := func(obj client.Object, namespace, name string) client.Object {
-		obj.SetNamespace(namespace)
-		obj.SetName(name)
-		return obj
-	}
-	return []client.Object{
-		named(&corev1.ConfigMap{}, "kube-public", "cluster-info"),
-		named(&rbacv1.Role{}, "kube-public", "kubeadm:bootstrap-signer-clusterinfo"),
-		named(&rbacv1.RoleBinding{}, "kube-public", "kubeadm:bootstrap-signer-clusterinfo"),
-		named(&corev1.ConfigMap{}, "kube-system", "kubeadm-config"),
-		named(&rbacv1.Role{}, "kube-system", "kubeadm:nodes-kubeadm-config"),
-		named(&rbacv1.RoleBinding{}, "kube-system", "kubeadm:nodes-kubeadm-config"),
-		named(&corev1.ConfigMap{}, "kube-system", "kubelet-config"),
-		named(&rbacv1.Role{}, "kube-system", "kubeadm:kubelet-config"),
-		named(&rbacv1.RoleBinding{}, "kube-system", "kubeadm:kubelet-config"),
-		named(&rbacv1.ClusterRoleBinding{}, "", "kubeadm:kubelet-bootstrap"),
-		named(&rbacv1.ClusterRoleBinding{}, "", "kubeadm:node-autoapprove-bootstrap"),
-		named(&rbacv1.ClusterRoleBinding{}, "", "kubeadm:node-autoapprove-certificate-rotation"),
-		named(&rbacv1.ClusterRole{}, "", "kubeadm:get-nodes"),
-		named(&rbacv1.ClusterRoleBinding{}, "", "kubeadm:get-nodes"),
-		named(&rbacv1.ClusterRoleBinding{}, "", "kubernetesimal:apiserver-kubelet-client"),
-	}
-}
-
 // existingObjectsForJoining returns a function that returns the UID of each object for joining that exists, by its
 // name.
 func existingObjectsForJoining(ctx context.Context) func() (map[string]types.UID, error) {
 	return func() (map[string]types.UID, error) {
 		existing := map[string]types.UID{}
-		for _, obj := range objectsForJoining() {
+		for _, obj := range harness.ObjectsForJoining() {
 			if err := getWorkload(ctx, obj); err != nil {
 				if apierrors.IsNotFound(err) {
 					continue
 				}
 				return nil, err
 			}
-			existing[nameOf(obj)] = obj.GetUID()
+			existing[harness.WorkloadObjectNameOf(obj)] = obj.GetUID()
 		}
 		return existing, nil
 	}
@@ -444,7 +418,7 @@ const (
 	// joiningFieldManager is the field manager under which the operator writes into a workload cluster.
 	joiningFieldManager = "kubernetesimal-controlplane-reconciler"
 	// joiningServiceCIDR is spec.serviceCIDR of the control planes of these tests.
-	joiningServiceCIDR = "10.112.16.0/20"
+	joiningServiceCIDR = harness.WorkloadServiceCIDR
 	// writtenWithin is the time within which CP-154 says that the objects for joining are written.
 	writtenWithin = time.Minute
 	// passInterval is longer than the time between two passes of the operator over a control plane that is
@@ -466,27 +440,4 @@ func writesFor(namespace string) []harness.WorkloadCall {
 		}
 	}
 	return writes
-}
-
-// nameOf returns how harness.WorkloadCall names an object of objectsForJoining.
-func nameOf(obj client.Object) string {
-	return harness.WorkloadObjectName(kindOf(obj), obj.GetNamespace(), obj.GetName())
-}
-
-// kindOf returns the kind of an object of objectsForJoining.
-func kindOf(obj client.Object) string {
-	switch obj.(type) {
-	case *corev1.ConfigMap:
-		return "ConfigMap"
-	case *rbacv1.Role:
-		return "Role"
-	case *rbacv1.RoleBinding:
-		return "RoleBinding"
-	case *rbacv1.ClusterRole:
-		return "ClusterRole"
-	case *rbacv1.ClusterRoleBinding:
-		return "ClusterRoleBinding"
-	}
-	Fail(fmt.Sprintf("an object of the type %T is not an object for joining", obj))
-	return ""
 }
