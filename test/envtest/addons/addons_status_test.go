@@ -210,17 +210,28 @@ func deletePod(ctx context.Context, name string) {
 	}}, client.GracePeriodSeconds(0))).To(Succeed())
 }
 
-// eventuallyAddonsReady waits, for at most one minute, until the condition AddonsReady matches, and checks that the
-// condition Available stays True and that the conditions are well formed.
+// eventuallyAddonsReady waits, for at most one minute, until the condition AddonsReady matches and every condition
+// has observed the generation of the object, and checks that the condition Available stays True and that the
+// conditions are well formed.
+//
+// The operator writes spec.controlPlaneEndpoint in a pass whose status still names the generation that the pass acted
+// on (CP-064), so the conditions name the new generation only from the next pass on.
 func eventuallyAddonsReady(ctx context.Context, namespace string, matcher OmegaMatcher) *metav1.Condition {
-	var condition *metav1.Condition
-	EventuallyWithOffset(1, func() (*metav1.Condition, error) {
+	var (
+		condition *metav1.Condition
+		cp        *kubernetesimalv1alpha1.ControlPlane
+	)
+	EventuallyWithOffset(1, func(g Gomega) {
 		var err error
-		condition, err = addonsReadyOf(ctx, namespace)()
-		return condition, err
-	}, writtenWithin, harness.Interval).Should(matcher)
-	cp, err := controlPlaneOf(ctx, namespace, "first")()
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		cp, err = controlPlaneOf(ctx, namespace, "first")()
+		g.Expect(err).NotTo(HaveOccurred())
+		condition = meta.FindStatusCondition(cp.Status.Conditions,
+			kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady)
+		g.Expect(condition).To(matcher)
+		for _, c := range cp.Status.Conditions {
+			g.Expect(c.ObservedGeneration).To(Equal(cp.Generation), c.Type)
+		}
+	}, writtenWithin, harness.Interval).Should(Succeed())
 	conditions := expectWellFormedConditions(cp)
 	ExpectWithOffset(1, conditions[kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable].Status).
 		To(Equal(metav1.ConditionTrue), "AddonsReady does not change the condition Available")

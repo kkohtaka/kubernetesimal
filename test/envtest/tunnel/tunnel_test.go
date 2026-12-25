@@ -554,9 +554,16 @@ var _ = Describe("The tunnel of a control plane", func() {
 					}
 					Expect(named).To(Equal(10), "the message names %d nodes: %s", named, condition.Message)
 
-					By("checking the condition as CP-064 says")
-					cp, err := controlPlaneOf(ctx, namespace, "first")()
-					Expect(err).NotTo(HaveOccurred())
+					By("checking the condition as CP-064 says, once every condition has observed the generation")
+					var cp *kubernetesimalv1alpha1.ControlPlane
+					Eventually(func(g Gomega) {
+						var err error
+						cp, err = controlPlaneOf(ctx, namespace, "first")()
+						g.Expect(err).NotTo(HaveOccurred())
+						for _, c := range cp.Status.Conditions {
+							g.Expect(c.ObservedGeneration).To(Equal(cp.Generation), c.Type)
+						}
+					}, conditionsWithin, harness.Interval).Should(Succeed())
 					Expect(expectWellFormedConditions(cp)).To(HaveKey(tunnelReady))
 				})
 
