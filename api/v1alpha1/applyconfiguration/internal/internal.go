@@ -515,6 +515,157 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: replicas
       type:
         scalar: numeric
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNode
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSpec
+    - name: status
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeStatus
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeDeployment
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeDeploymentSpec
+    - name: status
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeDeploymentStatus
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeDeploymentSpec
+  map:
+    fields:
+    - name: replicas
+      type:
+        scalar: numeric
+      default: 1
+    - name: revisionHistoryLimit
+      type:
+        scalar: numeric
+    - name: template
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeTemplateSpec
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeDeploymentStatus
+  map:
+    fields:
+    - name: collisionCount
+      type:
+        scalar: numeric
+    - name: observedGeneration
+      type:
+        scalar: numeric
+    - name: readyReplicas
+      type:
+        scalar: numeric
+    - name: replicas
+      type:
+        scalar: numeric
+    - name: revision
+      type:
+        scalar: numeric
+    - name: updatedReplicas
+      type:
+        scalar: numeric
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSet
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSetSpec
+    - name: status
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSetStatus
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSetSpec
+  map:
+    fields:
+    - name: replicas
+      type:
+        scalar: numeric
+      default: 1
+    - name: template
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeTemplateSpec
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSetStatus
+  map:
+    fields:
+    - name: observedGeneration
+      type:
+        scalar: numeric
+    - name: readyReplicas
+      type:
+        scalar: numeric
+    - name: replicas
+      type:
+        scalar: numeric
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSpec
+  map:
+    fields:
+    - name: bootImage
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.BootImage
+    - name: controlPlaneRef
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalControlPlaneReference
+    - name: sshPrivateKeyRef
+      type:
+        namedType: io.k8s.api.core.v1.SecretKeySelector
+    - name: sshPublicKeyRef
+      type:
+        namedType: io.k8s.api.core.v1.SecretKeySelector
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeStatus
+  map:
+    fields:
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: userDataRef
+      type:
+        namedType: io.k8s.api.core.v1.LocalObjectReference
+    - name: virtualMachineInstanceRef
+      type:
+        namedType: io.k8s.api.core.v1.LocalObjectReference
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeTemplateSpec
+  map:
+    fields:
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeSpec
 - name: io.k8s.api.core.v1.LocalObjectReference
   map:
     fields:
