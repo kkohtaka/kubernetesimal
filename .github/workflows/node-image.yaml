@@ -218,7 +218,7 @@ jobs:
             "$(cat "${RUNNER_TEMP}/tested/tag")")
           echo "reference=${reference}" >> "$GITHUB_OUTPUT"
           echo "digest=${reference##*@}" >> "$GITHUB_OUTPUT"
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
         if: ${{ steps.tested.outcome == 'success' }}
       - name: Sign the published digest
         if: ${{ steps.tested.outcome == 'success' }}
