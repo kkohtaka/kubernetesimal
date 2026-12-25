@@ -51,12 +51,12 @@ import (
 // The tests read the Secrets as a user can: they parse the certificates and the keys, verify the certificates with
 // crypto/x509 against the authority that the requirement names, and load the kubeconfigs with client-go.
 
-// suffixes are the suffixes of the names of the Secrets of CP-010 to CP-014, CP-016, CP-017, and CP-140. CP-141 makes
-// the Secret of CP-140 one of the Secrets that CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104 name, so every test
-// that goes through these suffixes covers it as well.
+// suffixes are the suffixes of the names of the Secrets of CP-010 to CP-014, CP-016, CP-017, CP-140, and CP-170.
+// CP-141 and CP-170 make the Secrets of CP-140 and CP-170 two of the Secrets that CP-018, CP-019, CP-090, CP-091, and
+// CP-100 to CP-104 name, so every test that goes through these suffixes covers them as well.
 var suffixes = []string{
 	"-ca", "-proxy", "-sa", "-apiserver-tls", "-front-proxy-client", "-controller-manager", "-scheduler",
-	"-apiserver-kubelet-client",
+	"-apiserver-kubelet-client", "-konnectivity-server",
 }
 
 // keyPairOf parses the certificate and the private key of a Secret of the type kubernetes.io/tls, and checks that
@@ -389,7 +389,16 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		expectComponentKubeconfig("-scheduler", "system:kube-scheduler")
 	})
 
-	It("[CP-018] [CP-141] gives every certificate of two control planes a serial number of its own", func() {
+	It("[CP-170] creates the kubeconfig of the konnectivity servers in the Secret <name>-konnectivity-server, of the "+
+		"type Opaque, whose client certificate has no organization", func() {
+		expectComponentKubeconfig("-konnectivity-server", "system:konnectivity-server")
+		kubeconfig := secret("first-konnectivity-server")
+		Expect(kubeconfig.Type).To(Equal(corev1.SecretTypeOpaque))
+		_, _, certificate := kubeconfigOf(kubeconfig)
+		Expect(certificate.Subject.Organization).To(BeEmpty())
+	})
+
+	It("[CP-018] [CP-141] [CP-170] gives every certificate of two control planes a serial number of its own", func() {
 		harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
 		harness.NewControlPlane(ctx, namespace, "second", "etcd", serviceCIDR)
 
@@ -402,8 +411,8 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 				}
 			}
 		}
-		// Two authorities, the serving certificate, and four client certificates of each control plane.
-		Expect(certificates).To(HaveLen(14))
+		// Two authorities, the serving certificate, and five client certificates of each control plane.
+		Expect(certificates).To(HaveLen(16))
 
 		By("comparing their serial numbers")
 		serials := map[string]bool{}
@@ -414,7 +423,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		}
 	})
 
-	It("[CP-019] [CP-141] does not change the Secrets once they exist, however often the object is reconciled or changed",
+	It("[CP-019] [CP-141] [CP-170] does not change the Secrets once they exist, however often the object is reconciled or changed",
 		func() {
 			cp := harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
 			before := map[string]*corev1.Secret{}

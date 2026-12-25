@@ -285,7 +285,7 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 	}
 	cases := []conflictCase{
 		secretCase("-ca", "first-apiserver-tls", "first-controller-manager", "first-scheduler", "first-kubeconfig",
-			"first-apiserver-kubelet-client"),
+			"first-apiserver-kubelet-client", "first-konnectivity-server"),
 		secretCase("-proxy", "first-front-proxy-client"),
 		secretCase("-sa"),
 		secretCase("-apiserver-tls"),
@@ -294,7 +294,11 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 		secretCase("-controller-manager"),
 		secretCase("-scheduler"),
 		secretCase("-apiserver-kubelet-client"),
+		secretCase("-konnectivity-server"),
 		secretCase(kubeconfigSuffix),
+		// The egress configuration of the API server is one of the objects that run the components (CP-171), which
+		// the specification counts among the objects with expected names without naming them.
+		secretCase("-egress-selector"),
 		{
 			object:  func(namespace string) *foreignObject { return foreignService(namespace, "first-apiserver") },
 			needing: []string{"first-kubeconfig"},
@@ -309,10 +313,13 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 	for _, c := range cases {
 		described := c.object("")
 		description := fmt.Sprintf("the %s %s", described.kind, described.obj.GetName())
-		// CP-141 makes the Secret of CP-140 one of the objects with expected names of CP-100 to CP-104.
+		// CP-141 and CP-170 make the Secrets of CP-140 and CP-170 objects with expected names of CP-100 to CP-104.
 		claims := ""
-		if described.obj.GetName() == "first-apiserver-kubelet-client" {
+		switch described.obj.GetName() {
+		case "first-apiserver-kubelet-client":
 			claims = " [CP-141]"
+		case "first-konnectivity-server":
+			claims = " [CP-170]"
 		}
 
 		It(fmt.Sprintf("[CP-100] [CP-101] [CP-102] [CP-103]%s leaves %s alone while it is not owned, reports it, and "+

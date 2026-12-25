@@ -55,12 +55,12 @@ import (
 // apiServerSuffix is the suffix of the names of the Service of CP-050 and of the Deployment of the API server.
 const apiServerSuffix = "-apiserver"
 
-// apiServerDeployment waits until the Deployment of the API server of a control plane exists, and returns it.
-func apiServerDeployment(ctx context.Context, namespace, name string) *appsv1.Deployment {
+// apiServerDeployment waits until the Deployment of the API server of the control plane first exists, and returns it.
+func apiServerDeployment(ctx context.Context, namespace string) *appsv1.Deployment {
 	var deployment appsv1.Deployment
 	EventuallyWithOffset(1, func() error {
 		return harness.K8sClient.Get(
-			ctx, types.NamespacedName{Namespace: namespace, Name: name + apiServerSuffix}, &deployment)
+			ctx, types.NamespacedName{Namespace: namespace, Name: "first" + apiServerSuffix}, &deployment)
 	}, harness.Timeout, harness.Interval).Should(Succeed())
 	return &deployment
 }
@@ -200,7 +200,7 @@ var _ = Describe("The API server of a control plane", func() {
 		BeforeEach(func() {
 			e = readyEtcd(ctx, namespace)
 			harness.NewControlPlane(ctx, namespace, "first", e.Name, serviceCIDR)
-			deployment := apiServerDeployment(ctx, namespace, "first")
+			deployment := apiServerDeployment(ctx, namespace)
 			template = &deployment.Spec.Template
 			container = apiServerContainer(template)
 			flags = flagsOf(container)
@@ -259,15 +259,24 @@ var _ = Describe("The API server of a control plane", func() {
 			harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, serviceCIDR)
 		})
 
-		It("[CP-050] creates the Service <name>-apiserver of the type ClusterIP with the port https on 6443, without "+
-			"a node port or an external address", func() {
+		It("[CP-050] [CP-171] creates the Service <name>-apiserver of the type ClusterIP with the port https on 6443 "+
+			"and the port konnectivity on 8132, without a node port or an external address", func() {
 			Eventually(apiServerService(ctx, namespace), harness.Timeout, harness.Interval).Should(And(
 				HaveField("Spec.Type", corev1.ServiceTypeClusterIP),
-				HaveField("Spec.Ports", ConsistOf(And(
-					HaveField("Name", "https"),
-					HaveField("Port", int32(6443)),
-					HaveField("NodePort", int32(0)),
-				))),
+				HaveField("Spec.Ports", ConsistOf(
+					And(
+						HaveField("Name", "https"),
+						HaveField("Port", int32(6443)),
+						HaveField("NodePort", int32(0)),
+					),
+					And(
+						HaveField("Name", "konnectivity"),
+						HaveField("Port", int32(8132)),
+						HaveField("Protocol", corev1.ProtocolTCP),
+						HaveField("TargetPort.IntVal", int32(8132)),
+						HaveField("NodePort", int32(0)),
+					),
+				)),
 				HaveField("Spec.ExternalIPs", BeEmpty()),
 				HaveField("Spec.LoadBalancerIP", BeEmpty()),
 				HaveField("Spec.ExternalName", BeEmpty()),

@@ -306,7 +306,7 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 			Should(Equal(before))
 	})
 
-	It("[CP-020] [CP-141] waits for the Etcd object to exist and to be ready before it issues the etcd client "+
+	It("[CP-020] [CP-141] [CP-170] waits for the Etcd object to exist and to be ready before it issues the etcd client "+
 		"certificate, and goes on within one minute without a change to the ControlPlane object", func() {
 		etcdName := "etcd-" + namespace // The name that harness.NewEtcd gives the Etcd object.
 		harness.NewControlPlane(ctx, namespace, "first", etcdName, serviceCIDR)

@@ -191,7 +191,7 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 		BeforeEach(func() {
 			e = readyEtcd(ctx, namespace)
 			harness.NewControlPlane(ctx, namespace, "first", e.Name, "10.96.0.0/16")
-			apiServer = &apiServerDeployment(ctx, namespace, "first").Spec.Template
+			apiServer = &apiServerDeployment(ctx, namespace).Spec.Template
 			controllerManager = &componentDeployment(ctx, namespace, "-controller-manager").Spec.Template
 		})
 

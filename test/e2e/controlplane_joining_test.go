@@ -741,7 +741,7 @@ exec openssl s_server -accept %d -cert /tmp/kubelet.crt -key /tmp/kubelet.key -C
 // verifyKubeletClient verifies CP-142.
 func verifyKubeletClient(t *testing.T, c controlPlaneClients) {
 	t.Helper()
-	address := startStandInKubelet(t)
+	address := c.kubelet
 
 	// A node whose internal address is the stand-in kubelet, with a host name that cannot be resolved before it and
 	// an external address that nothing answers at, so that only the internal address leads to the stand-in.

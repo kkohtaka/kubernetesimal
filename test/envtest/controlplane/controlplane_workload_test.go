@@ -632,7 +632,10 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 
 		It("[CP-191] has an entry of the operator in metadata.managedFields of the objects of the control plane in "+
 			"the workload cluster and of no other object of it, and writes no other object", func() {
+			// The objects of the control plane in the workload cluster are the objects for joining and the add-on
+			// objects, of kube-proxy and CoreDNS and of the tunnel.
 			objectsOfTheControlPlane := append(namesOfObjectsForJoining(), namesOfAddonObjects()...)
+			objectsOfTheControlPlane = append(objectsOfTheControlPlane, namesOfTunnelObjects()...)
 
 			By("letting the operator write objects again")
 			Expect(workload().Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
@@ -643,6 +646,7 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			}})).To(Succeed())
 			waitForAllObjectsForJoining(ctx, time.Now().Add(writtenWithin))
 			waitForAllAddonObjects(ctx, time.Now().Add(writtenWithin))
+			waitForAllTunnelObjects(ctx, time.Now().Add(writtenWithin))
 			waitForPass(namespace)
 
 			// An object that the operator writes with no field of its own, such as a ServiceAccount of the add-ons,
