@@ -70,6 +70,21 @@ func AddonObjects() []client.Object {
 	}
 }
 
+// TunnelObjects returns an empty object of each add-on object of the tunnel in a workload cluster, the identity of the
+// konnectivity servers (CP-172) and the agents (CP-173), with its namespace and name.
+func TunnelObjects() []client.Object {
+	return []client.Object{
+		named(&rbacv1.ClusterRoleBinding{}, "", "kubernetesimal:konnectivity-server"),
+		named(&rbacv1.Role{}, "kube-system", "kubernetesimal:konnectivity-server"),
+		named(&rbacv1.RoleBinding{}, "kube-system", "kubernetesimal:konnectivity-server"),
+		named(&corev1.ServiceAccount{}, "kube-system", "konnectivity-agent"),
+		named(&rbacv1.Role{}, "kube-system", "kubernetesimal:konnectivity-agent"),
+		named(&rbacv1.RoleBinding{}, "kube-system", "kubernetesimal:konnectivity-agent"),
+		named(&corev1.ConfigMap{}, "kube-system", "konnectivity-agent"),
+		named(&appsv1.DaemonSet{}, "kube-system", "konnectivity-agent"),
+	}
+}
+
 // WorkloadObjectNameOf returns how a WorkloadCall names an object of the workload cluster.
 func WorkloadObjectNameOf(obj client.Object) string {
 	return objectName(obj)
