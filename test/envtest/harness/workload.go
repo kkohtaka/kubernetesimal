@@ -51,6 +51,10 @@ import (
 // plane.
 const adminKubeconfigSuffix = "-kubeconfig"
 
+// WorkloadServiceCIDR is the network of Services of the second API server, which the API server of a real workload
+// cluster is given as spec.serviceCIDR, so that the operator can write the Service of cluster DNS at its address.
+const WorkloadServiceCIDR = "10.112.16.0/20"
+
 // errNoWorkloadCluster is what the fake answers for a control plane whose workload cluster a test does not serve.
 var errNoWorkloadCluster = errors.New("the fake has no workload cluster for this control plane")
 
@@ -257,6 +261,7 @@ func workloadScheme() *runtime.Scheme {
 func (f *FakeWorkloadClusters) start() *rest.Config {
 	f.startOnce.Do(func() {
 		f.env = &envtest.Environment{}
+		f.env.ControlPlane.GetAPIServer().Configure().Set("service-cluster-ip-range", WorkloadServiceCIDR)
 		config, err := f.env.Start()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		f.config = config

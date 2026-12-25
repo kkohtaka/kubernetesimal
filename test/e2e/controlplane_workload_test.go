@@ -81,6 +81,30 @@ var objectsForJoining = []string{
 	"ClusterRoleBinding kubernetesimal:apiserver-kubelet-client",
 }
 
+// addonObjects are the add-on objects of kube-proxy and CoreDNS (CP-160, CP-161), named as objectsForJoining are.
+var addonObjects = []string{
+	"ServiceAccount kube-system/kube-proxy",
+	"ClusterRoleBinding kubeadm:node-proxier",
+	"ConfigMap kube-system/kube-proxy",
+	"DaemonSet kube-system/kube-proxy",
+	"ServiceAccount kube-system/coredns",
+	"ClusterRole system:coredns",
+	"ClusterRoleBinding system:coredns",
+	"ConfigMap kube-system/coredns",
+	"Deployment kube-system/coredns",
+	"Service kube-system/kube-dns",
+}
+
+// workloadObjectArgs returns the arguments of kubectl get for an object named as in objectsForJoining.
+func workloadObjectArgs(object string) []string {
+	kind, name, _ := strings.Cut(object, " ")
+	args := []string{strings.ToLower(kind)}
+	if namespace, local, ok := strings.Cut(name, "/"); ok {
+		return append(args, "-n", namespace, "'"+local+"'")
+	}
+	return append(args, "'"+name+"'")
+}
+
 // waitForObjectsForJoining waits until every object for joining exists in the workload cluster, and checks that each
 // was created within one minute after the control plane became available (CP-154).
 func waitForObjectsForJoining(t *testing.T, c controlPlaneClients) {
@@ -90,14 +114,7 @@ func waitForObjectsForJoining(t *testing.T, c controlPlaneClients) {
 		timeout = 10 * time.Second
 	}
 	for _, object := range objectsForJoining {
-		kind, name, _ := strings.Cut(object, " ")
-		args := []string{strings.ToLower(kind)}
-		if namespace, local, ok := strings.Cut(name, "/"); ok {
-			args = append(args, "-n", namespace, "'"+local+"'")
-		} else {
-			args = append(args, "'"+name+"'")
-		}
-		created := waitForWorkloadObject(t, c.admin, timeout, args...)
+		created := waitForWorkloadObject(t, c.admin, timeout, workloadObjectArgs(object)...)
 		// The creation time has whole seconds, and the condition may have become True in the second before.
 		if limit := c.availableSince.Add(time.Minute + time.Second); created.After(limit) {
 			t.Errorf("%s was created at %v, more than one minute after the control plane became available at %v",
@@ -488,10 +505,14 @@ func verifyAutomaticApproval(t *testing.T, c controlPlaneClients) {
 }
 
 // verifyWritesOfTheOperator verifies CP-191: every object of the workload cluster with an entry of the operator in
-// metadata.managedFields is an object for joining, and every object for joining has one.
+// metadata.managedFields is an object of the control plane in the workload cluster, an object for joining or an
+// add-on object, and every such object has one.
 func verifyWritesOfTheOperator(t *testing.T, c controlPlaneClients) {
 	t.Helper()
 	waitForObjectsForJoining(t, c)
+	for _, object := range addonObjects {
+		waitForWorkloadObject(t, c.admin, time.Minute, workloadObjectArgs(object)...)
+	}
 	out := runWorkload(t, c.admin, `for resource in $(kubectl api-resources --verbs=list -o name); do
   kubectl get "${resource}" --all-namespaces --show-managed-fields -o json
 done`)
@@ -528,7 +549,7 @@ done`)
 		}
 	}
 	sort.Strings(managed)
-	want := append([]string{}, objectsForJoining...)
+	want := append(append([]string{}, objectsForJoining...), addonObjects...)
 	sort.Strings(want)
 	if !reflect.DeepEqual(managed, want) {
 		t.Errorf("the objects of the workload cluster with an entry of the operator are\n%s\nwant\n%s",

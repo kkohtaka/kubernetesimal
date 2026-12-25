@@ -55,6 +55,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
+	"github.com/kkohtaka/kubernetesimal/managementaddress"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 	"github.com/kkohtaka/kubernetesimal/workloadclient"
 )
@@ -84,6 +85,10 @@ type Reconciler struct {
 	// WorkloadClients gives the clients of the workload clusters, which the reconciler writes the objects for joining
 	// with (CP-150 to CP-154, CP-156, and CP-191).
 	WorkloadClients workloadclient.Interface
+
+	// ManagementAddresses gives the addresses of the management cluster that the operator sees. No add-on object is
+	// written while spec.serviceCIDR or spec.podCIDR contains one of them (CP-163).
+	ManagementAddresses managementaddress.Interface
 
 	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still
 	// valid, and that it issues a new one from. nil means the real clock.

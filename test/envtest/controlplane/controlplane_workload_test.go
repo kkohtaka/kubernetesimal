@@ -67,7 +67,7 @@ const (
 	joiningFieldManager = "kubernetesimal-controlplane-reconciler"
 	// joiningServiceCIDR is spec.serviceCIDR of the control planes of these tests. Its tenth address after the
 	// network address is joiningClusterDNS.
-	joiningServiceCIDR = "10.112.16.0/20"
+	joiningServiceCIDR = harness.WorkloadServiceCIDR
 	// joiningClusterDNS is the tenth address of joiningServiceCIDR after the network address.
 	joiningClusterDNS = "10.112.16.10"
 	// writtenWithin is the time within which CP-154 says that the objects for joining are written.
@@ -604,20 +604,26 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			Eventually(objectsForJoiningAsSpecified(ctx, namespace), time.Until(deadline), harness.Interval).Should(Succeed())
 		})
 
-		It("[CP-191] has an entry of the operator in metadata.managedFields of the objects for joining and of no "+
-			"other object of the workload cluster, and writes no other object", func() {
-			By("letting the operator write an object again")
+		It("[CP-191] has an entry of the operator in metadata.managedFields of the objects of the control plane in "+
+			"the workload cluster and of no other object of it, and writes no other object", func() {
+			objectsOfTheControlPlane := append(namesOfObjectsForJoining(), namesOfAddonObjects()...)
+
+			By("letting the operator write objects again")
 			Expect(workload().Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 				Namespace: "kube-system", Name: "kubeadm-config",
 			}})).To(Succeed())
+			Expect(workload().Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+				Namespace: "kube-system", Name: "coredns",
+			}})).To(Succeed())
 			waitForAllObjectsForJoining(ctx, time.Now().Add(writtenWithin))
+			waitForAllAddonObjects(ctx, time.Now().Add(writtenWithin))
 			waitForPass(namespace)
 
-			Expect(managedByOperator(ctx)).To(ConsistOf(namesOfObjectsForJoining()))
+			Expect(managedByOperator(ctx)).To(ConsistOf(objectsOfTheControlPlane))
 			writes := writesFor(namespace)
 			Expect(writes).NotTo(BeEmpty())
 			for _, call := range writes {
-				Expect(namesOfObjectsForJoining()).To(ContainElement(call.Object),
+				Expect(objectsOfTheControlPlane).To(ContainElement(call.Object),
 					"the operator made the request %s for %q", call.Request, call.Object)
 			}
 		})

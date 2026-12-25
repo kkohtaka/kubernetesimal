@@ -548,6 +548,7 @@ func ResetFakes() {
 	GarbageCollector.reset()
 	Clock.reset()
 	WorkloadClusters.reset()
+	ManagementAddresses.Set()
 }
 
 // StopPresenting makes no server present a certificate from now on.
