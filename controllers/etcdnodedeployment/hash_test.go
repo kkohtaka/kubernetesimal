@@ -27,13 +27,15 @@ package etcdnodedeployment
 import (
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/utils/ptr"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
 
 // TestComputeHashIsStable pins the hashes that name EtcdNodeSets. A change to them would make every
-// EtcdNodeDeployment roll out new EtcdNodeSets after an upgrade of the operator.
+// EtcdNodeDeployment roll out new EtcdNodeSets after an upgrade of the operator. It claims ETCD-068: the values were
+// pinned before EtcdNodeSpec had the field ContainerDiskImage, and stay as they were while that field is empty.
 func TestComputeHashIsStable(t *testing.T) {
 	template := &kubernetesimalv1alpha1.EtcdNodeTemplateSpec{}
 	template.Labels = map[string]string{"app": "etcd"}
@@ -49,10 +51,53 @@ func TestComputeHashIsStable(t *testing.T) {
 		{name: "three collisions", collisionCount: ptr.To[int32](3), want: "7cdc76474c"},
 		{name: "negative collision count", collisionCount: ptr.To[int32](-1), want: "6f95448f4d"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run("[ETCD-068] "+tc.name, func(t *testing.T) {
 			if got := computeHash(template, tc.collisionCount); got != tc.want {
 				t.Errorf("computeHash() = %q, want %q", got, tc.want)
 			}
 		})
 	}
+}
+
+// TestComputeHashWithContainerDisk checks that the reference of a containerDisk is part of the hash, so that a change
+// of the boot image to a containerDisk, or from one reference to another, makes a new EtcdNodeSet (ETCD-060), while a
+// template without one keeps the hash that TestComputeHashIsStable pins (ETCD-068).
+func TestComputeHashWithContainerDisk(t *testing.T) {
+	withoutDisk := &kubernetesimalv1alpha1.EtcdNodeTemplateSpec{}
+	withoutDisk.Labels = map[string]string{"app": "etcd"}
+	withoutDisk.Spec.Version = "3.5.1"
+
+	withDisk := withoutDisk.DeepCopy()
+	withDisk.Spec.ContainerDiskImage = "quay.io/containerdisks/ubuntu:26.04@sha256:" +
+		"9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a"
+	withOtherDisk := withoutDisk.DeepCopy()
+	withOtherDisk.Spec.ContainerDiskImage = "quay.io/containerdisks/fedora:45@sha256:" +
+		"4e905e6cdb66b93a82af98192452988c7f6777e67b7b2fdfd67598301ea4d759"
+
+	t.Run("[ETCD-068] [ETCD-060] a containerDisk changes the hash", func(t *testing.T) {
+		without, with, other := computeHash(withoutDisk, nil), computeHash(withDisk, nil), computeHash(withOtherDisk, nil)
+		if without != "6d676565cb" {
+			t.Errorf("computeHash() without a containerDisk = %q, want %q", without, "6d676565cb")
+		}
+		if with == without {
+			t.Errorf("computeHash() with a containerDisk = %q, the same as without one", with)
+		}
+		if other == with || other == without {
+			t.Errorf("computeHash() with another containerDisk = %q, the same as %q or %q", other, with, without)
+		}
+	})
+
+	t.Run("[ETCD-068] the hash does not change the template", func(t *testing.T) {
+		before := withDisk.DeepCopy()
+		_ = computeHash(withDisk, ptr.To[int32](1))
+		if !equality.Semantic.DeepEqual(before, withDisk) {
+			t.Errorf("computeHash() changed the template from %v to %v", before, withDisk)
+		}
+	})
+
+	t.Run("[ETCD-068] a collision count still changes the hash with a containerDisk", func(t *testing.T) {
+		if computeHash(withDisk, nil) == computeHash(withDisk, ptr.To[int32](0)) {
+			t.Error("computeHash() with a containerDisk ignores the collision count")
+		}
+	})
 }

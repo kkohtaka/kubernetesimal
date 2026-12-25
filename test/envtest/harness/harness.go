@@ -78,7 +78,7 @@ func NewEtcd(
 		Spec: kubernetesimalv1alpha1.EtcdSpec{
 			Version:                       &version,
 			Replicas:                      &replicas,
-			ImagePersistentVolumeClaimRef: kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: BootImage},
+			ImagePersistentVolumeClaimRef: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: BootImage},
 		},
 	}
 	for _, change := range changes {
