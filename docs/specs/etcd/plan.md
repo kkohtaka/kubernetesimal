@@ -271,6 +271,94 @@ the breakdown of M4 (#495), both adopted by the owner. Each one is the owner's t
     ETCD-040, ETCD-047, ETCD-048, ETCD-061, and ETCD-066 all mean a member that counts for the quorum, and none of them
     is true of a learner. Today no member is ever a learner, so the change narrows nothing that holds.
 
+Decisions 42 to 56 were taken while drafting the revision for issue #502, the data of members on persistent disks,
+which follows decision D7 of the breakdown of M4 (#495), adopted by the owner: an optional field with a size and a
+storage class, a disk that goes with the virtual machine when it is unset, and the sample and the end-to-end tests
+set it. Each one is the owner's to overrule.
+
+42. **The field is `spec.dataDisk`, with `size` and `storageClassName` (ETCD-170, ETCD-172).** D7 fixes the content;
+    the names were chosen while drafting. `dataDisk` says what is on the disk, next to `bootImage`. `size` is a
+    `resource.Quantity`, and `storageClassName` has the name and the meaning that it has in a PersistentVolumeClaim.
+    Access mode, volume mode, and annotations are not exposed: one member uses one disk from one virtual machine, so
+    `ReadWriteOnce` and `Filesystem` are the only values that make sense, and fewer fields are fewer to keep.
+43. **`storageClassName` is optional, and unset means the default storage class (ETCD-172).** The claim is created
+    without the field, so the admission plugin of the Kubernetes cluster fills in its default class, as for any claim.
+    The end-to-end tests use that, with the default class of kind. Making it required would force every user to
+    know the name of a class that most clusters set as the default.
+44. **The size is at least `1Gi`, and nothing more is checked (ETCD-170).** A smaller disk cannot hold a useful etcd,
+    and a quantity such as `1` (one byte) is a typo that is better rejected at once. There is no maximum, and the quota
+    of etcd is not derived from the size: etcd keeps its default of 2 GB, which a disk of less than about 2.5 GiB cannot
+    hold when full. Setting `--quota-backend-bytes` from the size is a change of its own, listed as a known
+    limitation. The rule is CEL on the quantity, so it holds while the operator is not running (ETCD-006).
+45. **One claim per member, `data-<member>`, owned by the internal `EtcdNode` (ETCD-172).** The name follows
+    `userdata-<member>` and `member-tls-<member>`, and the claim is an object with an expected name, so ETCD-100 to
+    ETCD-104 cover it without new rules. Owning it by the `EtcdNode`, and not by the `Etcd` object, ties its life to
+    the member, as the other objects of a member are tied. The claim is created once and never updated.
+46. **The file system is ext4, made and mounted by the setup script over SSH, not by cloud-init (ETCD-173).** The disk
+    is found in the guest by a serial number that the operator gives it, `etcd-data`, through
+    `/dev/disk/by-id/virtio-etcd-data`, so the order of the disks does not matter. The script makes the file system
+    only when `blkid` finds none, and mounts it with a systemd mount unit, `var-lib-etcd.mount`, that is enabled, and
+    `etcd.service` gets `RequiresMountsFor=/var/lib/etcd`. cloud-init's `disk_setup`, `fs_setup`, and `mounts` could do
+    the same, but the cloud-init data is rendered once before the member exists, while the check of ETCD-177 needs to
+    know whether the member has started, which only the operator knows when it sets the member up. Everything for etcd
+    already reaches the guest over SSH (decision 34), and the requirements on cloud-init stay as they are. The
+    requirements on an image gain `blkid`, `mkfs.ext4`, `mountpoint`, ext4, and the udev link, which Ubuntu 26.04 and
+    Fedora 45 have.
+47. **Every change of `spec.dataDisk` replaces the members, and the field is not immutable (ETCD-060, ETCD-171).** A
+    replacement moves the data to new members through etcd, which ETCD-061 and ETCD-062 already make safe, so the same
+    path serves setting the field on an existing cluster, removing it, a new size, and a new storage class. Expanding a
+    claim in place needs a storage class that allows it, a resize of the file system in the guest, and requirements of
+    its own. An immutable field would leave an existing cluster no way onto data disks but deleting it, which loses
+    its data.
+48. **Removing a member and deleting the `Etcd` object delete the claims (ETCD-179, ETCD-180).** Whether the data of a
+    deleted claim survives is then the reclaim policy of its storage class, a choice the user already has. The
+    alternative was to keep the claims, as a StatefulSet does by default. A kept claim would hold data that no member
+    uses: the names of members are generated, so no later member gets the name of a removed one, and nothing would
+    ever use or delete the claim. Deleting the `Etcd` object waits for the claims, so that it does not leave them behind
+    while the deletion looks complete.
+49. **A virtual machine that fails is created again only when the member has a data disk (ETCD-174).** A
+    VirtualMachineInstance in the phase `Failed` or `Succeeded` never runs again, which is why the virtual machine of a
+    member whose node is drained, or whose `virt-launcher` Pod is evicted, stays down today. With a data disk the member
+    can come back, so the operator deletes the instance and creates it again. Without one it could not be set up again
+    (ETCD-178), so the instance is left as it is, as today, where a user can see why it failed.
+50. **A member that has lost its data is not repaired by the operator (ETCD-177, ETCD-178).** Repairing would remove its
+    entry from the member list and add it again as a new learner with an empty data directory. That is safe only
+    while the other members have a quorum, and it is wrong for the first member of a cluster of one, whose empty start
+    would form a new cluster with none of the data behind the same Service. The specification only forbids the unsafe
+    part: etcd never starts on an empty data directory once the member has started. A user repairs the cluster with a
+    change of ETCD-060. Repairing automatically can be specified later, with the cases where it is safe.
+51. **The member follows its new address, instead of having a stable one (ETCD-175).** A new
+    VirtualMachineInstance gets a new Pod, and with the bridge binding a new address. The peer URL in the member list
+    is changed with `MemberUpdate`, and both certificates are issued again for the address. A peer URL with the address
+    of the member's Service, which does not change, was considered: ADR 0010 found that a peer certificate has to name
+    the address that peer traffic comes from, which is the address of the virtual machine whatever the URL says, so
+    the certificate would have to follow the address anyway, and peer traffic would go through `kube-proxy`. A fixed
+    address of the virtual machine is not available with the bridge binding.
+52. **The peer URL is changed before etcd starts when the cluster answers, and right after it starts when it does not
+    (ETCD-175).** In a cluster of three, the two members that remain have a quorum, answer through the cluster
+    Service, and accept the change before the member starts, so it starts under the right URL. In a cluster of one,
+    or of two with one member down, nothing answers until the member runs. The operator then sets it up, and sends
+    the change to the member itself, at its new address, with the server name of ETCD-018, since the cluster Service
+    lists only ready members (ETCD-032) and the member is not ready until the change is made.
+53. **The `EtcdNode` records the identifier of its entry in the member list (ETCD-176).** The setup of #499 finds the
+    entry of a member that has not started by its peer URL, which a new address changes, so a second learner would be
+    added. The identifier that `MemberAddAsLearner` returns is written to `status.memberID` of the `EtcdNode`, and the
+    entry is found by it first, then by name, then by peer URL, which covers a status write that failed.
+54. **Whether a member has started is decided from the member list, or from `Provisioned` when the cluster does not
+    answer (ETCD-177).** The term "has started" is what the member list shows: etcd gives an entry its name when the
+    member starts for the first time. When the cluster does not answer, as when the only member of a cluster comes
+    back, `Provisioned` `True` stands for it, since the setup sets it only after etcd has started. The setup of a
+    member that has started tells the script to expect data, and the script then neither makes a file system nor
+    starts etcd unless `/var/lib/etcd/member` exists.
+55. **The sample and the end-to-end tests ask for `4Gi` without a storage class.** D7 asks that they set the field.
+    `4Gi` holds the default quota of etcd with room, and kind's default class does not enforce the size, so it costs
+    nothing in CI. A storage class by name is tested in envtest only, since kind has one class. Members without a data
+    disk keep their envtest tests, and the end-to-end tests no longer run one.
+56. **An upgrade of the operator starts no rollout (ETCD-181).** As for ETCD-068, the hash of the template leaves out
+    `dataDisk` while it is empty, so the names of the existing `EtcdNodeSet` objects do not change. Members that were
+    set up before the upgrade have no `provisionedVirtualMachineInstanceUID`, and the operator records the UID of their
+    current virtual machine without setting them up, so that the upgrade does not look like a comeback.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -884,8 +972,7 @@ The `EtcdNode` controller gets a step `reconcileMemberCertificates` between the 
    as for the other objects of a member (ETCD-102).
 3. When the member is not set up yet and the address in `peer.crt` is not the address of the member, it deletes the
    Secret and goes back to step 2 on the next pass (ETCD-136). Once `Provisioned` is `True` it never looks at the
-   address again; a virtual machine that is created again is not set up again, which is a known limitation that #502
-   addresses.
+   address again, unless the member comes back, see [Data disks](#data-disks-etcd-170-to-etcd-181) (ETCD-175).
 
 #### What reaches the guest (ETCD-137, ETCD-140, ETCD-141, ETCD-144, ETCD-146)
 
@@ -977,7 +1064,151 @@ members, as it says.
   sends the files with the same script path, and changes ETCD-136, which forbids that today.
 - **Persistent disks (#502)** keep the data of a member when its virtual machine is created again, with a new address.
   The peer certificate and the peer URL then have to follow the address: a new certificate as in step 3 above, and a
-  `MemberUpdate` of the peer URL. That revision changes ETCD-136 for that case.
+  `MemberUpdate` of the peer URL. That revision changes ETCD-136 for that case, see
+  [Data disks](#data-disks-etcd-170-to-etcd-181).
+
+### Data disks (ETCD-170 to ETCD-181)
+
+Today the data of etcd is in `/var/lib/etcd` on the boot disk, which is an ephemeral copy of the boot image, or the
+writable layer of a containerDisk, and goes with the VirtualMachineInstance. The `EtcdNode` controller creates the
+VirtualMachineInstance with `CreateOnlyIfNotExist`, so one that is deleted is created again, and one in the phase
+`Failed` stays. A member is set up only while `Provisioned` is not `True`, so a virtual machine that is created again is
+never set up. The root file system of the Ubuntu reference image has less than 200 MB free once etcd is installed (ADR
+0010), so without a disk of its own a member has no room for the default quota of etcd.
+
+#### The API (ETCD-170, ETCD-171, ETCD-006)
+
+`api/v1alpha1/etcd_types.go` gets:
+
+```go
+// DataDisk is a disk of its own for the data of each etcd member, which outlives its virtual machine.
+// +kubebuilder:validation:XValidation:rule="quantity(string(self.size)).compareTo(quantity('1Gi')) >= 0",message="spec.dataDisk.size must be at least 1Gi",fieldPath=".size"
+type DataDisk struct {
+    // Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.
+    Size resource.Quantity `json:"size"`
+    // StorageClassName is the storage class of the PersistentVolumeClaims. The default storage class when unset.
+    // +kubebuilder:validation:MinLength=1
+    // +kubebuilder:validation:MaxLength=253
+    // +optional
+    StorageClassName *string `json:"storageClassName,omitempty"`
+}
+```
+
+and `EtcdSpec` gets `DataDisk *DataDisk` (`json:"dataDisk,omitempty"`, `+optional`). `resource.Quantity` is an
+`int-or-string` in the schema, with the pattern of a quantity, so a value that is not a quantity is rejected before
+the rule runs; `string()` makes the rule work for both forms. That the CEL quantity library of the API server
+compiles the rule, and that its error names `spec.dataDisk.size`, is checked first by the schema test. If `string()`
+of an integer does not parse, the rule becomes `isQuantity(string(self.size)) && ...`, with the same meaning.
+
+#### The internal kinds and the hash (ETCD-060, ETCD-181)
+
+`EtcdNodeSpec` gets the same `DataDisk *DataDisk`. The `Etcd` controller copies `spec.dataDisk` into the template of
+the `EtcdNodeDeployment`, `k8s/etcdnode` gets `WithDataDisk`, and the `EtcdNodeSet` controller passes it down, as for
+`ContainerDiskImage`. A change of the field changes the template, which starts the rollout of ETCD-060. `computeHash`
+leaves the field out while it is nil and writes it into the hasher after the rest when it is set, as it does for
+`ContainerDiskImage` (ETCD-068), so the values that `TestComputeHashIsStable` pins stay, and a case with a data disk
+gets a hash of its own. Whether the hash code is the one of PR #570 or not yet, the rule is the same.
+
+`EtcdNodeStatus` gets three optional fields, written by the reconciler's field manager:
+
+- `dataDiskRef` (`*corev1.LocalObjectReference`): the claim, like `userDataRef`. It is cleared once the claim is gone,
+  in the deletion.
+- `memberID` (string, the identifier in hexadecimal, as `etcdctl` prints it): written right after
+  `MemberAddAsLearner` returns, and for the first member right after it is set up, from its member list (decision 53).
+- `provisionedVirtualMachineInstanceUID` (`types.UID`): the UID of the VirtualMachineInstance that the member was last
+  set up in. It tells a comeback apart from a virtual machine that is still the same one.
+
+#### The claim and the disk (ETCD-172, ETCD-102)
+
+A new step `reconcileDataDisk` runs before `reconcileVirtualMachineInstance`, only when `spec.dataDisk` is set:
+
+1. It reads the claim `data-<member>`. A claim that the `EtcdNode` does not control is a `NotOwnedError` (ETCD-102),
+   which stops the steps after it, so no virtual machine is created.
+2. When the claim is missing and the member has not started (decision 54), it creates it with a new helper,
+   `k8s/pvc.CreateOnlyIfNotExist`, with the owner reference, `accessModes: [ReadWriteOnce]`, `volumeMode:
+   Filesystem`, `resources.requests.storage` of the size, and `storageClassName` only when it is set.
+3. When the claim is missing and the member has started, it creates nothing and returns a `RequeueError` with a delay
+   of one minute, logged at the info level, so no virtual machine is created (ETCD-177).
+
+`k8s/vmi` gets `WithDataDisk(claimName string)`: a volume `data` with `persistentVolumeClaim.claimName`, and a disk
+`data` on the `virtio` bus with `serial: etcd-data`. The `EtcdNode` controller adds it when `status.dataDiskRef` is
+set. KubeVirt creates `disk.img` in a claim of the volume mode `Filesystem` the first time, and uses the one it finds
+after that.
+
+#### The guest (ETCD-173, ETCD-177)
+
+`setup-member.sh.tmpl` gets a part that runs only when the member has a data disk, before etcd is installed, and two
+values from the operator: whether there is a data disk, and whether to expect data (decision 54).
+
+1. It waits up to 60 seconds for `/dev/disk/by-id/virtio-etcd-data`.
+2. `blkid -o value -s TYPE` on it. No file system: when data is expected, it exits with the code 3; otherwise it runs
+   `mkfs.ext4 -L etcd-data`. A file system other than ext4: it exits with the code 3. ext4: nothing.
+3. It installs `/etc/systemd/system/var-lib-etcd.mount` (`What=/dev/disk/by-id/virtio-etcd-data`,
+   `Where=/var/lib/etcd`, `Type=ext4`, `WantedBy=local-fs.target`), runs `systemctl daemon-reload` and
+   `systemctl enable --now var-lib-etcd.mount`, checks with `mountpoint -q /var/lib/etcd`, and sets the mode of the
+   mounted directory to `0700`, as ETCD-140 asks.
+4. When data is expected and `/var/lib/etcd/member` does not exist, it exits with the code 3, before etcd is started.
+
+`etcd.service.tmpl` gets `RequiresMountsFor=/var/lib/etcd` when the member has a data disk, so that etcd never starts
+on the empty directory under the mount point after a reboot. The file system has `lost+found` in its root, which etcd
+reports as an unknown file in its data directory and otherwise ignores.
+
+The command runner reports the exit code. The code 3 becomes an error that the controller tells apart: the member is
+not set up, `Provisioned` keeps its value, the controller logs it at the info level with the reason, and tries again
+after one minute (ETCD-177). A member in that state answers no status request, so `MembersHealthy` names it.
+
+#### Coming back (ETCD-174 to ETCD-176, ETCD-178)
+
+`reconcileVirtualMachineInstance` deletes a VirtualMachineInstance of the member in the phase `Failed` or `Succeeded`
+when the member has a data disk, and returns a `RequeueError`; the watch that the controller has on its
+VirtualMachineInstances wakes it when the instance is gone, and the next pass creates it again (ETCD-174). The watch
+also sees the change of phase, so the one minute of ETCD-174 is met without polling.
+
+After the virtual machine, the controller compares its UID with `status.provisionedVirtualMachineInstanceUID`:
+
+- **Empty**, for a member that was set up before the upgrade: the UID is recorded, and nothing else is done
+  (decision 56, ETCD-181, ETCD-160).
+- **Equal**: nothing to do, as today.
+- **Different, without a data disk** (ETCD-178): nothing is done. The member stays not ready. The controller logs it
+  once per UID at the info level.
+- **Different, with a data disk**: the member comes back. The steps are those of a first setup with three changes:
+  1. `reconcileMemberCertificates` issues the certificates again when the address in `peer.crt` is not the address of
+     the member, although `Provisioned` is `True` (ETCD-175, revised ETCD-136).
+  2. The entry of the member is found by `status.memberID` (decision 53). When its peer URL is not
+     `https://<address>:2380`, `MemberUpdate` changes it through the cluster Service before the setup, when the cluster
+     Service answers; otherwise right after the setup, through the client URL of the member at its new address, with
+     the server name `<member>.<namespace>.svc` and the authority of ETCD-010 (decision 52).
+  3. The script is told to expect data. The configuration is rendered as for a member that joins, with
+     `initial-cluster-state: existing` and the current member list; etcd ignores both when its data directory holds
+     data.
+
+  `provisionedVirtualMachineInstanceUID` is written only after the setup succeeded and the peer URL is right. Until
+  then a failed step is tried again, and ETCD-145 keeps a second run harmless.
+
+The prober of an `EtcdNode` also checks that the peer URL of the member in the member list is
+`https://<address>:2380` for its current address, and reports the member not ready while it is not (ETCD-175).
+
+A member that has not started and whose virtual machine is created again (ETCD-176) is not a comeback: `Provisioned`
+is not `True`. Its first setup goes on as #499 specifies, but it finds its entry by `status.memberID`, changes the
+peer URL with `MemberUpdate` when the address changed, and gets new certificates by step 3 of
+[Issuing the certificates](#issuing-the-certificates-etcd-131-to-etcd-136). The data directory may be empty, because
+the member has not started.
+
+#### Removing and deleting (ETCD-179, ETCD-180)
+
+`finalizeExternalResources` gets a step `finalizeDataDisk` after `finalizeVirtualMachineInstance`, in the removal of a
+member and in the deletion of the cluster alike: it reads the claim with the API reader, deletes it when the
+`EtcdNode` controls it, waits with a `RequeueError` until it is gone, and clears `dataDiskRef`. A claim that the
+`EtcdNode` does not control counts as gone (ETCD-104). The protection of claims in use keeps a claim until the Pod of
+the virtual machine is gone, which the step before already waited for. The `Etcd` controller already waits until no
+`EtcdNode` of the cluster is left before it removes its finalizer, so the `Etcd` object is gone only after the claims
+(ETCD-180).
+
+#### The sample and the end-to-end tests
+
+`config/samples/kubernetesimal_v1alpha1_etcd.yaml` sets `dataDisk: {size: 4Gi}` with a comment on
+`storageClassName`. `test/e2e/etcd_test.go` sets the same on every `Etcd` object that it creates (decision 55).
+`README.md` shows the field.
 
 ### Seams for tests
 
@@ -1061,6 +1292,20 @@ writing the status of the objects the operator creates.
 | ETCD-154, ETCD-163 | envtest | The fake command runner records no call while a member is removed or the `Etcd` object is deleted, for members of both kinds. |
 | ETCD-160, ETCD-161, ETCD-162 | envtest, and by hand | As ETCD-123: builds a cluster of three members, stops the manager, turns the members into etcdadm members by giving their user data the cloud-config of v0.1.0 and deleting their Secrets `member-tls-<member>`, and starts the manager again. The UIDs stay the same, no member is added or removed, and no command is run. A second case keeps one member from being set up before the stop: it is set up without etcdadm and becomes ready. A third increases `spec.replicas` and changes `spec.version`: the new members are set up as ETCD-140 says. The pull request of the second step also upgrades a cluster of three members from the released v0.1.0 once by hand on the local dev machine, adds a member, replaces all members by a change of `spec.version` while reading a key, and records the result in its description, since that is where etcdadm members and new members meet for real. |
 | ETCD-125 | envtest | Continues the test of ETCD-123: `spec.replicas` is increased, and the new member has a cloud-config as in ETCD-120 and ETCD-122 and is set up as the login user. A second case changes `spec.version`, and every new member is set up as the login user. |
+| ETCD-170, ETCD-171, ETCD-006 | envtest | Schema tests in `api/v1alpha1`, with no manager running: a `dataDisk` without `size`, with `size` `abc`, `0`, `1023Mi`, and `1073741823`, and with `storageClassName` empty or of 254 characters, is rejected with the field in the error; `1Gi`, `1073741824`, `4Gi`, and a `storageClassName` of 253 characters are accepted. On an existing object, setting, removing, and changing the field are accepted. |
+| ETCD-172 | envtest and end-to-end | envtest reads the claim of each of three members: name, owner, access mode, volume mode, request, and `storageClassName` as given, or absent when none is given. A client interceptor records the order of creations: the claim of a member is created before its VirtualMachineInstance, which has the claim as a volume and a disk with the serial `etcd-data`. Without `spec.dataDisk`, no claim exists and the instance has two disks. End to end, the claims are bound. |
+| ETCD-173 | unit test and end-to-end | The unit test of `setup-member.sh` runs it with `blkid`, `mkfs.ext4`, `mountpoint`, and `systemctl` replaced by stubs: a disk without a file system gets one, a disk with ext4 gets none, a disk with another file system fails without `mkfs.ext4`, and the mount unit and `RequiresMountsFor` are written. End to end, over SSH from a Pod: `findmnt -n -o FSTYPE,SOURCE /var/lib/etcd` names ext4 on the disk whose serial is `etcd-data`, the mount unit is enabled, the mode of `/var/lib/etcd` is `0700`; after `sudo reboot` of one member's guest, the member is ready again and the mount is there. |
+| ETCD-174 | envtest and end-to-end | envtest deletes the fake VirtualMachineInstance of a member that is set up: a new one is created with the same claim, the fake command runner records a second setup that expects data, the fake etcd client records no addition and no removal, and the member becomes ready under the same name. A second case sets the phase `Failed`, and a third `Succeeded`: the instance is deleted within one minute and created again in the same way. End to end, for one member and for three: a key is written, the VirtualMachineInstance of a member is deleted, and while it comes back the test polls the member list, which keeps the same identifiers and never has another number of entries; once the member is ready, `etcdctl get --consistency=s` against that member's address alone returns the key. |
+| ETCD-175 | envtest and end-to-end | envtest brings a member back with another address: the Secret `member-tls-<member>` has new certificates for that address, the setup got exactly those files, the fake etcd client records `MemberUpdate` with the new peer URL, and the member is not ready while the fake member list shows the old URL. In a cluster of three the update comes before the setup, through the cluster Service; in a cluster of one it comes after it, to the member's address with the server name of ETCD-018. A case with the same address leaves the Secret unchanged, compared by its resource version, and no `MemberUpdate` is sent. End to end, after the comeback of ETCD-174: the peer URL in the member list and the IP address in `peer.crt` of the Secret are the new address of the VirtualMachineInstance. When kind happened to give the same address, the test says so in its log and checks that the Secret is unchanged instead. |
+| ETCD-176 | envtest | The fake command runner fails the setup of the second member after its addition. The test deletes the fake VirtualMachineInstance, gives the new one another address, and lets the setup through: the fake member list has one entry for the member, with the new peer URL, and the member becomes ready. Once with a data disk and once without. |
+| ETCD-177 | envtest and unit test | The fake command runner answers the setup of a comeback with the exit code 3: the member is not ready, `MembersHealthy` is `False` with `MemberNotAnswering` and its name, no member is added or removed, and the operator logs no error. A second case deletes the claim and the fake VirtualMachineInstance of a member that has started: for a minute, no claim and no instance are created. The unit test of the script: when data is expected, a disk without a file system, and one with ext4 but without `member`, make it exit with 3, without `mkfs.ext4` and without starting `etcd.service`. |
+| ETCD-178 | envtest | Without `spec.dataDisk`, the test deletes the fake VirtualMachineInstance of a member that has started: an instance is created again, the fake command runner records no command for it, the member is not ready, and `MembersHealthy` names it. A second case sets the phase `Failed`: the instance is not deleted. |
+| ETCD-179 | envtest and end-to-end | envtest decreases `spec.replicas`: the claim of the removed member is deleted, and a client interceptor shows that its VirtualMachineInstance was gone before. End to end, scaling three members down to one leaves one claim. |
+| ETCD-180 | envtest and end-to-end | envtest holds a claim with a finalizer of the test and deletes the `Etcd` object: it stays until the finalizer is removed, and every claim is gone afterwards. A second case does the same with fake virtual machines that do not answer. End to end, the deletion of each test leaves no claim in the namespace. |
+| ETCD-181 | unit test and envtest | `TestComputeHashIsStable` keeps its pinned values and claims ETCD-181 too, with a new case for a data disk. An envtest test builds a cluster, removes `provisionedVirtualMachineInstanceUID` from the status of its `EtcdNode` objects, as a version before this one leaves it, and restarts the manager: the names of the `EtcdNodeSet` objects and the UIDs of the instances are unchanged, and no command is run. |
+| ETCD-060 | envtest | The existing test of ETCD-060 gets cases that set `spec.dataDisk`, change its size, and remove it: each replaces every member. |
+| ETCD-102, ETCD-100, ETCD-101, ETCD-103, ETCD-104 | envtest | The existing test of the objects of a member gets a case for `data-<member>`, created by the test before the operator: no virtual machine is created for the member, the condition and the event name the claim, the operator continues once it is deleted, and removing the member leaves it in place. |
+| ETCD-136 | envtest | The existing test keeps its cases, which change the address without a comeback. ETCD-175 covers the exception. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
 login on the console and the preconditions under "Background" are not verified automatically. The requirements on
@@ -1185,12 +1430,57 @@ breaks.
 The revisions for persistent disks (#502) and rotation (#504) build on this one and wait for it, so that only one
 revision of this specification is open at a time.
 
+Issue #502 revised this specification for data disks (decisions 42 to 56). Issue #503 implements it after #501, in
+two pull requests:
+
+1. **The disk.** The tests of ETCD-170 to ETCD-173, ETCD-179 to ETCD-181, and of the revised ETCD-006, ETCD-060, and
+   ETCD-102 first, with the end-to-end tests of ETCD-172, ETCD-173, ETCD-179, and ETCD-180. Then the type, the fields
+   of the internal kinds, the hash, the claim, the disk of the virtual machine, the part of the script, the mount
+   unit, the removal of the claim, the permission on claims, and the sample and the end-to-end tests with the field.
+   The pull request lists the API and the permission changes. A change file of the kind `Added` that names
+   `spec.dataDisk`, says that setting it on an existing cluster replaces the members, and says that the claims are
+   deleted with the members.
+2. **Coming back.** The tests of ETCD-174 to ETCD-178 and of the revised ETCD-136 first, with the end-to-end test of
+   ETCD-174 and ETCD-175, which is the one that #503 asks for: the virtual machine of a member is deleted, and the
+   member comes back with its data. Then `memberID`, `provisionedVirtualMachineInstanceUID`, the deletion of failed
+   instances, the comeback, the `MemberUpdate`, the check of the peer URL in the prober, and the exit code of the
+   script. A change file of the kind `Added` that says that a member with a data disk comes back when its virtual
+   machine is deleted or fails, and that one without does not. Sets the specification to `implemented`, unless
+   another revision is open.
+
+Step 2 depends on step 1. Both need the setup without etcdadm of #501, because they extend its script, its learner,
+and its certificates. Rotation (#504) also changes ETCD-136: whichever revision comes second keeps the exception of
+ETCD-175.
+
 After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
 which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue
 of its own for the owner to request. Fedora 45, which the end-to-end tests use today, is the natural second
 distribution.
 
 ## Risks
+
+- **A claim that a VirtualMachineInstance uses directly, in kind.** The default storage class of kind binds a volume
+  only when a Pod uses it (`WaitForFirstConsumer`). That the Pod of a VirtualMachineInstance that names the claim
+  directly, without a DataVolume, makes it bind, and that KubeVirt creates `disk.img` in it, is known from the
+  documentation of KubeVirt, not tried. The first end-to-end run of step 1 of #503 shows it. If it does not work, the
+  work stops and is reported, because the claim would then need a DataVolume, which needs the Containerized Data
+  Importer that decision 23 took out of the end-to-end tests.
+- **The size of the disk in the guest.** In the volume mode `Filesystem`, KubeVirt keeps some room of the volume free
+  for the file system that holds `disk.img`, so the disk in the guest is a little smaller than `spec.dataDisk.size`.
+  Nothing in the specification promises the size in the guest.
+- **etcd on a data directory with a new address.** That etcd, started on a data directory that holds data, ignores
+  `initial-cluster`, `initial-cluster-state`, and an `initial-advertise-peer-urls` that differs from its entry in the
+  member list, and that `MemberUpdate` of its own peer URL through itself is accepted while it is the only member, are
+  known from the documentation of etcd, not tried. The end-to-end tests of ETCD-174 and ETCD-175, for one member and
+  for three, show it. If etcd refuses to start, the work stops and is reported.
+- **A cluster of two members.** When one of two members comes back with a new address, the other alone has no quorum,
+  so the change of the peer URL waits until the member runs (decision 52), and that member can reach the other at its
+  URL while the other cannot reach it at the old one. That etcd forms the quorum again in that state is expected from
+  how its peers dial each other, not tried. No test covers two members end to end, and an odd number of members is
+  the advice anyway.
+- **The serial number of a disk.** That the udev of Ubuntu 26.04 and Fedora 45 creates `/dev/disk/by-id/virtio-<serial>`
+  for a virtio disk with a serial number is known from their rules, not tried in this repository. The end-to-end test
+  of ETCD-173 shows it for the reference image.
 
 - **Learners.** That a learner answers a status request with `IsLearner`, that `MemberAddAsLearner` is not refused by
   `--strict-reconfig-check` while the promotion is, and that a learner of 3.5.0 behaves as one of 3.7.5 are known

@@ -48,6 +48,10 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - Unless the boot image contains etcd of the version of `spec.version` as ETCD-143 says, the virtual machines can
   download the release archives of etcd from `https://github.com/etcd-io/etcd/releases/download/` and from the hosts
   that GitHub redirects these downloads to.
+- When `spec.dataDisk` is set, the Kubernetes cluster can provision, for a PersistentVolumeClaim of the storage class
+  that `spec.dataDisk.storageClassName` names, or of the default storage class when it names none, a volume of the
+  access mode `ReadWriteOnce` and the volume mode `Filesystem` of `spec.dataDisk.size`, which a KubeVirt virtual
+  machine can use as a disk, and the virtual machine of a member can be scheduled where that volume can be attached.
 
 ### Requirements on an image
 
@@ -69,6 +73,8 @@ tests and the sample use, is named in the [plan](plan.md#the-reference-image), n
 - Unless the image contains etcd of the version of `spec.version` as ETCD-143 says, the image has `curl`, `tar` that
   can read an archive compressed with gzip, and `install`, `mktemp`, and `sha256sum` that behave as those of GNU
   coreutils, including `sha256sum -c`.
+- When `spec.dataDisk` is set, the image has `blkid`, `mkfs.ext4`, and `mountpoint`, its kernel mounts ext4 file
+  systems, and its udev creates the link `/dev/disk/by-id/virtio-<serial>` for a virtio disk that has a serial number.
 
 The image needs no container runtime, no etcdadm, and no tool that issues certificates, such as OpenSSL.
 
@@ -108,14 +114,21 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
   derived from the name of the `Etcd` object or of a member: the Secrets `ca-<name>`, `api-client-<name>`,
   `peer-<name>`, and `ssh-keypair-<name>`, the cluster Service, the EndpointSlice `<name>`, and for each member its
   virtual machine (the VirtualMachineInstance `<member>`), the Secret `userdata-<member>` that holds its cloud-init
-  data, the Secret `ssh-host-keypair-<member>`, the Secret `member-tls-<member>` of ETCD-131, and the Service
-  `<member>`, where `<member>` is the name of the member. The objects of the internal kinds are not among them, see
-  [Out of scope](#out-of-scope).
+  data, the Secret `ssh-host-keypair-<member>`, the Secret `member-tls-<member>` of ETCD-131, the Service
+  `<member>`, and the PersistentVolumeClaim `data-<member>` of ETCD-172, where `<member>` is the name of the member.
+  The objects of the internal kinds are not among them, see [Out of scope](#out-of-scope).
 - The **login user** is the user `kubernetesimal` that the operator creates in the virtual machine of a member, see
   ETCD-120.
 - An **earlier member** is a member whose virtual machine was created by a version of the operator that did not
   create the login user, which is v0.1.0 and every version before it. Such a version logged in as the user `fedora`,
   the default user of the images it supported.
+- The **data disk** of a member is the disk of its PersistentVolumeClaim `data-<member>` of ETCD-172, where
+  `<member>` is the name of the member. A member has one only when `spec.dataDisk` was set when the member was created.
+- A member **has started** once it appears in the member list of the cluster under its name, which etcd gives it when
+  it starts for the first time.
+- The virtual machine of a member is **created again** when the operator creates a VirtualMachineInstance for the
+  member after an earlier VirtualMachineInstance of the member is gone, and a member **comes back** when its virtual
+  machine is created again after it has started.
 - An object is **owned by the operator** when its `metadata.ownerReferences` has an entry with `controller: true`
   that names the `Etcd` object, for the objects whose names are derived from the name of the `Etcd` object, or the
   internal object of the member, for the objects of a member. These are the entries that the operator sets when it
@@ -138,7 +151,7 @@ objects are in the namespace of that object.
 - **ETCD-005**: Creating or updating an `Etcd` object is rejected when `spec.replicas` is less than one. The error
   names the field `spec.replicas`.
 - **ETCD-006**: The defaults of ETCD-001 and ETCD-002 and the rejections of ETCD-003 to ETCD-005, ETCD-007,
-  ETCD-008, and ETCD-130 also apply while the operator is not running.
+  ETCD-008, ETCD-130, and ETCD-170 also apply while the operator is not running.
 - **ETCD-007**: Creating or updating an `Etcd` object is rejected when it sets neither or both of
   `spec.imagePersistentVolumeClaimRef` and `spec.bootImage`. The message of the error names both fields. It is also
   rejected when `spec.bootImage` is set and does not set exactly one of `containerDisk` and `persistentVolumeClaim`.
@@ -161,6 +174,11 @@ objects are in the namespace of that object.
   Note: an `Etcd` object that an earlier version accepted can have a version that is not supported, such as `3.4.20`.
   Its members that are set up keep running, but the operator sets up no new member for it, by ETCD-142, so it cannot
   grow or replace a member until `spec.version` is changed to a supported version.
+- **ETCD-170**: Creating or updating an `Etcd` object is rejected when `spec.dataDisk` is set and `size` is missing,
+  is not a quantity, or is less than `1Gi` (1073741824 bytes), or when `storageClassName` is set and is empty or
+  longer than 253 characters. The error names the field.
+- **ETCD-171**: An `Etcd` object may be created with or without `spec.dataDisk`. An update may set it, remove it, or
+  change it to any value that ETCD-170 accepts.
 
 ### Credentials
 
@@ -321,9 +339,9 @@ write fails, and when both parts write at the same time.
 
 ### Changing the version or the image
 
-- **ETCD-060**: When `spec.version`, the boot image, or `spec.loginPasswordSecretKeySelector` changes, the operator
-  replaces every member with a new one that is built from the changed specification. When it has finished, the
-  cluster has `spec.replicas` members again, all of them new.
+- **ETCD-060**: When `spec.version`, the boot image, `spec.loginPasswordSecretKeySelector`, or `spec.dataDisk`
+  changes, the operator replaces every member with a new one that is built from the changed specification. When it
+  has finished, the cluster has `spec.replicas` members again, all of them new.
 - **ETCD-061**: During the replacement the operator adds a new member and waits until it is ready before it removes
   an old one. The cluster never has fewer than `spec.replicas` ready members because of the replacement, and never
   more than `spec.replicas` plus one members.
@@ -405,8 +423,8 @@ specification could not be replaced, not even after the user fixes the specifica
 - **ETCD-102**: While an object with an expected name is not owned by the operator, the operator makes no progress
   past it. While one of the objects whose names are derived from the name of the `Etcd` object is not owned, the
   operator adds, removes, and replaces no members. While the cloud-init Secret, the Secret
-  `ssh-host-keypair-<member>`, or the Service of a member is not owned, the operator creates no virtual machine for
-  that member. While the virtual machine of a member or its Secret `member-tls-<member>` is not owned, the member is
+  `ssh-host-keypair-<member>`, the Service, or the PersistentVolumeClaim `data-<member>` of a member is not owned, the
+  operator creates no virtual machine for that member. While the virtual machine of a member or its Secret `member-tls-<member>` is not owned, the member is
   not set up and does not become ready. Within one minute after the object is gone, the operator continues and creates an object of its own in its
   place, without any change to the `Etcd` object.
 - **ETCD-103**: While an object with an expected name is not owned by the operator, the condition `NameConflict` of
@@ -476,9 +494,9 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   a cluster that was created before the upgrade the authority, the client certificate, and the certificate of
   `peer-<name>` still share it. ETCD-135 is about the certificates issued after the upgrade.
 - **ETCD-136**: Once a member is set up, the operator does not change its Secret `member-tls-<member>` for as long as
-  the member exists, and deletes it with the member, unless it does not own it (ETCD-104). When the address of a
-  member that is not set up yet is no longer the address that its peer certificate names, the operator issues the
-  certificates of the Secret again before it sets the member up.
+  the member exists, except as ETCD-175 says, and deletes it with the member, unless it does not own it (ETCD-104).
+  When the address of a member that is not set up yet is no longer the address that its peer certificate names, the
+  operator issues the certificates of the Secret again before it sets the member up.
 - **ETCD-137**: Neither the private key of the authority nor the private key of the client certificate of ETCD-011 is
   in the virtual machine or in the Secret `userdata-<member>` of a member that is not an etcdadm member. An etcdadm
   member keeps what the version that created it put there, also when the operator sets it up (ETCD-161), see the note
@@ -552,6 +570,68 @@ Note: the operator does not replace etcdadm members by itself, by ETCD-160, so a
 of the authority in its virtual machine and in its Secret `userdata-<member>` until it is replaced. Any change of
 ETCD-060 replaces every member of the cluster, and once none of its members is an etcdadm member, no virtual machine
 of the cluster holds the key. A cluster that is created after the upgrade has no etcdadm members.
+
+### Data disks
+
+Without `spec.dataDisk`, the data of a member is on the boot disk of its virtual machine, which goes with the virtual
+machine. With it, the data is on a disk of its own, which outlives the virtual machine, so that a member whose virtual
+machine is deleted or fails comes back with its data and keeps its place in the cluster.
+
+- **ETCD-172**: When `spec.dataDisk` is set, the operator creates for each member, before its virtual machine, the
+  PersistentVolumeClaim `data-<member>`, where `<member>` is the name of the member, with the access mode
+  `ReadWriteOnce`, the volume mode `Filesystem`, a request for `spec.dataDisk.size` of storage, and the storage class
+  that `spec.dataDisk.storageClassName` names, or no `storageClassName` when it names none, so that the default
+  storage class of the Kubernetes cluster applies. The virtual machine of the member has that claim as a disk. When
+  `spec.dataDisk` is not set, the operator creates no PersistentVolumeClaim for a member, and its virtual machine
+  has no disk but the boot disk and the cloud-init data.
+- **ETCD-173**: In the virtual machine of a member that has a data disk and is set up, `/var/lib/etcd` is the mount
+  point of an ext4 file system on the data disk, and it is mounted again when the virtual machine reboots, before
+  etcd starts. When the member is set up for the first time and the data disk has no file system, the operator
+  creates one. It never creates a file system on a data disk that has one.
+- **ETCD-174**: When the virtual machine of a member that has a data disk is deleted, the operator creates it again
+  with the same PersistentVolumeClaim. When it reports the phase `Failed` or `Succeeded`, the operator deletes it within
+  one minute and creates it again in the same way. A member that comes back is set up again as ETCD-140 says, and
+  becomes ready. It keeps its place in the cluster: it keeps its name and its member identifier in the member list,
+  no member is added to the cluster or removed from it because it came back, and a key that was written to the
+  cluster before its virtual machine was gone can be read from that member alone, with a serializable read, once it is
+  ready again.
+- **ETCD-175**: When a member that comes back has an address other than the one that its peer certificate names, the
+  operator issues the serving and the peer certificates of its Secret `member-tls-<member>` again for the new address,
+  as ETCD-132 and ETCD-133 say, before it sets the member up again, and changes the peer URL of the member's entry in
+  the member list to `https://<address>:2380`, where `<address>` is the new address. The member is not ready until
+  the member list shows that peer URL. When the address is the one that its peer certificate names, the Secret stays
+  as it is. In both cases, the virtual machine gets the certificates and keys that the Secret holds when the member
+  is set up again.
+- **ETCD-176**: When the virtual machine of a member that was added to the member list but has not started is created
+  again, with or without a data disk and with the same or another address, the member list keeps exactly one entry
+  for the member, whose peer URL is the one of ETCD-140 for its current address, and the member is set up and becomes
+  ready.
+- **ETCD-177**: Once a member has started, the operator never starts its etcd on a data directory that holds no data
+  of etcd. When a member that comes back has a data disk without a file system, or whose file system holds no data
+  of etcd, the operator creates no file system and does not start etcd, and the member is not ready. When the PersistentVolumeClaim `data-<member>` of a member that has started is gone, the operator does
+  not create it again, and creates no virtual machine for the member.
+- **ETCD-178**: A member without a data disk whose virtual machine is created again after it has started is not set
+  up again: etcd is not started in its virtual machine, and the member is not ready.
+- **ETCD-179**: When a member that has a data disk is removed, the operator deletes its PersistentVolumeClaim after its
+  virtual machine is gone, unless it does not own it (ETCD-104).
+- **ETCD-180**: When an `Etcd` object is deleted, the operator deletes the PersistentVolumeClaims of all its members,
+  except those that it does not own (ETCD-104). The `Etcd` object is gone only after they are gone. This also holds
+  while members do not answer, as ETCD-071 says.
+- **ETCD-181**: When the operator is upgraded from a version that did not have `spec.dataDisk`, the members of the
+  clusters that exist are kept. No member is replaced or removed, and no virtual machine is created again, because of
+  the upgrade.
+
+By ETCD-042 and ETCD-113, a member that is not ready because of ETCD-177 or ETCD-178 makes the condition
+`MembersHealthy` `False` with the reason `MemberNotAnswering` and a message that names it. The operator does not
+repair such a member by itself. A change of ETCD-060 replaces it, and ETCD-066 lets it be removed before its
+replacement is added while another member is ready.
+
+What happens to the volume of a PersistentVolumeClaim that the operator deletes, whether it is deleted or kept, is
+decided by the reclaim policy of its storage class, not by the operator.
+
+An etcdadm member and an earlier member have no data disk, because the versions that created them did not have
+`spec.dataDisk`. Setting `spec.dataDisk` on an `Etcd` object replaces every member by ETCD-060, so it is also how an
+existing cluster moves its data onto data disks.
 
 ## API changes
 
@@ -642,6 +722,31 @@ removed.
 ETCD-131 to ETCD-163 change no other API: the Secret of ETCD-131 has a name that is derived from the name of the
 member, and no status field names it. The internal `EtcdNode` kind keeps its fields, see the plan.
 
+- `spec.dataDisk` is added to the `Etcd` kind (ETCD-170 to ETCD-181), an optional object:
+  - `size` (a `resource.Quantity`, required in `dataDisk`): the storage that the PersistentVolumeClaim of each member
+    requests. A CEL rule rejects less than `1Gi` (ETCD-170).
+  - `storageClassName` (string, optional, at least 1 and at most 253 characters): the storage class of the
+    PersistentVolumeClaims. Unset means the default storage class of the Kubernetes cluster.
+
+  The field may be set, removed, and changed on an existing object (ETCD-171), and every change replaces the members
+  (ETCD-060). It is not incompatible in the sense of `make api-check`: an added optional field, and its rules apply to
+  it alone.
+- The internal kind `EtcdNodeSpec` gets the same optional field `dataDisk`, and the templates of `EtcdNodeSet` and
+  `EtcdNodeDeployment` with it. `EtcdNodeStatus` gets the optional fields `dataDiskRef`, `memberID`, and
+  `provisionedVirtualMachineInstanceUID`, as the plan describes.
+
+```yaml
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Etcd
+spec:
+  bootImage:
+    containerDisk:
+      image: quay.io/containerdisks/ubuntu:26.04@sha256:<64 digits>
+  dataDisk:
+    size: 4Gi
+    storageClassName: standard   # optional: the default storage class when unset
+```
+
 ## Permission changes
 
 Apart from ETCD-103, the operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
@@ -664,10 +769,15 @@ ETCD-130 to ETCD-163 need no new permission: the operator already creates, reads
 VirtualMachineInstances, and talks to etcd with the client certificate, and changing the membership of a cluster is
 done through the etcd API, not through Kubernetes.
 
+ETCD-172 to ETCD-180 need the operator to manage PersistentVolumeClaims. The `EtcdNode` controller gets the verbs
+`get`, `list`, `watch`, `create`, and `delete` on `persistentvolumeclaims` of the core API group. It needs neither
+`update` nor `patch`, because a claim is never changed, and nothing on PersistentVolumes or storage classes. Deleting
+a VirtualMachineInstance in the phase `Failed` or `Succeeded` (ETCD-174) uses the verb `delete` that it has.
+
 ## Differences from the current behavior
 
-The code meets every requirement above but those of members without etcdadm, which the table names, and each of
-them is claimed by a test that passes.
+The code meets every requirement above but those of members without etcdadm and of data disks, which the table names,
+and each of them is claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
@@ -683,6 +793,15 @@ them is claimed by a test that passes.
 | ETCD-153 | A member is found in the member list only by its name. |
 | ETCD-154, ETCD-163 | The operator runs `leave-cluster.sh`, which runs `etcdadm reset`, as a best effort. |
 | ETCD-160 to ETCD-162 | No version without etcdadm exists yet. |
+| ETCD-006, ETCD-170, ETCD-171 | The `Etcd` kind has no field `spec.dataDisk`. |
+| ETCD-060 | Holds for the fields that exist. |
+| ETCD-102 | No PersistentVolumeClaim exists for a member. |
+| ETCD-136 | The operator never issues the certificates of a member that is set up again, because it never sets one up again. |
+| ETCD-172, ETCD-173 | The data of etcd is always on the boot disk. |
+| ETCD-174, ETCD-175 | A member whose virtual machine is deleted gets a new one, which is not set up. A virtual machine that fails stays as it is. |
+| ETCD-176 | The operator records no identifier of a member's entry in the member list, and members join through etcdadm (ETCD-150, ETCD-151). |
+| ETCD-179, ETCD-180 | No PersistentVolumeClaim exists for a member. |
+| ETCD-181 | No version with `spec.dataDisk` exists yet. |
 
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
 revised, on 2026-12-23 for issue #506, when `Etcd` got the boot image of the node pools, as the owner had decided on
@@ -695,6 +814,11 @@ ETCD-154, and ETCD-160 to ETCD-163 added, on 2026-12-25 for issue #499, when the
 members without etcdadm and without the private key of the authority, as
 [ADR 0010](../../adr/0010-what-replaces-etcdadm.md) decides, together with the rows of the table above. The
 requirements on an image and the preconditions on downloads were revised at the same time.
+
+ETCD-170 to ETCD-181 were added, and ETCD-006, ETCD-060, ETCD-102, ETCD-136, and the term "objects with expected
+names" revised, on 2026-12-25 for issue #502, when the data of members was specified to be kept on persistent disks, as
+decision D7 of the breakdown of M4 (#495) adopted, together with the rows of the table above. The requirements on an
+image and the preconditions were revised at the same time.
 
 The end-to-end tests of
 ETCD-023, ETCD-120, and ETCD-122 run on the reference image since 2026-12-22, when the end-to-end tests and the sample
@@ -747,9 +871,18 @@ on them staying this way.
 
 **Resilience**
 
-- The data of a member lives on a disk that is deleted with its virtual machine.
-- A member whose virtual machine is deleted or fails is not replaced. The virtual machine is created again, but etcd
-  is not set up in it.
+- Without `spec.dataDisk`, the data of a member lives on the boot disk, which is deleted with its virtual machine, and
+  it has only the room that the root file system of the boot image has free. On the reference image that is less
+  than 200 MB once etcd is installed, while the default quota of etcd is 2 GB.
+- Without `spec.dataDisk`, a member whose virtual machine is deleted or fails is not set up again (ETCD-178). A
+  virtual machine that is deleted is created again, one that fails stays as it is, and the member stays not ready
+  until a change of ETCD-060 replaces it.
+- A member whose data is lost, because it comes back without a data disk or with an empty one (ETCD-177), is not
+  removed from the member list and added again by the operator.
+- A member whose data disk is a volume that can be attached only on one node, as local volumes can, does not come back
+  while that node is gone. The operator does not move its data.
+- The size of a data disk is never expanded. A change of `spec.dataDisk.size` replaces the members (ETCD-060). The
+  quota of etcd stays at its default, whatever the size.
 - The first member is replaced once, right after the cluster becomes ready for the first time. ETCD-065 gives the
   order of that replacement.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
@@ -772,6 +905,7 @@ on them staying this way.
 ## Open questions
 
 None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
-overruled: for issue #506, decisions 21 to 23, and for issue #499, decisions 24 to 41. The owner decided that `Etcd` gets `spec.bootImage` next to
+overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, and for issue #502, decisions 42
+to 56. The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20). The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
 default user of the image is not created, on 2026-12-19 for issue #473 (decisions 18 and 19).
