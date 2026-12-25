@@ -174,10 +174,14 @@ func existingObjectsForJoining(ctx context.Context) func() (map[string]types.UID
 
 // deleteObjectsForJoining deletes every object for joining from the workload cluster, and waits until they are gone.
 func deleteObjectsForJoining(ctx context.Context) {
-	for _, obj := range objectsForJoining() {
-		ExpectWithOffset(1, client.IgnoreNotFound(workload().Delete(ctx, obj))).To(Succeed())
-	}
-	EventuallyWithOffset(1, existingObjectsForJoining(ctx), harness.Timeout, harness.Interval).Should(BeEmpty())
+	EventuallyWithOffset(1, func() (map[string]types.UID, error) {
+		for _, obj := range objectsForJoining() {
+			if err := client.IgnoreNotFound(workload().Delete(ctx, obj)); err != nil {
+				return nil, err
+			}
+		}
+		return existingObjectsForJoining(ctx)()
+	}, harness.Timeout, harness.Interval).Should(BeEmpty())
 }
 
 // servedControlPlane creates a ready Etcd object and the ControlPlane object "first" with the service network
