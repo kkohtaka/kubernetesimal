@@ -344,10 +344,11 @@ set it. Each one is the owner's to overrule.
     entry of a member that has not started by its peer URL, which a new address changes, so a second learner would be
     added. The identifier that `MemberAddAsLearner` returns is written to `status.memberID` of the `EtcdNode`, and the
     entry is found by it first, then by name, then by peer URL, which covers a status write that failed.
-54. **Whether a member has started is decided from the member list, or from `Provisioned` when the cluster does not
-    answer (ETCD-177).** The term "has started" is what the member list shows: etcd gives an entry its name when the
-    member starts for the first time. When the cluster does not answer, as when the only member of a cluster comes
-    back, `Provisioned` `True` stands for it, since the setup sets it only after etcd has started. The setup of a
+54. **A member has started once it is set up or once the member list shows it under its name (ETCD-177).** etcd gives
+    an entry its name when the member starts for the first time, which covers a member whose etcd started but whose
+    setup was not recorded. A member that is set up counts as started without the member list, so that the rule holds
+    when the cluster does not answer, as when the only member of a cluster comes back. The operator records the setup
+    as `Provisioned` `True`, which it sets only after etcd has started. The setup of a
     member that has started tells the script to expect data, and the script then neither makes a file system nor
     starts etcd unless `/var/lib/etcd/member` exists.
 55. **The sample and the end-to-end tests ask for `4Gi` without a storage class.** D7 asks that they set the field.
