@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+package tunnel
 
 import (
 	"context"
@@ -604,7 +604,7 @@ var _ = Describe("The tunnel of a control plane", func() {
 				changed := time.Now()
 				Eventually(tunnelReadyOf(ctx, namespace), time.Until(changed.Add(conditionsWithin)), harness.Interval).
 					Should(haveCondition(metav1.ConditionTrue, "AgentsReady", Not(BeEmpty())))
-				Expect(availableOf(ctx, namespace, "first")()).
+				Expect(availableOf(ctx, namespace)()).
 					To(HaveField("Status", metav1.ConditionTrue))
 
 				By("making the Pod not ready")
@@ -614,7 +614,7 @@ var _ = Describe("The tunnel of a control plane", func() {
 				changed = time.Now()
 				Eventually(tunnelReadyOf(ctx, namespace), time.Until(changed.Add(conditionsWithin)), harness.Interval).
 					Should(haveCondition(metav1.ConditionFalse, "AgentsNotReady", ContainSubstring("CrashLoopBackOff")))
-				Expect(availableOf(ctx, namespace, "first")()).
+				Expect(availableOf(ctx, namespace)()).
 					To(HaveField("Status", metav1.ConditionTrue))
 
 				By("not answering as the API server")
@@ -623,7 +623,7 @@ var _ = Describe("The tunnel of a control plane", func() {
 				// The bound of CP-065 is the one that the tests of the status measure for Available.
 				Eventually(tunnelReadyOf(ctx, namespace), time.Until(unreachable.Add(observeWithin)), harness.Interval).
 					Should(haveCondition(metav1.ConditionFalse, "WorkloadUnreachable", Not(BeEmpty())))
-				Expect(availableOf(ctx, namespace, "first")()).
+				Expect(availableOf(ctx, namespace)()).
 					To(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady))
 
 				By("answering again")
