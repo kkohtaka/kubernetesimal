@@ -168,11 +168,20 @@ func (f *FakeWorkloadClusters) failing() error {
 }
 
 // recordingFuncs records every request of a client for a control plane, and fails it while a test makes every call
-// fail.
+// fail. It also fails every request once the control plane is no longer served, so that a pass of an earlier test
+// that still holds a client writes nothing into the workload cluster of a later test.
 func (f *FakeWorkloadClusters) recordingFuncs(controlPlane types.NamespacedName) interceptor.Funcs {
 	before := func(request, object string) error {
 		f.record(controlPlane, request, object)
-		return f.failing()
+		if err := f.failing(); err != nil {
+			return err
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !f.served[controlPlane] {
+			return errNoWorkloadCluster
+		}
+		return nil
 	}
 	return interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object,
