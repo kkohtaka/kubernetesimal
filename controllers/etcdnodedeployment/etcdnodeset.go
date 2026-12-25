@@ -47,6 +47,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	hashshape "github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment/internal/hashshape/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/hash"
 	"github.com/kkohtaka/kubernetesimal/intconv"
 	k8s_etcdnodeset "github.com/kkohtaka/kubernetesimal/k8s/etcdnodeset"
@@ -483,9 +484,18 @@ func getNewEtcdNodeSet(
 
 // computeHash returns a hash value calculated from EtcdNodeTemplateSpec and a collisionCount to avoid hash collision.
 // The hash will be safe encoded to avoid bad words.
+//
+// The template is hashed in the shape that it had before EtcdNodeSpec got ContainerDiskImage, and the reference of a
+// containerDisk is written into the hash after it, only when it is set. A template without a containerDisk thus keeps
+// the hash, and its EtcdNodeSet the name, that it had before the field was added (ETCD-068).
 func computeHash(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec, collisionCount *int32) string {
 	templateSpecHasher := fnv.New32a()
-	hash.DeepHashObject(templateSpecHasher, *template)
+	shape, containerDiskImage := hashshape.FromTemplate(template)
+	hash.DeepHashObject(templateSpecHasher, shape)
+	if containerDiskImage != "" {
+		// The Write of a hash.Hash never returns an error.
+		_, _ = templateSpecHasher.Write([]byte("containerDiskImage=" + containerDiskImage))
+	}
 
 	// Add collisionCount in the hash if it exists.
 	if collisionCount != nil {

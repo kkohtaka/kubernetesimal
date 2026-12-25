@@ -37,8 +37,11 @@ type EtcdNodeSpecApplyConfiguration struct {
 	// Version is the desired version of the etcd cluster.
 	Version *string `json:"version,omitempty"`
 	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines.
+	// to boot VirtualMachines. It is empty when ContainerDiskImage is set.
 	ImagePersistentVolumeClaimRef *v1.LocalObjectReference `json:"imagePersistentVolumeClaimRef,omitempty"`
+	// ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
+	// ImagePersistentVolumeClaimRef names a claim.
+	ContainerDiskImage *string `json:"containerDiskImage,omitempty"`
 	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
 	// virtual machines.
 	LoginPasswordSecretKeySelector *v1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
@@ -79,6 +82,14 @@ func (b *EtcdNodeSpecApplyConfiguration) WithVersion(value string) *EtcdNodeSpec
 // If called multiple times, the ImagePersistentVolumeClaimRef field is set to the value of the last call.
 func (b *EtcdNodeSpecApplyConfiguration) WithImagePersistentVolumeClaimRef(value v1.LocalObjectReference) *EtcdNodeSpecApplyConfiguration {
 	b.ImagePersistentVolumeClaimRef = &value
+	return b
+}
+
+// WithContainerDiskImage sets the ContainerDiskImage field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ContainerDiskImage field is set to the value of the last call.
+func (b *EtcdNodeSpecApplyConfiguration) WithContainerDiskImage(value string) *EtcdNodeSpecApplyConfiguration {
+	b.ContainerDiskImage = &value
 	return b
 }
 

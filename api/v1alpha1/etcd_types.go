@@ -48,6 +48,7 @@ type LocalPersistentVolumeClaimReference struct {
 }
 
 // EtcdSpec defines the desired state of Etcd
+// +kubebuilder:validation:XValidation:rule="has(self.imagePersistentVolumeClaimRef) != has(self.bootImage)",message="exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage must be set"
 type EtcdSpec struct {
 	// Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH.
 	//+kubebuilder:default="3.5.1"
@@ -60,8 +61,15 @@ type EtcdSpec struct {
 	Replicas *int32 `json:"replicas,omitempty"`
 
 	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines.
-	ImagePersistentVolumeClaimRef LocalPersistentVolumeClaimReference `json:"imagePersistentVolumeClaimRef"`
+	// to boot VirtualMachines. Exactly one of it and BootImage is set. BootImage can name the same claim; this field
+	// stays until the API is promoted to v1beta1.
+	// +optional
+	ImagePersistentVolumeClaimRef *LocalPersistentVolumeClaimReference `json:"imagePersistentVolumeClaimRef,omitempty"`
+
+	// BootImage is the disk image that the virtual machines boot from: a containerDisk or a PersistentVolumeClaim.
+	// Exactly one of it and ImagePersistentVolumeClaimRef is set.
+	// +optional
+	BootImage *BootImage `json:"bootImage,omitempty"`
 
 	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
 	// virtual machines.
@@ -220,6 +228,28 @@ func (spec *EtcdSpec) ReplicasOrDefault() int32 {
 		return DefaultEtcdReplicas
 	}
 	return *spec.Replicas
+}
+
+// ImageClaimName returns the name of the PersistentVolumeClaim of the boot image, from whichever of
+// ImagePersistentVolumeClaimRef and BootImage names it, or an empty string when the boot image is a containerDisk. The
+// two fields name the same image, so the members built from either are the same (ETCD-067).
+func (spec *EtcdSpec) ImageClaimName() string {
+	if spec.ImagePersistentVolumeClaimRef != nil {
+		return spec.ImagePersistentVolumeClaimRef.Name
+	}
+	if spec.BootImage != nil && spec.BootImage.PersistentVolumeClaim != nil {
+		return spec.BootImage.PersistentVolumeClaim.Name
+	}
+	return ""
+}
+
+// ContainerDiskImage returns the reference of the containerDisk of the boot image, or an empty string when the boot
+// image is a PersistentVolumeClaim.
+func (spec *EtcdSpec) ContainerDiskImage() string {
+	if spec.BootImage != nil && spec.BootImage.ContainerDisk != nil {
+		return spec.BootImage.ContainerDisk.Image
+	}
+	return ""
 }
 
 // IsReady reports whether the condition Ready is True.

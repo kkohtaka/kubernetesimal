@@ -666,19 +666,11 @@ done through the etcd API, not through Kubernetes.
 
 ## Differences from the current behavior
 
-The code meets every requirement above but those of `spec.bootImage` and those of members without etcdadm, which the
-table names, and each of them is claimed by a test that passes.
+The code meets every requirement above but those of members without etcdadm, which the table names, and each of
+them is claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
-| ETCD-004 | `spec.imagePersistentVolumeClaimRef` is required, so an object without it is rejected. |
-| ETCD-006 | Covers ETCD-007 and ETCD-008, which do not exist yet. |
-| ETCD-007 to ETCD-009 | The `Etcd` kind has no field `spec.bootImage`. |
-| ETCD-022 | Holds for `spec.imagePersistentVolumeClaimRef` only. |
-| ETCD-027 | Members boot only from a PersistentVolumeClaim. |
-| ETCD-060 | Holds for `spec.imagePersistentVolumeClaimRef` only. |
-| ETCD-067 | Holds trivially, as there is only one field. |
-| ETCD-068 | No version with `spec.bootImage` exists yet. |
 | Term "ready" | A learner is not distinguished: no member is a learner. |
 | ETCD-006, ETCD-130 | Any version of the form `MAJOR.MINOR.PATCH` is accepted. |
 | ETCD-102 | No Secret `member-tls-<member>` exists. |
@@ -694,8 +686,9 @@ table names, and each of them is claimed by a test that passes.
 
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
 revised, on 2026-12-23 for issue #506, when `Etcd` got the boot image of the node pools, as the owner had decided on
-2026-12-19 (decision 2 of the [node pool plan](../nodepool/plan.md#decided-by-the-owner)), together with the rows of
-the table above.
+2026-12-19 (decision 2 of the [node pool plan](../nodepool/plan.md#decided-by-the-owner)), together with rows of the
+table of differences. Those rows were removed on 2026-12-25, when `spec.bootImage` was implemented and the end-to-end
+tests and the sample moved to the containerDisk of the reference image.
 
 The term "ready" and ETCD-006 and ETCD-102 were revised, and ETCD-130 to ETCD-137, ETCD-140 to ETCD-146, ETCD-150 to
 ETCD-154, and ETCD-160 to ETCD-163 added, on 2026-12-25 for issue #499, when the operator was specified to set up

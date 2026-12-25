@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Removes what earlier end-to-end runs left in the cluster of the current kubeconfig, so that a reused cluster is in
-# the state that hack/e2e/cluster.sh and hack/e2e/image.sh leave a new one in: the operator is not installed, no
-# object of its kinds exists, the namespaces of the tests are gone or hold only the boot image, and the operator
-# image is not loaded. The network plugin, KubeVirt, the Containerized Data Importer, and the boot image stay.
+# the state that hack/e2e/cluster.sh leaves a new one in: the operator is not installed, no object of its kinds
+# exists, the namespaces of the tests are gone or hold only the boot image, and the operator image is not loaded. The
+# network plugin, KubeVirt, and, where hack/e2e/image.sh ran for a probe, the Containerized Data Importer and the boot
+# image that it imported stay. The end-to-end tests themselves boot from the containerDisk and need no import.
 #
 # This is for a development machine, see hack/e2e/local.sh. CI always starts with a new cluster.
 #

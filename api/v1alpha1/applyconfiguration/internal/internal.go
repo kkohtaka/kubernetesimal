@@ -55,6 +55,21 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: port
       type:
         scalar: numeric
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.BootImage
+  map:
+    fields:
+    - name: containerDisk
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ContainerDiskSource
+    - name: persistentVolumeClaim
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalPersistentVolumeClaimReference
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ContainerDiskSource
+  map:
+    fields:
+    - name: image
+      type:
+        scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlane
   map:
     fields:
@@ -294,6 +309,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: clientPrivateKeyRef
       type:
         namedType: io.k8s.api.core.v1.SecretKeySelector
+    - name: containerDiskImage
+      type:
+        scalar: string
     - name: imagePersistentVolumeClaimRef
       type:
         namedType: io.k8s.api.core.v1.LocalObjectReference
@@ -353,6 +371,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdSpec
   map:
     fields:
+    - name: bootImage
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.BootImage
     - name: imagePersistentVolumeClaimRef
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalPersistentVolumeClaimReference

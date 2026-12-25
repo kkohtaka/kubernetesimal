@@ -485,7 +485,7 @@ func TestOperator(t *testing.T) {
 			Spec: kubernetesimalv1alpha1.EtcdSpec{
 				Version:  ptr.To("3.5.6"),
 				Replicas: ptr.To(int32(1)),
-				ImagePersistentVolumeClaimRef: kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{
+				ImagePersistentVolumeClaimRef: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{
 					Name: "missing",
 				},
 				LoginPasswordSecretKeySelector: &corev1.SecretKeySelector{
