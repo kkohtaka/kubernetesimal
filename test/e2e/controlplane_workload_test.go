@@ -46,7 +46,7 @@ import (
 )
 
 // The checks of this file verify the requirements of the revision of M4 of docs/specs/controlplane about the objects
-// that kubeadm join reads in the workload cluster (CP-150 to CP-153, CP-155), and the automatic approval of the
+// that kubeadm join reads in the workload cluster (CP-150 to CP-153, CP-191), and the automatic approval of the
 // client certificates of kubelets that they allow (CP-131). TestControlPlane runs them on its control plane.
 
 const (
@@ -487,7 +487,7 @@ func verifyAutomaticApproval(t *testing.T, c controlPlaneClients) {
 	}
 }
 
-// verifyWritesOfTheOperator verifies CP-155: every object of the workload cluster with an entry of the operator in
+// verifyWritesOfTheOperator verifies CP-191: every object of the workload cluster with an entry of the operator in
 // metadata.managedFields is an object for joining, and every object for joining has one.
 func verifyWritesOfTheOperator(t *testing.T, c controlPlaneClients) {
 	t.Helper()
