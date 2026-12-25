@@ -59,3 +59,11 @@ updates:
     directory: /hack/e2e/boot-image
     schedule:
       interval: weekly
+
+  # The base of the node image, pinned by digest (ADR 0014). Dependabot proposes a republished Ubuntu 26.04 as a new
+  # digest under the same tag, and the next LTS release as a new tag. Its pull request runs the workflow node-image,
+  # which builds and checks the node image on the proposed base, and the merge publishes it.
+  - package-ecosystem: docker
+    directory: /hack/nodeimage/base
+    schedule:
+      interval: weekly
