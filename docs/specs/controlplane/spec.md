@@ -871,22 +871,18 @@ claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
-| CP-120, CP-122, CP-123 | The API server does not accept bootstrap tokens, and the controller manager runs neither the bootstrap signer nor the token cleaner. |
-| CP-121 | Holds, since the API server accepts no bootstrap token at all, but no test claims it. |
-| CP-130, CP-131, CP-133 | The controller manager has neither the private key of the cluster authority nor the one of the service accounts, so it signs nothing, approves nothing, and writes no token into a Secret. |
-| CP-132 | The controller manager gets no private key, so the part about the controller manager does not hold. The rest holds, and is checked by an envtest that claims no requirement. |
-| CP-140 to CP-142 | The Secret does not exist, and the API server has no certificate for kubelets. |
-| CP-150 to CP-154 | The operator writes nothing into the workload cluster. |
-| CP-156 | Holds, since the operator writes nothing into the workload cluster, but no test claims it. |
 | CP-160 to CP-163 | The operator installs neither kube-proxy nor cluster DNS. |
 | CP-170 to CP-175 | There is no tunnel. The API server reaches kubelets directly, and no Pod, Service, webhook, or aggregated API server of the workload cluster. |
 | CP-180 to CP-182 | The conditions do not exist. |
 | CP-190, CP-192 | There are no add-on objects. |
-| CP-191 | Holds, since the operator writes nothing into the workload cluster, but no test claims it. |
 
-The rows were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes join (D2, D3, D9,
-and D16 there), and on 2026-12-23 for issue #513, from the decisions D8 and D10 there and the measurements of issue
-#508.
+The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
+join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
+D8 and D10 there and the measurements of issue #508. The row of CP-110 to CP-114 was removed on 2026-12-24, when
+`spec.podCIDR` came (issue #516). The rows of CP-120 to CP-123, CP-130 to CP-133, and CP-140 to CP-142 were removed on
+2026-12-25, when the components came to serve joining nodes (issue #515) and the operator came to write the objects
+for joining (issue #517), which CP-131 also needs. The rows of CP-150 to CP-154, CP-156, and CP-191 were removed on
+the same day, for issue #517.
 
 ## Open questions
 
