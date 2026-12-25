@@ -344,15 +344,24 @@ var _ = Describe("The condition AddonsReady of a control plane", func() {
 				nodes = append(nodes, name)
 				createNode(ctx, name, true)
 			}
-			condition := eventuallyAddonsReady(ctx, namespace, haveAddonsReady(metav1.ConditionFalse,
-				kubernetesimalv1alpha1.ControlPlaneReasonKubeProxyNotReady, ContainSubstring("no Pod")))
-			named := 0
-			for _, node := range nodes {
-				if strings.Contains(condition.Message, node) {
-					named++
+			// A pass may have seen only some of the nodes, so the test waits for the message to name ten of them.
+			namedNodes := func(message string) int {
+				named := 0
+				for _, node := range nodes {
+					if strings.Contains(message, node) {
+						named++
+					}
 				}
+				return named
 			}
-			Expect(named).To(Equal(10), "the message %q names ten nodes", condition.Message)
+			eventuallyAddonsReady(ctx, namespace, haveAddonsReady(metav1.ConditionFalse,
+				kubernetesimalv1alpha1.ControlPlaneReasonKubeProxyNotReady,
+				And(ContainSubstring("no Pod"), WithTransform(namedNodes, Equal(10)))))
+			By("not naming more than ten in a later pass")
+			waitForPass(namespace)
+			condition, err := addonsReadyOf(ctx, namespace)()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(namedNodes(condition.Message)).To(Equal(10), "the message %q names ten nodes", condition.Message)
 		})
 
 		It("[CP-182] shows a change of the workload cluster within one minute, without changing the condition "+
