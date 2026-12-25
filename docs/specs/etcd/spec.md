@@ -124,8 +124,9 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
   the default user of the images it supported.
 - The **data disk** of a member is the disk of its PersistentVolumeClaim `data-<member>` of ETCD-172, where
   `<member>` is the name of the member. A member has one only when `spec.dataDisk` was set when the member was created.
-- A member **has started** once it appears in the member list of the cluster under its name, which etcd gives it when
-  it starts for the first time.
+- A member **has started** once it is set up, or once it appears in the member list of the cluster under its name,
+  which etcd gives it when it starts for the first time, whichever comes first. A member that is set up has started
+  also while the member list cannot be read, as when the only member of a cluster is gone.
 - The virtual machine of a member is **created again** when the operator creates a VirtualMachineInstance for the
   member after an earlier VirtualMachineInstance of the member is gone, and a member **comes back** when its virtual
   machine is created again after it has started.
@@ -614,9 +615,10 @@ machine is deleted or fails comes back with its data and keeps its place in the 
   up again: etcd is not started in its virtual machine, and the member is not ready.
 - **ETCD-179**: When a member that has a data disk is removed, the operator deletes its PersistentVolumeClaim after its
   virtual machine is gone, unless it does not own it (ETCD-104).
-- **ETCD-180**: When an `Etcd` object is deleted, the operator deletes the PersistentVolumeClaims of all its members,
-  except those that it does not own (ETCD-104). The `Etcd` object is gone only after they are gone. This also holds
-  while members do not answer, as ETCD-071 says.
+- **ETCD-180**: When an `Etcd` object is deleted, the operator deletes the PersistentVolumeClaims of all its members
+  that it owns. The `Etcd` object is gone only after those claims are gone. A claim with an expected name that the
+  operator does not own is left as it is and does not hold up the deletion, as ETCD-104 says. This also holds while
+  members do not answer, as ETCD-071 says.
 - **ETCD-181**: When the operator is upgraded from a version that did not have `spec.dataDisk`, the members of the
   clusters that exist are kept. No member is replaced or removed, and no virtual machine is created again, because of
   the upgrade.
