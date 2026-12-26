@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"time"
 
@@ -142,49 +143,64 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 	})
 
 	It("[ETCD-160] [ETCD-154] keeps the etcdadm members without replacing, removing, or creating any of them again, "+
-		"runs no command in them, and runs none when the Etcd object is deleted", func() {
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
-		members := m.Members()
-		before, err := uidsOf(ctx, namespace)()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(before).To(HaveLen(6))
-		left := len(m.LeftMembers())
-
-		counts := upgradeFromEtcdadm(ctx, namespace, m)
-		for _, node := range harness.ListEtcdNodes(ctx, namespace) {
-			harness.ReconcileNode(ctx, &node)
-		}
-
-		// A member that is not ready is probed every five seconds, and an EtcdNode is reconciled again within that
-		// time. Three times that leaves the operator every chance to act.
-		Consistently(func() error {
-			after, err := uidsOf(ctx, namespace)()
-			if err != nil {
-				return err
-			}
-			if fmt.Sprint(after) != fmt.Sprint(before) {
-				return fmt.Errorf("the objects changed from %v to %v", before, after)
-			}
+		"runs no command in them while their certificates are not due, and runs none when the Etcd object is deleted",
+		func() {
+			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
+			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+			members := m.Members()
+			before, err := uidsOf(ctx, namespace)()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(before).To(HaveLen(6))
+			left := len(m.LeftMembers())
+			// The etcdadm members present certificates that etcdadm issued for one year, with 300 days left, which are
+			// not due (ETCD-193).
+			authority := authorityOf(ctx, e)
+			presented := map[string]string{}
 			for _, member := range members {
-				if _, err := memberTLS(ctx, namespace, member)(); !apierrors.IsNotFound(err) {
-					return fmt.Errorf("the operator made a Secret member-tls for %s: %w", member, err)
-				}
+				presented[member] = net.JoinHostPort(peerServiceAddressOf(ctx, namespace, member), "2379")
+				notAfter := time.Now().Add(300 * day)
+				harness.EtcdCluster.Present(presented[member], authority.IssueValid(
+					notAfter.Add(-defaultValidity), notAfter, fmt.Sprintf("%s.%s.svc", member, namespace)))
 			}
-			return noCommandSince(m, counts)()
-		}, 15*time.Second, harness.Interval).Should(Succeed())
-		Expect(m.Members()).To(ConsistOf(members))
-		Expect(m.LeftMembers()).To(HaveLen(left), "a member left the cluster after the upgrade")
-		Expect(harness.EtcdStatus(ctx, e)()).To(SatisfyAll(
-			HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseRunning),
-			HaveField("ReadyReplicas", int32(3)),
-		))
 
-		By("deleting the Etcd object")
-		Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
-		Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
-		Expect(noCommandSince(m, counts)()).To(Succeed())
-	})
+			counts := upgradeFromEtcdadm(ctx, namespace, m)
+			for _, node := range harness.ListEtcdNodes(ctx, namespace) {
+				harness.ReconcileNode(ctx, &node)
+			}
+
+			// A member that is not ready is probed every five seconds, and an EtcdNode is reconciled again within that
+			// time. Three times that leaves the operator every chance to act.
+			Consistently(func() error {
+				after, err := uidsOf(ctx, namespace)()
+				if err != nil {
+					return err
+				}
+				if fmt.Sprint(after) != fmt.Sprint(before) {
+					return fmt.Errorf("the objects changed from %v to %v", before, after)
+				}
+				for _, member := range members {
+					if _, err := memberTLS(ctx, namespace, member)(); !apierrors.IsNotFound(err) {
+						return fmt.Errorf("the operator made a Secret member-tls for %s: %w", member, err)
+					}
+				}
+				return noCommandSince(m, counts)()
+			}, 15*time.Second, harness.Interval).Should(Succeed())
+			Expect(m.Members()).To(ConsistOf(members))
+			Expect(m.LeftMembers()).To(HaveLen(left), "a member left the cluster after the upgrade")
+			for _, member := range members {
+				Expect(harness.EtcdCluster.CallsTo(harness.EtcdMethodServingCertificate, presented[member])).
+					NotTo(BeEmpty(), "the operator did not read whether the certificate of %s is due", member)
+			}
+			Expect(harness.EtcdStatus(ctx, e)()).To(SatisfyAll(
+				HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseRunning),
+				HaveField("ReadyReplicas", int32(3)),
+			))
+
+			By("deleting the Etcd object")
+			Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
+			Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
+			Expect(noCommandSince(m, counts)()).To(Succeed())
+		})
 
 	It("[ETCD-161] sets up an etcdadm member that was not set up at the upgrade as a new member, and makes it ready",
 		func() {

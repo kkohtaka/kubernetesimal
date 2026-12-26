@@ -178,6 +178,8 @@ func startManager() {
 		CommandRunner: Machines,
 		EtcdClient:    EtcdCluster,
 		KeySize:       2048,
+
+		CertificateValidity: certificateValidity,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 	gomega.ExpectWithOffset(1, (&etcdnode.Prober{
 		Client:     mgr.GetClient(),
@@ -263,7 +265,7 @@ func RestartManager() {
 }
 
 // RestartManagerWithValidity restarts the operator as RestartManager does, with a validity of the certificates of the
-// etcd layer, as --etcd-certificate-validity gives it. Unlike the flag, it may be shorter than ten minutes, so that a
+// etcd layer, the client certificates and those of members, as --etcd-certificate-validity gives it. Unlike the flag, it may be shorter than ten minutes, so that a
 // test sees certificates become due within its timeouts. Zero restarts it with the default of 365 days. The validity
 // stays until a test restarts the operator with another one.
 func RestartManagerWithValidity(validity time.Duration) {
