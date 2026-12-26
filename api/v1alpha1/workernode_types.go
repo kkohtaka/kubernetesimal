@@ -72,8 +72,13 @@ type WorkerNodeStatus struct {
 
 // The types of the conditions of a WorkerNode.
 const (
-	// WorkerNodeConditionTypeReady is True while the Node object of the node in the workload cluster is ready.
+	// WorkerNodeConditionTypeReady is True while the node has passed the check of its image and the Node object of
+	// the node in the workload cluster is ready.
 	WorkerNodeConditionTypeReady = "Ready"
+	// WorkerNodeConditionTypeImageChecked says whether the virtual machine of the node has passed the check of its
+	// image (NP-020). It is absent until the check has had a result, True once the node has passed it, and False once
+	// the node has failed it, with the checks that failed in its message. It does not change afterwards.
+	WorkerNodeConditionTypeImageChecked = "ImageChecked"
 	// WorkerNodeConditionTypeNameConflict is True while an object that the operator would create for the node under
 	// an expected name exists and is not owned by the operator. Its message names the object.
 	WorkerNodeConditionTypeNameConflict = "NameConflict"
@@ -85,6 +90,10 @@ const (
 	WorkerNodeReasonNodeReady = "NodeReady"
 	// WorkerNodeReasonNodeNotReady is the reason of Ready when it is False.
 	WorkerNodeReasonNodeNotReady = "NodeNotReady"
+	// WorkerNodeReasonImageCheckPassed is the reason of ImageChecked when it is True.
+	WorkerNodeReasonImageCheckPassed = "ImageCheckPassed"
+	// WorkerNodeReasonImageCheckFailed is the reason of ImageChecked when it is False.
+	WorkerNodeReasonImageCheckFailed = "ImageCheckFailed"
 	// WorkerNodeReasonObjectNotOwned is the reason of NameConflict when it is True.
 	WorkerNodeReasonObjectNotOwned = "ObjectNotOwned"
 	// WorkerNodeReasonNoConflict is the reason of NameConflict when it is False.
@@ -131,6 +140,26 @@ func (status *WorkerNodeStatus) WithReady(generation int64, ready bool, message 
 	return status.withCondition(
 		generation, WorkerNodeConditionTypeReady, ready,
 		WorkerNodeReasonNodeReady, WorkerNodeReasonNodeNotReady, message,
+	)
+}
+
+// ImageCheck returns the condition ImageChecked, or nil while the check of the image has had no result.
+func (status *WorkerNodeStatus) ImageCheck() *metav1.Condition {
+	return meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeImageChecked)
+}
+
+// HasFailedImageCheck reports whether the node has failed the check of its image.
+func (status *WorkerNodeStatus) HasFailedImageCheck() bool {
+	condition := status.ImageCheck()
+	return condition != nil && condition.Status == metav1.ConditionFalse
+}
+
+// WithImageChecked returns the status with the condition ImageChecked set, by a writer that read the given generation
+// of the object: True when the node passed the check, and False with the message otherwise.
+func (status *WorkerNodeStatus) WithImageChecked(generation int64, passed bool, message string) *WorkerNodeStatus {
+	return status.withCondition(
+		generation, WorkerNodeConditionTypeImageChecked, passed,
+		WorkerNodeReasonImageCheckPassed, WorkerNodeReasonImageCheckFailed, message,
 	)
 }
 
