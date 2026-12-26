@@ -1,0 +1,3 @@
+kind: Added
+body: 'An etcd member with spec.dataDisk now comes back when its virtual machine is deleted or fails: the operator creates the virtual machine again with the same data disk, sets the member up again on the data it kept, with certificates and a peer URL for its new address, and the member keeps its name and its place in the cluster. A member that comes back to a data disk without its data is not started and stays not ready. A member without spec.dataDisk is not set up again when its virtual machine is created again, and stays not ready until a change of the Etcd object replaces it.'
+time: 2026-12-26T08:22:05.096264449Z

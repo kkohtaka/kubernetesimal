@@ -29,8 +29,11 @@ put() {
 
 # The data disk of the member, which the operator attaches with the serial number etcd-data, holds the data directory
 # of etcd (ETCD-173). It gets an ext4 file system only when it has none, so that the data on it is never lost, and is
-# mounted by a systemd mount unit, which mounts it again at every boot before etcd starts.
+# mounted by a systemd mount unit, which mounts it again at every boot before etcd starts. When the member has started
+# before, the disk is expected to hold the data of etcd: without it, the script exits with the code 3, which the
+# operator tells apart, and neither makes a file system nor starts etcd (ETCD-177).
 disk="${root}{{ .DataDiskPath }}"
+expect_data={{ if .ExpectData }}true{{ else }}false{{ end }}
 for _ in $(seq 60); do
   [ -e "${disk}" ] && break
   sleep 1
@@ -50,6 +53,10 @@ elif [ "${code}" -ne 0 ]; then
 fi
 case "${fstype}" in
   "")
+    if [ "${expect_data}" = true ]; then
+      echo "the data disk has no file system, but the member has started before and its data is expected" >&2
+      exit 3
+    fi
     mkfs.ext4 -q -F -L etcd-data "${disk}" </dev/null
     ;;
   ext4)
@@ -74,6 +81,10 @@ fi
 chmod 0700 "${root}/var/lib/etcd"
 if command -v restorecon >/dev/null; then
   restorecon -R "${root}/var/lib/etcd" "${root}/etc/systemd/system/var-lib-etcd.mount"
+fi
+if [ "${expect_data}" = true ] && [ ! -d "${root}/var/lib/etcd/member" ]; then
+  echo "the data disk holds no data of etcd, but the member has started before and its data is expected" >&2
+  exit 3
 fi
 {{- end }}
 

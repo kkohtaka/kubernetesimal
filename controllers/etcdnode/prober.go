@@ -33,10 +33,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -64,6 +68,7 @@ type Prober struct {
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=kubevirt.io,resources=virtualmachineinstances,verbs=get;list;watch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -124,6 +129,15 @@ func (r *Prober) doReconcile(
 		return status, nil
 	}
 
+	if reason, err := notSetUpInItsMachine(ctx, r.Client, obj, status); err != nil {
+		return status, err
+	} else if reason != "" {
+		// The member is not ready until it is set up in its current virtual machine, with the peer URL of its
+		// address (ETCD-175, ETCD-177, ETCD-178).
+		status.WithReady(obj.GetGeneration(), false, reason).DeepCopyInto(status)
+		return status, nil
+	}
+
 	if probed, err := probeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); stderrors.Is(err, errMemberIsLearner) {
 		// A learner is not ready (the term "ready"). That is a state of the member, not an error of the operator.
 		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
@@ -141,6 +155,37 @@ func (r *Prober) doReconcile(
 	return status, nil
 }
 
+// notSetUpInItsMachine returns why a member that was set up is not set up in its current virtual machine, or nothing
+// when it is. The reconciler records the UID of the virtual machine that a member was set up in only once it is set
+// up and has the peer URL of its address, so a member whose virtual machine was created again is not ready until then.
+// A member that records no UID was set up by a version before this one, and its reconciler records the UID of its
+// virtual machine without a setup (decision 56).
+func notSetUpInItsMachine(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+) (string, error) {
+	if status.ProvisionedVirtualMachineInstanceUID == "" || status.VirtualMachineInstanceRef == nil {
+		return "", nil
+	}
+	var vmi kubevirtv1.VirtualMachineInstance
+	if err := c.Get(
+		ctx,
+		types.NamespacedName{Namespace: obj.GetNamespace(), Name: status.VirtualMachineInstanceRef.Name},
+		&vmi,
+	); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "the virtual machine of the etcd member is gone", nil
+		}
+		return "", fmt.Errorf("unable to get the VirtualMachineInstance of an etcd member: %w", err)
+	}
+	if vmi.UID != status.ProvisionedVirtualMachineInstanceUID {
+		return "the etcd member has not been set up in its current virtual machine", nil
+	}
+	return "", nil
+}
+
 func (r *Prober) updateStatus(
 	ctx context.Context,
 	en *kubernetesimalv1alpha1.EtcdNode,
@@ -155,7 +200,32 @@ func (r *Prober) SetupWithManager(mgr ctrl.Manager) error {
 		Named("etcdnode-prober").
 		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles(r.MaxConcurrentReconciles)}).
 		For(&kubernetesimalv1alpha1.EtcdNode{}, builder.WithPredicates(probeTriggers())).
+		Watches(
+			&kubevirtv1.VirtualMachineInstance{},
+			handler.EnqueueRequestForOwner(
+				mgr.GetScheme(), mgr.GetRESTMapper(), &kubernetesimalv1alpha1.EtcdNode{}, handler.OnlyControllerOwner()),
+			builder.WithPredicates(machineTriggers()),
+		).
 		Complete(r)
+}
+
+// machineTriggers is what makes the prober probe a member at once when something happens to its virtual machine: the
+// virtual machine is created, deleted, or changes its phase. A member whose virtual machine is gone, or is a new one
+// that it has not been set up in, is then not ready at once, rather than at the end of the interval of a ready member.
+func machineTriggers() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(event.CreateEvent) bool { return true },
+		DeleteFunc: func(event.DeleteEvent) bool { return true },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			before, ok := e.ObjectOld.(*kubevirtv1.VirtualMachineInstance)
+			if !ok {
+				return false
+			}
+			after, ok := e.ObjectNew.(*kubevirtv1.VirtualMachineInstance)
+			return ok && before.Status.Phase != after.Status.Phase
+		},
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
 }
 
 // probeTriggers is what makes the prober probe a member at once, rather than at the end of its interval: a new

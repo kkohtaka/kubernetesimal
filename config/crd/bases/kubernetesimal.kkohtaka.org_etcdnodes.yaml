@@ -382,6 +382,11 @@ spec:
                       been True. It is absent before then.
                     type: boolean
                 type: object
+              memberID:
+                description: |-
+                  MemberID is the identifier of the entry of the etcd node in the member list of its cluster, in hexadecimal, as
+                  etcdctl prints it. It is recorded once the entry exists.
+                type: string
               peerServiceRef:
                 description: PeerServiceRef is a reference to a Service of an etcd
                   node.
@@ -406,6 +411,11 @@ spec:
                 - Running
                 - Deleting
                 - Error
+                type: string
+              provisionedVirtualMachineInstanceUID:
+                description: |-
+                  ProvisionedVirtualMachineInstanceUID is the UID of the VirtualMachineInstance that the etcd node was last set up
+                  in. A VirtualMachineInstance of another UID is one that was created again after the etcd node was set up.
                 type: string
               userDataRef:
                 description: UserDataRef is a reference to a Secret that contains

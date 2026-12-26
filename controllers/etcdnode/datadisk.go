@@ -40,6 +40,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_pvc "github.com/kkohtaka/kubernetesimal/k8s/pvc"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -55,12 +56,18 @@ func newDataDiskName(obj client.Object) string {
 // a reference to it, or nothing when the spec asks for none (ETCD-172). The claim is created once and never updated.
 // A claim of that name that the member does not control is a NotOwnedError (ETCD-102), which keeps the virtual machine
 // from being created.
+//
+// A member that has started keeps its data on the claim, so a claim of such a member that is gone is not created
+// again: an empty disk would hold none of its data. reconcileDataDisk then returns a RequeueError with a delay of one
+// minute, which keeps the virtual machine from being created (ETCD-177).
 func reconcileDataDisk(
 	ctx context.Context,
 	c client.Client,
 	scheme *runtime.Scheme,
+	etcd etcdclient.Interface,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 ) (*corev1.LocalObjectReference, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileDataDisk")
@@ -69,11 +76,29 @@ func reconcileDataDisk(
 	if spec.DataDisk == nil {
 		return nil, nil
 	}
+	name := newDataDiskName(obj)
+	var existing corev1.PersistentVolumeClaim
+	err := c.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: name}, &existing)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("unable to get PersistentVolumeClaim %s: %w", name, err)
+	}
+	if apierrors.IsNotFound(err) {
+		started, err := memberStarted(ctx, c, etcd, obj, spec, status)
+		if err != nil {
+			return nil, err
+		}
+		if started {
+			log.FromContext(ctx).Info("The claim of the data disk of an etcd member that has started is gone, and "+
+				"is not created again, since a new disk would not hold the data of the member.", "claim", name)
+			return nil, errors.NewRequeueError("waiting for the claim of the data disk of an etcd member that has " +
+				"started, which is gone").WithDelay(time.Minute)
+		}
+	}
 	claim, err := k8s_pvc.CreateOnlyIfNotExist(
 		ctx,
 		obj,
 		c,
-		newDataDiskName(obj),
+		name,
 		obj.GetNamespace(),
 		k8s_object.WithOwner(obj, scheme),
 		k8s_pvc.WithDisk(spec.DataDisk.Size, spec.DataDisk.StorageClassName),

@@ -210,6 +210,9 @@ func getUserDataSecrets(
 	}, nil
 }
 
+// reconcileVirtualMachineInstance creates the VirtualMachineInstance of a member, unless it exists, and returns a
+// reference to it and the instance. An instance of a member with a data disk that has stopped is deleted, and a
+// RequeueError is returned until it is gone (ETCD-174).
 func reconcileVirtualMachineInstance(
 	ctx context.Context,
 	c client.Client,
@@ -217,7 +220,7 @@ func reconcileVirtualMachineInstance(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
-) (*corev1.LocalObjectReference, error) {
+) (*corev1.LocalObjectReference, *kubevirtv1.VirtualMachineInstance, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileVirtualMachineInstance")
 	defer span.End()
@@ -238,20 +241,32 @@ func reconcileVirtualMachineInstance(
 		// number (ETCD-172).
 		opts = append(opts, k8s_vmi.WithDataDisk(status.DataDiskRef.Name))
 	}
-	if _, vmi, err := k8s_vmi.CreateOnlyIfNotExist(
+	_, vmi, err := k8s_vmi.CreateOnlyIfNotExist(
 		ctx,
 		obj,
 		c,
 		newVirtualMachineInstanceName(obj),
 		obj.GetNamespace(),
 		opts...,
-	); err != nil {
-		return nil, fmt.Errorf("unable to create VirtualMachineInstance: %w", err)
-	} else {
-		return &corev1.LocalObjectReference{
-			Name: vmi.Name,
-		}, nil
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("unable to create VirtualMachineInstance: %w", err)
 	}
+	ref := &corev1.LocalObjectReference{Name: vmi.Name}
+	if spec.DataDisk != nil && (vmi.Status.Phase == kubevirtv1.Failed || vmi.Status.Phase == kubevirtv1.Succeeded) {
+		// KubeVirt never starts a VirtualMachineInstance that has stopped again. A member with a data disk comes back
+		// in a new one, which the watch of the instance creates once this one is gone (ETCD-174).
+		if vmi.DeletionTimestamp.IsZero() {
+			if err := c.Delete(ctx, vmi, client.Preconditions{UID: &vmi.UID}); err != nil && !apierrors.IsNotFound(err) {
+				return ref, nil, fmt.Errorf("unable to delete VirtualMachineInstance %s: %w", vmi.Name, err)
+			}
+			log.FromContext(ctx).Info("A VirtualMachineInstance of an etcd member with a data disk has stopped, and "+
+				"was deleted so that the member comes back in a new one.", "object", vmi.Name, "phase", vmi.Status.Phase)
+		}
+		return ref, nil, errors.NewRequeueError("waiting for a VirtualMachineInstance that has stopped to be gone").
+			WithDelay(5 * time.Second)
+	}
+	return ref, vmi, nil
 }
 
 // bootVolumeSource returns the boot volume of the virtual machine of an EtcdNode: the containerDisk of the spec when it
