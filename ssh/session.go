@@ -162,7 +162,7 @@ func RunCommandOverSSHSession(ctx context.Context, client *ssh.Client, cmd strin
 	}
 	if err != nil {
 		logger.Error(err, "Could not complete a command", "cmd", cmd, "errOut", errOut.String())
-		return fmt.Errorf("unable to complete a command: %w", err)
+		return &CommandError{Err: fmt.Errorf("unable to complete a command: %w", err), Stderr: errOut.String()}
 	}
 	logger.V(4).Info("Succeeded in completing a command", "cmd", cmd, "out", out.String())
 	return nil

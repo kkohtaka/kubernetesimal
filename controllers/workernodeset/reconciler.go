@@ -121,6 +121,10 @@ func (r *Reconciler) reconcileWorkerNodes(
 
 	replicas := int(*set.Spec.Replicas)
 	switch {
+	case len(active) < replicas && hasFailedImageCheck(nodes):
+		// The nodes of a set all boot from the image of its template, which a node has shown to be broken (NP-022).
+		log.FromContext(ctx).V(2).Info("A node of the set has failed the check of its image. No node is created.")
+		return syncStatus(set, active), nil
 	case len(active) < replicas:
 		created, err := r.createWorkerNodes(ctx, set, key, replicas-len(active))
 		return syncStatus(set, append(active, created...)), err
@@ -177,6 +181,16 @@ func (r *Reconciler) deleteWorkerNode(ctx context.Context, key string, node *kub
 	}
 	log.FromContext(ctx).Info("WorkerNode is being deleted.", "node", nodeKey)
 	return nil
+}
+
+// hasFailedImageCheck reports whether one of the nodes has failed the check of its image.
+func hasFailedImageCheck(nodes []*kubernetesimalv1alpha1.WorkerNode) bool {
+	for _, node := range nodes {
+		if node.Status.HasFailedImageCheck() {
+			return true
+		}
+	}
+	return false
 }
 
 // pickWorkerNodeToDelete returns the WorkerNode to delete first: one that is not ready, and otherwise the newest one.

@@ -63,6 +63,21 @@ func (e *HostKeyError) Unwrap() error {
 	return e.Err
 }
 
+// CommandError says that a command ran on the machine and failed, or did not finish in time. Stderr is what it wrote
+// to its standard error. Its message is the message of the error it wraps, and does not include Stderr.
+type CommandError struct {
+	Err    error
+	Stderr string
+}
+
+func (e *CommandError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *CommandError) Unwrap() error {
+	return e.Err
+}
+
 const (
 	// DefaultConnectTimeout is how long a Runner waits for a machine to accept a connection and a login.
 	DefaultConnectTimeout = 10 * time.Second
@@ -92,7 +107,7 @@ func NewRunner() *Runner {
 // Run connects to a machine, logs in as user, and runs one command on it, with stdin as its standard input. hostKey is the public Ed25519 host key that the machine is
 // expected to have, as a line of an authorized_keys file. Run returns an error before it dials when hostKey cannot be
 // read, a HostKeyError when the SSH server of the machine did not prove that it holds hostKey, a ConnectError when it
-// could not connect otherwise, and another error when the command ran and failed, or did not finish in time.
+// could not connect otherwise, and a CommandError when the command ran and failed, or did not finish in time.
 func (r *Runner) Run(
 	ctx context.Context,
 	user string,
