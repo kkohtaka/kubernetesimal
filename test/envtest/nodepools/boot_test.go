@@ -26,6 +26,7 @@ package nodepools
 
 import (
 	"context"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -66,16 +67,21 @@ var _ = Describe("The boot image of the nodes", func() {
 		namespace = setUp(ctx)
 	})
 
-	It("[NP-010] boots every node from the containerDisk of spec.bootImage, by its digest", func() {
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 2, containerDisk(otherImage))
+	for _, image := range []string{otherImage, nodeImage} {
+		It(fmt.Sprintf("[NP-010] boots every node from the containerDisk of spec.bootImage, by its digest: %s", image),
+			func() {
+				availableControlPlane(ctx, namespace)
+				pool := newPool(ctx, namespace, 2, containerDisk(image))
 
-		names := waitForMachines(ctx, pool, 2)
-		Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
-			names[0]: {ContainerDisk: otherImage},
-			names[1]: {ContainerDisk: otherImage},
-		}))
-	})
+				// The reference goes to the virtual machine as it is, with its digest, and with its tag when it has
+				// one.
+				names := waitForMachines(ctx, pool, 2)
+				Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
+					names[0]: {ContainerDisk: image},
+					names[1]: {ContainerDisk: image},
+				}))
+			})
+	}
 
 	It("[NP-011] boots every node from a copy of the PersistentVolumeClaim of spec.bootImage, several at a time, and "+
 		"does not write to the claim", func() {

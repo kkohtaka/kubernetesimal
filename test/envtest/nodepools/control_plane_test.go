@@ -30,6 +30,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
@@ -112,7 +113,8 @@ var _ = Describe("Waiting for the control plane", func() {
 		}
 	})
 
-	It("[NP-071] gives a node pool its nodes while other node pools wait for their control planes", func() {
+	It("[NP-071] gives a node pool its nodes, and an Etcd object and a control plane their status, while other node "+
+		"pools wait for their control planes or for their nodes", func() {
 		// Two node pools of another namespace wait: one for a ControlPlane object that does not exist, and one for a
 		// control plane that is not available because its Etcd object does not exist.
 		waiting := harness.NewNamespace(ctx)
@@ -125,10 +127,25 @@ var _ = Describe("Waiting for the control plane", func() {
 		Eventually(poolStatus(ctx, unavailable), within, harness.Interval).Should(
 			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable, ContainSubstring(controlPlaneName)))
 
+		// A third node pool has its virtual machines, but none of them ever becomes a ready node, as when the
+		// virtual machines do not answer. The check of the virtual machines themselves comes with the join (#525).
+		silent := harness.NewNamespace(ctx)
+		availableControlPlane(ctx, silent)
+		stuck := newPool(ctx, silent, 2, containerDisk(nodeImage))
+		waitForMachines(ctx, stuck, 2)
+		Eventually(poolStatus(ctx, stuck), within, harness.Interval).Should(
+			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(BeEmpty())))
+
 		// The Etcd object and the control plane of this namespace become ready, and its node pool gets its nodes.
 		readyPool(ctx, namespace, 2)
 		Expect(machineNames(ctx, missing)()).To(BeEmpty())
 		Expect(machineNames(ctx, unavailable)()).To(BeEmpty())
+		Expect(poolStatus(ctx, stuck)()).To(haveCounts(2, 0))
+		var etcds kubernetesimalv1alpha1.EtcdList
+		Expect(harness.K8sClient.List(ctx, &etcds, client.InNamespace(namespace))).To(Succeed())
+		Expect(etcds.Items).To(HaveLen(1))
+		Expect(harness.ReconciledStatus(ctx, &etcds.Items[0])()).To(harness.HaveReady(metav1.ConditionTrue))
+		Expect(available(ctx, namespace)()).To(Equal(metav1.ConditionTrue))
 	})
 
 	It("[NP-072] creates, removes, and replaces no node because of a restart of the operator", func() {

@@ -344,6 +344,40 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			Should(haveNameConflict(metav1.ConditionFalse, BeEmpty()))
 	})
 
+	It("[NP-133] records another event when the condition comes to name another object", func() {
+		pool, node, _, release := newHeldNode()
+		hostKey := foreignSecret(namespace, node+"-ssh-host-keypair")
+		hostKey.create(ctx)
+		machine := foreignVirtualMachine(namespace, node)
+		machine.create(ctx)
+		release()
+
+		// The operator creates the objects of a node in turn, the Secret of the host key first, so the condition
+		// names that Secret first.
+		Eventually(poolStatus(ctx, pool), within, harness.Interval).
+			Should(haveNameConflict(metav1.ConditionTrue, naming(hostKey.kind, hostKey.obj.GetName())))
+		Eventually(nameConflictEvents(ctx, pool), within, harness.Interval).
+			Should(ConsistOf(naming(hostKey.kind, hostKey.obj.GetName())))
+		status, err := poolStatus(ctx, pool)()
+		Expect(err).NotTo(HaveOccurred())
+		first := condition(status, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict)
+
+		// Once the Secret is gone, the virtual machine of the node is in the way. The condition stays True, as its
+		// lastTransitionTime shows, and comes to name the virtual machine.
+		hostKey.remove(ctx)
+		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
+			haveNameConflict(metav1.ConditionTrue, naming(machine.kind, machine.obj.GetName())),
+			HaveField("Conditions", ContainElement(SatisfyAll(
+				HaveField("Type", kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict),
+				HaveField("LastTransitionTime", Equal(first.LastTransitionTime)),
+			))),
+		))
+		Eventually(nameConflictEvents(ctx, pool), within, harness.Interval).Should(ConsistOf(
+			naming(hostKey.kind, hostKey.obj.GetName()),
+			naming(machine.kind, machine.obj.GetName()),
+		))
+	})
+
 	It("[NP-133] has no condition NameConflict when no object is in the way", func() {
 		pool, _ := readyPool(ctx, namespace, 1)
 		Consistently(func() (*metav1.Condition, error) {
