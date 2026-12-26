@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+package joining
 
 import (
 	"context"
@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -95,7 +96,7 @@ func privateKeysIn(value []byte) []crypto.Signer {
 		if block == nil {
 			return keys
 		}
-		if key := parsePrivateKey(pem.EncodeToMemory(block)); key != nil {
+		if key := cptest.ParsePrivateKey(pem.EncodeToMemory(block)); key != nil {
 			keys = append(keys, key)
 		}
 	}
@@ -171,14 +172,14 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 		harness.NewControlPlane(ctx, namespace, "first", "etcd", "10.96.0.0/16")
 		kubeletClient := harness.WaitForSecret(ctx, namespace, "first"+kubeletClientSuffix)
 		to := time.Now()
-		authority, _ := keyPairOf(harness.WaitForSecret(ctx, namespace, "first-ca"))
+		authority, _ := cptest.KeyPairOf(harness.WaitForSecret(ctx, namespace, "first-ca"))
 
 		By("reading the certificate and its key, which keyPairOf checks to match")
-		certificate, _ := keyPairOf(kubeletClient)
+		certificate, _ := cptest.KeyPairOf(kubeletClient)
 		Expect(certificate.Subject.CommonName).To(Equal("kube-apiserver-kubelet-client"))
 		Expect(certificate.Subject.Organization).To(BeEmpty())
-		expectValidForTenYears(certificate, from, to)
-		Expect(verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
+		cptest.ExpectValidForTenYears(certificate, from, to)
+		Expect(cptest.Verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
 	})
 
 	Context("when the Etcd object is ready", func() {
@@ -189,19 +190,20 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 		)
 
 		BeforeEach(func() {
-			e = readyEtcd(ctx, namespace)
+			e = cptest.ReadyEtcd(ctx, namespace)
 			harness.NewControlPlane(ctx, namespace, "first", e.Name, "10.96.0.0/16")
-			apiServer = &apiServerDeployment(ctx, namespace).Spec.Template
+			apiServer = &cptest.APIServerDeployment(ctx, namespace).Spec.Template
 			controllerManager = &componentDeployment(ctx, namespace, "-controller-manager").Spec.Template
 		})
 
 		It("[CP-120] [CP-121] lets the API server authenticate bootstrap tokens", func() {
-			Expect(flagsOf(apiServerContainer(apiServer))).To(HaveKeyWithValue("enable-bootstrap-token-auth", "true"))
+			Expect(cptest.FlagsOf(cptest.APIServerContainer(apiServer))).
+				To(HaveKeyWithValue("enable-bootstrap-token-auth", "true"))
 		})
 
 		It("[CP-122] runs the bootstrap signer in the controller manager, next to the token cleaner and the "+
 			"controllers that run by default", func() {
-			flags := flagsOf(containerNamed(controllerManager, "kube-controller-manager"))
+			flags := cptest.FlagsOf(containerNamed(controllerManager, "kube-controller-manager"))
 			Expect(flags).To(HaveKey("controllers"))
 			Expect(strings.Split(flags["controllers"], ",")).To(ContainElements("*", "bootstrapsigner", "tokencleaner"))
 			Expect(strings.Split(flags["controllers"], ",")).NotTo(ContainElement(HavePrefix("-")),
@@ -211,13 +213,13 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 		It("[CP-130] gives the controller manager the certificate and the private key of the cluster authority to "+
 			"sign with", func() {
 			container := containerNamed(controllerManager, "kube-controller-manager")
-			flags := flagsOf(container)
+			flags := cptest.FlagsOf(container)
 			Expect(flags).To(HaveKey("cluster-signing-cert-file"))
 			Expect(flags).To(HaveKey("cluster-signing-key-file"))
-			Expect(fileSource(controllerManager, container, flags["cluster-signing-cert-file"])).
-				To(Equal(projectedKey{Secret: "first-ca", Key: corev1.TLSCertKey}))
-			Expect(fileSource(controllerManager, container, flags["cluster-signing-key-file"])).
-				To(Equal(projectedKey{Secret: "first-ca", Key: corev1.TLSPrivateKeyKey}))
+			Expect(cptest.FileSource(controllerManager, container, flags["cluster-signing-cert-file"])).
+				To(Equal(cptest.ProjectedKey{Secret: "first-ca", Key: corev1.TLSCertKey}))
+			Expect(cptest.FileSource(controllerManager, container, flags["cluster-signing-key-file"])).
+				To(Equal(cptest.ProjectedKey{Secret: "first-ca", Key: corev1.TLSPrivateKeyKey}))
 			By("checking that no other signer is configured, so that the cluster authority signs for every signer")
 			for flag := range flags {
 				Expect(flag).NotTo(HavePrefix("cluster-signing-kube"), "--%s is set", flag)
@@ -229,23 +231,23 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 
 		It("[CP-133] gives the controller manager the private key of the service accounts", func() {
 			container := containerNamed(controllerManager, "kube-controller-manager")
-			flags := flagsOf(container)
+			flags := cptest.FlagsOf(container)
 			Expect(flags).To(HaveKey("service-account-private-key-file"))
-			Expect(fileSource(controllerManager, container, flags["service-account-private-key-file"])).
-				To(Equal(projectedKey{Secret: "first-sa", Key: corev1.TLSPrivateKeyKey}))
+			Expect(cptest.FileSource(controllerManager, container, flags["service-account-private-key-file"])).
+				To(Equal(cptest.ProjectedKey{Secret: "first-sa", Key: corev1.TLSPrivateKeyKey}))
 			Expect(flags).To(HaveKeyWithValue("use-service-account-credentials", "true"))
 		})
 
 		It("[CP-142] gives the API server the certificate of CP-140 for kubelets, and the internal address of a "+
 			"node first", func() {
-			container := apiServerContainer(apiServer)
-			flags := flagsOf(container)
+			container := cptest.APIServerContainer(apiServer)
+			flags := cptest.FlagsOf(container)
 			Expect(flags).To(HaveKey("kubelet-client-certificate"))
 			Expect(flags).To(HaveKey("kubelet-client-key"))
-			Expect(fileSource(apiServer, container, flags["kubelet-client-certificate"])).
-				To(Equal(projectedKey{Secret: "first" + kubeletClientSuffix, Key: corev1.TLSCertKey}))
-			Expect(fileSource(apiServer, container, flags["kubelet-client-key"])).
-				To(Equal(projectedKey{Secret: "first" + kubeletClientSuffix, Key: corev1.TLSPrivateKeyKey}))
+			Expect(cptest.FileSource(apiServer, container, flags["kubelet-client-certificate"])).
+				To(Equal(cptest.ProjectedKey{Secret: "first" + kubeletClientSuffix, Key: corev1.TLSCertKey}))
+			Expect(cptest.FileSource(apiServer, container, flags["kubelet-client-key"])).
+				To(Equal(cptest.ProjectedKey{Secret: "first" + kubeletClientSuffix, Key: corev1.TLSPrivateKeyKey}))
 			Expect(flags).To(HaveKeyWithValue("kubelet-preferred-address-types", "InternalIP,ExternalIP,Hostname"))
 			Expect(flags).NotTo(HaveKey("kubelet-port"))
 		})
@@ -270,20 +272,20 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 					"first-sa/" + corev1.TLSPrivateKeyKey,
 					etcdKey,
 				} {
-					key := parsePrivateKey(secretValue(ctx, namespace, name))
+					key := cptest.ParsePrivateKey(secretValue(ctx, namespace, name))
 					Expect(key).NotTo(BeNil(), "%s is not a private key", name)
 					guarded[name] = key
 				}
 				// guardedIn returns the names of the guarded keys that a key of a Secret is, by its public key, so
 				// that a copy in another Secret counts as well.
 				guardedIn := func(secretKey string) []string {
-					key := parsePrivateKey(secretValue(ctx, namespace, secretKey))
+					key := cptest.ParsePrivateKey(secretValue(ctx, namespace, secretKey))
 					if key == nil {
 						return nil
 					}
 					var names []string
 					for name, g := range guarded {
-						if key.Public().(publicKey).Equal(g.Public()) {
+						if key.Public().(cptest.PublicKey).Equal(g.Public()) {
 							names = append(names, name)
 						}
 					}
@@ -295,32 +297,32 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 					"-controller-manager": {"first-ca/" + corev1.TLSPrivateKeyKey, "first-sa/" + corev1.TLSPrivateKeyKey},
 					"-scheduler":          nil,
 				}
-				for _, c := range components {
-					deployment := componentDeployment(ctx, namespace, c.suffix)
+				for _, c := range cptest.Components {
+					deployment := componentDeployment(ctx, namespace, c.Suffix)
 					template := &deployment.Spec.Template
 
-					By("collecting the guarded keys that the Pods of " + c.container + " mount")
+					By("collecting the guarded keys that the Pods of " + c.Container + " mount")
 					var got []string
 					for _, secretKey := range mountedSecretKeys(ctx, namespace, template) {
 						got = append(got, guardedIn(secretKey)...)
 					}
-					if want[c.suffix] == nil {
-						Expect(got).To(BeEmpty(), "first%s mounts private keys of authorities", c.suffix)
+					if want[c.Suffix] == nil {
+						Expect(got).To(BeEmpty(), "first%s mounts private keys of authorities", c.Suffix)
 					} else {
-						Expect(got).To(ConsistOf(want[c.suffix]), "first%s", c.suffix)
+						Expect(got).To(ConsistOf(want[c.Suffix]), "first%s", c.Suffix)
 					}
 
-					By("checking that no key is in an argument or an environment variable of " + c.container)
+					By("checking that no key is in an argument or an environment variable of " + c.Container)
 					for _, container := range append(append([]corev1.Container{}, template.Spec.InitContainers...),
 						template.Spec.Containers...) {
 						for _, arg := range append(append([]string{}, container.Command...), container.Args...) {
-							Expect(arg).NotTo(ContainSubstring("PRIVATE KEY"), "first%s", c.suffix)
+							Expect(arg).NotTo(ContainSubstring("PRIVATE KEY"), "first%s", c.Suffix)
 						}
-						Expect(container.EnvFrom).To(BeEmpty(), "first%s", c.suffix)
+						Expect(container.EnvFrom).To(BeEmpty(), "first%s", c.Suffix)
 						for _, env := range container.Env {
-							Expect(env.Value).NotTo(ContainSubstring("PRIVATE KEY"), "first%s", c.suffix)
+							Expect(env.Value).NotTo(ContainSubstring("PRIVATE KEY"), "first%s", c.Suffix)
 							if env.ValueFrom != nil {
-								Expect(env.ValueFrom.SecretKeyRef).To(BeNil(), "first%s: %s", c.suffix, env.Name)
+								Expect(env.ValueFrom.SecretKeyRef).To(BeNil(), "first%s: %s", c.Suffix, env.Name)
 							}
 						}
 					}
@@ -346,7 +348,7 @@ var _ = Describe("What the components of a control plane get so that nodes can j
 					for _, value := range values {
 						for _, key := range privateKeysIn(value) {
 							for name, g := range guarded {
-								Expect(key.Public().(publicKey).Equal(g.Public())).To(BeFalse(),
+								Expect(key.Public().(cptest.PublicKey).Equal(g.Public())).To(BeFalse(),
 									"the virtual machine %s is given %s", vmis.Items[i].Name, name)
 							}
 						}

@@ -22,8 +22,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package controlplane holds the envtest specs of control planes, docs/specs/controlplane/spec.md. See the package
-// harness for the operator that the specs run against.
+// Package controlplane holds the envtest specs of control planes, docs/specs/controlplane/spec.md, apart from those of
+// its packages conflicts, status, and joining, which go test runs in parallel with it. See the package harness for the
+// operator that the specs run against, and the package cptest for the helpers that the suites of control planes share.
 package controlplane
 
 import (

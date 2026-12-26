@@ -22,40 +22,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+// Package conflicts holds the envtest specs of objects with expected names of a control plane that the operator does
+// not own, docs/specs/controlplane/spec.md. See the package harness for the operator that the specs run against, and
+// the package cptest for the helpers that the suites of control planes share.
+package conflicts
 
 import (
-	"context"
-	"time"
-
-	. "github.com/onsi/gomega"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"testing"
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
-// namesOfTunnelObjects returns the names of the add-on objects of the tunnel, as harness.WorkloadCall names them.
-// The suite test/envtest/tunnel tests them.
-func namesOfTunnelObjects() []string {
-	var names []string
-	for _, obj := range harness.TunnelObjects() {
-		names = append(names, harness.WorkloadObjectNameOf(obj))
-	}
-	return names
-}
-
-// waitForAllTunnelObjects waits until every add-on object of the tunnel exists, at the latest until deadline.
-func waitForAllTunnelObjects(ctx context.Context, deadline time.Time) {
-	EventuallyWithOffset(1, func() ([]string, error) {
-		var missing []string
-		for _, obj := range harness.TunnelObjects() {
-			if err := getWorkload(ctx, obj); err != nil {
-				if !apierrors.IsNotFound(err) {
-					return nil, err
-				}
-				missing = append(missing, harness.WorkloadObjectNameOf(obj))
-			}
-		}
-		return missing, nil
-	}, time.Until(deadline), harness.Interval).Should(BeEmpty(), "missing objects of the tunnel")
+func TestAPIs(t *testing.T) {
+	harness.Run(t, "Control Plane Name Conflicts Suite")
 }

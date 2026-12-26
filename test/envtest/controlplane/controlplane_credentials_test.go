@@ -27,7 +27,6 @@ package controlplane
 import (
 	"context"
 	"crypto"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -42,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -59,42 +59,6 @@ var suffixes = []string{
 	"-apiserver-kubelet-client", "-konnectivity-server",
 }
 
-// keyPairOf parses the certificate and the private key of a Secret of the type kubernetes.io/tls, and checks that
-// they match.
-func keyPairOf(secret *corev1.Secret) (*x509.Certificate, crypto.Signer) {
-	ExpectWithOffset(1, secret.Type).To(Equal(corev1.SecretTypeTLS))
-	return parseKeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
-}
-
-// parseKeyPair parses a certificate and a private key in PEM, and checks that they match.
-func parseKeyPair(certificatePEM, keyPEM []byte) (*x509.Certificate, crypto.Signer) {
-	// tls.X509KeyPair fails unless the private key is the one of the certificate.
-	keyPair, err := tls.X509KeyPair(certificatePEM, keyPEM)
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
-	ExpectWithOffset(2, keyPair.Certificate).To(HaveLen(1))
-	certificate, err := x509.ParseCertificate(keyPair.Certificate[0])
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
-	key, ok := keyPair.PrivateKey.(crypto.Signer)
-	ExpectWithOffset(2, ok).To(BeTrue())
-	return certificate, key
-}
-
-// publicKey is what a private key and a public key are compared by.
-type publicKey interface {
-	Equal(crypto.PublicKey) bool
-}
-
-// expectValidForTenYears checks that a certificate that was issued between from and to is valid from the time it was
-// issued, or up to five minutes before, until ten years later.
-func expectValidForTenYears(certificate *x509.Certificate, from, to time.Time) {
-	// A certificate holds its times in whole seconds.
-	from, to = from.Truncate(time.Second), to.Truncate(time.Second).Add(time.Second)
-	ExpectWithOffset(1, certificate.NotBefore).To(BeTemporally(">=", from.Add(-5*time.Minute)))
-	ExpectWithOffset(1, certificate.NotBefore).To(BeTemporally("<=", to))
-	ExpectWithOffset(1, certificate.NotAfter).To(BeTemporally(">=", from.AddDate(10, 0, 0)))
-	ExpectWithOffset(1, certificate.NotAfter).To(BeTemporally("<=", to.AddDate(10, 0, 0)))
-}
-
 // expectSelfSignedAuthority checks that a certificate is a certificate authority that signed itself.
 func expectSelfSignedAuthority(certificate *x509.Certificate) {
 	ExpectWithOffset(1, certificate.IsCA).To(BeTrue())
@@ -102,20 +66,6 @@ func expectSelfSignedAuthority(certificate *x509.Certificate) {
 	ExpectWithOffset(1, certificate.KeyUsage&x509.KeyUsageCertSign).NotTo(BeZero())
 	ExpectWithOffset(1, certificate.RawIssuer).To(Equal(certificate.RawSubject))
 	ExpectWithOffset(1, certificate.CheckSignatureFrom(certificate)).To(Succeed())
-}
-
-// verify checks that a certificate is signed by an authority and valid for a usage, and, unless name is empty, for a
-// name or an address.
-func verify(certificate, authority *x509.Certificate, usage x509.ExtKeyUsage, name string) error {
-	roots := x509.NewCertPool()
-	roots.AddCert(authority)
-	_, err := certificate.Verify(x509.VerifyOptions{
-		Roots:       roots,
-		DNSName:     name,
-		KeyUsages:   []x509.ExtKeyUsage{usage},
-		CurrentTime: time.Now(),
-	})
-	return err
 }
 
 // privateKeysOf returns the private keys of every Secret of a namespace, by the name of the Secret and the key of the
@@ -126,7 +76,7 @@ func privateKeysOf(ctx context.Context, namespace string) map[string]crypto.Sign
 	keys := map[string]crypto.Signer{}
 	for _, secret := range secrets.Items {
 		for k, value := range secret.Data {
-			if key := parsePrivateKey(value); key != nil {
+			if key := cptest.ParsePrivateKey(value); key != nil {
 				keys[secret.Name+"/"+k] = key
 			}
 		}
@@ -134,59 +84,15 @@ func privateKeysOf(ctx context.Context, namespace string) map[string]crypto.Sign
 	return keys
 }
 
-// parsePrivateKey parses a private key in PEM, and returns nil for anything else.
-func parsePrivateKey(value []byte) crypto.Signer {
-	block, _ := pem.Decode(value)
-	if block == nil {
-		return nil
-	}
-	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return key
-	}
-	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		if signer, ok := key.(crypto.Signer); ok {
-			return signer
-		}
-	}
-	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return key
-	}
-	return nil
-}
-
 // expectKeyNotElsewhere checks that no Secret of a namespace other than the one named own holds the private key.
 func expectKeyNotElsewhere(ctx context.Context, namespace, own string, key crypto.Signer) {
-	public := key.Public().(publicKey)
+	public := key.Public().(cptest.PublicKey)
 	for name, other := range privateKeysOf(ctx, namespace) {
 		if name == own {
 			continue
 		}
 		ExpectWithOffset(1, public.Equal(other.Public())).To(BeFalse(), "the Secret %s has the same key", name)
 	}
-}
-
-// kubeconfigOf loads the kubeconfig of a Secret of the type Opaque, and returns the server, the certificate of the
-// authority, and the client certificate of its current context, after checking that the client certificate matches
-// its key. It checks that the kubeconfig holds the
-// certificates and the key themselves, and names no file.
-func kubeconfigOf(secret *corev1.Secret) (string, []byte, *x509.Certificate) {
-	ExpectWithOffset(1, secret.Type).To(Equal(corev1.SecretTypeOpaque))
-	config, err := clientcmd.Load(secret.Data["value"])
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	current, ok := config.Contexts[config.CurrentContext]
-	ExpectWithOffset(1, ok).To(BeTrue(), "the kubeconfig has no current context")
-	cluster, ok := config.Clusters[current.Cluster]
-	ExpectWithOffset(1, ok).To(BeTrue(), "the kubeconfig has no cluster %q", current.Cluster)
-	user, ok := config.AuthInfos[current.AuthInfo]
-	ExpectWithOffset(1, ok).To(BeTrue(), "the kubeconfig has no user %q", current.AuthInfo)
-
-	ExpectWithOffset(1, cluster.CertificateAuthority).To(BeEmpty())
-	ExpectWithOffset(1, user.ClientCertificate).To(BeEmpty())
-	ExpectWithOffset(1, user.ClientKey).To(BeEmpty())
-	ExpectWithOffset(1, user.TokenFile).To(BeEmpty())
-
-	certificate, _ := parseKeyPair(user.ClientCertificateData, user.ClientKeyData)
-	return cluster.Server, cluster.CertificateAuthorityData, certificate
 }
 
 // certificatesOf returns every certificate in the data of a Secret, including those in a kubeconfig.
@@ -261,9 +167,9 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 			secret("peer-" + e.Name)
 
 			By("reading the authority and its key")
-			certificate, key := keyPairOf(first)
+			certificate, key := cptest.KeyPairOf(first)
 			expectSelfSignedAuthority(certificate)
-			expectValidForTenYears(certificate, from, to)
+			cptest.ExpectValidForTenYears(certificate, from, to)
 
 			By("comparing the key with those of the other control plane and of the Etcd object")
 			expectKeyNotElsewhere(ctx, namespace, "first-ca/"+corev1.TLSPrivateKeyKey, key)
@@ -285,9 +191,9 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		secret("peer-" + e.Name)
 
 		By("reading the authority and its key")
-		certificate, key := keyPairOf(proxy)
+		certificate, key := cptest.KeyPairOf(proxy)
 		expectSelfSignedAuthority(certificate)
-		expectValidForTenYears(certificate, from, to)
+		cptest.ExpectValidForTenYears(certificate, from, to)
 
 		By("comparing the key with the cluster authority, the other control plane, and the Etcd object")
 		expectKeyNotElsewhere(ctx, namespace, "first-proxy/"+corev1.TLSPrivateKeyKey, key)
@@ -300,7 +206,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 
 			Expect(sa.Type).To(Equal(corev1.SecretTypeOpaque))
 			By("reading the private key")
-			key := parsePrivateKey(sa.Data[corev1.TLSPrivateKeyKey])
+			key := cptest.ParsePrivateKey(sa.Data[corev1.TLSPrivateKeyKey])
 			Expect(key).NotTo(BeNil(), "tls.key is not a private key in PEM")
 
 			By("reading the public key, which is the one of the private key")
@@ -310,7 +216,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 			Expect(rest).To(BeEmpty())
 			public, err := x509.ParsePKIXPublicKey(block.Bytes)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(key.Public().(publicKey).Equal(public)).To(BeTrue())
+			Expect(key.Public().(cptest.PublicKey).Equal(public)).To(BeTrue())
 
 			By("looking for a certificate")
 			for k, value := range sa.Data {
@@ -333,10 +239,10 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		harness.NewControlPlane(ctx, namespace, "first", "etcd", network)
 		serving := secret("first-apiserver-tls")
 		to := time.Now()
-		authority, _ := keyPairOf(secret("first-ca"))
+		authority, _ := cptest.KeyPairOf(secret("first-ca"))
 
-		certificate, _ := keyPairOf(serving)
-		expectValidForTenYears(certificate, from, to)
+		certificate, _ := cptest.KeyPairOf(serving)
+		cptest.ExpectValidForTenYears(certificate, from, to)
 		for _, name := range []string{
 			"first-apiserver",
 			"first-apiserver." + namespace,
@@ -347,7 +253,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 			"kubernetes.default.svc.cluster.local",
 			address,
 		} {
-			Expect(verify(certificate, authority, x509.ExtKeyUsageServerAuth, name)).To(Succeed(), "for %s", name)
+			Expect(cptest.Verify(certificate, authority, x509.ExtKeyUsageServerAuth, name)).To(Succeed(), "for %s", name)
 		}
 	})
 
@@ -356,12 +262,12 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		harness.NewControlPlane(ctx, namespace, "first", "etcd", serviceCIDR)
 		frontProxyClient := secret("first-front-proxy-client")
 		to := time.Now()
-		authority, _ := keyPairOf(secret("first-proxy"))
+		authority, _ := cptest.KeyPairOf(secret("first-proxy"))
 
-		certificate, _ := keyPairOf(frontProxyClient)
+		certificate, _ := cptest.KeyPairOf(frontProxyClient)
 		Expect(certificate.Subject.CommonName).To(Equal("front-proxy-client"))
-		expectValidForTenYears(certificate, from, to)
-		Expect(verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
+		cptest.ExpectValidForTenYears(certificate, from, to)
+		Expect(cptest.Verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
 	})
 
 	// expectComponentKubeconfig checks the kubeconfig of a component in the Secret first<suffix>.
@@ -371,14 +277,14 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		kubeconfig := secret("first" + suffix)
 		to := time.Now()
 		ca := secret("first-ca")
-		authority, _ := keyPairOf(ca)
+		authority, _ := cptest.KeyPairOf(ca)
 
-		server, authorityPEM, certificate := kubeconfigOf(kubeconfig)
+		server, authorityPEM, certificate := cptest.KubeconfigOf(kubeconfig)
 		Expect(server).To(Equal(fmt.Sprintf("https://first-apiserver.%s.svc:6443", namespace)))
 		Expect(authorityPEM).To(Equal(ca.Data[corev1.TLSCertKey]))
 		Expect(certificate.Subject.CommonName).To(Equal(commonName))
-		expectValidForTenYears(certificate, from, to)
-		Expect(verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
+		cptest.ExpectValidForTenYears(certificate, from, to)
+		Expect(cptest.Verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
 	}
 
 	It("[CP-016] creates the kubeconfig of the controller manager in the Secret <name>-controller-manager", func() {
@@ -394,7 +300,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		expectComponentKubeconfig("-konnectivity-server", "system:konnectivity-server")
 		kubeconfig := secret("first-konnectivity-server")
 		Expect(kubeconfig.Type).To(Equal(corev1.SecretTypeOpaque))
-		_, _, certificate := kubeconfigOf(kubeconfig)
+		_, _, certificate := cptest.KubeconfigOf(kubeconfig)
 		Expect(certificate.Subject.Organization).To(BeEmpty())
 	})
 
