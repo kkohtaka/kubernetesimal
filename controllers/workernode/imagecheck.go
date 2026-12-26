@@ -60,9 +60,10 @@ const (
 	// failedCheckPrefix starts each line of the standard error of the check of the image that names a check that
 	// failed.
 	failedCheckPrefix = "image-check-failed: "
-	// imageCheckTimeout is how long the check of the image of a node may take, so that a virtual machine that does
-	// not answer holds up only the reconciles of its own node (NP-071).
-	imageCheckTimeout = time.Minute
+	// imageCheckTimeout is how long the check of the image of a node may take, waiting for cloud-init included, so
+	// that a virtual machine that does not answer holds up only the reconciles of its own node (NP-071). A check that
+	// does not finish in time has no result, and runs again.
+	imageCheckTimeout = 2 * time.Minute
 	// retryDelay is how long the controller waits before it tries again to run a command in a virtual machine that it
 	// could not reach, or whose SSH server did not prove that it holds the host key of the node (NP-087).
 	retryDelay = 10 * time.Second
