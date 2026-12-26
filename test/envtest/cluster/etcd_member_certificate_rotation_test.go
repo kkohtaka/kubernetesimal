@@ -383,7 +383,10 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 			oldServer, oldPeer := parseCertificate(old[member]["server.crt"]), parseCertificate(old[member]["peer.crt"])
 			Expect(server.PublicKey).NotTo(Equal(oldServer.PublicKey), "the serving key was not replaced")
 			Expect(peer.PublicKey).NotTo(Equal(oldPeer.PublicKey), "the peer key was not replaced")
-			Expect(history.held(member, installed)).To(BeTrue(), "the Secret never held the installed certificates")
+			// The recorder polls every half second, so the Secret may have been written and the files installed since
+			// its last look. Give it a few polls; a later certificate would not match the installed files.
+			Eventually(func() bool { return history.held(member, installed) }).WithTimeout(5*time.Second).
+				WithPolling(100*time.Millisecond).Should(BeTrue(), "the Secret never held the installed certificates")
 		}
 
 		By("waiting for the replaced certificates of one member to become due and to be replaced again")
