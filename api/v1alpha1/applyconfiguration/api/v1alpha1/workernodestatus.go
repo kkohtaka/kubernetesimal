@@ -45,7 +45,7 @@ type WorkerNodeStatusApplyConfiguration struct {
 	BootstrapTokenID *string `json:"bootstrapTokenID,omitempty"`
 	// JoinAttempts is how many times the operator has run kubeadm join in the virtual machine of the node.
 	JoinAttempts *int32 `json:"joinAttempts,omitempty"`
-	// LastJoinAttemptTime is when the operator last started to run kubeadm join in the virtual machine of the node.
+	// LastJoinAttemptTime is when the last attempt to run kubeadm join in the virtual machine of the node ended.
 	LastJoinAttemptTime *metav1.Time `json:"lastJoinAttemptTime,omitempty"`
 	// Conditions is a list of statuses respected to certain conditions.
 	Conditions []applyconfigurationsmetav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
