@@ -119,6 +119,9 @@ type nodeCounts struct {
 	notReady []string
 	// conflict is the conflict that the first WorkerNode object with one reports, or "".
 	conflict string
+	// joinFailed names the first active WorkerNode object, in the order of their names, that has not joined and whose
+	// last attempt to join failed, and joinFailure is the message of that failure.
+	joinFailed, joinFailure string
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -284,6 +287,9 @@ func (r *Reconciler) countNodes(ctx context.Context, pool *kubernetesimalv1alpha
 		default:
 			counts.active++
 			counts.notReady = append(counts.notReady, node.Name)
+			if failure := node.Status.JoinFailure(); failure != "" && counts.joinFailed == "" {
+				counts.joinFailed, counts.joinFailure = node.Name, failure
+			}
 		}
 	}
 	return counts, nil
@@ -358,6 +364,10 @@ func setReady(
 	case cpState == ControlPlaneNotAvailable:
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable
 		condition.Message = fmt.Sprintf("the ControlPlane %s is not available", cpName)
+	case counts.joinFailed != "":
+		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonJoinFailed
+		condition.Message = fmt.Sprintf("the last attempt to join the node %s failed: %s",
+			counts.joinFailed, counts.joinFailure)
 	case len(counts.notReady) > 0:
 		names := counts.notReady
 		if len(names) > maxNamedNodes {
