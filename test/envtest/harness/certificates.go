@@ -78,14 +78,20 @@ func (a *CertificateAuthority) CertificatePEM() []byte {
 
 // Issue returns a certificate for server authentication under some names, with its private key.
 func (a *CertificateAuthority) Issue(names ...string) tls.Certificate {
+	return a.IssueValid(time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour), names...)
+}
+
+// IssueValid returns a certificate for server authentication under some names, valid from notBefore until notAfter,
+// with its private key.
+func (a *CertificateAuthority) IssueValid(notBefore, notAfter time.Time, names ...string) tls.Certificate {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+	gomega.ExpectWithOffset(2, err).NotTo(gomega.HaveOccurred())
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
 		Subject:      pkix.Name{CommonName: names[0]},
 		DNSNames:     names,
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

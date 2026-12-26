@@ -636,8 +636,9 @@ type controlPlaneClients struct {
 // from Pods of the management cluster what the API server, the controller manager, and the scheduler do.
 func TestControlPlane(t *testing.T) {
 	// The operator runs with the shortest validity of the certificates of the etcd layer from before the Etcd object
-	// is created, so that CP-024 sees the etcd client certificate of the API server replaced and expire. It goes back
-	// to the default after the objects are deleted, since this cleanup is registered first.
+	// is created, so that CP-024 sees the etcd client certificate of the API server replaced and expire, and ETCD-193
+	// to ETCD-196 the certificates of the members. It goes back to the default after the objects are deleted, since
+	// this cleanup is registered first.
 	useShortValidity(t)
 
 	t.Cleanup(func() {
@@ -682,9 +683,10 @@ func TestControlPlane(t *testing.T) {
 
 	// First, so that the replicas of the API server run undisturbed from their start until the certificate that they
 	// were started with has expired.
-	t.Run("[CP-024] the etcd client certificate of the API server is replaced within one minute after it becomes "+
-		"due, without a restart of the API server or a failed request, and the API server reaches the etcd cluster "+
-		"after the replaced certificate has expired and etcd was restarted in every member", func(t *testing.T) {
+	t.Run("[CP-024] [ETCD-193] [ETCD-194] [ETCD-195] [ETCD-196] the etcd client certificate of the API server and "+
+		"the certificates of the etcd members are replaced within one minute after they become due, without a "+
+		"restart of the API server or of etcd or a failed request, and the API server and every member work after "+
+		"the replaced certificates have expired and etcd was restarted in every member", func(t *testing.T) {
 		verifyEtcdClientRotation(t, c)
 	})
 

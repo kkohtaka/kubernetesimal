@@ -148,6 +148,9 @@ type MemberModel struct {
 	NoDataOnDisk bool
 	// RefuseUpdates makes the cluster refuse to change the peer URLs of a member, as one that does not answer.
 	RefuseUpdates bool
+	// FailRotations holds, by the name of a member, how many of the scripts that replace its certificates fail
+	// before one succeeds.
+	FailRotations map[string]int
 
 	// calls holds the commands that the operator ran on the machines of the cluster, by the name of the member, in
 	// order.
@@ -195,6 +198,8 @@ func NewEtcdWithModel(
 		learners:  map[string]bool{},
 		peerURLs:  map[string]string{},
 		stopped:   map[string]bool{},
+
+		FailRotations: map[string]int{},
 	}
 	Machines.Answer(m.Run)
 	EtcdCluster.AnswerHealth(m.health)
@@ -269,6 +274,17 @@ func (m *MemberModel) Run(call CommandCall) error {
 	m.calls[name] = append(m.calls[name], call)
 	m.mu.Unlock()
 	if call.Command != SetupCommand {
+		return nil
+	}
+	if setupscript.IsRotation(call.Stdin) {
+		// A script that replaces the certificates of a member writes four files, and changes nothing that the model
+		// knows of: etcd reads the files again for every new connection, without a restart (ETCD-194).
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.FailRotations[name] > 0 {
+			m.FailRotations[name]--
+			return &ExitError{Status: 1}
+		}
 		return nil
 	}
 	m.mu.Lock()
@@ -880,6 +896,29 @@ func (m *MemberModel) CallsOf(name string) []CommandCall {
 	return append([]CommandCall(nil), m.calls[name]...)
 }
 
+// RotationsOf returns the scripts that replace the certificates of a member that the operator ran on its machine, in
+// order.
+func (m *MemberModel) RotationsOf(name string) []CommandCall {
+	var rotations []CommandCall
+	for _, call := range m.CallsOf(name) {
+		if call.Command == SetupCommand && setupscript.IsRotation(call.Stdin) {
+			rotations = append(rotations, call)
+		}
+	}
+	return rotations
+}
+
+// SetupsOf returns the setup scripts that the operator ran on the machine of a member, in order.
+func (m *MemberModel) SetupsOf(name string) []CommandCall {
+	var setups []CommandCall
+	for _, call := range m.CallsOf(name) {
+		if call.Command == SetupCommand && !setupscript.IsRotation(call.Stdin) {
+			setups = append(setups, call)
+		}
+	}
+	return setups
+}
+
 // CalledMembers returns the names of the members on whose machines the operator ran a command.
 func (m *MemberModel) CalledMembers() []string {
 	m.mu.Lock()
@@ -967,7 +1006,8 @@ func LastSetupScript(ctx context.Context, namespace, name string) ([]byte, error
 	}
 	var script []byte
 	for _, call := range Machines.CallsTo(service.Spec.ClusterIP) {
-		if call.Command == SetupCommand {
+		// A script that replaces the certificates of the member is not a setup script (ETCD-193).
+		if call.Command == SetupCommand && !setupscript.IsRotation(call.Stdin) {
 			script = call.Stdin
 		}
 	}
