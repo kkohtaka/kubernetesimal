@@ -19,12 +19,27 @@ printable() {
   echo "${s:0:64}"
 }
 
+# The SSH server can accept connections before cloud-init and the boot have finished, so the check waits for
+# cloud-init first. The operator gives up on the check after a while, and runs it again later.
+cloud-init status --wait >/dev/null 2>&1 || true
+
 fstype="$(stat -f -c %T /sys/fs/cgroup 2>/dev/null)" || fstype=""
 if [ "$fstype" != cgroup2fs ]; then
   fail "cgroup: /sys/fs/cgroup is not a cgroup v2 file system but $(printable "${fstype:-nothing}")"
 fi
 
-if ! crictl --runtime-endpoint unix:///run/containerd/containerd.sock --timeout 10s version >/dev/null 2>&1; then
+# containerd may still be starting. It gets 30 seconds to answer, when crictl is installed to ask it.
+containerd_answers=false
+if command -v crictl >/dev/null 2>&1; then
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if crictl --runtime-endpoint unix:///run/containerd/containerd.sock --timeout 10s version >/dev/null 2>&1; then
+      containerd_answers=true
+      break
+    fi
+    sleep 3
+  done
+fi
+if [ "${containerd_answers}" != true ]; then
   fail "containerd: containerd does not answer on /run/containerd/containerd.sock"
 fi
 
