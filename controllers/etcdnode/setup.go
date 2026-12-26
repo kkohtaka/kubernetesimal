@@ -311,6 +311,9 @@ type memberSetup struct {
 	TLS *memberTLS
 	// DataDisk is whether the member has a data disk, which holds the data directory of etcd (ETCD-173).
 	DataDisk bool
+	// ExpectData is whether the member has started before, so that its data disk holds the data of etcd. The script
+	// then neither makes a file system nor starts etcd unless it finds that data (ETCD-177).
+	ExpectData bool
 }
 
 // dataDiskPath is where the data disk of a member appears in its guest, by the serial number of k8s_vmi.WithDataDisk.
@@ -406,6 +409,7 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 		Checksum     string
 		Files        []setupFile
 		DataDisk     bool
+		ExpectData   bool
 		DataDiskPath string
 		MountUnit    string
 	}{
@@ -415,6 +419,7 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 		Checksum:     setup.Checksum,
 		Files:        files,
 		DataDisk:     setup.DataDisk,
+		ExpectData:   setup.ExpectData,
 		DataDiskPath: dataDiskPath,
 		MountUnit:    mountUnit,
 	})

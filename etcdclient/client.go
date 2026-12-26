@@ -120,6 +120,11 @@ type Interface interface {
 	// to a voting member. An error that IsRefusedForNow recognizes says that etcd refused the promotion for now.
 	MemberPromote(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error
 
+	// MemberUpdate changes the peer URLs of the member of an ID, through the cluster or the member that is reached at
+	// an address, given as host:port. An error that IsRefusedForNow recognizes says that etcd refused the change for
+	// now.
+	MemberUpdate(ctx context.Context, address string, tlsConfig *tls.Config, id uint64, peerURLs []string) error
+
 	// Learner asks the member at a client URL whether it is a learner, and returns an error when it does not answer.
 	Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error)
 
@@ -273,6 +278,27 @@ func (c *Client) MemberPromote(ctx context.Context, address string, tlsConfig *t
 	defer promoteCancel()
 	if _, err := client.MemberPromote(promoteCtx, id); err != nil {
 		return fmt.Errorf("unable to promote the etcd member %x: %w", id, membershipError(err))
+	}
+	return nil
+}
+
+func (c *Client) MemberUpdate(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+	id uint64,
+	peerURLs []string,
+) error {
+	client, err := newClient(fmt.Sprintf("https://%s", address), tlsConfig)
+	if err != nil {
+		return fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	updateCtx, updateCancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer updateCancel()
+	if _, err := client.MemberUpdate(updateCtx, id, peerURLs); err != nil {
+		return fmt.Errorf("unable to update the etcd member %x: %w", id, membershipError(err))
 	}
 	return nil
 }

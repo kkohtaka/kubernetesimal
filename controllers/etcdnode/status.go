@@ -41,8 +41,8 @@ import (
 // The field managers of the two writers of the status of an EtcdNode object. Each of them applies only the fields
 // that it owns, so that neither changes what the other wrote.
 const (
-	// ReconcilerFieldManager owns the phase, the references, and the conditions Provisioned, MemberFinalized, and
-	// NameConflict.
+	// ReconcilerFieldManager owns the phase, the references, the identifier of the member, the UID of the virtual
+	// machine that it was set up in, and the conditions Provisioned, MemberFinalized, and NameConflict.
 	ReconcilerFieldManager = "kubernetesimal-etcdnode-reconciler"
 	// ProberFieldManager owns the condition Ready and status.initialization.
 	ProberFieldManager = "kubernetesimal-etcdnode-prober"
@@ -61,6 +61,13 @@ func reconcilerStatus(status *kubernetesimalv1alpha1.EtcdNodeStatus) *ac.EtcdNod
 	owned.UserDataRef = status.UserDataRef
 	owned.VirtualMachineInstanceRef = status.VirtualMachineInstanceRef
 	owned.PeerServiceRef = status.PeerServiceRef
+	owned.DataDiskRef = status.DataDiskRef
+	if status.MemberID != "" {
+		owned.WithMemberID(status.MemberID)
+	}
+	if status.ProvisionedVirtualMachineInstanceUID != "" {
+		owned.WithProvisionedVirtualMachineInstanceUID(status.ProvisionedVirtualMachineInstanceUID)
+	}
 	return owned
 }
 

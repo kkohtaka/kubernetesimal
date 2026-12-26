@@ -32,6 +32,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -161,9 +162,29 @@ func RunCommandOverSSHSession(ctx context.Context, client *ssh.Client, cmd strin
 		err = ctx.Err()
 	}
 	if err != nil {
+		var exitErr *ssh.ExitError
+		if errors.As(err, &exitErr) {
+			// The command ran and exited with a status other than zero, which the caller tells apart: the status can
+			// mean a state of the machine rather than a failure. What it printed on its standard error is in the error.
+			logger.V(1).Info("A command exited with a status other than zero.", "cmd", cmd,
+				"status", exitErr.ExitStatus(), "errOut", errOut.String())
+			return fmt.Errorf("unable to complete a command: %w: %s", err, lastLines(errOut.String()))
+		}
 		logger.Error(err, "Could not complete a command", "cmd", cmd, "errOut", errOut.String())
 		return fmt.Errorf("unable to complete a command: %w", err)
 	}
 	logger.V(4).Info("Succeeded in completing a command", "cmd", cmd, "out", out.String())
 	return nil
+}
+
+// maxErrOut is how much of the end of what a command printed on its standard error goes into its error.
+const maxErrOut = 1024
+
+// lastLines returns the end of what a command printed on its standard error, at most maxErrOut bytes of it.
+func lastLines(errOut string) string {
+	errOut = strings.TrimSpace(errOut)
+	if len(errOut) > maxErrOut {
+		errOut = errOut[len(errOut)-maxErrOut:]
+	}
+	return errOut
 }
