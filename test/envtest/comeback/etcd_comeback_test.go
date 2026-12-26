@@ -58,6 +58,9 @@ const (
 	diskSize = "4Gi"
 	// quietFor is how long a test watches that the operator does not do something.
 	quietFor = 10 * time.Second
+	// clusterProbedWithin is how long the condition MembersHealthy of a cluster whose members were healthy may take
+	// to change: the operator probes such a cluster every three minutes.
+	clusterProbedWithin = 4 * time.Minute
 )
 
 // machineOf returns the VirtualMachineInstance of a member.
@@ -390,8 +393,16 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 
 		Expect(m.PeerURLOf(name)).To(Equal("https://" + address + ":2380"))
 		Expect(m.IDs()).To(Equal(ids))
-		calls := setups(m, name)
-		comeback := calls[len(calls)-1]
+		// The setup runs again in every pass until the peer URL is changed, so the first change at the member is
+		// compared with the first setup of the comeback.
+		var comeback *harness.CommandCall
+		for _, call := range setups(m, name) {
+			if call.At.After(start) {
+				comeback = &call
+				break
+			}
+		}
+		Expect(comeback).NotTo(BeNil())
 		updates := callsSince(harness.EtcdMethodMemberUpdate, address+":2379", start)
 		Expect(updates[0].At).To(BeTemporally(">", comeback.At), "the peer URL was changed before the setup")
 		Expect(updates[0].TLSConfig).NotTo(BeNil())
@@ -450,8 +461,9 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 				Should(BeNumerically(">", 0))
 			Expect(m.Started(name)).To(BeFalse())
 
-			By("deleting its virtual machine, and letting the setup through")
+			By("deleting its virtual machine, and letting the setup through once the new one runs")
 			old, oldAddress := deleteMachine(ctx, m, name)
+			Eventually(newMachine(ctx, namespace, name, old), harness.Timeout, harness.Interval).ShouldNot(BeNil())
 			m.Set(func(m *harness.MemberModel) { m.SetupFails = false })
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, version))
 
@@ -487,7 +499,8 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 		_, err := newMachine(ctx, namespace, name, old)()
 		Expect(err).NotTo(HaveOccurred())
 
-		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(
+		// The cluster is probed every three minutes while its members are healthy.
+		Eventually(harness.EtcdStatus(ctx, e), clusterProbedWithin, harness.Interval).Should(
 			harness.HaveMembersUnhealthy(kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering, ContainSubstring(name)))
 		Consistently(nodeReady(ctx, namespace, name), quietFor, harness.Interval).
 			ShouldNot(Equal(metav1.ConditionTrue))
@@ -551,7 +564,8 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 		old, _ := deleteMachine(ctx, m, name)
 		Eventually(newMachine(ctx, namespace, name, old), harness.Timeout, harness.Interval).ShouldNot(BeNil())
 
-		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(
+		// The cluster is probed every three minutes while its members are healthy.
+		Eventually(harness.EtcdStatus(ctx, e), clusterProbedWithin, harness.Interval).Should(
 			harness.HaveMembersUnhealthy(kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering, ContainSubstring(name)))
 		// The model would answer a health check of the member, as a machine that runs an etcd that it was not set
 		// up for would, so that only the operator keeps the member from being ready.
