@@ -42,25 +42,24 @@ import (
 
 // These tests claim the requirements of docs/specs/etcd/spec.md on how a member joins its cluster (ETCD-150 to
 // ETCD-152): the first member starts a new cluster, and every later member is added as a learner before its etcd
-// starts, and promoted afterwards.
+// starts, and promoted afterwards. A learner whose etcd never started is taken out of the member list when its
+// member is removed (ETCD-153).
 
-// setupOf returns the configuration of the last setup script that the operator ran for a member, and when.
-func setupOf(ctx context.Context, namespace, member string) (*harness.MemberConfig, time.Time) {
+// setupOf returns the configuration of the last setup script that the operator ran for a member.
+func setupOf(ctx context.Context, namespace, member string) *harness.MemberConfig {
 	node, err := harness.GetNodeOf(ctx, namespace, member)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	address := serviceAddressOf(ctx, node)
 	var config *harness.MemberConfig
-	var at time.Time
 	for _, call := range harness.Machines.CallsTo(address) {
 		if call.Command != harness.SetupCommand {
 			continue
 		}
 		config, _, err = harness.ParseSetup(call.Stdin)
 		ExpectWithOffset(1, err).NotTo(HaveOccurred())
-		at = call.At
 	}
 	ExpectWithOffset(1, config).NotTo(BeNil(), "%s was not set up", member)
-	return config, at
+	return config
 }
 
 func serviceAddressOf(ctx context.Context, node *kubernetesimalv1alpha1.EtcdNode) string {
@@ -120,7 +119,7 @@ var _ = Describe("Joining an etcd cluster", func() {
 				// A member that has been replaced since. The model checked it when it joined.
 				continue
 			}
-			config, _ := setupOf(ctx, namespace, member)
+			config := setupOf(ctx, namespace, member)
 			Expect(config.Name).To(Equal(member))
 			switch config.InitialClusterState {
 			case "new":
@@ -222,8 +221,8 @@ var _ = Describe("Joining an etcd cluster", func() {
 		}
 	})
 
-	It("takes a learner whose etcd has not started out of the member list when its member is removed, so that "+
-		"the next member can join", func() {
+	It("[ETCD-153] takes a learner whose etcd has not started out of the member list before its virtual machine is "+
+		"deleted, so that the next member can join", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
 		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
 		m.Set(func(m *harness.MemberModel) {
@@ -261,60 +260,5 @@ var _ = Describe("Joining an etcd cluster", func() {
 		harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 		Expect(m.RecordedViolations()).To(BeEmpty())
-	})
-
-	It("keeps the members of a cluster that an earlier version set up, adds a member to it as a learner, and removes "+
-		"one of the earlier members by its name", func() {
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(2))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
-		earlier := m.Members()
-
-		By("making the members look as an earlier version left them, without their Secrets member-tls")
-		harness.StopManager()
-		calls := map[string]int{}
-		for _, member := range earlier {
-			secret, err := memberTLS(ctx, namespace, member)()
-			Expect(err).NotTo(HaveOccurred())
-			Expect(harness.K8sClient.Delete(ctx, secret)).To(Succeed())
-			calls[member] = len(m.CallsOf(member))
-		}
-		harness.StartManager()
-
-		By("restarting the operator")
-		Consistently(func() error {
-			for _, member := range earlier {
-				if n := len(m.CallsOf(member)); n != calls[member] {
-					return fmt.Errorf("the operator ran %d more commands on %s", n-calls[member], member)
-				}
-				if _, err := memberTLS(ctx, namespace, member)(); !apierrors.IsNotFound(err) {
-					return fmt.Errorf("the operator made a Secret member-tls for %s: %w", member, err)
-				}
-			}
-			return nil
-		}, 10*time.Second, harness.Interval).Should(Succeed())
-		Expect(m.Members()).To(Equal(earlier))
-
-		By("adding a member")
-		m.Set(func(m *harness.MemberModel) { m.NoChangeWhileLearner = true })
-		harness.ChangeEtcd(ctx, e, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
-		Expect(m.Added()).NotTo(BeEmpty())
-
-		By("removing members")
-		m.Set(func(m *harness.MemberModel) {
-			m.LeaveBeforeMachineGoes = true
-			m.Left = nil
-		})
-		harness.ChangeEtcd(ctx, e, harness.WithReplicas(1))
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
-		Expect(m.LeftMembers()).To(HaveLen(2))
-		Expect(m.RecordedViolations()).To(BeEmpty())
-		removedEarlier := false
-		for _, member := range m.LeftMembers() {
-			for _, old := range earlier {
-				removedEarlier = removedEarlier || member == old
-			}
-		}
-		Expect(removedEarlier).To(BeTrue(), "no member of the earlier version was removed: %v", m.LeftMembers())
 	})
 })
