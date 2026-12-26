@@ -83,24 +83,25 @@ func deleteMachine(ctx context.Context, m *harness.MemberModel, name string) (ty
 }
 
 // stopMachine makes the VirtualMachineInstance of a member report a phase in which it has stopped, as KubeVirt does
-// when the guest shuts down or fails, tells the model that its etcd is gone, and returns the UID and the address of
-// the instance.
-func stopMachine(ctx context.Context, m *harness.MemberModel, name string, phase kubevirtv1.VirtualMachineInstancePhase) (
-	types.UID, string,
-) {
+// when the guest shuts down or fails, tells the model that its etcd is gone, and returns the UID of the instance.
+func stopMachine(
+	ctx context.Context,
+	m *harness.MemberModel,
+	name string,
+	phase kubevirtv1.VirtualMachineInstancePhase,
+) types.UID {
 	var uid types.UID
-	var address string
 	m.MachineGone(name)
 	ExpectWithOffset(1, retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		vmi, err := machineOf(ctx, m.Namespace, name)
 		if err != nil {
 			return err
 		}
-		uid, address = vmi.UID, harness.AddressOf(vmi)
+		uid = vmi.UID
 		vmi.Status.Phase = phase
 		return harness.K8sClient.Update(ctx, vmi)
 	})).To(Succeed())
-	return uid, address
+	return uid
 }
 
 // newMachine returns the VirtualMachineInstance of a member once it is another one than the instance of the UID old
@@ -334,7 +335,7 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 			ids, added := m.IDs(), m.Added()
 
 			By("making the virtual machine of " + name + " report the phase " + string(phase))
-			old, _ := stopMachine(ctx, m, name, phase)
+			old := stopMachine(ctx, m, name, phase)
 			Eventually(func() (types.UID, error) {
 				vmi, err := machineOf(ctx, namespace, name)
 				if apierrors.IsNotFound(err) {
@@ -546,8 +547,10 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 			if _, ok := claims[claim.Name]; ok {
 				return errors.New("the claim was created again")
 			}
-			if _, err := machineOf(ctx, namespace, name); !apierrors.IsNotFound(err) {
-				return fmt.Errorf("a virtual machine was created for the member: %v", err)
+			if _, err := machineOf(ctx, namespace, name); err == nil {
+				return errors.New("a virtual machine was created for the member")
+			} else if !apierrors.IsNotFound(err) {
+				return err
 			}
 			return nil
 		}, time.Minute, harness.Interval).Should(Succeed())
@@ -587,7 +590,7 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 		_, m := buildCluster(ctx, namespace, 3, false)
 		name := m.Members()[2]
 
-		old, _ := stopMachine(ctx, m, name, kubevirtv1.Failed)
+		old := stopMachine(ctx, m, name, kubevirtv1.Failed)
 		Consistently(func() (kubevirtv1.VirtualMachineInstancePhase, error) {
 			vmi, err := machineOf(ctx, namespace, name)
 			if err != nil {
