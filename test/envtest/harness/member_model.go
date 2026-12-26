@@ -341,6 +341,11 @@ func (m *MemberModel) setUp(name string, script []byte) error {
 		m.started[name] = true
 		delete(m.stopped, name)
 	case "existing":
+		if m.started[name] && m.listed[name] {
+			// The operator ran the script again on a machine whose etcd runs: starting a running unit does not
+			// restart it, so etcd keeps the configuration it started with (ETCD-145).
+			return nil
+		}
 		if !m.listed[name] {
 			m.violate("%s started without being added to the member list", name)
 			return errors.New("etcd: member has not been added to the cluster")
@@ -701,11 +706,21 @@ func (m *MemberModel) PeerURLOf(name string) string {
 	return m.peerURLs[name]
 }
 
+// memberList is what the cluster answers when the operator asks it for its member list: through its Service, or at the
+// client URL of the virtual machine of a member whose etcd runs.
 func (m *MemberModel) memberList(address string) ([]etcdclient.Member, error) {
 	m.mu.Lock()
 	down := m.ClusterDown
 	m.mu.Unlock()
-	if !m.isClusterAddress(address) || down {
+	answers := m.isClusterAddress(address) && !down
+	if !answers && !m.isClusterAddress(address) {
+		if machine := m.nameOfPeerURL("https://" + strings.TrimSuffix(address, ":2379") + ":2380"); machine != "" {
+			m.mu.Lock()
+			answers = m.listed[machine] && m.started[machine] && !m.stopped[machine]
+			m.mu.Unlock()
+		}
+	}
+	if !answers {
 		return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
 	}
 	var members []etcdclient.Member
