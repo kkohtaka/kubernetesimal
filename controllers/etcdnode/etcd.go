@@ -55,11 +55,6 @@ import (
 	"github.com/kkohtaka/kubernetesimal/ssh"
 )
 
-// leaveClusterCommand runs the leave script of an etcdadm member, which etcdadm members have in their cloud-init data.
-// A member that the operator set up without etcdadm does not have it, so the command fails there, and the failure is
-// ignored, as every failure of the leave script is.
-const leaveClusterCommand = "sudo /opt/bin/leave-cluster.sh"
-
 // membershipRetryDelay is how long the operator waits before it tries again a change of the membership that etcd
 // refused for now (ETCD-152).
 const membershipRetryDelay = 5 * time.Second
@@ -474,11 +469,6 @@ func probeEtcdMember(
 // errMemberIsLearner says that a member that answers a health check is a learner, which is not ready.
 var errMemberIsLearner = stderrors.New("the etcd member is a learner, not a voting member")
 
-// leaveTimeout is how long the operator lets the leave script run on the machine of a member that it removes. The
-// member has left the cluster by then, so the script only stops etcd there, and a machine that does not finish it
-// must not keep the member's virtual machine from being deleted.
-const leaveTimeout = time.Minute
-
 // newClusterUnreachableError turns a failure to remove a member through the cluster into an error that is tried
 // again.
 func newClusterUnreachableError(err error) *errors.RequeueError {
@@ -491,7 +481,6 @@ func finalizeEtcdMember(
 	ctx context.Context,
 	c client.Client,
 	etcd etcdclient.Interface,
-	runner CommandRunner,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
@@ -528,8 +517,6 @@ func finalizeEtcdMember(
 	} else if err := removeEtcdMember(ctx, c, etcd, obj, spec); err != nil {
 		return status.WithMemberFinalized(obj.GetGeneration(), false, err.Error()), err
 	}
-
-	runLeaveScript(ctx, c, runner, obj, spec, status)
 
 	logger.Info("An etcd member was finalized successfully.")
 	return status.WithMemberFinalized(obj.GetGeneration(), true, ""), nil
@@ -591,7 +578,8 @@ func removeEtcdMember(
 	if err != nil {
 		return newClusterUnreachableError(err)
 	}
-	// etcdadm names a member after its peer Service.
+	// A member is named after its peer Service in the member list (ETCD-140), as the members that an earlier version
+	// set up were named, so both are found by that name (ETCD-163).
 	name := newPeerServiceName(obj)
 	for _, member := range members {
 		if member.Name != name {
@@ -625,8 +613,8 @@ func removeEtcdMember(
 // names no address was never added, and nothing is removed for it. Nor is anything removed while no other member of
 // the cluster has been set up, since there is no cluster to remove it from.
 //
-// This brings forward the part of ETCD-153 that keeps a learner from blocking the next addition, since etcd allows
-// one learner at a time.
+// This is how an entry without a name is taken out (ETCD-153). A member that the operator recorded as set up has
+// started, so removeEtcdMember finds it by its name.
 func removeMemberNotSetUp(
 	ctx context.Context,
 	c client.Client,
@@ -776,76 +764,6 @@ func handOverLeadership(
 	return errors.NewRequeueError("waiting for the etcd member to hand over the leadership").
 		Wrap(stderrors.Join(errs...)).
 		WithDelay(5 * time.Second)
-}
-
-// runLeaveScript runs the leave script on the machine of a member, which stops etcd there, when the machine is still
-// there. The member has already left the cluster, so the script is a best effort: a failure is logged and ignored.
-func runLeaveScript(
-	ctx context.Context,
-	c client.Client,
-	runner CommandRunner,
-	obj client.Object,
-	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
-	status *kubernetesimalv1alpha1.EtcdNodeStatus,
-) {
-	logger := log.FromContext(ctx)
-
-	if status.VirtualMachineInstanceRef == nil || status.PeerServiceRef == nil {
-		logger.V(4).Info("Skip running the leave script since an etcd member has no VirtualMachineInstance")
-		return
-	}
-	var vmi kubevirtv1.VirtualMachineInstance
-	if err := c.Get(
-		ctx,
-		types.NamespacedName{Namespace: obj.GetNamespace(), Name: status.VirtualMachineInstanceRef.Name},
-		&vmi,
-	); err != nil {
-		logger.Info("Skip running the leave script since the VirtualMachineInstance cannot be read.", "reason", err)
-		return
-	}
-
-	privateKey, err := k8s_secret.GetValueFromSecretKeySelector(ctx, c, obj.GetNamespace(), &spec.SSHPrivateKeyRef)
-	if err != nil {
-		logger.Info("Skip running the leave script since the SSH private key cannot be read.", "reason", err)
-		return
-	}
-
-	var peerService corev1.Service
-	if err := c.Get(
-		ctx,
-		types.NamespacedName{Namespace: obj.GetNamespace(), Name: status.PeerServiceRef.Name},
-		&peerService,
-	); err != nil {
-		logger.Info("Skip running the leave script since the peer Service cannot be read.", "reason", err)
-		return
-	}
-	var port int32
-	for i := range peerService.Spec.Ports {
-		if peerService.Spec.Ports[i].Name == serviceNameSSH {
-			port = peerService.Spec.Ports[i].Port
-			break
-		}
-	}
-
-	hostKey, err := getHostPublicKey(ctx, c, obj)
-	if err != nil {
-		logger.Info("Skip running the leave script since the SSH host key cannot be read.", "reason", err)
-		return
-	}
-
-	user, err := getLoginUser(ctx, c, obj)
-	if err != nil {
-		logger.Info("Skip running the leave script since the user data cannot be read.", "reason", err)
-		return
-	}
-
-	leaveCtx, cancel := context.WithTimeout(ctx, leaveTimeout)
-	defer cancel()
-	if err := runner.Run(
-		leaveCtx, user, privateKey, hostKey, peerService.Spec.ClusterIP, int(port), leaveClusterCommand, nil,
-	); err != nil {
-		logger.Info("Ignore a failure of the leave script, since the etcd member has left its cluster.", "reason", err)
-	}
 }
 
 // serviceServerName returns the name under which the certificate of a server behind a Service of the namespace of an

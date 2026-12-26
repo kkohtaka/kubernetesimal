@@ -98,7 +98,7 @@ func TestFinalizingAMemberThatIsNotSetUpRemovesItsLearner(t *testing.T) {
 		c := removalClient(t, objects, "", "", false)
 		cluster := &fakeCluster{members: []etcdclient.Member{started, learner}}
 
-		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "", false)
 		if len(cluster.removed) != 1 || cluster.removed[0] != learner.ID {
 			t.Errorf("removed %v, want the learner %d", cluster.removed, learner.ID)
@@ -117,7 +117,7 @@ func TestFinalizingAMemberThatIsNotSetUpRemovesItsLearner(t *testing.T) {
 		}
 		cluster := &fakeCluster{members: []etcdclient.Member{started, startedLearner}, leader: started.ID}
 
-		_, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		_, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "", false)
 		if len(cluster.removed) != 1 || cluster.removed[0] != startedLearner.ID {
 			t.Errorf("removed %v, want the learner %d", cluster.removed, startedLearner.ID)
@@ -196,7 +196,7 @@ func TestFinalizingAMemberThatIsNotSetUpRemovesItsLearner(t *testing.T) {
 			c := removalClient(t, objects, "", "", false)
 			cluster := &fakeCluster{members: tc.members}
 
-			_, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+			_, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 			checkError(t, err, "", false)
 			if len(cluster.removed) != 0 {
 				t.Errorf("removed %v, want nothing", cluster.removed)
@@ -209,7 +209,7 @@ func TestFinalizingAMemberThatIsNotSetUpRemovesItsLearner(t *testing.T) {
 		c := removalClient(t, objects, "", "", false)
 		cluster := &fakeCluster{listErr: fmt.Errorf("unable to list etcd members: timeout")}
 
-		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "unable to list etcd members: timeout", true)
 		if newStatus.IsMemberFinalized() {
 			t.Error("the member is finalized")
@@ -224,7 +224,7 @@ func TestFinalizingAMemberThatIsNotSetUpRemovesItsLearner(t *testing.T) {
 			removeErr: fmt.Errorf("%w: etcdserver: unhealthy cluster", etcdclient.ErrRefusedForNow),
 		}
 
-		_, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		_, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "unhealthy cluster", true)
 	})
 
@@ -233,7 +233,7 @@ func TestFinalizingAMemberThatIsNotSetUpRemovesItsLearner(t *testing.T) {
 		c := removalClient(t, objects, "", "", false)
 		cluster := &fakeCluster{members: []etcdclient.Member{started, learner}, removeErr: fmt.Errorf("timeout")}
 
-		_, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		_, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "timeout", true)
 	})
 
@@ -241,7 +241,7 @@ func TestFinalizingAMemberThatIsNotSetUpRemovesItsLearner(t *testing.T) {
 		node, spec, status, objects := unprovisionedNode(t)
 		c := removalClient(t, objects, "", "member-tls-node", false)
 
-		_, err := finalizeEtcdMember(context.Background(), c, &fakeCluster{}, &recordingRunner{}, node, spec, status)
+		_, err := finalizeEtcdMember(context.Background(), c, &fakeCluster{}, node, spec, status)
 		checkError(t, err, "unable to get the Secret of the certificates of the etcd member", false)
 	})
 }

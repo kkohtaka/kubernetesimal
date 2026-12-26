@@ -228,7 +228,7 @@ func (r *Reconciler) finalizeExternalResources(
 		// The cluster goes away as a whole, so its member is not asked to leave it. That would depend on the
 		// machine and on the cluster, and neither may answer any more.
 		log.FromContext(ctx).Info("Skip removing an etcd member since its Etcd object is being deleted.")
-	} else if newStatus, err := finalizeEtcdMember(ctx, r.Client, r.EtcdClient, r.CommandRunner, obj, spec, status); err != nil {
+	} else if newStatus, err := finalizeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); err != nil {
 		return newStatus, err
 	} else {
 		status = newStatus

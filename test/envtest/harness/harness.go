@@ -52,8 +52,6 @@ const (
 	// SetupCommand is the command that sets up etcd on the machine of a member, with the setup script on its standard
 	// input.
 	SetupCommand = "sudo bash -s"
-	// LeaveScript is the leave script of etcdadm, which the operator still runs on a member that it removed.
-	LeaveScript = "sudo /opt/bin/leave-cluster.sh"
 	// EtcdConfigPath is where the setup script writes the configuration of etcd.
 	EtcdConfigPath = "/etc/etcd/etcd.yaml"
 )
