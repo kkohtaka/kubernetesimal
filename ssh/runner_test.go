@@ -54,6 +54,8 @@ type server struct {
 
 	// hang, when it is not nil, keeps the server from answering a command until it is closed.
 	hang chan struct{}
+	// stderr is what every command writes to its standard error. It is set under mu.
+	stderr string
 
 	mu       sync.Mutex
 	auths    int
@@ -169,6 +171,12 @@ func (s *server) serve(conn net.Conn, config *ssh.ServerConfig, exitStatus uint3
 			if s.hang != nil {
 				<-s.hang
 			}
+			s.mu.Lock()
+			stderr := s.stderr
+			s.mu.Unlock()
+			if stderr != "" {
+				_, _ = channel.Stderr().Write([]byte(stderr))
+			}
 			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{exitStatus}))
 			_ = channel.Close()
 		}
@@ -269,6 +277,19 @@ func TestRunnerReportsTheExitStatusOfACommandThatFails(t *testing.T) {
 	var exited interface{ ExitStatus() int }
 	require.True(t, errors.As(err, &exited), "the error does not carry the exit status: %v", err)
 	assert.Equal(t, 3, exited.ExitStatus())
+}
+
+func TestRunnerReportsTheStandardErrorOfACommandThatFails(t *testing.T) {
+	privateKey, publicKey := newKeyPair(t)
+	s := startServer(t, publicKey, 1)
+	s.mu.Lock()
+	s.stderr = "first line\nlast line\n"
+	s.mu.Unlock()
+
+	err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "false", nil)
+	var commandErr *kssh.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	assert.Equal(t, "first line\nlast line\n", commandErr.Stderr)
 }
 
 func TestRunnerReportsAMachineThatDoesNotAnswer(t *testing.T) {
