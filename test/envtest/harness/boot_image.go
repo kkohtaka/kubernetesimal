@@ -81,12 +81,15 @@ func WithContainerDisk(image string) func(*kubernetesimalv1alpha1.Etcd) {
 // BootSourceOf returns the boot image of a virtual machine, and an error unless the machine boots from exactly one
 // image: a volume that is either an ephemeral volume on a claim, mounted read-only, or a containerDisk, which is
 // attached as the first disk on the virtio bus, without a boot order. No volume attaches a claim or a data volume
-// directly, since a machine would then write to it.
+// directly, since a machine would then write to it, but the data disk of the member, the claim data-<member> of
+// ETCD-172, which is not an image.
 func BootSourceOf(vmi *kubevirtv1.VirtualMachineInstance) (BootSource, error) {
 	var sources []BootSource
 	var names []string
 	for _, volume := range vmi.Spec.Volumes {
 		switch {
+		case volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == DataDiskClaimName(vmi.Name):
+			continue
 		case volume.PersistentVolumeClaim != nil:
 			return BootSource{}, fmt.Errorf("volume %q attaches a claim directly", volume.Name)
 		case volume.DataVolume != nil:

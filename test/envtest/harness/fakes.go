@@ -682,6 +682,8 @@ type FakeWriteFailures struct {
 	statusAttempts map[string]int
 	// beforeDelete is told about every object that the operator deletes, before the object is deleted.
 	beforeDelete func(client.Object)
+	// afterCreate is told about every object that the operator creates, once it is created.
+	afterCreate func(client.Object)
 	// holds are the writes of the status that tests hold back, until they are released.
 	holds []*StatusWriteHold
 	// failures are the writes of the status that tests make fail once.
@@ -774,6 +776,7 @@ func (w *FakeWriteFailures) Reset() {
 	w.failing = map[string]bool{}
 	w.failingStatus = map[string]bool{}
 	w.beforeDelete = nil
+	w.afterCreate = nil
 	for _, hold := range w.holds {
 		hold.Release()
 	}
@@ -787,6 +790,14 @@ func (w *FakeWriteFailures) BeforeDelete(beforeDelete func(client.Object)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.beforeDelete = beforeDelete
+}
+
+// AfterCreate tells a function about every object that the operator creates from now on, once the API server has
+// created it.
+func (w *FakeWriteFailures) AfterCreate(afterCreate func(client.Object)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.afterCreate = afterCreate
 }
 
 // kindOf returns the kind of an object, the name of its Go type.
@@ -861,7 +872,16 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			if err := w.check(obj); err != nil {
 				return err
 			}
-			return c.Create(ctx, obj, opts...)
+			if err := c.Create(ctx, obj, opts...); err != nil {
+				return err
+			}
+			w.mu.Lock()
+			afterCreate := w.afterCreate
+			w.mu.Unlock()
+			if afterCreate != nil {
+				afterCreate(obj)
+			}
+			return nil
 		},
 		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 			if err := w.check(obj); err != nil {
