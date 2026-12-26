@@ -442,8 +442,8 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 	})
 
 	DescribeTable("[ETCD-176] keeps one entry for a member that was added but has not started, when its virtual "+
-		"machine is created again with another address",
-		func(withDisk bool) {
+		"machine is created again",
+		func(withDisk, sameAddress bool) {
 			e, m := buildCluster(ctx, namespace, 1, withDisk)
 			added := len(m.Added())
 
@@ -463,6 +463,11 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 			Expect(m.Started(name)).To(BeFalse())
 
 			By("deleting its virtual machine, and letting the setup through once the new one runs")
+			if sameAddress {
+				vmi, err := machineOf(ctx, namespace, name)
+				Expect(err).NotTo(HaveOccurred())
+				harness.KubeVirt.ReuseAddress(namespace, name, harness.AddressOf(vmi))
+			}
 			old, oldAddress := deleteMachine(ctx, m, name)
 			Eventually(newMachine(ctx, namespace, name, old), harness.Timeout, harness.Interval).ShouldNot(BeNil())
 			m.Set(func(m *harness.MemberModel) { m.SetupFails = false })
@@ -470,15 +475,21 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 
 			vmi, err := newMachine(ctx, namespace, name, old)()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(harness.AddressOf(vmi)).NotTo(Equal(oldAddress))
+			if sameAddress {
+				Expect(harness.AddressOf(vmi)).To(Equal(oldAddress))
+			} else {
+				Expect(harness.AddressOf(vmi)).NotTo(Equal(oldAddress))
+			}
 			Expect(m.Added()).To(HaveLen(added+1), "a second entry was added for the member")
 			Expect(m.Members()).To(HaveLen(2))
 			Expect(m.Members()).To(ContainElement(name))
 			Expect(m.PeerURLOf(name)).To(Equal("https://" + harness.AddressOf(vmi) + ":2380"))
 			Expect(m.RecordedViolations()).To(BeEmpty())
 		},
-		Entry("with a data disk", true),
-		Entry("without a data disk", false),
+		Entry("with a data disk and another address", true, false),
+		Entry("without a data disk and with another address", false, false),
+		Entry("with a data disk and the same address", true, true),
+		Entry("without a data disk and with the same address", false, true),
 	)
 
 	It("[ETCD-177] does not start etcd, and the member is not ready, when the data disk of a member that comes "+
