@@ -821,7 +821,7 @@ spec:
 
 ETCD-190 to ETCD-198 change no field of the `Etcd` kind. The validity is a flag of the operator,
 `--etcd-certificate-validity`, not a field, and the install manifests do not set it, so the default of 365 days
-applies. The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateSerial`, as the plan
+applies. The [configuration specification](../configuration/spec.md) lists it in CONF-003. The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateSerial`, as the plan
 describes, which is not incompatible in the sense of `make api-check`.
 
 ## Permission changes

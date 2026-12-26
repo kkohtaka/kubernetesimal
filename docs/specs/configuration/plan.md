@@ -29,6 +29,11 @@ The owner decided these on 2026-12-10 in issue #329, choosing option A, flags on
 The update of controller-runtime stays in issue #287, which this unblocks. No decision here is expensive to reverse,
 so there is no decision record.
 
+The revision for issue #504 adds `--etcd-certificate-validity` to the table of CONF-003, as decision 58 of the
+[etcd plan](../etcd/plan.md#decisions) decides: the validity of the certificates of the etcd layer is a flag, not a
+field of the API, and not a file of settings, so CONF-001 holds. Decision 3 above, "exactly today's flags", is
+superseded for that one flag. The test of CONF-003 gets the flag in the pull request of #505 that adds it.
+
 ## Design
 
 ### The binary
