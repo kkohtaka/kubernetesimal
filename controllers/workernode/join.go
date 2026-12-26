@@ -249,7 +249,6 @@ func (r *Reconciler) reconcileJoin(
 	join.TokenID, join.TokenSecret = id, secret
 	status.BootstrapTokenID = join.TokenID
 	status.JoinAttempts++
-	status.LastJoinAttemptTime = &metav1.Time{Time: now}
 
 	script, err := renderJoin(join)
 	if err != nil {
@@ -257,6 +256,9 @@ func (r *Reconciler) reconcileJoin(
 	}
 	log.FromContext(ctx).Info("Joining the node to the workload cluster.", "attempt", status.JoinAttempts)
 	err = r.runScript(ctx, m, script, joinTimeout)
+	// The delay before the next attempt counts from the end of this one (NP-085). The status keeps whole seconds
+	// only, so the end is rounded up: rounded down, the next attempt could come up to a second early.
+	status.LastJoinAttemptTime = &metav1.Time{Time: time.Now().Truncate(time.Second).Add(time.Second)}
 	if err == nil {
 		status.WithWaitingForNode(node.Generation).DeepCopyInto(status)
 		return false, errors.NewRequeueError("waiting for the Node object").WithDelay(joinPollInterval)
