@@ -140,6 +140,10 @@ func TestLastLine(t *testing.T) {
 		"first\nlast\n\n  \n": "last",
 		"  padded line  \n":   "padded line",
 		"first\r\nsecond\r\n": "second",
+		// kubeadm ends every error with a hint, which says nothing of the error.
+		"error execution phase preflight: none of the public keys are pinned\n" +
+			"To see the stack trace of this error execute with --v=5 or higher\n": "error execution phase preflight: " +
+			"none of the public keys are pinned",
 	} {
 		if got := lastLine(stderr); got != want {
 			t.Errorf("lastLine(%q) = %q, want %q", stderr, got, want)
