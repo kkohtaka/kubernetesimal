@@ -318,9 +318,13 @@ var _ = Describe("The API server of a control plane", func() {
 			Eventually(endpointOf(ctx, namespace), time.Minute, harness.Interval).Should(Equal(want))
 
 			By("removing the endpoint")
+			// The operator applies the status again after it has written the endpoint (CP-064), so an update with the
+			// resource version that was just read can conflict with it. A merge patch carries no resource version.
 			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(&cp), &cp)).To(Succeed())
+			patch = client.MergeFrom(cp.DeepCopy())
 			cp.Spec.ControlPlaneEndpoint = nil
-			Expect(harness.K8sClient.Update(ctx, &cp)).To(Succeed())
+			Expect(harness.K8sClient.Patch(ctx, &cp, patch)).To(Succeed())
+			Expect(cp.Spec.ControlPlaneEndpoint).To(BeNil(), "the patch did not remove the endpoint")
 			Eventually(endpointOf(ctx, namespace), time.Minute, harness.Interval).Should(Equal(want))
 
 			By("deleting the Service")
