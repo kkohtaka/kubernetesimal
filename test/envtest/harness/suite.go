@@ -55,6 +55,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -116,6 +117,10 @@ var (
 
 	// SystemAuthority is a certificate authority that the operating system of the operator trusts in this suite.
 	SystemAuthority *CertificateAuthority
+
+	// certificateValidity is the validity that the reconcilers are given, as main.go gives them the value of
+	// --etcd-certificate-validity. Zero gives them none, which means the default of 365 days.
+	certificateValidity time.Duration
 )
 
 // startManager starts a manager with every controller of the operator, wired as main.go wires them, and the fake
@@ -157,6 +162,8 @@ func startManager() {
 		Tracer:   tracer,
 		Recorder: mgr.GetEventRecorder("etcd-controller"),
 		KeySize:  2048,
+
+		CertificateValidity: certificateValidity,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 	gomega.ExpectWithOffset(1, (&etcd.Prober{
 		Client:     mgr.GetClient(),
@@ -204,6 +211,7 @@ func startManager() {
 		Clock:           Clock,
 
 		ManagementAddresses: ManagementAddresses,
+		CertificateValidity: certificateValidity,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
 	// The controllers of node pools, which main.go does not start until node pools are complete (step 6 of
@@ -251,6 +259,16 @@ func startManager() {
 // memory is kept.
 func RestartManager() {
 	stopManager()
+	startManager()
+}
+
+// RestartManagerWithValidity restarts the operator as RestartManager does, with a validity of the certificates of the
+// etcd layer, as --etcd-certificate-validity gives it. Unlike the flag, it may be shorter than ten minutes, so that a
+// test sees certificates become due within its timeouts. Zero restarts it with the default of 365 days. The validity
+// stays until a test restarts the operator with another one.
+func RestartManagerWithValidity(validity time.Duration) {
+	stopManager()
+	certificateValidity = validity
 	startManager()
 }
 
