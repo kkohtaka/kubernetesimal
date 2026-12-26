@@ -99,11 +99,15 @@ func (join *joinParameters) redact(text string) string {
 	return strings.ReplaceAll(text, join.TokenSecret, "<redacted>")
 }
 
-// lastLine returns the last line of a text that is not blank, without the spaces around it.
+// kubeadmHint starts the line that kubeadm prints after every error, which says nothing of the error.
+const kubeadmHint = "To see the stack trace of this error"
+
+// lastLine returns the last line of a text that is neither blank nor the hint of kubeadm, without the spaces around
+// it.
 func lastLine(text string) string {
 	lines := strings.Split(text, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		if line := strings.TrimSpace(lines[i]); line != "" {
+		if line := strings.TrimSpace(lines[i]); line != "" && !strings.HasPrefix(line, kubeadmHint) {
 			return line
 		}
 	}
