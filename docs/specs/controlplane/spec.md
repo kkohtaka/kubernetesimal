@@ -882,7 +882,6 @@ claimed by a test that passes.
 | Requirement | Today |
 |---|---|
 | CP-162 | No test claims it until the end-to-end test of node pools (issue #529). The pull request of issue #518 showed it by hand. |
-| CP-015, CP-019, CP-024 | The certificate of CP-015 is valid for ten years and is never replaced. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -896,7 +895,8 @@ The rows of CP-170 to CP-175, CP-180 to CP-182, CP-190, and CP-192 were removed 
 came to run the tunnel (issue #519).
 CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
 replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
-CP-024.
+CP-024. That row was removed on 2026-12-26, when the operator came to replace the certificate of CP-015
+(issue #505).
 
 ## Open questions
 

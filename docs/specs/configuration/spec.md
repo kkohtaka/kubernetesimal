@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # Configuring the operator
@@ -105,13 +105,11 @@ manifests, so nothing that is installed changes.
 
 ## Differences from the current behavior
 
-| Requirement | Today |
-|---|---|
-| CONF-003 | The operator has no flag `--etcd-certificate-validity`. |
+None.
 
 The flag `--etcd-certificate-validity` was added to CONF-003 on 2026-12-25 for issue #504, which specified the rotation
-of the certificates of the etcd layer, together with the row of the table above. The specification goes back to
-`implemented` when issue #505 adds the flag.
+of the certificates of the etcd layer, together with a row of this section. The row was removed, and the
+specification went back to `implemented`, on 2026-12-26, when issue #505 added the flag.
 
 ## Open questions
 

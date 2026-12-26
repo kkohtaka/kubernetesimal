@@ -37,6 +37,7 @@ type Option func(*options)
 type options struct {
 	keySize  int
 	validity time.Duration
+	backdate time.Duration
 	now      func() time.Time
 }
 
@@ -46,6 +47,17 @@ func WithValidity(d time.Duration) Option {
 	return func(o *options) {
 		if d > 0 {
 			o.validity = d
+		}
+	}
+}
+
+// WithBackdate makes a certificate valid from a duration before the time it is created, so that a clock that is a
+// little behind accepts it. The end of its validity stays the validity after the time it is created. A duration of
+// zero or less means none.
+func WithBackdate(d time.Duration) Option {
+	return func(o *options) {
+		if d > 0 {
+			o.backdate = d
 		}
 	}
 }
@@ -69,14 +81,14 @@ func WithKeySize(bits int) Option {
 	}
 }
 
-// window returns when a certificate becomes valid and when it stops being valid: from the time of the clock, for the
-// validity, or for ten years by default.
+// window returns when a certificate becomes valid and when it stops being valid: from the backdate before the time of
+// the clock, until the validity after that time, or ten years after it by default.
 func (o *options) window() (time.Time, time.Time) {
-	notBefore := o.now()
+	now := o.now()
 	if o.validity > 0 {
-		return notBefore, notBefore.Add(o.validity)
+		return now.Add(-o.backdate), now.Add(o.validity)
 	}
-	return notBefore, notBefore.AddDate(10, 0, 0)
+	return now.Add(-o.backdate), now.AddDate(10, 0, 0)
 }
 
 func newOptions(opts []Option) *options {

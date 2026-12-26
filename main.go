@@ -28,8 +28,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -61,6 +63,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/managementaddress"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
+	"github.com/kkohtaka/kubernetesimal/pki"
 	"github.com/kkohtaka/kubernetesimal/ssh"
 	"github.com/kkohtaka/kubernetesimal/workloadclient"
 	//+kubebuilder:scaffold:imports
@@ -92,7 +95,12 @@ type settings struct {
 	enableLeaderElection   bool
 	otlpAddr, otlpGRPCAddr string
 	zap                    zap.Options
+	// etcdCertificateValidity is how long the leaf certificates of the etcd layer are valid (ETCD-190).
+	etcdCertificateValidity time.Duration
 }
+
+// minEtcdCertificateValidity is the shortest validity that the operator accepts (ETCD-191).
+const minEtcdCertificateValidity = 10 * time.Minute
 
 // newFlagSet returns the flags of the operator, and the settings that parsing them fills in. The flag set writes its
 // usage and its errors to output.
@@ -111,6 +119,10 @@ func newFlagSet(output io.Writer) (*flag.FlagSet, *settings) {
 			"Enabling this will ensure there is only one active controller manager.")
 	fs.StringVar(&s.otlpAddr, "otel-collector-address", "", "The address to send traces to over HTTP.")
 	fs.StringVar(&s.otlpGRPCAddr, "otel-collector-grpc-address", "", "The address to send traces to over gRPC.")
+	fs.DurationVar(&s.etcdCertificateValidity, "etcd-certificate-validity", pki.DefaultEtcdCertificateValidity,
+		"How long the client certificates of etcd clusters, the etcd client certificates of API servers, and the "+
+			"certificates of etcd members are valid. They are replaced once less than a third of it is left. At "+
+			"least "+minEtcdCertificateValidity.String()+".")
 	s.zap.BindFlags(fs)
 	// controller-runtime registers --kubeconfig on the command line of the process and reads it from there.
 	if kubeconfig := flag.CommandLine.Lookup("kubeconfig"); kubeconfig != nil {
@@ -118,6 +130,15 @@ func newFlagSet(output io.Writer) (*flag.FlagSet, *settings) {
 		fs.Lookup(kubeconfig.Name).DefValue = kubeconfig.DefValue
 	}
 	return fs, s
+}
+
+// check checks what parsing cannot: that the validity is not shorter than minEtcdCertificateValidity (ETCD-191).
+func (s *settings) check() error {
+	if s.etcdCertificateValidity < minEtcdCertificateValidity {
+		return fmt.Errorf("invalid value %q for flag -etcd-certificate-validity: it must be at least %v",
+			s.etcdCertificateValidity, minEtcdCertificateValidity)
+	}
+	return nil
 }
 
 // The client-side rate limit of the requests to the API server: the limit of the Kubernetes controller manager, which
@@ -142,6 +163,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 0
 	} else if err != nil {
 		// The flag set has printed the error and the usage.
+		return 2
+	}
+	if err := s.check(); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 
@@ -191,6 +216,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		Scheme:   mgr.GetScheme(),
 		Tracer:   provider.Tracer("etcd-controller"),
 		Recorder: mgr.GetEventRecorder("etcd-controller"),
+
+		CertificateValidity: s.etcdCertificateValidity,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Etcd")
 		return 1
@@ -255,6 +282,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		Clock:           clock.RealClock{},
 		// No add-on is installed while a range of a control plane contains one of these (CP-163).
 		ManagementAddresses: managementaddress.New(),
+		CertificateValidity: s.etcdCertificateValidity,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")
 		return 1

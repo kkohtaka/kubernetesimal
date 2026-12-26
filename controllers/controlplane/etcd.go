@@ -29,6 +29,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"fmt"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
@@ -161,9 +162,33 @@ func (r *Reconciler) readyEtcd(
 	return &etcdAuthority{certificate: e.Status.CACertificateRef, key: e.Status.CAPrivateKeyRef}, "", nil
 }
 
+// etcdCertificateValidity returns the validity of the etcd client certificate of the API server.
+func (r *Reconciler) etcdCertificateValidity() time.Duration {
+	if r.CertificateValidity <= 0 {
+		return pki.DefaultEtcdCertificateValidity
+	}
+	return r.CertificateValidity
+}
+
+// issueEtcdClient issues the etcd client certificate of the API server and its private key, signed by the authority
+// of the Etcd object, valid as ETCD-190 says (CP-015).
+func (r *Reconciler) issueEtcdClient(
+	ctx context.Context,
+	namespace string,
+	authority *etcdAuthority,
+) (map[string][]byte, error) {
+	certificate, key, err := r.readAuthority(ctx, namespace, authority)
+	if err != nil {
+		return nil, err
+	}
+	opts := append(r.keyOptions(),
+		pki.WithValidity(r.etcdCertificateValidity()), pki.WithBackdate(pki.EtcdCertificateBackdate))
+	return tlsData(pki.IssueClientCertificate(etcdClientName, nil, certificate, key, opts...))
+}
+
 // reconcileEtcdClient creates the Secret with the etcd client certificate of the API server, signed by the authority
-// of the Etcd object (CP-015). The Etcd object is read only when the Secret has to be created, and the Secrets of the
-// Etcd object are only read.
+// of the Etcd object (CP-015), and replaces the certificate and its key in it once the certificate is due (CP-024). The
+// Etcd object is read only when the certificate has to be issued, and the Secrets of the Etcd object are only read.
 func (r *Reconciler) reconcileEtcdClient(
 	ctx context.Context,
 	obj client.Object,
@@ -173,7 +198,7 @@ func (r *Reconciler) reconcileEtcdClient(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileEtcdClient")
 	defer span.End()
 
-	_, err := r.ensureSecret(ctx, obj, obj.GetName()+etcdClientSuffix, corev1.SecretTypeTLS,
+	secret, err := r.ensureSecret(ctx, obj, obj.GetName()+etcdClientSuffix, corev1.SecretTypeTLS,
 		func() (map[string][]byte, error) {
 			authority, waiting, err := r.readyEtcd(ctx, obj, spec)
 			if err != nil {
@@ -182,13 +207,65 @@ func (r *Reconciler) reconcileEtcdClient(
 			if authority == nil {
 				return nil, errors.NewRequeueError(waiting).WithDelay(waitDelay)
 			}
-			certificate, key, err := r.readAuthority(ctx, obj.GetNamespace(), authority)
-			if err != nil {
-				return nil, err
-			}
-			return tlsData(pki.IssueClientCertificate(etcdClientName, nil, certificate, key, r.keyOptions()...))
+			return r.issueEtcdClient(ctx, obj.GetNamespace(), authority)
 		})
-	return err
+	if err != nil {
+		return err
+	}
+	if !secret.DeletionTimestamp.IsZero() {
+		return nil
+	}
+	// The reconciler comes back every observeInterval, which is well within the minute of CP-024, so it needs no
+	// delay of its own until the certificate becomes due.
+	if due, _ := pki.IsDuePEM(secret.Data[corev1.TLSCertKey], r.etcdCertificateValidity(), time.Now()); !due {
+		return nil
+	}
+
+	// The certificate is replaced also while the Etcd object is not ready (CP-024). While the Etcd object is gone or
+	// names no authority, the certificate is left as it is, and the rest of the control plane goes on (CP-020).
+	authority, err := r.etcdAuthority(ctx, obj, spec)
+	if err != nil {
+		return err
+	}
+	if authority == nil {
+		log.FromContext(ctx).V(1).Info("The etcd client certificate of the API server is due, and waits for the "+
+			"Etcd object to name its authority.", "secret", secret.Name, "etcd", spec.EtcdRef.Name)
+		return nil
+	}
+	data, err := r.issueEtcdClient(ctx, obj.GetNamespace(), authority)
+	if err != nil {
+		return fmt.Errorf("unable to create the contents of the Secret %s: %w", secret.Name, err)
+	}
+	replaced := secret.DeepCopy()
+	for key, value := range data {
+		replaced.Data[key] = value
+	}
+	// With the resource version that it was read with, so that a change in between makes the reconciler read it again.
+	if err := r.Update(ctx, replaced); err != nil {
+		return fmt.Errorf("unable to update the Secret %s: %w", secret.Name, err)
+	}
+	log.FromContext(ctx).Info("The etcd client certificate of the API server was replaced.", "secret", secret.Name)
+	return nil
+}
+
+// etcdAuthority returns the authority of the Etcd object that a control plane names, whether it is ready or not, or
+// nil while the Etcd object does not exist or its status names no authority.
+func (r *Reconciler) etcdAuthority(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+) (*etcdAuthority, error) {
+	var e kubernetesimalv1alpha1.Etcd
+	if err := r.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: spec.EtcdRef.Name}, &e); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("unable to get the Etcd object %s: %w", spec.EtcdRef.Name, err)
+	}
+	if e.Status.CACertificateRef == nil || e.Status.CAPrivateKeyRef == nil {
+		return nil, nil
+	}
+	return &etcdAuthority{certificate: e.Status.CACertificateRef, key: e.Status.CAPrivateKeyRef}, nil
 }
 
 // readAuthority reads the certificate and the private key of the authority of an Etcd object.
