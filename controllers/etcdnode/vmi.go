@@ -44,6 +44,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controllers/internal/guest"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	k8s_vmi "github.com/kkohtaka/kubernetesimal/k8s/vmi"
@@ -60,7 +61,7 @@ const defaultEtcdVersion = "3.5.1"
 
 const (
 	// loginUser is the user that the cloud-config of a member creates, and that the operator logs in as (ETCD-120).
-	loginUser = "kubernetesimal"
+	loginUser = guest.LoginUser
 	// earlierLoginUser is the default user of the images that the versions before the login user supported, which
 	// they logged in as. The operator logs in to their members as that user (ETCD-124).
 	earlierLoginUser = "fedora"
@@ -101,19 +102,13 @@ func reconcileUserData(
 	}
 	var hostPrivateKey, hostPublicKey string
 	if hostKey != nil {
-		hostPrivateKey = string(hostKey.privateKey)
-		hostPublicKey = strings.TrimSpace(string(hostKey.publicKey))
+		hostPrivateKey = string(hostKey.PrivateKey)
+		hostPublicKey = strings.TrimSpace(string(hostKey.PublicKey))
 	}
 
 	// The cloud-config holds nothing of etcd: everything for etcd reaches the guest over SSH, once the member has an
 	// address (ETCD-137, ETCD-140).
-	cloudInit, err := renderTemplate("cloud-init.tmpl", &struct {
-		LoginUser      string
-		LoginPassword  string
-		AuthorizedKeys []string
-		HostPrivateKey string
-		HostPublicKey  string
-	}{
+	cloudInit, err := guest.RenderCloudConfig(&guest.CloudConfig{
 		LoginUser:      loginUser,
 		LoginPassword:  secrets.loginPassword,
 		AuthorizedKeys: []string{strings.TrimSpace(string(secrets.publicKey))},
