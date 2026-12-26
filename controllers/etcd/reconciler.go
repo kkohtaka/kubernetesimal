@@ -51,6 +51,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controllers/membership"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
+	"github.com/kkohtaka/kubernetesimal/pki"
 )
 
 // Reconciler reconciles a Etcd object
@@ -71,6 +72,35 @@ type Reconciler struct {
 	// KeySize is the size in bits of the RSA private keys of the certificates and of the SSH key pair that the
 	// reconciler creates. Zero means 4096. The tests use a smaller size, which takes far less time to create.
 	KeySize int
+
+	// CertificateValidity is how long the client certificate of an Etcd object is valid (ETCD-190). The reconciler
+	// replaces it once it is due for this validity (ETCD-192). Zero means pki.DefaultEtcdCertificateValidity.
+	CertificateValidity time.Duration
+}
+
+// maxCertificateCheckDelay is the longest that the reconciler waits before it looks again whether a certificate is
+// due, against jumps of the clock.
+const maxCertificateCheckDelay = time.Hour
+
+// certificateValidity returns the validity of the client certificate.
+func (r *Reconciler) certificateValidity() time.Duration {
+	if r.CertificateValidity <= 0 {
+		return pki.DefaultEtcdCertificateValidity
+	}
+	return r.CertificateValidity
+}
+
+// untilDue returns how long the reconciler waits before it looks again whether a certificate that becomes due at a
+// time is due: until that time, and no longer than maxCertificateCheckDelay.
+func untilDue(dueAt time.Time) time.Duration {
+	delay := time.Until(dueAt)
+	if delay > maxCertificateCheckDelay {
+		return maxCertificateCheckDelay
+	}
+	if delay < time.Second {
+		return time.Second
+	}
+	return delay
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch;create;update;patch;delete
@@ -113,7 +143,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	status, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), e.Status.DeepCopy())
+	status, dueAt, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), e.Status.DeepCopy())
 	r.recordNameConflict(&e, status)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff (ETCD-110).
 	err = errors.WithStatusError(err, r.updateStatus(ctx, &e, status))
@@ -134,15 +164,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, err
 	}
+	// The client certificate is looked at again when it becomes due (ETCD-192).
+	if !dueAt.IsZero() {
+		return ctrl.Result{RequeueAfter: untilDue(dueAt)}, nil
+	}
 	return ctrl.Result{}, nil
 }
 
+// doReconcile takes a copy of the specification and of the status of an Etcd object, and returns its new status, and
+// when its client certificate becomes due, or the zero time when that is not known.
 func (r *Reconciler) doReconcile(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
-) (*kubernetesimalv1alpha1.EtcdStatus, error) {
+) (*kubernetesimalv1alpha1.EtcdStatus, time.Time, error) {
 	ctx, span := tracing.FromContext(ctx).Start(ctx, "doReconcile")
 	defer span.End()
 
@@ -150,42 +186,41 @@ func (r *Reconciler) doReconcile(
 		if !finalizer.HasFinalizer(obj) {
 			if err := finalizer.SetFinalizer(ctx, r.Client, obj); err != nil {
 				if apierrors.IsNotFound(err) {
-					return status, nil
+					return status, time.Time{}, nil
 				}
-				return status, fmt.Errorf("unable to set finalizer: %w", err)
+				return status, time.Time{}, fmt.Errorf("unable to set finalizer: %w", err)
 			}
-			return status, errors.NewRequeueError("finalizer was set").WithDelay(time.Second)
+			return status, time.Time{}, errors.NewRequeueError("finalizer was set").WithDelay(time.Second)
 		}
 	} else {
 		if finalizer.HasFinalizer(obj) {
 			if newStatus, err := r.finalizeExternalResources(ctx, obj, status); err != nil {
-				return newStatus, err
+				return newStatus, time.Time{}, err
 			} else {
 				status = newStatus
 			}
 
 			if err := finalizer.UnsetFinalizer(ctx, r.Client, obj); err != nil {
 				if apierrors.IsNotFound(err) {
-					return status, nil
+					return status, time.Time{}, nil
 				}
-				return status, fmt.Errorf("unable to unset finalizer: %w", err)
+				return status, time.Time{}, fmt.Errorf("unable to unset finalizer: %w", err)
 			}
-			return status, errors.NewRequeueError("finalizer was unset").WithDelay(time.Second)
+			return status, time.Time{}, errors.NewRequeueError("finalizer was unset").WithDelay(time.Second)
 		}
-		return status, nil
+		return status, time.Time{}, nil
 	}
 
-	if newStatus, err := r.reconcileExternalResources(ctx, obj, spec, status); err != nil {
+	newStatus, dueAt, err := r.reconcileExternalResources(ctx, obj, spec, status)
+	if err != nil {
 		if notOwned := k8s_object.AsNotOwned(err); notOwned != nil {
 			// The object in the way is not one that the reconciler watches, so it looks again after a delay.
-			return newStatus.WithNameConflict(obj.GetGeneration(), notOwned.Error()),
+			return newStatus.WithNameConflict(obj.GetGeneration(), notOwned.Error()), time.Time{},
 				errors.NewRequeueError("waiting for an object that the operator does not own to be gone").Wrap(err)
 		}
-		return newStatus, err
-	} else {
-		status = newStatus
+		return newStatus, time.Time{}, err
 	}
-	return status, nil
+	return newStatus, dueAt, nil
 }
 
 // reportedConflict is the conflict that the last event of an Etcd object was recorded for.
@@ -281,7 +316,7 @@ func (r *Reconciler) reconcileExternalResources(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
-) (*kubernetesimalv1alpha1.EtcdStatus, error) {
+) (*kubernetesimalv1alpha1.EtcdStatus, time.Time, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileExternalResources")
 	defer span.End()
@@ -295,26 +330,26 @@ func (r *Reconciler) reconcileExternalResources(
 		status,
 		r.KeySize,
 	); err != nil {
-		return status, fmt.Errorf("unable to prepare a CA certificate: %w", err)
+		return status, time.Time{}, fmt.Errorf("unable to prepare a CA certificate: %w", err)
 	} else {
 		status.CAPrivateKeyRef = privateKeyRef
 		status.CACertificateRef = certificateRef
 	}
 
-	if certificateRef, privateKeyRef, err := reconcileClientCertificate(
+	certificateRef, privateKeyRef, clientCertificateDueAt, err := reconcileClientCertificate(
 		ctx,
 		r.Client,
 		r.Scheme,
 		obj,
-		spec,
 		status,
 		r.KeySize,
-	); err != nil {
-		return status, fmt.Errorf("unable to prepare a client certificate: %w", err)
-	} else {
-		status.ClientPrivateKeyRef = privateKeyRef
-		status.ClientCertificateRef = certificateRef
+		r.certificateValidity(),
+	)
+	if err != nil {
+		return status, time.Time{}, fmt.Errorf("unable to prepare a client certificate: %w", err)
 	}
+	status.ClientPrivateKeyRef = privateKeyRef
+	status.ClientCertificateRef = certificateRef
 
 	if certificateRef, privateKeyRef, err := reconcilePeerCertificate(
 		ctx,
@@ -325,7 +360,7 @@ func (r *Reconciler) reconcileExternalResources(
 		status,
 		r.KeySize,
 	); err != nil {
-		return status, fmt.Errorf("unable to prepare a certificate for peer communication: %w", err)
+		return status, time.Time{}, fmt.Errorf("unable to prepare a certificate for peer communication: %w", err)
 	} else {
 		status.PeerPrivateKeyRef = privateKeyRef
 		status.PeerCertificateRef = certificateRef
@@ -340,26 +375,26 @@ func (r *Reconciler) reconcileExternalResources(
 		status,
 		r.KeySize,
 	); err != nil {
-		return status, fmt.Errorf("unable to prepare an SSH key-pair: %w", err)
+		return status, time.Time{}, fmt.Errorf("unable to prepare an SSH key-pair: %w", err)
 	} else {
 		status.SSHPrivateKeyRef = sshPrivateKeyRef
 		status.SSHPublicKeyRef = sshPublicKeyRef
 	}
 
 	if serviceRef, err := reconcileService(ctx, r.Client, r.Scheme, obj); err != nil {
-		return status, fmt.Errorf("unable to prepare a service: %w", err)
+		return status, time.Time{}, fmt.Errorf("unable to prepare a service: %w", err)
 	} else {
 		status.ServiceRef = serviceRef
 	}
 
 	if endpointSliceRef, err := reconcileEndpointSlice(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
-		return status, fmt.Errorf("unable to prepare an endpoint slice: %w", err)
+		return status, time.Time{}, fmt.Errorf("unable to prepare an endpoint slice: %w", err)
 	} else {
 		status.EndpointSliceRef = endpointSliceRef
 	}
 
 	if deployment, err := reconcileEtcdNodeDeployment(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
-		return status, fmt.Errorf("unable to prepare EtcdNodeDeployment: %w", err)
+		return status, time.Time{}, fmt.Errorf("unable to prepare EtcdNodeDeployment: %w", err)
 	} else {
 		status.ReadyReplicas = deployment.Status.ReadyReplicas
 	}
@@ -367,10 +402,10 @@ func (r *Reconciler) reconcileExternalResources(
 	// Every object of the Etcd object is its own. What is left to report is an object of a member that is not.
 	conflict, err := getMemberNameConflict(ctx, r.Client, obj)
 	if err != nil {
-		return status, err
+		return status, time.Time{}, err
 	}
 	status.WithNameConflict(obj.GetGeneration(), conflict).DeepCopyInto(status)
-	return status, nil
+	return status, clientCertificateDueAt, nil
 }
 
 func (r *Reconciler) updateStatus(

@@ -1,0 +1,3 @@
+kind: Added
+body: The operator replaces the client certificate of an etcd cluster (the Secret api-client-<name>) and the etcd client certificate of the API server of a control plane (<name>-apiserver-etcd-client) before they expire, without restarting etcd or the API server. They are now valid for 365 days, set with the new flag --etcd-certificate-validity (default 8760h, at least 10m), and replaced once less than a third of that is left. The ten-year certificates of earlier versions are replaced once after the upgrade.
+time: 2026-12-26T04:29:25.826056404Z

@@ -94,6 +94,11 @@ type Reconciler struct {
 	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still
 	// valid, and that it issues a new one from. nil means the real clock.
 	Clock clock.PassiveClock
+
+	// CertificateValidity is how long the etcd client certificate of the API server is valid (CP-015, ETCD-190). The
+	// reconciler replaces it once it is due for this validity (CP-024), on the real clock, not on Clock. Zero means
+	// pki.DefaultEtcdCertificateValidity.
+	CertificateValidity time.Duration
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;update;patch
