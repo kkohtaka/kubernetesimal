@@ -1,0 +1,24 @@
+{{ define "join.sh.tmpl" -}}
+#!/usr/bin/env bash
+# Joins a node to the workload cluster with kubeadm join (NP-081 to NP-085), docs/specs/nodepool/spec.md. What kubeadm
+# prints is printed only when it fails, on the standard error, and with the secret of the bootstrap token replaced, so
+# that the secret does not leave the virtual machine.
+set -u
+
+secret={{ squote .TokenSecret }}
+{{- if .Reset }}
+
+# An earlier attempt ran. Undo what it changed (NP-085).
+kubeadm reset --force >/dev/null 2>&1 || true
+{{- end }}
+
+status=0
+out="$(kubeadm join {{ squote .Endpoint }} \
+  --token {{ squote .TokenID }}."${secret}" \
+  --discovery-token-ca-cert-hash {{ squote .CACertHash }} \
+  --node-name {{ squote .NodeName }} 2>&1)" || status=$?
+if [ "${status}" -ne 0 ]; then
+  printf '%s\n' "${out//"${secret}"/<redacted>}" >&2
+fi
+exit "${status}"
+{{ end }}
