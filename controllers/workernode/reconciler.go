@@ -50,6 +50,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/conditions"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
+	"github.com/kkohtaka/kubernetesimal/controllers/internal/guest"
 	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -172,7 +173,7 @@ func (r *Reconciler) reconcileObjects(
 	node *kubernetesimalv1alpha1.WorkerNode,
 	status *kubernetesimalv1alpha1.WorkerNodeStatus,
 ) error {
-	hostKey, err := reconcileHostKey(ctx, r.Client, node)
+	hostKey, err := guest.ReconcileHostKey(ctx, r.Client, r.Scheme, node, hostKeyName(node), userDataName(node))
 	if err != nil {
 		return err
 	}
