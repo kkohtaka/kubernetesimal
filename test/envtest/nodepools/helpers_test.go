@@ -124,6 +124,15 @@ func scale(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, replicas 
 	changePool(ctx, pool, func(p *kubernetesimalv1alpha1.NodePool) { p.Spec.Replicas = ptr.To(replicas) })
 }
 
+// deletePool deletes a NodePool object and waits until the deletion completes, that is, until the object is gone.
+func deletePool(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) {
+	ExpectWithOffset(1, harness.K8sClient.Delete(ctx, pool)).To(Succeed())
+	EventuallyWithOffset(1, func() bool {
+		_, err := getPool(ctx, pool)()
+		return apierrors.IsNotFound(err)
+	}, within, harness.Interval).Should(BeTrue(), "the deletion of the NodePool object did not complete")
+}
+
 // getPool reads a NodePool object.
 func getPool(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) func() (*kubernetesimalv1alpha1.NodePool, error) {
 	return func() (*kubernetesimalv1alpha1.NodePool, error) {
