@@ -55,9 +55,10 @@ type Image struct {
 	KubeletVersion string
 	// KubeadmVersion is the version that kubeadm version reports. kubeadm is not installed when it is empty.
 	KubeadmVersion string
-	// JoinFailure, when it is not empty, makes kubeadm join fail. It then prints two lines on its standard error, as
+	// JoinFailure, when it is not empty, makes kubeadm join fail. It then prints three lines on its standard error, as
 	// kubeadm with a higher verbosity does: the first names the arguments it was given, the bootstrap token among
-	// them, and the last says that it failed because of JoinFailure, and names the token again.
+	// them, the second says that it failed because of JoinFailure, and names the token again, and the last is the
+	// hint that kubeadm prints after every error.
 	JoinFailure string
 }
 
@@ -120,6 +121,7 @@ func (img Image) programs() string {
       done
       echo "I1226 00:00:00.000000 join.go:400] [preflight] called with $*" >&2
       echo "error execution phase preflight: %s (token $token)" >&2
+      echo "To see the stack trace of this error execute with --v=5 or higher" >&2
       return 1
     fi
     return 0;;
