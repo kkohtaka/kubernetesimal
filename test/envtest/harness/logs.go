@@ -56,6 +56,45 @@ func (e LoggedError) String() string {
 type ErrorRecorder struct {
 	mu     sync.Mutex
 	errors []LoggedError
+	// captured holds every line that was logged about objects of a namespace that Capture names, by namespace.
+	captured map[string][]string
+}
+
+// Capture records every line, of every level, that the operator logs from now on about objects of a namespace, with
+// every key and value that its logger carried, so that a test can look for what must never be logged.
+func (r *ErrorRecorder) Capture(namespace string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.captured == nil {
+		r.captured = map[string][]string{}
+	}
+	if _, ok := r.captured[namespace]; !ok {
+		r.captured[namespace] = []string{}
+	}
+}
+
+// Captured returns the lines that were logged about objects of a namespace since Capture was called for it.
+func (r *ErrorRecorder) Captured(namespace string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.captured[namespace]...)
+}
+
+// capture records a line, which line formats, when it is about objects of a namespace that Capture names.
+func (r *ErrorRecorder) capture(line func() string, keysAndValues []any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.captured) == 0 {
+		return
+	}
+	for i := 0; i+1 < len(keysAndValues); i += 2 {
+		if k, ok := keysAndValues[i].(string); ok && k == "namespace" {
+			namespace := fmt.Sprint(keysAndValues[i+1])
+			if lines, ok := r.captured[namespace]; ok {
+				r.captured[namespace] = append(lines, line())
+			}
+		}
+	}
 }
 
 // Wrap returns a logger that writes to a logger and records the errors that are logged through it.
@@ -97,16 +136,23 @@ func (s *recordingSink) Init(info logr.RuntimeInfo) {
 	s.delegate.Init(info)
 }
 
-func (s *recordingSink) Enabled(level int) bool {
-	return s.delegate.Enabled(level)
+// Enabled says yes to every level, so that Capture sees the lines of every level. Only the lines that the sink it wraps
+// is enabled for reach it.
+func (s *recordingSink) Enabled(int) bool {
+	return true
 }
 
 func (s *recordingSink) Info(level int, msg string, keysAndValues ...any) {
-	s.delegate.Info(level, msg, keysAndValues...)
+	values := append(append([]any{}, s.values...), keysAndValues...)
+	s.recorder.capture(func() string { return fmt.Sprintf("%s %v", msg, values) }, values)
+	if s.delegate.Enabled(level) {
+		s.delegate.Info(level, msg, keysAndValues...)
+	}
 }
 
 func (s *recordingSink) Error(err error, msg string, keysAndValues ...any) {
 	values := append(append([]any{}, s.values...), keysAndValues...)
+	s.recorder.capture(func() string { return fmt.Sprintf("%s: %v %v", msg, err, values) }, values)
 	s.recorder.record(LoggedError{Message: msg, Err: err, KeysAndValues: values})
 	s.delegate.Error(err, msg, keysAndValues...)
 }

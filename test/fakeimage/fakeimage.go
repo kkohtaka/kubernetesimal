@@ -55,6 +55,10 @@ type Image struct {
 	KubeletVersion string
 	// KubeadmVersion is the version that kubeadm version reports. kubeadm is not installed when it is empty.
 	KubeadmVersion string
+	// JoinFailure, when it is not empty, makes kubeadm join fail. It then prints two lines on its standard error, as
+	// kubeadm with a higher verbosity does: the first names the arguments it was given, the bootstrap token among
+	// them, and the last says that it failed because of JoinFailure, and names the token again.
+	JoinFailure string
 }
 
 // Good returns an image that meets the contract of a node image for a Kubernetes version.
@@ -72,6 +76,8 @@ type Result struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
+	// Kubeadm holds the arguments of each run of kubeadm, in order.
+	Kubeadm [][]string
 }
 
 // programs returns bash functions that stand in for the programs of the image. A program that the image does not have
@@ -101,12 +107,26 @@ func (img Image) programs() string {
 	}
 	if img.KubeadmVersion != "" {
 		fmt.Fprintf(&b, `kubeadm() {
-  case "$*" in
-  "version -o short") echo %q; return 0;;
+  printf '%%s\n' "$*" >> "$KUBEADM_LOG"
+  case "$1" in
+  version) [ "$*" = "version -o short" ] && { echo %q; return 0; }; return 1;;
+  reset) return 0;;
+  join)
+    if [ -n %q ]; then
+      local token="" previous=""
+      for arg in "$@"; do
+        [ "$previous" = --token ] && token="$arg"
+        previous="$arg"
+      done
+      echo "I1226 00:00:00.000000 join.go:400] [preflight] called with $*" >&2
+      echo "error execution phase preflight: %s (token $token)" >&2
+      return 1
+    fi
+    return 0;;
   esac
   return 1
 }
-`, img.KubeadmVersion)
+`, img.KubeadmVersion, img.JoinFailure, img.JoinFailure)
 	}
 	return b.String()
 }
@@ -125,13 +145,21 @@ func (img Image) Run(ctx context.Context, script []byte) (*Result, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-s")
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + filepath.Join(dir, "no-programs"), "HOME=" + dir, "LC_ALL=C"}
+	kubeadmLog := filepath.Join(dir, "kubeadm.log")
+	cmd.Env = []string{
+		"PATH=" + filepath.Join(dir, "no-programs"), "HOME=" + dir, "LC_ALL=C", "KUBEADM_LOG=" + kubeadmLog,
+	}
 	cmd.Stdin = io.MultiReader(strings.NewReader(img.programs()), bytes.NewReader(script))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	result := &Result{Stdout: stdout.String(), Stderr: stderr.String()}
+	if calls, readErr := os.ReadFile(kubeadmLog); readErr == nil {
+		for _, line := range strings.Split(strings.TrimSuffix(string(calls), "\n"), "\n") {
+			result.Kubeadm = append(result.Kubeadm, strings.Fields(line))
+		}
+	}
 	var exitErr *exec.ExitError
 	switch {
 	case errors.As(err, &exitErr):
