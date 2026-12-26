@@ -39,6 +39,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -51,13 +52,15 @@ import (
 // FakeKubeVirt plays the part of KubeVirt in envtest. It reports every VirtualMachineInstance as running, as soon as
 // it sees it, unless the namespace of the object is held. Like KubeVirt with the bridge binding, it reports the
 // address of the machine's Pod in the Pod network as the address of the machine's interface. Every machine gets an
-// address of its own, which is never the cluster address of a Service.
+// address of its own, which is never the cluster address of a Service, unless a test makes it reuse one.
 type FakeKubeVirt struct {
 	client client.Client
 
 	mu        sync.Mutex
 	held      map[string]bool
 	addresses int
+	// reused holds the addresses that the next machine of a name gets instead of a new one, by namespace and name.
+	reused map[types.NamespacedName]string
 }
 
 // podNetwork is the range that the fake KubeVirt takes the addresses of the machines from. The API server of envtest
@@ -86,7 +89,27 @@ func AddressOf(vmi *kubevirtv1.VirtualMachineInstance) string {
 }
 
 func newFakeKubeVirt() *FakeKubeVirt {
-	return &FakeKubeVirt{held: map[string]bool{}}
+	return &FakeKubeVirt{held: map[string]bool{}, reused: map[types.NamespacedName]string{}}
+}
+
+// ReuseAddress makes the next machine of a name in a namespace that starts get an address that a machine had before,
+// as a new virtual machine can happen to get the address of the one it replaces.
+func (k *FakeKubeVirt) ReuseAddress(namespace, name, address string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.reused[types.NamespacedName{Namespace: namespace, Name: name}] = address
+}
+
+// addressFor returns the address that the machine of a name gets when it starts.
+func (k *FakeKubeVirt) addressFor(key types.NamespacedName) string {
+	k.mu.Lock()
+	address, ok := k.reused[key]
+	delete(k.reused, key)
+	k.mu.Unlock()
+	if ok {
+		return address
+	}
+	return k.nextAddress()
 }
 
 // SetClient makes the fake KubeVirt use a client of the manager that runs it, from now on.
@@ -139,11 +162,13 @@ func (k *FakeKubeVirt) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 	if err := k.getClient().Get(ctx, req.NamespacedName, &vmi); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if !vmi.DeletionTimestamp.IsZero() || vmi.Status.Phase == kubevirtv1.Running {
+	// A machine starts once. One that runs, or that has stopped in the phase Failed or Succeeded, stays as it is, as
+	// KubeVirt never starts a VirtualMachineInstance again.
+	if !vmi.DeletionTimestamp.IsZero() || vmi.Status.Phase != "" {
 		return ctrl.Result{}, nil
 	}
 
-	address := k.nextAddress()
+	address := k.addressFor(req.NamespacedName)
 	vmi.Status.Phase = kubevirtv1.Running
 	vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{
 		{Name: "default", IP: address, IPs: []string{address}},
@@ -287,6 +312,7 @@ const (
 	EtcdMethodAddLearner   = "MemberAddAsLearner"
 	EtcdMethodPromote      = "MemberPromote"
 	EtcdMethodLearner      = "Learner"
+	EtcdMethodMemberUpdate = "MemberUpdate"
 )
 
 // FakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
@@ -309,6 +335,7 @@ type FakeEtcdClient struct {
 	addLearner   func(address string, peerURLs []string) ([]etcdclient.Member, error)
 	promote      func(address string, id uint64) error
 	learner      func(clientURL string) (bool, error)
+	memberUpdate func(address string, id uint64, peerURLs []string) error
 }
 
 var _ etcdclient.Interface = (*FakeEtcdClient)(nil)
@@ -531,6 +558,36 @@ func (c *FakeEtcdClient) Learner(ctx context.Context, clientURL string, tlsConfi
 	return learner(clientURL)
 }
 
+// MemberUpdate changes the peer URLs of a member, through the cluster behind an address or through the member at a
+// client address. Nothing answers until a test decides otherwise.
+func (c *FakeEtcdClient) MemberUpdate(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+	id uint64,
+	peerURLs []string,
+) error {
+	if err := c.record(ctx, EtcdMethodMemberUpdate, address, tlsConfig); err != nil {
+		return err
+	}
+
+	c.Mu.Lock()
+	memberUpdate := c.memberUpdate
+	c.Mu.Unlock()
+	if memberUpdate == nil {
+		return fmt.Errorf("unable to update the etcd member %x: the fake cluster does not answer", id)
+	}
+	return memberUpdate(address, id, append([]string(nil), peerURLs...))
+}
+
+// AnswerMemberUpdate decides what the cluster or the member behind an address does when it is asked to change the
+// peer URLs of a member, from now on.
+func (c *FakeEtcdClient) AnswerMemberUpdate(memberUpdate func(address string, id uint64, peerURLs []string) error) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.memberUpdate = memberUpdate
+}
+
 // AnswerMemberAddAsLearner decides what the cluster behind an address does when it is asked to add a learner, from
 // now on.
 func (c *FakeEtcdClient) AnswerMemberAddAsLearner(
@@ -654,6 +711,7 @@ func ResetFakes() {
 	EtcdCluster.AnswerMemberAddAsLearner(nil)
 	EtcdCluster.AnswerMemberPromote(nil)
 	EtcdCluster.AnswerLearner(nil)
+	EtcdCluster.AnswerMemberUpdate(nil)
 	EtcdCluster.StopPresenting()
 	APIServers.reset()
 	GarbageCollector.reset()
