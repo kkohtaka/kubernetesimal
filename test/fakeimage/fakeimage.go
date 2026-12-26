@@ -155,7 +155,7 @@ func (img Image) Run(ctx context.Context, script []byte) (*Result, error) {
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	result := &Result{Stdout: stdout.String(), Stderr: stderr.String()}
-	if calls, readErr := os.ReadFile(kubeadmLog); readErr == nil {
+	if calls, readErr := readFileIn(dir, filepath.Base(kubeadmLog)); readErr == nil {
 		for _, line := range strings.Split(strings.TrimSuffix(string(calls), "\n"), "\n") {
 			result.Kubeadm = append(result.Kubeadm, strings.Fields(line))
 		}
@@ -168,6 +168,16 @@ func (img Image) Run(ctx context.Context, script []byte) (*Result, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+// readFileIn reads a file of a name in a directory, and nowhere else.
+func readFileIn(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.ReadFile(name)
 }
 
 // Answer runs a script on the image and returns what the command runner of the operator returns for it: nothing when
