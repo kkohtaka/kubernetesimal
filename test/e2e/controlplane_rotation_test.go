@@ -108,6 +108,22 @@ func setOperatorValidity(t *testing.T, value string) {
 		"--timeout=5m")); err != nil {
 		t.Fatalf("the operator did not roll out with %s=%s: %v\n%s", validityFlag, value, err, out)
 	}
+	// The rollout is complete once the new Pod is available, while the old one may still be shutting down. The tests
+	// that come later look at every Pod of the operator, so the old one has to be gone.
+	want := strings.TrimSpace(mustOutput(t, kubectl("-n", operatorNamespace, "get", "deployment", operatorDeployment,
+		"-o", "jsonpath={.spec.replicas}")))
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		pods := strings.Fields(mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
+			"-o", "jsonpath={.items[*].metadata.name}")))
+		if fmt.Sprint(len(pods)) == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the operator has the Pods %v two minutes after it rolled out, want %s", pods, want)
+		}
+		time.Sleep(2 * time.Second)
+	}
 }
 
 // useShortValidity runs the operator with rotationValidity until the test ends.
