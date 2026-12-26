@@ -133,7 +133,8 @@ func memberAddressOf(vmi *kubevirtv1.VirtualMachineInstance) string {
 // member-tls-<member> (ETCD-131). It waits with a RequeueError until the virtual machine of the member has an address,
 // and then issues the certificates with the authority of the cluster and creates the Secret, when the Secret does not
 // exist. A Secret whose peer certificate names another address than the member has now is deleted and issued again
-// on a later pass (ETCD-136). A Secret of that name that the member does not own is a NotOwnedError (ETCD-102).
+// on a later pass (ETCD-136). A Secret whose certificates are due is issued again at once (ETCD-197). A Secret of that
+// name that the member does not own is a NotOwnedError (ETCD-102).
 func reconcileMemberCertificates(
 	ctx context.Context,
 	c client.Client,
@@ -142,6 +143,7 @@ func reconcileMemberCertificates(
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 	keySize int,
+	validity time.Duration,
 ) (*memberTLS, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileMemberCertificates")
@@ -176,6 +178,18 @@ func reconcileMemberCertificates(
 		tls := memberTLSOfSecret(&secret)
 		tls.address = peerAddressOf(tls.peerCertificate)
 		if tls.address == address {
+			if !tls.isDue(validity, time.Now()) || !secret.DeletionTimestamp.IsZero() {
+				return tls, nil
+			}
+			// The member is not set up with certificates that are due (ETCD-197).
+			updated, err := reissueMemberCertificates(ctx, c, obj, spec, &secret, address, keySize, validity)
+			if err != nil {
+				return nil, err
+			}
+			logger.Info("The certificates of an etcd member were due, and were issued again before it is set up.",
+				"name", name)
+			tls = memberTLSOfSecret(updated)
+			tls.address = address
 			return tls, nil
 		}
 		// The member has not been set up, so nothing uses the certificates yet.
@@ -193,24 +207,69 @@ func reconcileMemberCertificates(
 		return nil, fmt.Errorf("unable to get the Secret %s: %w", name, err)
 	}
 
+	created, err := createMemberCertificates(ctx, c, scheme, obj, spec, address, keySize, validity)
+	if err != nil {
+		return nil, err
+	}
+	logger.Info("The certificates of an etcd member were issued.", "name", name, "address", address)
+	// Another pass may have created the Secret first. Its certificates are the ones that count.
+	tls := memberTLSOfSecret(created)
+	tls.address = peerAddressOf(tls.peerCertificate)
+	if tls.address != address {
+		return nil, errors.NewRequeueError("waiting for the certificates of the etcd member to be issued again").
+			WithDelay(time.Second)
+	}
+	return tls, nil
+}
+
+// isDue reports whether the serving or the peer certificate is due (the term "due"). A certificate that does not parse
+// is due.
+func (t *memberTLS) isDue(validity time.Duration, now time.Time) bool {
+	serverDue, _ := pki.IsDuePEM(t.serverCertificate, validity, now)
+	peerDue, _ := pki.IsDuePEM(t.peerCertificate, validity, now)
+	return serverDue || peerDue
+}
+
+// dueAt returns when the first of the serving and the peer certificate becomes due.
+func (t *memberTLS) dueAt(validity time.Duration, now time.Time) time.Time {
+	_, serverAt := pki.IsDuePEM(t.serverCertificate, validity, now)
+	_, peerAt := pki.IsDuePEM(t.peerCertificate, validity, now)
+	if peerAt.Before(serverAt) {
+		return peerAt
+	}
+	return serverAt
+}
+
+// issueMemberCertificates issues a serving and a peer certificate of a member at an address, with new private keys,
+// valid for the validity from five minutes before now (ETCD-132, ETCD-133, ETCD-190). It also returns the certificate
+// of the authority in PEM.
+func issueMemberCertificates(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	address string,
+	keySize int,
+	validity time.Duration,
+) ([]byte, *pki.EtcdMemberCertificates, error) {
 	caCertificatePEM, err := k8s_secret.GetValueFromSecretKeySelector(ctx, c, obj.GetNamespace(), &spec.CACertificateRef)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil, errors.NewRequeueError("waiting for a CA certificate prepared").Wrap(err)
+			return nil, nil, errors.NewRequeueError("waiting for a CA certificate prepared").Wrap(err)
 		}
-		return nil, fmt.Errorf("unable to get a CA certificate: %w", err)
+		return nil, nil, fmt.Errorf("unable to get a CA certificate: %w", err)
 	}
 	caCertificate, err := k8s_secret.GetCertificateFromSecretKeySelector(
 		ctx, c, obj.GetNamespace(), &spec.CACertificateRef)
 	if err != nil {
-		return nil, fmt.Errorf("unable to load a CA certificate: %w", err)
+		return nil, nil, fmt.Errorf("unable to load a CA certificate: %w", err)
 	}
 	caPrivateKey, err := k8s_secret.GetPrivateKeyFromSecretKeySelector(ctx, c, obj.GetNamespace(), &spec.CAPrivateKeyRef)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil, errors.NewRequeueError("waiting for a CA private key prepared").Wrap(err)
+			return nil, nil, errors.NewRequeueError("waiting for a CA private key prepared").Wrap(err)
 		}
-		return nil, fmt.Errorf("unable to load a CA private key: %w", err)
+		return nil, nil, fmt.Errorf("unable to load a CA private key: %w", err)
 	}
 
 	clusterName, _ := membership.EtcdName(obj)
@@ -227,10 +286,32 @@ func reconcileMemberCertificates(
 		caCertificate,
 		caPrivateKey,
 		pki.WithKeySize(keySize),
+		pki.WithValidity(validity),
+		pki.WithBackdate(pki.EtcdCertificateBackdate),
 	)
+	if err != nil {
+		return nil, nil, err
+	}
+	return caCertificatePEM, certificates, nil
+}
+
+// createMemberCertificates issues the certificates of a member at an address and creates its Secret
+// member-tls-<member> with them, unless the Secret exists. It returns the Secret that exists then.
+func createMemberCertificates(
+	ctx context.Context,
+	c client.Client,
+	scheme *runtime.Scheme,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	address string,
+	keySize int,
+	validity time.Duration,
+) (*corev1.Secret, error) {
+	caCertificatePEM, certificates, err := issueMemberCertificates(ctx, c, obj, spec, address, keySize, validity)
 	if err != nil {
 		return nil, err
 	}
+	name := newMemberTLSSecretName(obj)
 	created, err := k8s_secret.CreateOnlyIfNotExist(
 		ctx,
 		obj,
@@ -247,15 +328,43 @@ func reconcileMemberCertificates(
 	if err != nil {
 		return nil, fmt.Errorf("unable to create the Secret %s: %w", name, err)
 	}
-	logger.Info("The certificates of an etcd member were issued.", "name", name, "address", address)
-	// Another pass may have created the Secret first. Its certificates are the ones that count.
-	tls := memberTLSOfSecret(created)
-	tls.address = peerAddressOf(tls.peerCertificate)
-	if tls.address != address {
-		return nil, errors.NewRequeueError("waiting for the certificates of the etcd member to be issued again").
-			WithDelay(time.Second)
+	return created, nil
+}
+
+// reissueMemberCertificates issues the certificates of a member at an address again, and writes them into its Secret
+// member-tls-<member>, which it read before, with the resource version that it read, so that a concurrent change
+// makes it read again. It returns the Secret as it wrote it.
+func reissueMemberCertificates(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	secret *corev1.Secret,
+	address string,
+	keySize int,
+	validity time.Duration,
+) (*corev1.Secret, error) {
+	caCertificatePEM, certificates, err := issueMemberCertificates(ctx, c, obj, spec, address, keySize, validity)
+	if err != nil {
+		return nil, err
 	}
-	return tls, nil
+	updated := secret.DeepCopy()
+	if updated.Data == nil {
+		updated.Data = map[string][]byte{}
+	}
+	updated.Data[memberTLSCACertificateKey] = caCertificatePEM
+	updated.Data[memberTLSServerCertificateKey] = certificates.ServerCertificate
+	updated.Data[memberTLSServerPrivateKeyKey] = certificates.ServerPrivateKey
+	updated.Data[memberTLSPeerCertificateKey] = certificates.PeerCertificate
+	updated.Data[memberTLSPeerPrivateKeyKey] = certificates.PeerPrivateKey
+	if err := c.Update(ctx, updated); err != nil {
+		if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+			return nil, errors.NewRequeueError("waiting for the Secret of the certificates of the etcd member to " +
+				"settle").Wrap(err).WithDelay(time.Second)
+		}
+		return nil, fmt.Errorf("unable to update the Secret %s: %w", secret.Name, err)
+	}
+	return updated, nil
 }
 
 // finalizeMemberCertificates deletes the Secret member-tls-<member> of a member, which goes with the member
@@ -311,6 +420,9 @@ type memberSetup struct {
 	TLS *memberTLS
 	// DataDisk is whether the member has a data disk, which holds the data directory of etcd (ETCD-173).
 	DataDisk bool
+	// ExpectData is whether the member has started before, so that its data disk holds the data of etcd. The script
+	// then neither makes a file system nor starts etcd unless it finds that data (ETCD-177).
+	ExpectData bool
 }
 
 // dataDiskPath is where the data disk of a member appears in its guest, by the serial number of k8s_vmi.WithDataDisk.
@@ -406,6 +518,7 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 		Checksum     string
 		Files        []setupFile
 		DataDisk     bool
+		ExpectData   bool
 		DataDiskPath string
 		MountUnit    string
 	}{
@@ -415,8 +528,30 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 		Checksum:     setup.Checksum,
 		Files:        files,
 		DataDisk:     setup.DataDisk,
+		ExpectData:   setup.ExpectData,
 		DataDiskPath: dataDiskPath,
 		MountUnit:    mountUnit,
+	})
+}
+
+// rotationFile is a file that the script that replaces the certificates of a member writes, by its name in
+// /etc/etcd/pki, with its contents in base64.
+type rotationFile struct {
+	Name    string
+	Mode    string
+	Content string
+}
+
+// renderRotationScript renders the script that replaces the serving and peer certificates of a member and their
+// private keys in /etc/etcd/pki of its virtual machine (ETCD-193). Each private key is written before its certificate.
+func renderRotationScript(tls *memberTLS) ([]byte, error) {
+	return renderTemplate("rotate-certificates.sh.tmpl", &struct{ Files []rotationFile }{
+		Files: []rotationFile{
+			{Name: memberTLSServerPrivateKeyKey, Mode: "0600", Content: encodeFile(tls.serverPrivateKey)},
+			{Name: memberTLSServerCertificateKey, Mode: "0644", Content: encodeFile(tls.serverCertificate)},
+			{Name: memberTLSPeerPrivateKeyKey, Mode: "0600", Content: encodeFile(tls.peerPrivateKey)},
+			{Name: memberTLSPeerCertificateKey, Mode: "0644", Content: encodeFile(tls.peerCertificate)},
+		},
 	})
 }
 

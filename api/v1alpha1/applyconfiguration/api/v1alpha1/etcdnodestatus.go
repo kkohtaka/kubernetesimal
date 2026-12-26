@@ -28,6 +28,7 @@ package v1alpha1
 import (
 	apiv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	v1 "k8s.io/api/core/v1"
+	types "k8s.io/apimachinery/pkg/types"
 	metav1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
@@ -46,6 +47,16 @@ type EtcdNodeStatusApplyConfiguration struct {
 	PeerServiceRef *v1.LocalObjectReference `json:"peerServiceRef,omitempty"`
 	// DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.
 	DataDiskRef *v1.LocalObjectReference `json:"dataDiskRef,omitempty"`
+	// MemberID is the identifier of the entry of the etcd node in the member list of its cluster, in hexadecimal, as
+	// etcdctl prints it. It is recorded once the entry exists.
+	MemberID *string `json:"memberID,omitempty"`
+	// ProvisionedVirtualMachineInstanceUID is the UID of the VirtualMachineInstance that the etcd node was last set up
+	// in. A VirtualMachineInstance of another UID is one that was created again after the etcd node was set up.
+	ProvisionedVirtualMachineInstanceUID *types.UID `json:"provisionedVirtualMachineInstanceUID,omitempty"`
+	// InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last
+	// installed in the virtual machine of the etcd node. The operator installs the certificates of the Secret
+	// member-tls-<name> whenever its serving certificate has another serial number.
+	InstalledCertificateSerial *string `json:"installedCertificateSerial,omitempty"`
 	// Initialization records what has happened to the etcd node at least once.
 	Initialization *EtcdNodeInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
 	// Conditions is a list of statuses respected to certain conditions.
@@ -95,6 +106,30 @@ func (b *EtcdNodeStatusApplyConfiguration) WithPeerServiceRef(value v1.LocalObje
 // If called multiple times, the DataDiskRef field is set to the value of the last call.
 func (b *EtcdNodeStatusApplyConfiguration) WithDataDiskRef(value v1.LocalObjectReference) *EtcdNodeStatusApplyConfiguration {
 	b.DataDiskRef = &value
+	return b
+}
+
+// WithMemberID sets the MemberID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the MemberID field is set to the value of the last call.
+func (b *EtcdNodeStatusApplyConfiguration) WithMemberID(value string) *EtcdNodeStatusApplyConfiguration {
+	b.MemberID = &value
+	return b
+}
+
+// WithProvisionedVirtualMachineInstanceUID sets the ProvisionedVirtualMachineInstanceUID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ProvisionedVirtualMachineInstanceUID field is set to the value of the last call.
+func (b *EtcdNodeStatusApplyConfiguration) WithProvisionedVirtualMachineInstanceUID(value types.UID) *EtcdNodeStatusApplyConfiguration {
+	b.ProvisionedVirtualMachineInstanceUID = &value
+	return b
+}
+
+// WithInstalledCertificateSerial sets the InstalledCertificateSerial field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the InstalledCertificateSerial field is set to the value of the last call.
+func (b *EtcdNodeStatusApplyConfiguration) WithInstalledCertificateSerial(value string) *EtcdNodeStatusApplyConfiguration {
+	b.InstalledCertificateSerial = &value
 	return b
 }
 

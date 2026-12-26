@@ -29,6 +29,7 @@ package etcdclient
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -119,6 +120,15 @@ type Interface interface {
 	// MemberPromote promotes the learner of an ID in the cluster that is reached at an address, given as host:port,
 	// to a voting member. An error that IsRefusedForNow recognizes says that etcd refused the promotion for now.
 	MemberPromote(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error
+
+	// MemberUpdate changes the peer URLs of the member of an ID, through the cluster or the member that is reached at
+	// an address, given as host:port. An error that IsRefusedForNow recognizes says that etcd refused the change for
+	// now.
+	MemberUpdate(ctx context.Context, address string, tlsConfig *tls.Config, id uint64, peerURLs []string) error
+
+	// ServingCertificate returns the certificate that the server at an address, given as host:port, presents in a TLS
+	// handshake, which it verifies against the RootCAs of the TLS configuration under its ServerName.
+	ServingCertificate(ctx context.Context, address string, tlsConfig *tls.Config) (*x509.Certificate, error)
 
 	// Learner asks the member at a client URL whether it is a learner, and returns an error when it does not answer.
 	Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error)
@@ -275,6 +285,53 @@ func (c *Client) MemberPromote(ctx context.Context, address string, tlsConfig *t
 		return fmt.Errorf("unable to promote the etcd member %x: %w", id, membershipError(err))
 	}
 	return nil
+}
+
+func (c *Client) MemberUpdate(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+	id uint64,
+	peerURLs []string,
+) error {
+	client, err := newClient(fmt.Sprintf("https://%s", address), tlsConfig)
+	if err != nil {
+		return fmt.Errorf("unable to create an etcd client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	updateCtx, updateCancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer updateCancel()
+	if _, err := client.MemberUpdate(updateCtx, id, peerURLs); err != nil {
+		return fmt.Errorf("unable to update the etcd member %x: %w", id, membershipError(err))
+	}
+	return nil
+}
+
+func (c *Client) ServingCertificate(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+) (*x509.Certificate, error) {
+	// A plain TLS handshake, not gRPC, so that the certificate is verified under the ServerName alone and not also
+	// under the address that it connects to.
+	dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: defaultRequestTimeout}, Config: tlsConfig.Clone()}
+	dialCtx, cancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer cancel()
+	conn, err := dialer.DialContext(dialCtx, "tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("unable to make a TLS handshake with %s: %w", address, err)
+	}
+	defer func() { _ = conn.Close() }()
+	tlsConn, ok := conn.(*tls.Conn)
+	if !ok {
+		return nil, fmt.Errorf("the connection to %s is not a TLS connection", address)
+	}
+	certificates := tlsConn.ConnectionState().PeerCertificates
+	if len(certificates) == 0 {
+		return nil, fmt.Errorf("the server at %s presented no certificate", address)
+	}
+	return certificates[0], nil
 }
 
 func (c *Client) Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error) {

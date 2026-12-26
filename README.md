@@ -48,8 +48,9 @@ lists what the operator expects from the cluster it runs in. In short:
 - Optionally, a storage class that provisions `ReadWriteOnce` volumes for the data of the members. With
   `spec.dataDisk`, every member keeps the data of etcd on a PersistentVolumeClaim of its own, `data-<member>`, instead
   of the boot disk of its virtual machine, which goes with the machine. Without `storageClassName`, the default storage
-  class of the cluster applies. Setting, changing, or removing the field replaces every member, and the claim of a
-  member is deleted when the member is removed:
+  class of the cluster applies. A member with a data disk comes back with its data when its virtual machine is deleted
+  or fails; one without is not set up again. Setting, changing, or removing the field replaces every member, and the
+  claim of a member is deleted when the member is removed:
 
   ```yaml
   spec:

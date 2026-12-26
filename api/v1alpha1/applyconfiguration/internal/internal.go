@@ -359,6 +359,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: initialization
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodeInitializationStatus
+    - name: installedCertificateSerial
+      type:
+        scalar: string
+    - name: memberID
+      type:
+        scalar: string
     - name: peerServiceRef
       type:
         namedType: io.k8s.api.core.v1.LocalObjectReference
@@ -366,6 +372,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodePhase
       default: Creating
+    - name: provisionedVirtualMachineInstanceUID
+      type:
+        namedType: io.k8s.apimachinery.pkg.types.UID
     - name: userDataRef
       type:
         namedType: io.k8s.api.core.v1.LocalObjectReference

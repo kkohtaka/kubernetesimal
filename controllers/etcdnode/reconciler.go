@@ -28,6 +28,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -91,6 +92,14 @@ type Reconciler struct {
 
 	// MaxConcurrentReconciles is how many etcd members are reconciled at the same time. Zero means the default.
 	MaxConcurrentReconciles int
+
+	// CertificateValidity is the validity of the serving and peer certificates of members (ETCD-190). Zero means
+	// pki.DefaultEtcdCertificateValidity.
+	CertificateValidity time.Duration
+
+	// notSetUpAgain holds, by the UID of an EtcdNode without a data disk, the UID of the virtual machine that was
+	// created again after the member had been set up and that the reconciler logged, so that it logs each once.
+	notSetUpAgain sync.Map
 }
 
 // defaultMaxConcurrentReconciles is how many objects a controller of this package works on at the same time, unless
@@ -298,38 +307,91 @@ func (r *Reconciler) reconcileExternalResources(
 		status.UserDataRef = userDataRef
 	}
 
-	if dataDiskRef, err := reconcileDataDisk(ctx, r.Client, r.Scheme, obj, spec); err != nil {
+	if dataDiskRef, err := reconcileDataDisk(ctx, r.Client, r.Scheme, r.EtcdClient, obj, spec, status); err != nil {
 		return status, fmt.Errorf("unable to prepare a data disk: %w", err)
 	} else {
 		status.DataDiskRef = dataDiskRef
 	}
 
-	if vmiRef, err := reconcileVirtualMachineInstance(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
-		return status, fmt.Errorf("unable to prepare a virtual machine instance: %w", err)
-	} else {
+	vmiRef, vmi, err := reconcileVirtualMachineInstance(ctx, r.Client, r.Scheme, obj, spec, status)
+	if vmiRef != nil {
 		status.VirtualMachineInstanceRef = vmiRef
+	}
+	if err != nil {
+		return status, fmt.Errorf("unable to prepare a virtual machine instance: %w", err)
 	}
 	// Every object of the member up to its virtual machine is its own.
 	status.WithNameConflict(obj.GetGeneration(), "").DeepCopyInto(status)
 
-	if !status.IsProvisioned() {
-		// The certificates of the member come before it is set up, and only then (ETCD-140, ETCD-160).
-		tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize)
-		if err != nil {
-			if k8s_object.AsNotOwned(err) != nil {
-				return status, err
+	if status.IsProvisioned() {
+		switch provisioned := status.ProvisionedVirtualMachineInstanceUID; {
+		case provisioned == vmi.UID:
+		case provisioned == "":
+			// A member that a version before this one set up: its virtual machine is the one it was set up in
+			// (decision 56).
+			status.ProvisionedVirtualMachineInstanceUID = vmi.UID
+			logger.Info("The virtual machine that an etcd member was set up in was recorded.", "uid", vmi.UID)
+		case spec.DataDisk == nil:
+			// The data of the member was on the boot disk of its virtual machine, which is gone (ETCD-178).
+			if previous, logged := r.notSetUpAgain.Swap(obj.GetUID(), vmi.UID); !logged || previous != vmi.UID {
+				logger.Info("The virtual machine of an etcd member without a data disk was created again after it "+
+					"had been set up, and the member is not set up again, since its data is gone.", "uid", vmi.UID)
 			}
-			status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
-			return status, fmt.Errorf("unable to prepare the certificates of an etcd member: %w", err)
+			// Nothing is replaced in it either (ETCD-198).
+			return status, nil
+		default:
+			return r.comeBack(ctx, obj, spec, status, vmi)
 		}
-		if err := provisionEtcdMember(ctx, r.Client, r.CommandRunner, r.EtcdClient, obj, spec, status, tls); err != nil {
-			status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
-			return status, fmt.Errorf("unable to provision an etcd member: %w", err)
-		}
-		status.WithProvisioned(obj.GetGeneration(), true, "").DeepCopyInto(status)
-		logger.Info("Provisioning an etcd member was completed.")
+		return r.rotateMemberCertificates(ctx, obj, spec, status, vmi)
 	}
 
+	// The certificates of the member come before it is set up, and only then (ETCD-140, ETCD-160).
+	tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize,
+		r.certificateValidity())
+	if err != nil {
+		if k8s_object.AsNotOwned(err) != nil {
+			return status, err
+		}
+		status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
+		return status, fmt.Errorf("unable to prepare the certificates of an etcd member: %w", err)
+	}
+	if err := provisionEtcdMember(ctx, r.Client, r.CommandRunner, r.EtcdClient, obj, spec, status, tls); err != nil {
+		status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
+		return status, fmt.Errorf("unable to provision an etcd member: %w", err)
+	}
+	status.WithProvisioned(obj.GetGeneration(), true, "").DeepCopyInto(status)
+	status.ProvisionedVirtualMachineInstanceUID = vmi.UID
+	status.InstalledCertificateSerial = serialOf(tls.serverCertificate)
+	logger.Info("Provisioning an etcd member was completed.")
+
+	return status, nil
+}
+
+// comeBack sets up again a member with a data disk whose virtual machine was created again after it had been set up
+// (ETCD-174). Its certificates are issued again first when its address changed (ETCD-175). The condition Provisioned
+// keeps its value throughout, and the UID of the virtual machine is recorded only once the member is set up and has
+// the peer URL of its new address, so that a step that fails is tried again in the next pass.
+func (r *Reconciler) comeBack(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+	vmi *kubevirtv1.VirtualMachineInstance,
+) (*kubernetesimalv1alpha1.EtcdNodeStatus, error) {
+	tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize,
+		r.certificateValidity())
+	if err != nil {
+		if k8s_object.AsNotOwned(err) != nil {
+			return status, err
+		}
+		return status, fmt.Errorf("unable to prepare the certificates of an etcd member that comes back: %w", err)
+	}
+	if err := comeBackEtcdMember(ctx, r.Client, r.CommandRunner, r.EtcdClient, obj, spec, status, tls); err != nil {
+		return status, fmt.Errorf("unable to set up an etcd member that comes back: %w", err)
+	}
+	status.ProvisionedVirtualMachineInstanceUID = vmi.UID
+	status.InstalledCertificateSerial = serialOf(tls.serverCertificate)
+	log.FromContext(ctx).Info("An etcd member came back in a new virtual machine.", "uid", vmi.UID)
 	return status, nil
 }
 

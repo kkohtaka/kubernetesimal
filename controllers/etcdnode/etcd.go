@@ -25,7 +25,6 @@ SOFTWARE.
 package etcdnode
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -52,7 +51,6 @@ import (
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	k8s_service "github.com/kkohtaka/kubernetesimal/k8s/service"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
-	"github.com/kkohtaka/kubernetesimal/ssh"
 )
 
 // membershipRetryDelay is how long the operator waits before it tries again a change of the membership that etcd
@@ -121,33 +119,24 @@ func provisionEtcdMember(
 		setup.InitialClusterState = initialClusterStateNew
 		setup.InitialCluster = name + "=" + peerURL
 	} else {
-		initialCluster, err := addLearner(ctx, c, etcd, obj, spec, name, peerURL)
+		initialCluster, started, err := addLearner(ctx, c, etcd, obj, spec, status, name, peerURL)
 		if err != nil {
 			return err
 		}
 		setup.InitialClusterState = initialClusterStateExisting
 		setup.InitialCluster = initialCluster
+		// A member that the member list shows under its name has started, and its data is on its data disk
+		// (decision 54).
+		setup.ExpectData = started && setup.DataDisk
 	}
 
-	script, err := renderSetupScript(setup)
-	if err != nil {
-		return err
-	}
-	if err := runner.Run(
-		ctx, target.user, target.privateKey, target.hostKey, target.address, target.port, setupCommand,
-		bytes.NewReader(script),
-	); err != nil {
-		// A server that does not prove the host key of the member is not the member's (ETCD-092), and its
-		// *ssh.HostKeyError is not a ConnectError: it is logged as an error and tried again, unlike a machine that
-		// does not answer yet, which is waited for quietly.
-		var connectErr *ssh.ConnectError
-		if stderrors.As(err, &connectErr) {
-			return newUnreachableError(err)
-		}
+	if err := runSetupScript(ctx, runner, target, setup); err != nil {
 		return err
 	}
 
-	if !spec.AsFirstNode {
+	if spec.AsFirstNode {
+		recordFirstMemberID(ctx, c, etcd, obj, spec, status, tls.address)
+	} else {
 		// The member is set up only once it is a voting member (ETCD-151).
 		if err := promoteLearner(ctx, c, etcd, obj, spec, peerURL); err != nil {
 			return err
@@ -344,53 +333,77 @@ func findByPeerURL(members []etcdclient.Member, peerURL string) *etcdclient.Memb
 }
 
 // addLearner adds a member to the member list of its cluster as a learner with its peer URL, through the cluster
-// Service, unless the member list has an entry with the peer URL already, which an earlier pass added (ETCD-145,
-// ETCD-151). It returns the value of initial-cluster for the member: every entry that etcd returned under its name
-// and peer URLs, and the member under its own name.
+// Service, unless the member list has an entry for it already, which an earlier pass added (ETCD-145, ETCD-151). The
+// entry is found by the identifier that the status of the member records, then by its name, then by its peer URL
+// (decision 53), and when the virtual machine of the member was created again with another address, its peer URL is
+// changed to the one of the new address (ETCD-176). The identifier of the entry is recorded in the status. It returns
+// the value of initial-cluster for the member: every entry that etcd returned under its name and peer URLs, and the
+// member under its own name; and whether the member list shows the member under its name, as a member that has
+// started (decision 54).
 func addLearner(
 	ctx context.Context,
 	c client.Client,
 	etcd etcdclient.Interface,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 	name, peerURL string,
-) (string, error) {
+) (string, bool, error) {
 	logger := log.FromContext(ctx)
 
 	address, tlsConfig, err := clusterClient(ctx, c, obj, spec)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	members, err := etcd.MemberList(ctx, address, tlsConfig)
 	if err != nil {
-		return "", newClusterUnreachableError(err)
+		return "", false, newClusterUnreachableError(err)
 	}
-	if findByPeerURL(members, peerURL) == nil {
+	entry := findMember(members, status.MemberID, name, peerURL)
+	if entry == nil {
 		members, err = etcd.MemberAddAsLearner(ctx, address, tlsConfig, []string{peerURL})
 		if err != nil {
 			if etcdclient.IsRefusedForNow(err) {
-				return "", newRefusedForNowError(err)
+				return "", false, newRefusedForNowError(err)
 			}
-			return "", newClusterUnreachableError(err)
+			return "", false, newClusterUnreachableError(err)
 		}
 		logger.Info("An etcd member was added to its cluster as a learner.", "member", name, "peerURL", peerURL)
+		entry = findByPeerURL(members, peerURL)
+		if entry == nil {
+			return "", false, fmt.Errorf("the etcd cluster does not list the learner with the peer URL %s that it "+
+				"added", peerURL)
+		}
+	} else if !hasOnlyPeerURL(entry, peerURL) {
+		if err := etcd.MemberUpdate(ctx, address, tlsConfig, entry.ID, []string{peerURL}); err != nil {
+			if etcdclient.IsRefusedForNow(err) {
+				return "", false, newRefusedForNowError(err)
+			}
+			return "", false, newClusterUnreachableError(err)
+		}
+		logger.Info("The peer URL of an etcd member that has not started was changed to its new address.",
+			"member", name, "peerURL", peerURL)
+		entry.PeerURLs = []string{peerURL}
 	}
+	status.MemberID = formatMemberID(entry.ID)
+	started := entry.Name != ""
+	entryID := entry.ID
 
 	var entries []string
 	for _, member := range members {
 		memberName := member.Name
-		if findByPeerURL([]etcdclient.Member{member}, peerURL) != nil {
+		if member.ID == entryID {
 			memberName = name
 		} else if memberName == "" {
 			// Members are added one at a time, so only the member itself can be an entry without a name.
-			return "", fmt.Errorf("the etcd cluster lists a member %x that has not started, with the peer URLs %v",
-				member.ID, member.PeerURLs)
+			return "", false, fmt.Errorf("the etcd cluster lists a member %x that has not started, with the peer "+
+				"URLs %v", member.ID, member.PeerURLs)
 		}
 		for _, url := range member.PeerURLs {
 			entries = append(entries, memberName+"="+url)
 		}
 	}
-	return strings.Join(entries, ","), nil
+	return strings.Join(entries, ","), started, nil
 }
 
 // promoteLearner promotes a member that is a learner to a voting member, through the cluster Service (ETCD-151). It

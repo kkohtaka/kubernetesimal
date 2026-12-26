@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # etcd clusters
@@ -856,15 +856,7 @@ Secrets, and the certificates reach the virtual machines over SSH.
 
 ## Differences from the current behavior
 
-The code meets every requirement above but those of data disks and of rotating certificates, which the table names,
-and each of them is claimed by a test that passes.
-
-| Requirement | Today |
-|---|---|
-| ETCD-136 | The operator never issues the certificates of a member that is set up again, because it never sets one up again. |
-| ETCD-174, ETCD-175 | A member whose virtual machine is deleted gets a new one, which is not set up. A virtual machine that fails stays as it is. |
-| ETCD-176 | The operator records no identifier of a member's entry in the member list. |
-| ETCD-136, ETCD-190, ETCD-193 to ETCD-198 | The serving and peer certificates of members are valid for ten years and are never replaced. ETCD-190 and ETCD-198 hold for the client certificate. |
+None. The code meets every requirement above, and each of them is claimed by a test that passes.
 
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
 revised, on 2026-12-23 for issue #506, when `Etcd` got the boot image of the node pools, as the owner had decided on
@@ -885,7 +877,8 @@ names" revised, on 2026-12-25 for issue #502, when the data of members was speci
 decision D7 of the breakdown of M4 (#495) adopted, together with the rows of the table above. The requirements on an
 image and the preconditions were revised at the same time. The rows of ETCD-006, ETCD-060, ETCD-102, ETCD-170 to
 ETCD-173, and ETCD-179 to ETCD-181 were removed on 2026-12-26, when `spec.dataDisk` and the claims of members were
-implemented, the first step of issue #503.
+implemented, the first step of issue #503. The rows of ETCD-136 and ETCD-174 to ETCD-176 were removed on the same
+day, when members with a data disk came to come back, the second step of issue #503.
 
 ETCD-190 to ETCD-198 and the terms "validity", "due", and "certificates of a member" were added, and ETCD-014,
 ETCD-136, ETCD-146, and ETCD-160 revised, on 2026-12-25 for issue #504, when the leaf certificates of the etcd layer
@@ -893,6 +886,8 @@ were specified to be replaced before they expire, as decision D6 of the breakdow
 the row of the table above. The requirements on an image were revised at the same time.
 The row of ETCD-014, ETCD-136, and ETCD-190 to ETCD-198 was narrowed to the certificates of members on 2026-12-26,
 when the operator got the flag `--etcd-certificate-validity` and came to replace the client certificate (issue #505).
+The row was removed, and the specification set to `implemented`, on the same day, when the operator came to replace
+the certificates of members too, the second step of issue #505.
 
 The end-to-end tests of
 ETCD-023, ETCD-120, and ETCD-122 run on the reference image since 2026-12-22, when the end-to-end tests and the sample

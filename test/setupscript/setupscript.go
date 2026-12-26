@@ -22,9 +22,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package setupscript runs the script with which the operator sets up an etcd member, as the guest would, under a
-// temporary directory instead of the root of a virtual machine. curl, systemctl, restorecon, blkid, mkfs.ext4, and
-// mountpoint are replaced by stubs that record how they are called; everything else, such as install, tar, sha256sum,
+// Package setupscript runs the script with which the operator sets up an etcd member, and the one with which it
+// replaces the certificates of a member, as the guest would, under a temporary directory instead of the root of a
+// virtual machine. curl, systemctl, restorecon, blkid, mkfs.ext4, and mountpoint are replaced by stubs that record how they are called; everything else, such as install, tar, sha256sum,
 // and base64, is the tool of the machine that runs the tests. The script takes the directory from
 // KUBERNETESIMAL_SETUP_ROOT.
 //
@@ -64,11 +64,15 @@ type Script struct {
 	URL      string
 	// Files holds the files that it writes, by their paths in the guest.
 	Files map[string]File
+	// ExpectData is whether it prepares a data disk on which it expects the data of etcd, as for a member that comes
+	// back (ETCD-174, ETCD-177).
+	ExpectData bool
 }
 
 var (
 	assignment = regexp.MustCompile(`^(version|checksum|url)='([^']*)'$`)
 	putLine    = regexp.MustCompile(`^put ([0-7]{4}) (/\S+) <<'KUBERNETESIMAL_FILE'$`)
+	expectData = regexp.MustCompile(`^expect_data=(true|false)$`)
 )
 
 // Parse reads what a setup script says.
@@ -87,6 +91,10 @@ func Parse(script []byte) (*Script, error) {
 			case "url":
 				s.URL = m[2]
 			}
+			continue
+		}
+		if m := expectData.FindStringSubmatch(line); m != nil {
+			s.ExpectData = m[1] == "true"
 			continue
 		}
 		m := putLine.FindStringSubmatch(line)
@@ -110,6 +118,58 @@ func Parse(script []byte) (*Script, error) {
 		return nil, fmt.Errorf("the script names no etcd version")
 	}
 	return s, nil
+}
+
+// Rotation is what a script that replaces the certificates of a member says (ETCD-193).
+type Rotation struct {
+	// Files holds the files that it writes, by their names in /etc/etcd/pki of the guest.
+	Files map[string]File
+	// Order holds the names of the files in the order in which it writes them.
+	Order []string
+}
+
+// rotationPutLine is how a script that replaces the certificates of a member starts a file: by its name in
+// /etc/etcd/pki, and its mode.
+var rotationPutLine = regexp.MustCompile(`^put ([a-z.]+) ([0-7]{4}) <<'KUBERNETESIMAL_FILE'$`)
+
+// IsRotation reports whether a script is one that replaces the certificates of a member, rather than a setup script.
+func IsRotation(script []byte) bool {
+	for _, line := range strings.Split(string(script), "\n") {
+		if rotationPutLine.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseRotation reads what a script that replaces the certificates of a member says.
+func ParseRotation(script []byte) (*Rotation, error) {
+	r := &Rotation{Files: map[string]File{}}
+	scanner := bufio.NewScanner(bytes.NewReader(script))
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		m := rotationPutLine.FindStringSubmatch(scanner.Text())
+		if m == nil {
+			continue
+		}
+		var encoded strings.Builder
+		for scanner.Scan() && scanner.Text() != "KUBERNETESIMAL_FILE" {
+			encoded.WriteString(scanner.Text())
+		}
+		content, err := base64.StdEncoding.DecodeString(encoded.String())
+		if err != nil {
+			return nil, fmt.Errorf("the file %s of the script is not in base64: %w", m[1], err)
+		}
+		r.Files[m[1]] = File{Mode: m[2], Content: content}
+		r.Order = append(r.Order, m[1])
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if len(r.Files) == 0 {
+		return nil, fmt.Errorf("the script writes no certificate")
+	}
+	return r, nil
 }
 
 // Guest is a temporary directory that stands for the root of a virtual machine, with stubs of the tools that would
