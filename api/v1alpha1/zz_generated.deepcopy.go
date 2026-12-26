@@ -1273,6 +1273,10 @@ func (in *WorkerNodeStatus) DeepCopyInto(out *WorkerNodeStatus) {
 		*out = new(corev1.LocalObjectReference)
 		**out = **in
 	}
+	if in.LastJoinAttemptTime != nil {
+		in, out := &in.LastJoinAttemptTime, &out.LastJoinAttemptTime
+		*out = (*in).DeepCopy()
+	}
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]v1.Condition, len(*in))
