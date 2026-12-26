@@ -34,6 +34,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
@@ -72,6 +73,19 @@ func uidsOf(ctx context.Context, namespace string) func() (map[string]types.UID,
 		}
 		return uids, nil
 	}
+}
+
+// peerServiceAddressOf returns the cluster address of the peer Service of a member, through which the operator reaches
+// its machine and its etcd.
+func peerServiceAddressOf(ctx context.Context, namespace, member string) string {
+	node, err := harness.GetNodeOf(ctx, namespace, member)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, node.Status.PeerServiceRef).NotTo(BeNil())
+	var service corev1.Service
+	ExpectWithOffset(1, harness.K8sClient.Get(
+		ctx, types.NamespacedName{Namespace: namespace, Name: node.Status.PeerServiceRef.Name}, &service,
+	)).To(Succeed())
+	return service.Spec.ClusterIP
 }
 
 // commandCounts returns how many commands the operator has run on the machine of each member of a cluster so far.
