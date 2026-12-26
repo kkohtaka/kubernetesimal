@@ -1147,6 +1147,19 @@ func TestEtcdOneMember(t *testing.T) {
 		rebootMember(t, name, members[0], clientSecret)
 	})
 
+	c := comeBack(t, name, 1, members[0], clientSecret)
+	members = c.members
+
+	t.Run("[ETCD-174] the member whose virtual machine was deleted comes back with its data, and the member list "+
+		"keeps its identifier", func(t *testing.T) {
+		verifyCameBack(t, c)
+	})
+
+	t.Run("[ETCD-175] the member that came back has the peer URL and the peer certificate of its new address",
+		func(t *testing.T) {
+			verifyNewAddress(t, c)
+		})
+
 	// TestEtcdThreeMembers deletes a cluster whose member answers. This cluster is deleted after its virtual machine
 	// was paused, so that the deletion cannot depend on the member: it does not answer, etcd in it does not run, and
 	// the cluster has no quorum.
@@ -1315,6 +1328,19 @@ func TestEtcdThreeMembers(t *testing.T) {
 			verifyNoPassword(t, name, members)
 		})
 
+	c := comeBack(t, name, 3, members[1], clientSecret)
+	members = c.members
+
+	t.Run("[ETCD-174] a member whose virtual machine was deleted comes back with its data, and the member list "+
+		"keeps the same identifiers and number of entries throughout", func(t *testing.T) {
+		verifyCameBack(t, c)
+	})
+
+	t.Run("[ETCD-175] the member that came back has the peer URL and the peer certificate of its new address",
+		func(t *testing.T) {
+			verifyNewAddress(t, c)
+		})
+
 	// The replacement and the decrease follow, on the same cluster, so that its three members are brought up once.
 	watcher := startClientPod(t, caSecretOf(name), clientSecret)
 	const key, value = "e2e", "written before the replacement"
@@ -1355,8 +1381,8 @@ func TestEtcdThreeMembers(t *testing.T) {
 		}
 	})
 
-	// One member loses its virtual machine before the decrease, so that the decrease removes a member that does not
-	// answer.
+	// The virtual machine of one member is paused before the decrease, so that the decrease removes a member that does
+	// not answer. A member whose virtual machine is deleted would come back with its data disk (ETCD-174).
 	stopped := etcdNodes(t, name)[0].Name
 	stopMember(t, name, stopped)
 
@@ -1389,7 +1415,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 				removed = removed || n == stopped
 			}
 			if !removed {
-				t.Errorf("the member %s whose virtual machine was deleted was not removed: the members %v were",
+				t.Errorf("the member %s whose virtual machine was paused was not removed: the members %v were",
 					stopped, decrease.removed)
 			}
 			members, err := readMemberList(watcher, name, clientSecret)
@@ -1399,7 +1425,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 			listed := memberNames(members)
 			for _, n := range listed {
 				if n == stopped {
-					t.Errorf("the member %s whose virtual machine was deleted is still in the member list %q",
+					t.Errorf("the member %s whose virtual machine was paused is still in the member list %q",
 						stopped, listed)
 				}
 			}
@@ -1437,29 +1463,32 @@ func TestEtcdThreeMembers(t *testing.T) {
 	})
 }
 
-// stopMember deletes the virtual machine of the member node of the Etcd object name, and waits until the operator has
-// created the machine again and reports the member as not ready. The operator does not set up etcd in a machine that
-// it creates again, which is a known limitation of the specification, so the member does not answer from then on.
+// stopMember pauses the virtual machine of the member node of the Etcd object name, and waits until the operator
+// reports the member as not ready. Nothing runs in a paused virtual machine, so the member does not answer from then
+// on, and its virtual machine keeps existing, so that the member does not come back.
 func stopMember(t *testing.T, name, node string) {
 	t.Helper()
-	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "virtualmachineinstance", node, "--wait=true"))
+	pause := kubectl("replace", "--raw", fmt.Sprintf(
+		"/apis/subresources.kubevirt.io/v1/namespaces/%s/virtualmachineinstances/%s/pause", etcdNamespace, node),
+		"-f", "-")
+	pause.Stdin = strings.NewReader("{}")
+	mustOutput(t, pause)
+	mustOutput(t, kubectl("-n", etcdNamespace, "wait", "virtualmachineinstance", node,
+		"--for=condition=Paused", "--timeout=2m"))
 	deadline := time.Now().Add(memberReadyTimeout)
 	for {
-		running := false
-		for _, m := range machines(t) {
-			running = running || (m.Name == node && !m.Deleting && m.Address != "")
-		}
 		notReady := false
 		for _, n := range etcdNodes(t, name) {
 			notReady = notReady || (n.Name == node && !n.Ready)
 		}
-		if running && notReady {
-			t.Logf("the member %s of the Etcd object %s runs in a new virtual machine and is not ready", node, name)
+		if notReady {
+			t.Logf("the virtual machine of the member %s of the Etcd object %s is paused, and the member is not ready",
+				node, name)
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the member %s of the Etcd object %s did not get a new virtual machine and become not ready "+
-				"within %v: running %v, not ready %v", node, name, memberReadyTimeout, running, notReady)
+			t.Fatalf("the member %s of the Etcd object %s did not become not ready within %v after its virtual "+
+				"machine was paused", node, name, memberReadyTimeout)
 		}
 		time.Sleep(5 * time.Second)
 	}
