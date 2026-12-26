@@ -117,20 +117,6 @@ func callsSince(m *harness.MemberModel, name string, since map[string]int) []har
 	return m.CallsOf(name)[since[name]:]
 }
 
-// leaveCallsSince returns the leave scripts that the operator ran on the machines of a cluster after callCounts
-// returned since, by member.
-func leaveCallsSince(m *harness.MemberModel, since map[string]int) map[string][]harness.CommandCall {
-	calls := map[string][]harness.CommandCall{}
-	for _, name := range m.CalledMembers() {
-		for _, call := range callsSince(m, name, since) {
-			if call.Command == harness.LeaveScript {
-				calls[name] = append(calls[name], call)
-			}
-		}
-	}
-	return calls
-}
-
 // expectLoginUserMember checks that a member has a cloud-config as in ETCD-120 and ETCD-122, and that every command
 // that the operator ran on its machine, of which there is at least one, ran as the login user.
 func expectLoginUserMember(ctx context.Context, e *kubernetesimalv1alpha1.Etcd, m *harness.MemberModel, name string) {
@@ -161,22 +147,15 @@ var _ = Describe("The login user", func() {
 		harness.ResetFakes()
 	})
 
-	It("[ETCD-121] is the user that the operator logs in as, to set up a member and to run the leave script", func() {
+	It("[ETCD-121] is the user that the operator logs in as to set up a member", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(2))
 		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
-
-		harness.ChangeEtcd(ctx, e, harness.WithReplicas(1))
-		Eventually(func() map[string][]harness.CommandCall { return leaveCallsSince(m, nil) },
-			harness.BuildWithin, harness.Interval).ShouldNot(BeEmpty(), "no leave script ran")
 
 		var all []harness.CommandCall
 		for _, name := range m.CalledMembers() {
 			all = append(all, m.CallsOf(name)...)
 		}
-		Expect(harness.Commands(all)).To(SatisfyAll(
-			ContainElement(harness.SetupCommand),
-			ContainElement(harness.LeaveScript),
-		))
+		Expect(harness.Commands(all)).To(ContainElement(harness.SetupCommand))
 		Expect(users(all)).To(HaveEach(harness.LoginUser))
 	})
 
@@ -241,7 +220,7 @@ var _ = Describe("The login user", func() {
 			Expect(m.CallsOf(pending)).To(BeEmpty(), "the member %s was set up before the upgrade", pending)
 
 			By("upgrading the operator")
-			earlier, upgraded := upgrade(ctx, namespace, m)
+			earlier, _ := upgrade(ctx, namespace, m)
 			Expect(earlier).To(HaveLen(3))
 			Expect(harness.KubeVirt.Release(ctx, namespace)).To(Succeed())
 
@@ -265,12 +244,14 @@ var _ = Describe("The login user", func() {
 				Expect(config).NotTo(HaveKey("users"))
 			}
 
-			By("removing an earlier member")
+			By("removing an earlier member, which logs in to no member")
+			left := len(m.LeftMembers())
+			beforeRemoval := callCounts(m)
 			harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
-			Eventually(func() map[string][]harness.CommandCall { return leaveCallsSince(m, upgraded) },
-				harness.BuildWithin, harness.Interval).ShouldNot(BeEmpty(), "no leave script ran")
-			for name, calls := range leaveCallsSince(m, upgraded) {
-				Expect(users(calls)).To(HaveEach(harness.EarlierLoginUser), "the leave script of %s", name)
+			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
+			Expect(m.LeftMembers()).To(HaveLen(left + 1))
+			for _, name := range m.CalledMembers() {
+				Expect(callsSince(m, name, beforeRemoval)).To(BeEmpty(), "the operator logged in to %s", name)
 			}
 		})
 

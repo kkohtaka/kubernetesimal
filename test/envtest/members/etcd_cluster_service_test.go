@@ -40,6 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
@@ -177,12 +178,29 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 		Eventually(reconciledEndpoints(ctx, e), harness.Timeout, time.Second).
 			Should(WithTransform(readyAddresses, ConsistOf(vmAddress)))
 
-		By("removing the member, which stays while the machine does not finish leaving the cluster")
-		harness.Machines.Hang(func(call harness.CommandCall) bool { return call.Command == harness.LeaveScript })
+		By("removing the member, which stays while its virtual machine is not gone")
+		// A finalizer keeps the virtual machine, and so the member, from going.
+		var vmi kubevirtv1.VirtualMachineInstance
+		Expect(harness.K8sClient.Get(ctx, types.NamespacedName{
+			Namespace: namespace, Name: node.Status.VirtualMachineInstanceRef.Name,
+		}, &vmi)).To(Succeed())
+		controllerutil.AddFinalizer(&vmi, "test.kubernetesimal.kkohtaka.org/keep")
+		Expect(harness.K8sClient.Update(ctx, &vmi)).To(Succeed())
+		DeferCleanup(func() {
+			var current kubevirtv1.VirtualMachineInstance
+			if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(&vmi), &current); err == nil {
+				controllerutil.RemoveFinalizer(&current, "test.kubernetesimal.kkohtaka.org/keep")
+				_ = harness.K8sClient.Update(ctx, &current)
+			}
+		})
 		Expect(harness.K8sClient.Delete(ctx, node)).To(Succeed())
-		Eventually(func() ([]string, error) {
-			return harness.Commands(harness.Machines.CallsTo(peerAddress)), nil
-		}, harness.Timeout, harness.Interval).Should(ContainElement(harness.LeaveScript))
+		Eventually(func() (bool, error) {
+			var current kubevirtv1.VirtualMachineInstance
+			if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(&vmi), &current); err != nil {
+				return false, err
+			}
+			return current.DeletionTimestamp != nil, nil
+		}, harness.Timeout, harness.Interval).Should(BeTrue(), "the virtual machine is not being deleted")
 		var removed kubernetesimalv1alpha1.EtcdNode
 		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(node), &removed)).To(Succeed())
 		Expect(removed.DeletionTimestamp).NotTo(BeNil())

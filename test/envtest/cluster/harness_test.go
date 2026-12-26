@@ -168,7 +168,7 @@ var _ = Describe("The operator in envtest", func() {
 
 		// Deleting the Etcd object does not ask the members to leave, as ETCD-071 requires, so the member is
 		// removed on its own here.
-		It("runs the leave script on the machine of a member when its EtcdNode is deleted", func() {
+		It("[ETCD-154] runs no command on the machine of a member when its EtcdNode is deleted", func() {
 			e := harness.NewEtcd(ctx, namespace)
 			node, address := harness.WaitForNode(ctx, namespace)
 			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
@@ -183,18 +183,11 @@ var _ = Describe("The operator in envtest", func() {
 				return []etcdclient.Member{{ID: 1, Name: node.Name}}, nil
 			})
 			harness.EtcdCluster.AnswerMemberRemove(func(string, uint64) error { return nil })
+			before := harness.Commands(harness.Machines.CallsTo(address))
+			Expect(before).To(SatisfyAll(Not(BeEmpty()), HaveEach(harness.SetupCommand)))
 
 			Expect(harness.K8sClient.Delete(ctx, node)).To(Succeed())
 
-			Eventually(
-				func() []string { return harness.Commands(harness.Machines.CallsTo(address)) },
-				harness.Timeout,
-				harness.Interval,
-			).
-				Should(ContainElement(harness.LeaveScript))
-			ran := harness.Commands(harness.Machines.CallsTo(address))
-			Expect(ran[len(ran)-1]).To(Equal(harness.LeaveScript))
-			Expect(ran[:len(ran)-1]).To(SatisfyAll(Not(BeEmpty()), HaveEach(harness.SetupCommand)))
 			Eventually(func() bool {
 				var vmi kubevirtv1.VirtualMachineInstance
 				err := harness.K8sClient.Get(
@@ -204,6 +197,7 @@ var _ = Describe("The operator in envtest", func() {
 				)
 				return apierrors.IsNotFound(err)
 			}, harness.Timeout, harness.Interval).Should(BeTrue())
+			Expect(harness.Commands(harness.Machines.CallsTo(address))).To(Equal(before))
 		})
 	})
 
