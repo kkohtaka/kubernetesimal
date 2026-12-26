@@ -115,6 +115,7 @@ func TestSettings(t *testing.T) {
 				"zap-log-level":               "",
 				"zap-stacktrace-level":        "",
 				"zap-time-encoding":           "",
+				"etcd-certificate-validity":   "8760h0m0s",
 			}
 			fs, _ := newFlagSet(io.Discard)
 			got := map[string]string{}
@@ -150,6 +151,67 @@ func TestSettings(t *testing.T) {
 				t.Errorf("--help lists %v, want %v", names, wantNames)
 			}
 		})
+}
+
+func TestEtcdCertificateValidity(t *testing.T) {
+	t.Run("[ETCD-190] [ETCD-191] without the flag the validity is 365 days", func(t *testing.T) {
+		fs, s := newFlagSet(io.Discard)
+		if err := fs.Parse(nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.check(); err != nil {
+			t.Errorf("the settings without flags are refused: %v", err)
+		}
+		if want := 8760 * time.Hour; s.etcdCertificateValidity != want {
+			t.Errorf("the validity is %v, want %v", s.etcdCertificateValidity, want)
+		}
+	})
+
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{value: "10m", want: 10 * time.Minute},
+		{value: "720h", want: 720 * time.Hour},
+	} {
+		t.Run("[ETCD-190] [ETCD-191] --etcd-certificate-validity="+tc.value+" is accepted", func(t *testing.T) {
+			fs, s := newFlagSet(io.Discard)
+			if err := fs.Parse([]string{"--etcd-certificate-validity=" + tc.value}); err != nil {
+				t.Fatalf("the flag is refused: %v", err)
+			}
+			if err := s.check(); err != nil {
+				t.Errorf("the validity %s is refused: %v", tc.value, err)
+			}
+			if s.etcdCertificateValidity != tc.want {
+				t.Errorf("the validity is %v, want %v", s.etcdCertificateValidity, tc.want)
+			}
+		})
+	}
+
+	for _, value := range []string{"abc", "9m59s", "-1h", "0s"} {
+		t.Run("[ETCD-191] the operator does not start with --etcd-certificate-validity="+value, func(t *testing.T) {
+			// The kubeconfig names a server that does not answer, so that an operator that went on would fail later,
+			// with another error.
+			t.Setenv("KUBECONFIG", writeKubeconfig(t, "https://127.0.0.1:1"))
+			var out bytes.Buffer
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			status := run(ctx, []string{"--etcd-certificate-validity=" + value,
+				"--metrics-bind-address=0", "--health-probe-bind-address=0"}, &out)
+			if status == 0 {
+				t.Errorf("the operator exited with status 0")
+			}
+			if !strings.Contains(out.String(), "etcd-certificate-validity") {
+				t.Errorf("the error output does not name the flag:\n%s", out.String())
+			}
+			if strings.Contains(out.String(), "not defined") {
+				t.Errorf("the operator does not define the flag:\n%s", out.String())
+			}
+			if strings.Contains(out.String(), "starting manager") {
+				t.Errorf("the operator started its manager:\n%s", out.String())
+			}
+		})
+	}
 }
 
 // buildOperator builds the binary of the operator into a temporary directory and returns its path.

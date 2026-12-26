@@ -269,7 +269,8 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 		By("reading the certificate and its key")
 		certificate, key := keyPairOf(etcdClient)
 		Expect(certificate.Subject.CommonName).To(Equal("kube-apiserver-etcd-client"))
-		expectValidForTenYears(certificate, from, to)
+		// Valid for the time that ETCD-190 gives the client certificate of an Etcd object.
+		expectValidFor(certificate, from, to, etcdCertificateValidity)
 
 		By("verifying the certificate against the authority of the Etcd object")
 		authority := etcdAuthorityOf(ctx, e)
