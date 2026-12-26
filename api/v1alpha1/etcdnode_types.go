@@ -111,6 +111,11 @@ type EtcdNodeStatus struct {
 	// in. A VirtualMachineInstance of another UID is one that was created again after the etcd node was set up.
 	// +optional
 	ProvisionedVirtualMachineInstanceUID types.UID `json:"provisionedVirtualMachineInstanceUID,omitempty"`
+	// InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last
+	// installed in the virtual machine of the etcd node. The operator installs the certificates of the Secret
+	// member-tls-<name> whenever its serving certificate has another serial number.
+	// +optional
+	InstalledCertificateSerial string `json:"installedCertificateSerial,omitempty"`
 
 	// Initialization records what has happened to the etcd node at least once.
 	//+optional

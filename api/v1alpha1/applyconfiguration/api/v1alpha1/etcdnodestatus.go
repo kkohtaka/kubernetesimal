@@ -53,6 +53,10 @@ type EtcdNodeStatusApplyConfiguration struct {
 	// ProvisionedVirtualMachineInstanceUID is the UID of the VirtualMachineInstance that the etcd node was last set up
 	// in. A VirtualMachineInstance of another UID is one that was created again after the etcd node was set up.
 	ProvisionedVirtualMachineInstanceUID *types.UID `json:"provisionedVirtualMachineInstanceUID,omitempty"`
+	// InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last
+	// installed in the virtual machine of the etcd node. The operator installs the certificates of the Secret
+	// member-tls-<name> whenever its serving certificate has another serial number.
+	InstalledCertificateSerial *string `json:"installedCertificateSerial,omitempty"`
 	// Initialization records what has happened to the etcd node at least once.
 	Initialization *EtcdNodeInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
 	// Conditions is a list of statuses respected to certain conditions.
@@ -118,6 +122,14 @@ func (b *EtcdNodeStatusApplyConfiguration) WithMemberID(value string) *EtcdNodeS
 // If called multiple times, the ProvisionedVirtualMachineInstanceUID field is set to the value of the last call.
 func (b *EtcdNodeStatusApplyConfiguration) WithProvisionedVirtualMachineInstanceUID(value types.UID) *EtcdNodeStatusApplyConfiguration {
 	b.ProvisionedVirtualMachineInstanceUID = &value
+	return b
+}
+
+// WithInstalledCertificateSerial sets the InstalledCertificateSerial field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the InstalledCertificateSerial field is set to the value of the last call.
+func (b *EtcdNodeStatusApplyConfiguration) WithInstalledCertificateSerial(value string) *EtcdNodeStatusApplyConfiguration {
+	b.InstalledCertificateSerial = &value
 	return b
 }
 
