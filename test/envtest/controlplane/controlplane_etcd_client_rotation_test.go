@@ -142,6 +142,8 @@ var _ = Describe("The etcd client certificate of the API server of a control pla
 
 		By("making the etcd cluster unhealthy, so that the Etcd object is not ready")
 		m.Set(func(m *harness.MemberModel) { m.ClusterDown = true })
+		// The prober probes a ready cluster every three minutes, and every cluster once when the operator starts.
+		harness.RestartManagerWithValidity(validity)
 		Eventually(harness.ReconciledStatus(ctx, e), harness.Timeout, harness.Interval).
 			Should(harness.HaveReady(metav1.ConditionFalse))
 		replaced = expectReplaced(replaced)
