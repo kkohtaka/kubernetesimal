@@ -42,7 +42,8 @@ import (
 // that it owns, so that neither changes what the other wrote.
 const (
 	// ReconcilerFieldManager owns the phase, the references, the identifier of the member, the UID of the virtual
-	// machine that it was set up in, and the conditions Provisioned, MemberFinalized, and NameConflict.
+	// machine that it was set up in, the serial number of the certificate that was installed in it, and the
+	// conditions Provisioned, MemberFinalized, and NameConflict.
 	ReconcilerFieldManager = "kubernetesimal-etcdnode-reconciler"
 	// ProberFieldManager owns the condition Ready and status.initialization.
 	ProberFieldManager = "kubernetesimal-etcdnode-prober"
@@ -67,6 +68,9 @@ func reconcilerStatus(status *kubernetesimalv1alpha1.EtcdNodeStatus) *ac.EtcdNod
 	}
 	if status.ProvisionedVirtualMachineInstanceUID != "" {
 		owned.WithProvisionedVirtualMachineInstanceUID(status.ProvisionedVirtualMachineInstanceUID)
+	}
+	if status.InstalledCertificateSerial != "" {
+		owned.WithInstalledCertificateSerial(status.InstalledCertificateSerial)
 	}
 	return owned
 }

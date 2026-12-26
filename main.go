@@ -120,8 +120,9 @@ func newFlagSet(output io.Writer) (*flag.FlagSet, *settings) {
 	fs.StringVar(&s.otlpAddr, "otel-collector-address", "", "The address to send traces to over HTTP.")
 	fs.StringVar(&s.otlpGRPCAddr, "otel-collector-grpc-address", "", "The address to send traces to over gRPC.")
 	fs.DurationVar(&s.etcdCertificateValidity, "etcd-certificate-validity", pki.DefaultEtcdCertificateValidity,
-		"How long the client certificates of etcd clusters and the etcd client certificates of API servers are "+
-			"valid. They are replaced once less than a third of it is left. At least "+
+		"How long the client certificates of etcd clusters, the serving and peer certificates of their members, and "+
+			"the etcd client certificates of API servers are valid. They are replaced once less than a third of it "+
+			"is left. At least "+
 			minEtcdCertificateValidity.String()+".")
 	s.zap.BindFlags(fs)
 	// controller-runtime registers --kubeconfig on the command line of the process and reads it from there.
@@ -239,6 +240,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 
 		CommandRunner: ssh.NewRunner(),
 		EtcdClient:    etcdclient.New(),
+
+		CertificateValidity: s.etcdCertificateValidity,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EtcdNode")
 		return 1

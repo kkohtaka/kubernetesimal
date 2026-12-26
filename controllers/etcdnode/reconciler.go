@@ -337,14 +337,17 @@ func (r *Reconciler) reconcileExternalResources(
 				logger.Info("The virtual machine of an etcd member without a data disk was created again after it "+
 					"had been set up, and the member is not set up again, since its data is gone.", "uid", vmi.UID)
 			}
+			// Nothing is replaced in it either (ETCD-198).
+			return status, nil
 		default:
 			return r.comeBack(ctx, obj, spec, status, vmi)
 		}
-		return status, nil
+		return r.rotateMemberCertificates(ctx, obj, spec, status, vmi)
 	}
 
 	// The certificates of the member come before it is set up, and only then (ETCD-140, ETCD-160).
-	tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize)
+	tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize,
+		r.certificateValidity())
 	if err != nil {
 		if k8s_object.AsNotOwned(err) != nil {
 			return status, err
@@ -358,6 +361,7 @@ func (r *Reconciler) reconcileExternalResources(
 	}
 	status.WithProvisioned(obj.GetGeneration(), true, "").DeepCopyInto(status)
 	status.ProvisionedVirtualMachineInstanceUID = vmi.UID
+	status.InstalledCertificateSerial = serialOf(tls.serverCertificate)
 	logger.Info("Provisioning an etcd member was completed.")
 
 	return status, nil
@@ -374,7 +378,8 @@ func (r *Reconciler) comeBack(
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 	vmi *kubevirtv1.VirtualMachineInstance,
 ) (*kubernetesimalv1alpha1.EtcdNodeStatus, error) {
-	tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize)
+	tls, err := reconcileMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, status, r.KeySize,
+		r.certificateValidity())
 	if err != nil {
 		if k8s_object.AsNotOwned(err) != nil {
 			return status, err
@@ -385,6 +390,7 @@ func (r *Reconciler) comeBack(
 		return status, fmt.Errorf("unable to set up an etcd member that comes back: %w", err)
 	}
 	status.ProvisionedVirtualMachineInstanceUID = vmi.UID
+	status.InstalledCertificateSerial = serialOf(tls.serverCertificate)
 	log.FromContext(ctx).Info("An etcd member came back in a new virtual machine.", "uid", vmi.UID)
 	return status, nil
 }

@@ -313,7 +313,25 @@ func (c *Client) ServingCertificate(
 	address string,
 	tlsConfig *tls.Config,
 ) (*x509.Certificate, error) {
-	return nil, errors.New("not implemented")
+	// A plain TLS handshake, not gRPC, so that the certificate is verified under the ServerName alone and not also
+	// under the address that it connects to.
+	dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: defaultRequestTimeout}, Config: tlsConfig.Clone()}
+	dialCtx, cancel := context.WithTimeout(ctx, defaultRequestTimeout)
+	defer cancel()
+	conn, err := dialer.DialContext(dialCtx, "tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("unable to make a TLS handshake with %s: %w", address, err)
+	}
+	defer func() { _ = conn.Close() }()
+	tlsConn, ok := conn.(*tls.Conn)
+	if !ok {
+		return nil, fmt.Errorf("the connection to %s is not a TLS connection", address)
+	}
+	certificates := tlsConn.ConnectionState().PeerCertificates
+	if len(certificates) == 0 {
+		return nil, fmt.Errorf("the server at %s presented no certificate", address)
+	}
+	return certificates[0], nil
 }
 
 func (c *Client) Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error) {
