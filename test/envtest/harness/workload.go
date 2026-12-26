@@ -55,6 +55,9 @@ const adminKubeconfigSuffix = "-kubeconfig"
 // cluster is given as spec.serviceCIDR, so that the operator can write the Service of cluster DNS at its address.
 const WorkloadServiceCIDR = "10.112.16.0/20"
 
+// WorkerNodeCaller is WorkloadCall.Caller of the calls of the controller of WorkerNode objects.
+const WorkerNodeCaller = "workernode"
+
 // errNoWorkloadCluster is what the fake answers for a control plane whose workload cluster a test does not serve.
 var errNoWorkloadCluster = errors.New("the fake has no workload cluster for this control plane")
 
@@ -63,6 +66,9 @@ var errNoWorkloadCluster = errors.New("the fake has no workload cluster for this
 type WorkloadCall struct {
 	// ControlPlane is the namespace and the name of the ControlPlane object.
 	ControlPlane types.NamespacedName
+	// Caller names the controller that made the call, as As was given it, or is "" for a controller that was given
+	// FakeWorkloadClusters itself.
+	Caller string
 	// Request is the method of the client, such as Apply or Get, or "" for asking for a client.
 	Request string
 	// Object is the object of a request that writes, as "<kind> <namespace>/<name>", or "<kind> <name>" for an object
@@ -104,10 +110,36 @@ func controlPlaneOfSecret(secret types.NamespacedName) types.NamespacedName {
 	}
 }
 
-func (f *FakeWorkloadClusters) record(controlPlane types.NamespacedName, request, object string) {
+func (f *FakeWorkloadClusters) record(controlPlane types.NamespacedName, caller, request, object string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, WorkloadCall{ControlPlane: controlPlane, Request: request, Object: object, At: time.Now()})
+	f.calls = append(f.calls, WorkloadCall{
+		ControlPlane: controlPlane,
+		Caller:       caller,
+		Request:      request,
+		Object:       object,
+		At:           time.Now(),
+	})
+}
+
+// callerView is FakeWorkloadClusters for one controller, whose calls it records under the name of that controller.
+type callerView struct {
+	f      *FakeWorkloadClusters
+	caller string
+}
+
+var _ workloadclient.Interface = callerView{}
+
+func (v callerView) Client(kubeconfig *corev1.Secret) (client.Client, error) {
+	return v.f.client(kubeconfig, v.caller)
+}
+
+func (v callerView) Forget(types.NamespacedName) {}
+
+// As returns the workload clusters for one controller, so that the calls that it makes are told from those of other
+// controllers by WorkloadCall.Caller.
+func (f *FakeWorkloadClusters) As(caller string) workloadclient.Interface {
+	return callerView{f: f, caller: caller}
 }
 
 // WorkloadObjectName returns how a WorkloadCall names an object of a kind, a namespace, and a name.
@@ -143,8 +175,13 @@ func applyConfigurationName(obj runtime.ApplyConfiguration) string {
 // Client returns a client of the second API server for a control plane that a test serves. It fails while a test
 // makes every call fail, and for a control plane that no test serves.
 func (f *FakeWorkloadClusters) Client(kubeconfig *corev1.Secret) (client.Client, error) {
+	return f.client(kubeconfig, "")
+}
+
+// client returns a client of the second API server for a control plane, whose calls are recorded under a caller.
+func (f *FakeWorkloadClusters) client(kubeconfig *corev1.Secret, caller string) (client.Client, error) {
 	controlPlane := controlPlaneOfSecret(client.ObjectKeyFromObject(kubeconfig))
-	f.record(controlPlane, "", "")
+	f.record(controlPlane, caller, "", "")
 	if err := f.failing(); err != nil {
 		return nil, err
 	}
@@ -158,7 +195,7 @@ func (f *FakeWorkloadClusters) Client(kubeconfig *corev1.Secret) (client.Client,
 	if err != nil {
 		return nil, err
 	}
-	return interceptor.NewClient(c, f.recordingFuncs(controlPlane)), nil
+	return interceptor.NewClient(c, f.recordingFuncs(controlPlane, caller)), nil
 }
 
 // Forget records nothing: it makes no request.
@@ -174,9 +211,9 @@ func (f *FakeWorkloadClusters) failing() error {
 // recordingFuncs records every request of a client for a control plane, and fails it while a test makes every call
 // fail. It also fails every request once the control plane is no longer served, so that a pass of an earlier test
 // that still holds a client writes nothing into the workload cluster of a later test.
-func (f *FakeWorkloadClusters) recordingFuncs(controlPlane types.NamespacedName) interceptor.Funcs {
+func (f *FakeWorkloadClusters) recordingFuncs(controlPlane types.NamespacedName, caller string) interceptor.Funcs {
 	before := func(request, object string) error {
-		f.record(controlPlane, request, object)
+		f.record(controlPlane, caller, request, object)
 		if err := f.failing(); err != nil {
 			return err
 		}
@@ -239,6 +276,34 @@ func (f *FakeWorkloadClusters) recordingFuncs(controlPlane types.NamespacedName)
 				return err
 			}
 			return c.Apply(ctx, obj, opts...)
+		},
+		SubResourceCreate: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object,
+			subResource client.Object, opts ...client.SubResourceCreateOption) error {
+			if err := before("SubResourceCreate", objectName(obj)+" "+subResourceName); err != nil {
+				return err
+			}
+			return c.SubResource(subResourceName).Create(ctx, obj, subResource, opts...)
+		},
+		SubResourceUpdate: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object,
+			opts ...client.SubResourceUpdateOption) error {
+			if err := before("SubResourceUpdate", objectName(obj)+" "+subResourceName); err != nil {
+				return err
+			}
+			return c.SubResource(subResourceName).Update(ctx, obj, opts...)
+		},
+		SubResourcePatch: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object,
+			patch client.Patch, opts ...client.SubResourcePatchOption) error {
+			if err := before("SubResourcePatch", objectName(obj)+" "+subResourceName); err != nil {
+				return err
+			}
+			return c.SubResource(subResourceName).Patch(ctx, obj, patch, opts...)
+		},
+		SubResourceApply: func(ctx context.Context, c client.Client, subResourceName string,
+			obj runtime.ApplyConfiguration, opts ...client.SubResourceApplyOption) error {
+			if err := before("SubResourceApply", applyConfigurationName(obj)+" "+subResourceName); err != nil {
+				return err
+			}
+			return c.SubResource(subResourceName).Apply(ctx, obj, opts...)
 		},
 		Watch: func(ctx context.Context, c client.WithWatch, list client.ObjectList,
 			opts ...client.ListOption) (watch.Interface, error) {
