@@ -123,7 +123,7 @@ var _ = Describe("Removing a member of an etcd cluster", func() {
 	It("[ETCD-053] removes a member whose virtual machine never finishes a command, through the members that remain",
 		func() {
 			e, m := buildModel()
-			harness.Machines.Hang(func(call harness.CommandCall) bool { return call.Command == harness.LeaveScript })
+			harness.Machines.Hang(func(harness.CommandCall) bool { return true })
 
 			harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
 

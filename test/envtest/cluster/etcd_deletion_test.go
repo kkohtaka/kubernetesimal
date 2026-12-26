@@ -406,12 +406,9 @@ var _ = Describe("Deleting an etcd cluster", func() {
 		func() {
 			e := harness.BuildThreeMembers(ctx, namespace)
 
-			// The machines answer, and every command that needs etcd fails, as etcdadm does without a quorum.
-			harness.Machines.Answer(func(call harness.CommandCall) error {
-				if call.Command == harness.LeaveScript {
-					return errors.New("unable to complete a command: Process exited with status 1")
-				}
-				return nil
+			// The machines answer, and every command fails, as one that needs etcd does without a quorum.
+			harness.Machines.Answer(func(harness.CommandCall) error {
+				return errors.New("unable to complete a command: Process exited with status 1")
 			})
 			harness.EtcdCluster.AnswerHealth(func(string) (bool, error) { return false, nil })
 			harness.EtcdCluster.AnswerMemberList(func(string) ([]etcdclient.Member, error) {
