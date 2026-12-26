@@ -26,6 +26,7 @@ package nodepools
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -194,6 +195,103 @@ var _ = Describe("The status of a node pool", func() {
 		Expect(harness.K8sClient.Delete(ctx, &cp)).To(Succeed())
 		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(
 			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound, ContainSubstring(controlPlaneName)))
+	})
+
+	It("[NP-121] reports a node that is not ready before a node that is being removed", func() {
+		pool, names := readyPool(ctx, namespace, 3)
+		markNode(ctx, names[0], false)
+		markNode(ctx, names[1], false)
+		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
+			haveCounts(3, 1),
+			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
+				SatisfyAll(ContainSubstring(names[0]), ContainSubstring(names[1]))),
+		))
+
+		// One of the nodes that are not ready is removed, and is held while it is being removed. The other one is
+		// still not ready, which comes first.
+		release := holdMachines(pool)
+		DeferCleanup(release)
+		scale(ctx, pool, 2)
+		Eventually(func() (int, error) {
+			var nodes kubernetesimalv1alpha1.WorkerNodeList
+			if err := harness.K8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
+				return 0, err
+			}
+			deleting := 0
+			for i := range nodes.Items {
+				if !nodes.Items[i].DeletionTimestamp.IsZero() {
+					deleting++
+				}
+			}
+			return deleting, nil
+		}, within, harness.Interval).Should(Equal(1), "no node is being removed")
+		Consistently(poolStatus(ctx, pool), noProgressFor, harness.Interval).Should(
+			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
+				Or(ContainSubstring(names[0]), ContainSubstring(names[1]))))
+	})
+
+	It("[NP-121] names up to ten nodes that are not ready", func() {
+		availableControlPlane(ctx, namespace)
+		pool := newPool(ctx, namespace, 11, containerDisk(nodeImage))
+		names := waitForMachines(ctx, pool, 11)
+		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
+			haveCounts(11, 0),
+			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(BeEmpty())),
+		))
+		status, err := poolStatus(ctx, pool)()
+		Expect(err).NotTo(HaveOccurred())
+		message := condition(status, kubernetesimalv1alpha1.NodePoolConditionTypeReady).Message
+		named := 0
+		for _, name := range names {
+			if strings.Contains(message, name) {
+				named++
+			}
+		}
+		Expect(named).To(Equal(10), "the message names %d nodes: %s", named, message)
+	})
+
+	It("[NP-122] changes lastTransitionTime when the status of a condition changes", func() {
+		conditionOf := func(pool *kubernetesimalv1alpha1.NodePool, conditionType string) func() (*metav1.Condition, error) {
+			return func() (*metav1.Condition, error) {
+				status, err := poolStatus(ctx, pool)()
+				if err != nil {
+					return nil, err
+				}
+				return condition(status, conditionType), nil
+			}
+		}
+		availableControlPlane(ctx, namespace)
+		foreign := foreignSecret(namespace, "pool-"+namespace+"-ssh-keypair")
+		foreign.create(ctx)
+		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict), within,
+			harness.Interval).Should(HaveField("Status", metav1.ConditionTrue))
+		conflict, err := conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict)()
+		Expect(err).NotTo(HaveOccurred())
+
+		// lastTransitionTime has a precision of a second, so a change of it shows after one.
+		time.Sleep(1100 * time.Millisecond)
+		foreign.remove(ctx)
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict), within,
+			harness.Interval).Should(SatisfyAll(
+			HaveField("Status", metav1.ConditionFalse),
+			HaveField("LastTransitionTime.Time", BeTemporally(">", conflict.LastTransitionTime.Time)),
+		))
+
+		names := waitForMachines(ctx, pool, 1)
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady), within,
+			harness.Interval).Should(HaveField("Reason", kubernetesimalv1alpha1.NodePoolReasonNodeNotReady))
+		notReady, err := conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady)()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(notReady.Status).To(Equal(metav1.ConditionFalse))
+
+		time.Sleep(1100 * time.Millisecond)
+		markReady(ctx, names...)
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady), within,
+			harness.Interval).Should(SatisfyAll(
+			HaveField("Status", metav1.ConditionTrue),
+			HaveField("LastTransitionTime.Time", BeTemporally(">", notReady.LastTransitionTime.Time)),
+		))
 	})
 
 	It("[NP-122] gives every condition a reason, a message, a lastTransitionTime that changes only with the status, "+
