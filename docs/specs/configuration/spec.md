@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # Configuring the operator
@@ -24,7 +24,9 @@ way, so that the dependency can be updated (issue #287) without a configuration 
 
 - What the settings do beyond what is stated here: tracing is covered by INST-005 and INST-006, and the metrics
   endpoint by INST-007, in the [installation specification](../install/spec.md).
-- New settings. The flags stay exactly as they are today, and the name of the Lease stays fixed in the code.
+- New settings, except those that another specification adds to CONF-003, as the
+  [etcd specification](../etcd/spec.md) adds `--etcd-certificate-validity` (ETCD-190, ETCD-191). The name of the Lease
+  stays fixed in the code.
 - Running more than one replica of the operator. Leader election is specified so that the one replica takes the
   Lease, not to support several replicas.
 - Removing what an earlier installation left behind. The manifests no longer contain the `KubernetesimalConfig`
@@ -68,6 +70,7 @@ are removed without a period of deprecation.
   | `--zap-log-level` | unset: the level of the mode that `--zap-devel` selects |
   | `--zap-stacktrace-level` | unset: the level of the mode that `--zap-devel` selects |
   | `--zap-time-encoding` | unset: `epoch` |
+  | `--etcd-certificate-validity` | `8760h0m0s`: 365 days, see ETCD-190 and ETCD-191 of the [etcd specification](../etcd/spec.md) |
 
   `--help` lists them and exits with status zero.
 
@@ -99,6 +102,16 @@ The command line loses `--config` (CONF-002). No other flag changes.
 None to the operator's permissions. The two ClusterRoles `kubernetesimalconfig_editor_role.yaml` and
 `kubernetesimalconfig_viewer_role.yaml` under `config/rbac` are deleted from the repository. They are not part of the
 manifests, so nothing that is installed changes.
+
+## Differences from the current behavior
+
+| Requirement | Today |
+|---|---|
+| CONF-003 | The operator has no flag `--etcd-certificate-validity`. |
+
+The flag `--etcd-certificate-validity` was added to CONF-003 on 2026-12-25 for issue #504, which specified the rotation
+of the certificates of the etcd layer, together with the row of the table above. The specification goes back to
+`implemented` when issue #505 adds the flag.
 
 ## Open questions
 

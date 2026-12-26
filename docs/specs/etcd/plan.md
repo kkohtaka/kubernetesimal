@@ -376,7 +376,8 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
     and not a field of the API (ETCD-190).** The issue asks how a test shortens the validity, and a flag does it
     without an API change. It applies to every cluster of the operator, which is what an administrator sets a policy
     for. A field such as `spec.certificates.validity` of `Etcd` can be added later, compatibly, with the flag as its
-    default. A setting only for tests was rejected, because tests should run what users run.
+    default. A setting only for tests was rejected, because tests should run what users run. The flag is added to the
+    table of CONF-003 of the [configuration specification](../configuration/spec.md), which lists every flag.
 59. **The validity is at least ten minutes (ETCD-191).** ETCD-192 and ETCD-193 give one minute to issue a certificate
     that is due and one more to install it, and both have to fit in the third of the validity that is left when it
     becomes due, which is 3 minutes 20 seconds at ten minutes. The envtest tests give the reconcilers a shorter
@@ -1725,7 +1726,8 @@ two pull requests:
 1. **The validity, the flag, and the client certificates.** The tests of ETCD-190 for the client certificate,
    ETCD-191, ETCD-192, the client certificate part of ETCD-198, and CP-024, with its end-to-end test, first. Then
    `WithBackdate`, `IsDue`, `DueAt`, the flag, the replacement of the client certificate of ETCD-011, and the one of
-   CP-015. A change file of the kind `Added` that names the flag and its default, says that the client certificates
+   CP-015. The test of CONF-003 of the configuration specification gets the flag, and that specification goes back to
+   `implemented`. A change file of the kind `Added` that names the flag and its default, says that the client certificates
    are replaced before they expire without a restart, and that the certificates of earlier versions are replaced once
    after the upgrade. No API change and no permission change.
 2. **The certificates of members.** The tests of ETCD-190 for members, ETCD-193 to ETCD-198, and of the revised
