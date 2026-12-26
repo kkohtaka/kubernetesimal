@@ -549,6 +549,9 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 		// afterMachine says that the operator creates the object after the virtual machine, so that the virtual
 		// machine is created while the object is in the way.
 		afterMachine bool
+		// removal and deletion name the requirements, besides ETCD-104, that the tests of the removal of the member
+		// and of the deletion of the Etcd object also verify for this object, each as "[ETCD-NNN] ".
+		removal, deletion string
 	}{
 		{
 			description: "the virtual machine of a member",
@@ -598,6 +601,8 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 				release()
 				return e, node, foreign, before
 			},
+			removal:  "[ETCD-179] ",
+			deletion: "[ETCD-180] ",
 		},
 		{
 			// The operator creates the Secret only once the virtual machine has an address (ETCD-131), so the
@@ -677,8 +682,8 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 				Should(haveNameConflict(metav1.ConditionFalse, BeEmpty()))
 		})
 
-		It(fmt.Sprintf("[ETCD-100] [ETCD-104] does not delete %s that it does not own when the Etcd object is deleted",
-			m.description), func() {
+		It(fmt.Sprintf("[ETCD-100] [ETCD-104] %sdoes not delete %s that it does not own when the Etcd object is deleted",
+			m.deletion, m.description), func() {
 			e, _, foreign, before := m.conflict()
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
@@ -689,8 +694,8 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
 		})
 
-		It(fmt.Sprintf("[ETCD-104] does not delete %s that it does not own when the member is removed",
-			m.description), func() {
+		It(fmt.Sprintf("[ETCD-104] %sdoes not delete %s that it does not own when the member is removed",
+			m.removal, m.description), func() {
 			e, node, foreign, before := m.conflict()
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
