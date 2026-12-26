@@ -239,6 +239,7 @@ func startManager() {
 		Client:          mgr.GetClient(),
 		Scheme:          mgr.GetScheme(),
 		Tracer:          tracer,
+		CommandRunner:   Machines,
 		WorkloadClients: WorkloadClusters,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
