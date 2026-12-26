@@ -219,7 +219,7 @@ func createEtcdWithoutPassword(t *testing.T, name string, replicas int) {
 }
 
 // applyEtcd creates an Etcd object in etcdNamespace, and the namespace if it does not exist yet. The object names the
-// containerDisk of bootImage in spec.bootImage. When withPassword is set, it also creates a Secret <name>-password with
+// containerDisk of bootImage in spec.bootImage, and asks for a data disk of dataDiskSize. When withPassword is set, it also creates a Secret <name>-password with
 // loginPassword that spec.loginPasswordSecretKeySelector names.
 func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bool) {
 	t.Helper()
@@ -236,8 +236,9 @@ func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bo
 	objects = append(objects, fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "Etcd",
 		"metadata": {"name": %q, "namespace": %q},
 		"spec": {"version": %q, "replicas": %d,
-			"bootImage": {"containerDisk": {"image": %q}}%s}}`,
-		name, etcdNamespace, version, replicas, bootImage(t), selector))
+			"bootImage": {"containerDisk": {"image": %q}},
+			"dataDisk": {"size": %q}%s}}`,
+		name, etcdNamespace, version, replicas, bootImage(t), dataDiskSize, selector))
 	for _, object := range objects {
 		apply := kubectl("apply", "-f", "-")
 		apply.Stdin = strings.NewReader(object)
@@ -275,8 +276,8 @@ func bootImage(t *testing.T) string {
 }
 
 // verifyBootImage checks ETCD-027 on the virtual machines of members: each boots from a containerDisk with exactly
-// the reference of bootImage, attached as its first disk, and has no volume of a PersistentVolumeClaim, so that what
-// a member writes to its boot disk is not written to the image.
+// the reference of bootImage, attached as its first disk, and has no volume of a PersistentVolumeClaim but the claim
+// data-<member> of its data disk (ETCD-172), so that what a member writes to its boot disk is not written to the image.
 func verifyBootImage(t *testing.T, members []machine) {
 	t.Helper()
 	want := bootImage(t)
@@ -296,8 +297,10 @@ func verifyBootImage(t *testing.T, members []machine) {
 						Image string `json:"image"`
 					} `json:"containerDisk"`
 					Ephemeral             any `json:"ephemeral"`
-					PersistentVolumeClaim any `json:"persistentVolumeClaim"`
-					DataVolume            any `json:"dataVolume"`
+					PersistentVolumeClaim *struct {
+						ClaimName string `json:"claimName"`
+					} `json:"persistentVolumeClaim"`
+					DataVolume any `json:"dataVolume"`
 				} `json:"volumes"`
 			} `json:"spec"`
 		}
@@ -307,6 +310,9 @@ func verifyBootImage(t *testing.T, members []machine) {
 		}
 		var disks []string
 		for _, v := range vmi.Spec.Volumes {
+			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == dataDiskClaimOf(m.Name) {
+				continue
+			}
 			if v.Ephemeral != nil || v.PersistentVolumeClaim != nil || v.DataVolume != nil {
 				t.Errorf("the virtual machine %s has the volume %s of a PersistentVolumeClaim", m.Name, v.Name)
 			}
@@ -1131,6 +1137,16 @@ func TestEtcdOneMember(t *testing.T) {
 		verifyConsolePassword(t, name, members)
 	})
 
+	t.Run("[ETCD-172] the member has its claim data-<member>, bound, which its virtual machine attaches as the disk "+
+		"with the serial etcd-data", func(t *testing.T) {
+		verifyDataDisks(t, members)
+	})
+
+	t.Run("[ETCD-173] the data directory of the member is an ext4 file system on its data disk, which is mounted "+
+		"again after a reboot before etcd starts", func(t *testing.T) {
+		rebootMember(t, name, members[0], clientSecret)
+	})
+
 	// TestEtcdThreeMembers deletes a cluster whose member answers. This cluster is deleted after its virtual machine
 	// was paused, so that the deletion cannot depend on the member: it does not answer, etcd in it does not run, and
 	// the cluster has no quorum.
@@ -1138,6 +1154,10 @@ func TestEtcdOneMember(t *testing.T) {
 		"machine, the cluster Service, and the Secrets, and the Etcd object goes last", func(t *testing.T) {
 		pauseMachines(t, name, members, clientSecret)
 		verifyDeletion(t, name)
+	})
+
+	t.Run("[ETCD-180] the deletion of the Etcd object whose virtual machine was paused leaves no claim", func(t *testing.T) {
+		verifyNoClaims(t)
 	})
 }
 
@@ -1230,6 +1250,15 @@ func TestEtcdThreeMembers(t *testing.T) {
 		"spec.bootImage", func(t *testing.T) {
 		verifySingleCluster(t, name, members, clientSecret)
 		verifyBootImage(t, members)
+	})
+
+	t.Run("[ETCD-172] every member has its claim data-<member>, bound, which its virtual machine attaches as the disk "+
+		"with the serial etcd-data", func(t *testing.T) {
+		verifyDataDisks(t, members)
+	})
+
+	t.Run("[ETCD-173] the data directory of every member is an ext4 file system on its data disk", func(t *testing.T) {
+		verifyDataDiskMounts(t, name, members)
 	})
 
 	t.Run("[ETCD-015] every member accepts the client certificate, and refuses a connection without a certificate "+
@@ -1376,6 +1405,11 @@ func TestEtcdThreeMembers(t *testing.T) {
 			}
 		})
 
+	t.Run("[ETCD-179] the claims of the members that were removed are gone, and the remaining member keeps its claim",
+		func(t *testing.T) {
+			verifyClaimsOf(t, members)
+		})
+
 	t.Run("the remaining member still has the data", func(t *testing.T) {
 		if got, ok := getKey(t, watcher, name, key); !ok || got != value {
 			t.Errorf("the key %s has the value %q (exists: %v) after the decrease, want %q", key, got, ok, value)
@@ -1386,6 +1420,10 @@ func TestEtcdThreeMembers(t *testing.T) {
 	t.Run("[ETCD-070] deleting the Etcd object deletes the virtual machine, the cluster Service, and the Secrets, "+
 		"and the Etcd object goes last", func(t *testing.T) {
 		verifyDeletion(t, name)
+	})
+
+	t.Run("[ETCD-180] the deletion of the Etcd object leaves no claim", func(t *testing.T) {
+		verifyNoClaims(t)
 	})
 	usage.stop(t, "replacing, removing, and deleting the members")
 

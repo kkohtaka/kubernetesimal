@@ -23,9 +23,10 @@ SOFTWARE.
 */
 
 // Package setupscript runs the script with which the operator sets up an etcd member, as the guest would, under a
-// temporary directory instead of the root of a virtual machine. curl, systemctl, and restorecon are replaced by stubs
-// that record how they are called; everything else, such as install, tar, sha256sum, and base64, is the tool of the
-// machine that runs the tests. The script takes the directory from KUBERNETESIMAL_SETUP_ROOT.
+// temporary directory instead of the root of a virtual machine. curl, systemctl, restorecon, blkid, mkfs.ext4, and
+// mountpoint are replaced by stubs that record how they are called; everything else, such as install, tar, sha256sum,
+// and base64, is the tool of the machine that runs the tests. The script takes the directory from
+// KUBERNETESIMAL_SETUP_ROOT.
 //
 // It also reads the files that a script writes and the version it installs, without running it.
 package setupscript
@@ -122,7 +123,15 @@ type Guest struct {
 	bin     string
 	log     string
 	archive string
+	// fileSystem is the type of the file system that blkid finds on the data disk, and nothing for none.
+	fileSystem string
+	// unmounted makes mountpoint report that nothing is mounted.
+	unmounted bool
 }
+
+// DataDiskPath is where the data disk of a member appears in the guest, by the serial number that the operator gives
+// it.
+const DataDiskPath = "/dev/disk/by-id/virtio-etcd-data"
 
 // stub records its name and its arguments in the log, one call per line, the arguments separated by tabs.
 const stub = `#!/usr/bin/env bash
@@ -145,6 +154,21 @@ fi
 cp "${SETUPSCRIPT_ARCHIVE}" "${out}"
 `
 
+// blkidStub records the call, and prints the type of the file system of the data disk as "blkid -o value -s TYPE"
+// does, or exits with 2 as blkid does when it finds none.
+const blkidStub = stub + `if [ -z "${SETUPSCRIPT_FILE_SYSTEM}" ]; then
+  exit 2
+fi
+echo "${SETUPSCRIPT_FILE_SYSTEM}"
+`
+
+// mountpointStub records the call, and exits as "mountpoint -q" does: with 0 when something is mounted, and with 32
+// when the test says that nothing is.
+const mountpointStub = stub + `if [ -n "${SETUPSCRIPT_UNMOUNTED}" ]; then
+  exit 32
+fi
+`
+
 // NewGuest makes a guest under a directory, which the caller removes.
 func NewGuest(dir string) (*Guest, error) {
 	g := &Guest{
@@ -158,7 +182,14 @@ func NewGuest(dir string) (*Guest, error) {
 			return nil, err
 		}
 	}
-	for name, content := range map[string]string{"curl": curlStub, "systemctl": stub, "restorecon": stub} {
+	for name, content := range map[string]string{
+		"curl":       curlStub,
+		"systemctl":  stub,
+		"restorecon": stub,
+		"blkid":      blkidStub,
+		"mkfs.ext4":  stub,
+		"mountpoint": mountpointStub,
+	} {
 		//nolint:gosec // G306: the script runs the stub, so it must be executable; it is in a directory of the test.
 		if err := os.WriteFile(filepath.Join(g.bin, name), []byte(content), 0o700); err != nil {
 			return nil, err
@@ -182,6 +213,22 @@ func fakeEtcd(version string) []byte {
 	return []byte(fmt.Sprintf("#!/usr/bin/env bash\nprintf 'etcd Version: %s\\nGit SHA: fake\\n'\n", version))
 }
 
+// AttachDataDisk makes the data disk appear in the guest at DataDiskPath, with a file system of the given type on it,
+// or with none when the type is empty.
+func (g *Guest) AttachDataDisk(fileSystem string) error {
+	path := g.Path(DataDiskPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	g.fileSystem = fileSystem
+	return os.WriteFile(path, nil, 0o600)
+}
+
+// Unmount makes mountpoint report from now on that nothing is mounted.
+func (g *Guest) Unmount() {
+	g.unmounted = true
+}
+
 // Serve makes curl write the archive at a path, from now on.
 func (g *Guest) Serve(archive string) {
 	g.archive = archive
@@ -198,9 +245,34 @@ func (g *Guest) Run(script []byte) (string, error) {
 		"TMPDIR="+g.Tmp,
 		"SETUPSCRIPT_LOG="+g.log,
 		"SETUPSCRIPT_ARCHIVE="+g.archive,
+		"SETUPSCRIPT_FILE_SYSTEM="+g.fileSystem,
+		"SETUPSCRIPT_UNMOUNTED="+unmounted(g.unmounted),
 	)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func unmounted(u bool) string {
+	if u {
+		return "yes"
+	}
+	return ""
+}
+
+// AllCalls returns every call of every stub, in order, each as the name of the stub followed by its arguments.
+func (g *Guest) AllCalls() ([][]string, error) {
+	data, err := os.ReadFile(g.log)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var calls [][]string
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		calls = append(calls, strings.Split(line, "\t"))
+	}
+	return calls, nil
 }
 
 // Calls returns the arguments of every call of a stub, in order.

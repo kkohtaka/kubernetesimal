@@ -26,18 +26,20 @@ package v1alpha1
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
 
-// TestShapeHasEveryOtherField checks that the shape has every field of the API types but ContainerDiskImage, in the
-// same order and of the same type, so that a field that is added to EtcdNodeSpec later is not left out of the hash
-// without notice. Such a field has to be added after the shape, as ContainerDiskImage is, to keep ETCD-068.
+// TestShapeHasEveryOtherField checks that the shape has every field of the API types but ContainerDiskImage and
+// DataDisk, in the same order and of the same type, so that a field that is added to EtcdNodeSpec later is not left
+// out of the hash without notice. Such a field has to be added after the shape, as ContainerDiskImage and DataDisk are,
+// to keep ETCD-068 and ETCD-181.
 func TestShapeHasEveryOtherField(t *testing.T) {
 	for _, tc := range []struct {
 		api, shape reflect.Type
-		skip       string
+		skip       []string
 	}{
 		{
 			api:   reflect.TypeFor[kubernetesimalv1alpha1.EtcdNodeTemplateSpec](),
@@ -46,7 +48,7 @@ func TestShapeHasEveryOtherField(t *testing.T) {
 		{
 			api:   reflect.TypeFor[kubernetesimalv1alpha1.EtcdNodeSpec](),
 			shape: reflect.TypeFor[EtcdNodeSpec](),
-			skip:  "ContainerDiskImage",
+			skip:  []string{"ContainerDiskImage", "DataDisk"},
 		},
 	} {
 		t.Run(tc.api.Name(), func(t *testing.T) {
@@ -55,7 +57,7 @@ func TestShapeHasEveryOtherField(t *testing.T) {
 			}
 			var want []reflect.StructField
 			for i := range tc.api.NumField() {
-				if f := tc.api.Field(i); f.Name != tc.skip {
+				if f := tc.api.Field(i); !slices.Contains(tc.skip, f.Name) {
 					want = append(want, f)
 				}
 			}

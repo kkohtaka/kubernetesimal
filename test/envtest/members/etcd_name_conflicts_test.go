@@ -38,6 +38,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -280,6 +281,22 @@ func foreignEtcdNodeDeployment(namespace, name string) *foreignObject {
 	}
 }
 
+func foreignClaim(namespace, name string) *foreignObject {
+	return &foreignObject{
+		kind: "PersistentVolumeClaim",
+		obj: &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("2Gi")},
+				},
+			},
+		},
+		unchanged: wholeObject,
+	}
+}
+
 func foreignVirtualMachine(namespace, name string) *foreignObject {
 	return &foreignObject{
 		kind: "VirtualMachineInstance",
@@ -451,13 +468,17 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 	// newHeldMember creates an Etcd object whose member waits for a login password Secret that does not exist yet
 	// (ETCD-026), and returns it with its only EtcdNode. A member's objects are named after the EtcdNode, whose name
 	// is generated, so a test can only create an object in the way of the operator while the member waits.
-	newHeldMember := func() (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode) {
-		e := harness.NewEtcd(ctx, namespace, func(e *kubernetesimalv1alpha1.Etcd) {
-			e.Spec.LoginPasswordSecretKeySelector = &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: "login"},
-				Key:                  "password",
-			}
-		})
+	newHeldMember := func(
+		changes ...func(*kubernetesimalv1alpha1.Etcd),
+	) (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode) {
+		e := harness.NewEtcd(ctx, namespace, append([]func(*kubernetesimalv1alpha1.Etcd){
+			func(e *kubernetesimalv1alpha1.Etcd) {
+				e.Spec.LoginPasswordSecretKeySelector = &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: "login"},
+					Key:                  "password",
+				}
+			},
+		}, changes...)...)
 		var node kubernetesimalv1alpha1.EtcdNode
 		EventuallyWithOffset(1, func() error {
 			var nodes kubernetesimalv1alpha1.EtcdNodeList
@@ -563,6 +584,17 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			description: "the Service of a member",
 			conflict: func() (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode, *foreignObject, any) {
 				e, node, foreign, before := newHeldMemberBeforeItsService(foreignService)
+				release()
+				return e, node, foreign, before
+			},
+		},
+		{
+			// The claim of the data disk of a member exists only when spec.dataDisk is set (ETCD-172).
+			description: "the PersistentVolumeClaim of the data disk of a member",
+			conflict: func() (*kubernetesimalv1alpha1.Etcd, *kubernetesimalv1alpha1.EtcdNode, *foreignObject, any) {
+				e, node := newHeldMember(harness.WithDataDisk("4Gi", ""))
+				foreign := foreignClaim(namespace, harness.DataDiskClaimName(node.Name))
+				before := foreign.create(ctx)
 				release()
 				return e, node, foreign, before
 			},

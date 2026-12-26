@@ -279,6 +279,11 @@ func setUp() {
 	// envtest runs no namespace controller, so every Service that a test creates stays until the suite ends. The
 	// default range of cluster addresses, a /24, runs out before the suite does.
 	TestEnv.ControlPlane.GetAPIServer().Configure().Set("service-cluster-ip-range", serviceNetwork)
+	// envtest runs no controller that removes the finalizer kubernetes.io/pvc-protection from a PersistentVolumeClaim
+	// once no Pod uses it, and runs no Pods, so a claim that the operator deletes would never go. The admission plugin
+	// that adds the finalizer is turned off, next to the one that envtest turns off by default.
+	TestEnv.ControlPlane.GetAPIServer().Configure().
+		Set("disable-admission-plugins", "ServiceAccount", "StorageObjectInUseProtection")
 
 	cfg, err := TestEnv.Start()
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
