@@ -31,14 +31,12 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -47,38 +45,14 @@ import (
 //
 // envtest runs no garbage collector. A Deployment that is deleted in the foreground is gone once the fake
 // harness.GarbageCollector finishes its deletion, which stands for its last Pod being gone. A test holds the
-// deletion at a known step with harness.GarbageCollector.Hold, or with holdFinalizer on the Service or a Secret.
-
-// The states of an object during a deletion.
-const (
-	absent   = "absent"
-	deleting = "deleting"
-	present  = "present"
-)
-
-// stateOf returns a function that tells whether an object exists, is being deleted, or is gone. obj names the object,
-// and is overwritten with what is read.
-func stateOf(ctx context.Context, obj client.Object) func() (string, error) {
-	return func() (string, error) {
-		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
-			if apierrors.IsNotFound(err) {
-				return absent, nil
-			}
-			return "", err
-		}
-		if !obj.GetDeletionTimestamp().IsZero() {
-			return deleting, nil
-		}
-		return present, nil
-	}
-}
+// deletion at a known step with harness.GarbageCollector.Hold, or with cptest.HoldFinalizer on the Service or a Secret.
 
 // statesOf returns a function that reads the states of objects, by kind and name.
 func statesOf(ctx context.Context, objs ...client.Object) func() (map[string]string, error) {
 	return func() (map[string]string, error) {
 		states := map[string]string{}
 		for _, obj := range objs {
-			state, err := stateOf(ctx, obj)()
+			state, err := cptest.StateOf(ctx, obj)()
 			if err != nil {
 				return nil, err
 			}
@@ -93,11 +67,6 @@ func allIn(state string) OmegaMatcher {
 	return HaveEach(state)
 }
 
-// deploymentNamed returns a Deployment that names one of a namespace.
-func deploymentNamed(namespace, name string) client.Object {
-	return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
-}
-
 // secretNamed returns a Secret that names one of a namespace.
 func secretNamed(namespace, name string) client.Object {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
@@ -105,19 +74,14 @@ func secretNamed(namespace, name string) client.Object {
 
 // firstService returns a Service that names the Service of CP-050 of the ControlPlane object "first".
 func firstService(namespace string) client.Object {
-	return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "first" + apiServerSuffix}}
-}
-
-// firstControlPlane returns a ControlPlane object that names the ControlPlane object "first" of a namespace.
-func firstControlPlane(namespace string) client.Object {
-	return &kubernetesimalv1alpha1.ControlPlane{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "first"}}
+	return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "first" + cptest.APIServerSuffix}}
 }
 
 // deletedSecrets returns the Secrets of the ControlPlane object "first" that CP-090 says are deleted: the Secrets of
 // CP-010 to CP-017, the administrator's kubeconfig, and the Secrets of CP-140 (CP-141) and CP-170.
 func deletedSecrets(namespace string) []client.Object {
 	var secrets []client.Object
-	for _, suffix := range append(append([]string{}, suffixes...), etcdClientSuffix, kubeconfigSuffix) {
+	for _, suffix := range append(append([]string{}, suffixes...), cptest.EtcdClientSuffix, cptest.KubeconfigSuffix) {
 		secrets = append(secrets, secretNamed(namespace, "first"+suffix))
 	}
 	return secrets
@@ -126,25 +90,10 @@ func deletedSecrets(namespace string) []client.Object {
 // componentDeployments returns the Deployments of the components of the ControlPlane object "first".
 func componentDeployments(namespace string) []client.Object {
 	var deployments []client.Object
-	for _, c := range components {
-		deployments = append(deployments, deploymentNamed(namespace, "first"+c.suffix))
+	for _, c := range cptest.Components {
+		deployments = append(deployments, cptest.DeploymentNamed(namespace, "first"+c.Suffix))
 	}
 	return deployments
-}
-
-// setFinalizer adds holdFinalizer to an object, or removes it.
-func setFinalizer(ctx context.Context, obj client.Object, held bool) {
-	EventuallyWithOffset(1, func() error {
-		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
-			return err
-		}
-		if held {
-			controllerutil.AddFinalizer(obj, holdFinalizer)
-		} else {
-			controllerutil.RemoveFinalizer(obj, holdFinalizer)
-		}
-		return harness.K8sClient.Update(ctx, obj)
-	}, harness.Timeout, harness.Interval).Should(Succeed())
 }
 
 // finishDeletion finishes the deletion of a Deployment in the foreground, as when its last Pod is gone.
@@ -152,17 +101,12 @@ func finishDeletion(ctx context.Context, namespace, name string) {
 	ExpectWithOffset(1, harness.GarbageCollector.Finish(ctx, namespace, name)).To(Succeed())
 }
 
-// deleteControlPlane deletes the ControlPlane object "first".
-func deleteControlPlane(ctx context.Context, namespace string) {
-	ExpectWithOffset(1, harness.K8sClient.Delete(ctx, firstControlPlane(namespace))).To(Succeed())
-}
-
 // goneAfter waits until the ControlPlane object "first" is gone, and checks that each of objs was gone already by then:
 // the ControlPlane object is looked at first, so that an object that is still there after it was gone shows that it
 // went first.
 func goneAfter(ctx context.Context, namespace string, objs ...client.Object) {
 	EventuallyWithOffset(1, func() (bool, error) {
-		state, err := stateOf(ctx, firstControlPlane(namespace))()
+		state, err := cptest.StateOf(ctx, cptest.FirstControlPlane(namespace))()
 		if err != nil {
 			return false, err
 		}
@@ -170,10 +114,10 @@ func goneAfter(ctx context.Context, namespace string, objs ...client.Object) {
 		if err != nil {
 			return false, err
 		}
-		if state != absent {
+		if state != cptest.Absent {
 			return false, nil
 		}
-		ExpectWithOffset(2, states).To(allIn(absent), "the ControlPlane object was gone before these objects")
+		ExpectWithOffset(2, states).To(allIn(cptest.Absent), "the ControlPlane object was gone before these objects")
 		return true, nil
 	}, harness.Timeout, harness.Interval).Should(BeTrue())
 }
@@ -196,71 +140,71 @@ var _ = Describe("Deleting a control plane", func() {
 
 	It("[CP-090] [CP-091] [CP-141] [CP-170] stops the controller manager and the scheduler, then the API server, then deletes the "+
 		"Service, and the Secrets last, and the ControlPlane object goes after all of them", func() {
-		readyControlPlane(ctx, namespace, 2)
-		apiServer := deploymentNamed(namespace, "first-apiserver")
-		controllerManager := deploymentNamed(namespace, "first-controller-manager")
-		scheduler := deploymentNamed(namespace, "first-scheduler")
+		cptest.ReadyControlPlane(ctx, namespace, 2)
+		apiServer := cptest.DeploymentNamed(namespace, "first-apiserver")
+		controllerManager := cptest.DeploymentNamed(namespace, "first-controller-manager")
+		scheduler := cptest.DeploymentNamed(namespace, "first-scheduler")
 		service := firstService(namespace)
 		secrets := deletedSecrets(namespace)
 		heldSecret := secrets[0]
 
 		By("holding the replicas, the Service, and one Secret, and deleting the ControlPlane object")
 		harness.GarbageCollector.Hold(namespace)
-		setFinalizer(ctx, service, true)
-		setFinalizer(ctx, heldSecret, true)
-		deleteControlPlane(ctx, namespace)
+		cptest.SetFinalizer(ctx, service, true)
+		cptest.SetFinalizer(ctx, heldSecret, true)
+		cptest.DeleteControlPlane(ctx, namespace)
 
 		By("stopping the controller manager and the scheduler first")
 		Eventually(statesOf(ctx, controllerManager, scheduler), harness.Timeout, harness.Interval).
-			Should(allIn(deleting))
+			Should(allIn(cptest.Deleting))
 		Consistently(statesOf(ctx, append([]client.Object{apiServer, service}, secrets...)...), 3*time.Second,
-			harness.Interval).Should(allIn(present))
+			harness.Interval).Should(allIn(cptest.Present))
 
 		By("not stopping the API server while a replica of the scheduler is left")
 		finishDeletion(ctx, namespace, "first-controller-manager")
-		Eventually(stateOf(ctx, controllerManager), harness.Timeout, harness.Interval).Should(Equal(absent))
+		Eventually(cptest.StateOf(ctx, controllerManager), harness.Timeout, harness.Interval).Should(Equal(cptest.Absent))
 		Consistently(statesOf(ctx, append([]client.Object{apiServer, service}, secrets...)...), 3*time.Second,
-			harness.Interval).Should(allIn(present))
+			harness.Interval).Should(allIn(cptest.Present))
 
 		By("stopping the API server once the scheduler is gone")
 		finishDeletion(ctx, namespace, "first-scheduler")
-		Eventually(stateOf(ctx, apiServer), harness.Timeout, harness.Interval).Should(Equal(deleting))
+		Eventually(cptest.StateOf(ctx, apiServer), harness.Timeout, harness.Interval).Should(Equal(cptest.Deleting))
 		Consistently(statesOf(ctx, append([]client.Object{service}, secrets...)...), 3*time.Second,
-			harness.Interval).Should(allIn(present))
+			harness.Interval).Should(allIn(cptest.Present))
 
 		By("deleting the Service once the API server is gone")
 		finishDeletion(ctx, namespace, "first-apiserver")
-		Eventually(stateOf(ctx, service), harness.Timeout, harness.Interval).Should(Equal(deleting))
-		Consistently(statesOf(ctx, secrets...), 3*time.Second, harness.Interval).Should(allIn(present))
+		Eventually(cptest.StateOf(ctx, service), harness.Timeout, harness.Interval).Should(Equal(cptest.Deleting))
+		Consistently(statesOf(ctx, secrets...), 3*time.Second, harness.Interval).Should(allIn(cptest.Present))
 
 		By("deleting the Secrets once the Service is gone")
-		setFinalizer(ctx, service, false)
-		Eventually(stateOf(ctx, service), harness.Timeout, harness.Interval).Should(Equal(absent))
-		Eventually(statesOf(ctx, secrets[1:]...), harness.Timeout, harness.Interval).Should(allIn(absent))
-		Eventually(stateOf(ctx, heldSecret), harness.Timeout, harness.Interval).Should(Equal(deleting))
-		Consistently(stateOf(ctx, firstControlPlane(namespace)), 3*time.Second, harness.Interval).
-			Should(Equal(deleting))
+		cptest.SetFinalizer(ctx, service, false)
+		Eventually(cptest.StateOf(ctx, service), harness.Timeout, harness.Interval).Should(Equal(cptest.Absent))
+		Eventually(statesOf(ctx, secrets[1:]...), harness.Timeout, harness.Interval).Should(allIn(cptest.Absent))
+		Eventually(cptest.StateOf(ctx, heldSecret), harness.Timeout, harness.Interval).Should(Equal(cptest.Deleting))
+		Consistently(cptest.StateOf(ctx, cptest.FirstControlPlane(namespace)), 3*time.Second, harness.Interval).
+			Should(Equal(cptest.Deleting))
 
 		By("letting the ControlPlane object go once the last Secret is gone")
-		setFinalizer(ctx, heldSecret, false)
+		cptest.SetFinalizer(ctx, heldSecret, false)
 		goneAfter(ctx, namespace, append(componentDeployments(namespace), append([]client.Object{service},
 			secrets...)...)...)
 	})
 
 	It("[CP-092] completes when the API server never answered, and leaves the Etcd object and its Secrets as they "+
 		"are", func() {
-		e := readyEtcd(ctx, namespace)
-		harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
+		e := cptest.ReadyEtcd(ctx, namespace)
+		harness.NewControlPlane(ctx, namespace, "first", e.Name, cptest.StatusServiceCIDR)
 		Eventually(statesOf(ctx, componentDeployments(namespace)...), harness.Timeout, harness.Interval).
-			Should(allIn(present))
+			Should(allIn(cptest.Present))
 		Eventually(statesOf(ctx, deletedSecrets(namespace)...), harness.Timeout, harness.Interval).
-			Should(allIn(present))
+			Should(allIn(cptest.Present))
 		// The API server is asked, and never answers.
-		waitForCalls(harness.APIServerMethodReady, serverOf(namespace), 0)
+		cptest.WaitForCalls(harness.APIServerMethodReady, cptest.ServerOf(namespace), 0)
 		before, err := snapshotEtcd(ctx, e)
 		Expect(err).NotTo(HaveOccurred())
 
-		deleteControlPlane(ctx, namespace)
+		cptest.DeleteControlPlane(ctx, namespace)
 		goneAfter(ctx, namespace, append(componentDeployments(namespace), append(
 			[]client.Object{firstService(namespace)}, deletedSecrets(namespace)...)...)...)
 		Expect(snapshotEtcd(ctx, e)).To(Equal(before))
@@ -270,28 +214,28 @@ var _ = Describe("Deleting a control plane", func() {
 
 	It("[CP-092] completes when the Etcd object is not ready", func() {
 		e, _ := harness.NewEtcdWithModel(ctx, namespace)
-		harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
-		Eventually(availableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-			Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
-		harness.WaitForSecret(ctx, namespace, "first"+kubeconfigSuffix)
+		harness.NewControlPlane(ctx, namespace, "first", e.Name, cptest.StatusServiceCIDR)
+		Eventually(cptest.AvailableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Should(cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+		harness.WaitForSecret(ctx, namespace, "first"+cptest.KubeconfigSuffix)
 
-		deleteControlPlane(ctx, namespace)
+		cptest.DeleteControlPlane(ctx, namespace)
 		goneAfter(ctx, namespace, append([]client.Object{firstService(namespace)},
 			deletedSecrets(namespace)...)...)
 		Expect(harness.EtcdExists(ctx, e)).To(BeTrue())
 	})
 
 	It("[CP-092] completes when the Etcd object is gone", func() {
-		e := readyEtcd(ctx, namespace)
-		harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
+		e := cptest.ReadyEtcd(ctx, namespace)
+		harness.NewControlPlane(ctx, namespace, "first", e.Name, cptest.StatusServiceCIDR)
 		Eventually(statesOf(ctx, componentDeployments(namespace)...), harness.Timeout, harness.Interval).
-			Should(allIn(present))
+			Should(allIn(cptest.Present))
 
 		By("deleting the Etcd object first")
 		Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 		Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
 
-		deleteControlPlane(ctx, namespace)
+		cptest.DeleteControlPlane(ctx, namespace)
 		goneAfter(ctx, namespace, append(componentDeployments(namespace), append(
 			[]client.Object{firstService(namespace)}, deletedSecrets(namespace)...)...)...)
 	})

@@ -39,13 +39,13 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/pki"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -54,28 +54,6 @@ import (
 //
 // The Etcd objects of these tests are reconciled by the etcd controllers of the operator, and their members are
 // played by the model of the harness, so that an Etcd object becomes ready as it does for a user.
-
-// etcdClientSuffix is the suffix of the name of the Secret of CP-015.
-const etcdClientSuffix = "-apiserver-etcd-client"
-
-// readyEtcd creates an Etcd object of one member, and waits until it is ready and its status names its cluster
-// Service and its authority.
-func readyEtcd(ctx context.Context, namespace string) *kubernetesimalv1alpha1.Etcd {
-	e, m := harness.NewEtcdWithModel(ctx, namespace)
-	m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
-	waitForEtcdReady(ctx, e)
-	return e
-}
-
-// waitForEtcdReady waits until an Etcd object is ready and its status names its cluster Service and its authority.
-func waitForEtcdReady(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) {
-	EventuallyWithOffset(1, harness.ReconciledStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
-		harness.HaveReady(metav1.ConditionTrue),
-		HaveField("ServiceRef", Not(BeNil())),
-		HaveField("CACertificateRef", Not(BeNil())),
-		HaveField("CAPrivateKeyRef", Not(BeNil())),
-	))
-}
 
 // etcdAuthorityOf returns the certificate of the authority of an Etcd object, as its status names it.
 func etcdAuthorityOf(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) *x509.Certificate {
@@ -106,38 +84,6 @@ func etcdAuthorityKeyPairOf(ctx context.Context, e *kubernetesimalv1alpha1.Etcd)
 		return secret.Data[ref.Key]
 	}
 	return read(current.Status.CACertificateRef), read(current.Status.CAPrivateKeyRef)
-}
-
-// secretExists returns whether a Secret of a namespace exists.
-func secretExists(ctx context.Context, namespace, name string) (bool, error) {
-	var secret corev1.Secret
-	err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret)
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// availableOf returns a function that reads the condition Available of a ControlPlane object, or nil while it has
-// none.
-func availableOf(ctx context.Context, namespace, name string) func() (*metav1.Condition, error) {
-	return func() (*metav1.Condition, error) {
-		var cp kubernetesimalv1alpha1.ControlPlane
-		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &cp); err != nil {
-			return nil, err
-		}
-		return meta.FindStatusCondition(cp.Status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable),
-			nil
-	}
-}
-
-// haveFalse matches a condition whose status is False, with a reason.
-func haveFalse(reason string) OmegaMatcher {
-	return And(
-		Not(BeNil()),
-		HaveField("Status", metav1.ConditionFalse),
-		HaveField("Reason", reason),
-	)
 }
 
 // etcdSnapshot is what a user sees of an Etcd object and of the Secrets that belong to it, apart from the status,
@@ -256,28 +202,28 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 
 	It("[CP-015] issues the etcd client certificate of the API server in the Secret <name>-apiserver-etcd-client, "+
 		"from the authority of the Etcd object, without changing the Etcd object", func() {
-		e := readyEtcd(ctx, namespace)
+		e := cptest.ReadyEtcd(ctx, namespace)
 		before, err := snapshotEtcd(ctx, e)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(before.Secrets).NotTo(BeEmpty())
 
 		from := time.Now()
 		harness.NewControlPlane(ctx, namespace, "first", e.Name, serviceCIDR)
-		etcdClient := harness.WaitForSecret(ctx, namespace, "first"+etcdClientSuffix)
+		etcdClient := harness.WaitForSecret(ctx, namespace, "first"+cptest.EtcdClientSuffix)
 		to := time.Now()
 
 		By("reading the certificate and its key")
-		certificate, key := keyPairOf(etcdClient)
+		certificate, key := cptest.KeyPairOf(etcdClient)
 		Expect(certificate.Subject.CommonName).To(Equal("kube-apiserver-etcd-client"))
 		// Valid for the time that ETCD-190 gives the client certificate of an Etcd object.
 		expectValidFor(certificate, from, to, etcdCertificateValidity)
 
 		By("verifying the certificate against the authority of the Etcd object")
 		authority := etcdAuthorityOf(ctx, e)
-		Expect(verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
+		Expect(cptest.Verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
 
 		By("comparing the key with those of the Etcd object, its client certificate included")
-		expectKeyNotElsewhere(ctx, namespace, "first"+etcdClientSuffix+"/"+corev1.TLSPrivateKeyKey, key)
+		expectKeyNotElsewhere(ctx, namespace, "first"+cptest.EtcdClientSuffix+"/"+corev1.TLSPrivateKeyKey, key)
 
 		By("making a TLS handshake with a server that accepts only clients of the etcd authority")
 		authorityPEM, authorityKeyPEM := etcdAuthorityKeyPairOf(ctx, e)
@@ -311,12 +257,12 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 		"certificate, and goes on within one minute without a change to the ControlPlane object", func() {
 		etcdName := "etcd-" + namespace // The name that harness.NewEtcd gives the Etcd object.
 		harness.NewControlPlane(ctx, namespace, "first", etcdName, serviceCIDR)
-		etcdClientName := "first" + etcdClientSuffix
-		noEtcdClient := func() (bool, error) { return secretExists(ctx, namespace, etcdClientName) }
+		etcdClientName := "first" + cptest.EtcdClientSuffix
+		noEtcdClient := func() (bool, error) { return cptest.SecretExists(ctx, namespace, etcdClientName) }
 
 		By("waiting while the Etcd object does not exist")
-		Eventually(availableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-			Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+		Eventually(cptest.AvailableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Should(cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 		By("creating the Secrets that do not wait for the Etcd object")
 		for _, suffix := range suffixes {
 			harness.WaitForSecret(ctx, namespace, "first"+suffix)
@@ -341,15 +287,15 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 			HaveField("CAPrivateKeyRef", Not(BeNil())),
 		))
 		Consistently(noEtcdClient, 5*time.Second, harness.Interval).Should(BeFalse())
-		Expect(availableOf(ctx, namespace, "first")()).
-			To(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+		Expect(cptest.AvailableOf(ctx, namespace, "first")()).
+			To(cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 
 		By("making the Etcd object ready")
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
-		waitForEtcdReady(ctx, e)
+		cptest.WaitForEtcdReady(ctx, e)
 		Eventually(noEtcdClient, time.Minute, harness.Interval).Should(BeTrue())
-		Expect(availableOf(ctx, namespace, "first")()).NotTo(
-			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+		Expect(cptest.AvailableOf(ctx, namespace, "first")()).NotTo(
+			cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 
 		By("checking that nothing changed the ControlPlane object")
 		var current kubernetesimalv1alpha1.ControlPlane
@@ -362,27 +308,27 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 
 	It("[CP-023] gives the etcd cluster to the ControlPlane object that was created first, and to the next one once "+
 		"it is gone", func() {
-		e := readyEtcd(ctx, namespace)
+		e := cptest.ReadyEtcd(ctx, namespace)
 
 		By("creating a control plane, and later one whose name comes first in byte order")
 		harness.NewControlPlane(ctx, namespace, "zeta", e.Name, serviceCIDR)
-		holderClient := harness.WaitForSecret(ctx, namespace, "zeta"+etcdClientSuffix)
+		holderClient := harness.WaitForSecret(ctx, namespace, "zeta"+cptest.EtcdClientSuffix)
 		// Creation times are in whole seconds.
 		time.Sleep(1100 * time.Millisecond)
 		harness.NewControlPlane(ctx, namespace, "alpha", e.Name, serviceCIDR)
 
 		By("reading the condition of the younger one")
-		Eventually(availableOf(ctx, namespace, "alpha"), harness.Timeout, harness.Interval).Should(And(
-			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
+		Eventually(cptest.AvailableOf(ctx, namespace, "alpha"), harness.Timeout, harness.Interval).Should(And(
+			cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
 			HaveField("Message", ContainSubstring("zeta")),
 		))
 		By("checking that the younger one gets no etcd client certificate and the older one is not affected")
 		Consistently(func() (bool, error) {
-			return secretExists(ctx, namespace, "alpha"+etcdClientSuffix)
+			return cptest.SecretExists(ctx, namespace, "alpha"+cptest.EtcdClientSuffix)
 		}, 5*time.Second, harness.Interval).Should(BeFalse())
-		Expect(harness.WaitForSecret(ctx, namespace, "zeta"+etcdClientSuffix).Data).To(Equal(holderClient.Data))
-		Expect(availableOf(ctx, namespace, "zeta")()).NotTo(
-			haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
+		Expect(harness.WaitForSecret(ctx, namespace, "zeta"+cptest.EtcdClientSuffix).Data).To(Equal(holderClient.Data))
+		Expect(cptest.AvailableOf(ctx, namespace, "zeta")()).NotTo(
+			cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
 
 		By("deleting the older one")
 		Expect(harness.K8sClient.Delete(ctx, &kubernetesimalv1alpha1.ControlPlane{
@@ -395,11 +341,11 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 		// The operator creates the Secret in the same pass as it writes the condition, but writes the condition at the
 		// end of the pass, so the test waits for both within the minute.
 		Eventually(func(g Gomega) {
-			exists, err := secretExists(ctx, namespace, "alpha"+etcdClientSuffix)
+			exists, err := cptest.SecretExists(ctx, namespace, "alpha"+cptest.EtcdClientSuffix)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(exists).To(BeTrue(), "the younger one has no etcd client certificate")
-			g.Expect(availableOf(ctx, namespace, "alpha")()).NotTo(
-				haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
+			g.Expect(cptest.AvailableOf(ctx, namespace, "alpha")()).NotTo(
+				cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse))
 		}, time.Minute, harness.Interval).Should(Succeed())
 	})
 
@@ -417,13 +363,13 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 				continue
 			}
 
-			Eventually(availableOf(ctx, ns, "zeta"), harness.Timeout, harness.Interval).Should(And(
-				haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
+			Eventually(cptest.AvailableOf(ctx, ns, "zeta"), harness.Timeout, harness.Interval).Should(And(
+				cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse),
 				HaveField("Message", ContainSubstring("alpha")),
 			))
 			// The Etcd object does not exist, so the one that has the etcd cluster waits for it.
-			Eventually(availableOf(ctx, ns, "alpha"), harness.Timeout, harness.Interval).
-				Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+			Eventually(cptest.AvailableOf(ctx, ns, "alpha"), harness.Timeout, harness.Interval).
+				Should(cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
 			return
 		}
 	})

@@ -35,6 +35,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -81,20 +82,20 @@ var _ = Describe("The renewal of the administrator's client certificate of a con
 
 	AfterEach(func() {
 		harness.ResetFakes()
-		release(ctx, namespace, "first")
+		cptest.Release(ctx, namespace, "first")
 	})
 
 	// expectRenewal moves the clock of the operator to the time that moveTo returns for the client certificate of a
 	// ready control plane, and checks that the certificate and its key are replaced as CP-054 says.
 	expectRenewal := func(moveTo func(old *x509.Certificate) time.Time) {
-		readyControlPlane(ctx, namespace, 2)
-		name := "first" + kubeconfigSuffix
+		cptest.ReadyControlPlane(ctx, namespace, 2)
+		name := "first" + cptest.KubeconfigSuffix
 		secret := harness.WaitForSecret(ctx, namespace, name)
-		server, authorityPEM, old := kubeconfigOf(secret)
-		authority, _ := keyPairOf(harness.GetSecret(ctx, namespace, "first-ca"))
-		deployments, err := deploymentsOf(ctx, namespace)()
+		server, authorityPEM, old := cptest.KubeconfigOf(secret)
+		authority, _ := cptest.KeyPairOf(harness.GetSecret(ctx, namespace, "first-ca"))
+		deployments, err := cptest.DeploymentsOf(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
-		others, err := secretsAndEndpointOf(ctx, namespace)()
+		others, err := cptest.SecretsAndEndpointOf(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 		delete(others, "Secret "+name)
 
@@ -113,7 +114,7 @@ var _ = Describe("The renewal of the administrator's client certificate of a con
 		Expect(renewed.UID).To(Equal(secret.UID), "the Secret was replaced instead of its contents")
 
 		By("checking the new certificate and its key as CP-052 describes them")
-		renewedServer, renewedAuthorityPEM, certificate := kubeconfigOf(renewed)
+		renewedServer, renewedAuthorityPEM, certificate := cptest.KubeconfigOf(renewed)
 		Expect(renewedServer).To(Equal(server))
 		Expect(renewedAuthorityPEM).To(Equal(authorityPEM))
 		Expect(certificate.Raw).NotTo(Equal(old.Raw))
@@ -128,15 +129,15 @@ var _ = Describe("The renewal of the administrator's client certificate of a con
 		Expect(certificate.NotAfter.Sub(certificate.NotBefore)).To(Equal(365 * day))
 
 		By("checking that nothing else of the control plane changes, and that the certificate is not replaced again")
-		Consistently(func() (map[string]deploymentSnapshot, error) {
+		Consistently(func() (map[string]cptest.DeploymentSnapshot, error) {
 			var current corev1.Secret
 			Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &current)).
 				To(Succeed())
 			Expect(bytes.Equal(current.Data["value"], renewed.Data["value"])).To(BeTrue(),
 				"the kubeconfig was replaced again")
-			return deploymentsOf(ctx, namespace)()
+			return cptest.DeploymentsOf(ctx, namespace)()
 		}, steadyWait, harness.Interval).Should(Equal(deployments))
-		after, err := secretsAndEndpointOf(ctx, namespace)()
+		after, err := cptest.SecretsAndEndpointOf(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 		delete(after, "Secret "+name)
 		Expect(after).To(Equal(others))

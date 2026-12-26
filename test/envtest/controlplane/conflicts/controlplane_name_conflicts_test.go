@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+package conflicts
 
 import (
 	"context"
@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -122,23 +123,6 @@ func ownedDeployments(ctx context.Context, namespace string) func() ([]string, e
 			}
 		}
 		return names, nil
-	}
-}
-
-// existing returns a function that returns the names of the Secrets of a namespace, out of names, that exist.
-func existing(ctx context.Context, namespace string, names []string) func() ([]string, error) {
-	return func() ([]string, error) {
-		var found []string
-		for _, name := range names {
-			ok, err := secretExists(ctx, namespace, name)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				found = append(found, name)
-			}
-		}
-		return found, nil
 	}
 }
 
@@ -290,12 +274,12 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 		secretCase("-sa"),
 		secretCase("-apiserver-tls"),
 		secretCase("-front-proxy-client"),
-		secretCase(etcdClientSuffix),
+		secretCase(cptest.EtcdClientSuffix),
 		secretCase("-controller-manager"),
 		secretCase("-scheduler"),
 		secretCase("-apiserver-kubelet-client"),
 		secretCase("-konnectivity-server"),
-		secretCase(kubeconfigSuffix),
+		secretCase(cptest.KubeconfigSuffix),
 		// The egress configuration of the API server is one of the objects that run the components (CP-171), which
 		// the specification counts among the objects with expected names without naming them.
 		secretCase("-egress-selector"),
@@ -304,9 +288,9 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 			needing: []string{"first-kubeconfig"},
 		},
 	}
-	for _, c := range components {
+	for _, c := range cptest.Components {
 		cases = append(cases, conflictCase{
-			object: func(namespace string) *foreignObject { return foreignDeployment(namespace, "first"+c.suffix) },
+			object: func(namespace string) *foreignObject { return foreignDeployment(namespace, "first"+c.Suffix) },
 		})
 	}
 
@@ -324,7 +308,7 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 
 		It(fmt.Sprintf("[CP-100] [CP-101] [CP-102] [CP-103]%s leaves %s alone while it is not owned, reports it, and "+
 			"continues once it is gone", claims, description), func() {
-			e := readyEtcd(ctx, namespace)
+			e := cptest.ReadyEtcd(ctx, namespace)
 			foreign := c.object(namespace)
 			before := foreign.create(ctx)
 			if foreign.kind == "Deployment" {
@@ -334,10 +318,10 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 				Expect(err).NotTo(HaveOccurred())
 			}
 			name := foreign.obj.GetName()
-			harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
+			harness.NewControlPlane(ctx, namespace, "first", e.Name, cptest.StatusServiceCIDR)
 
 			By("reporting the object in the condition NameConflict and in an event")
-			Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, name)))
 			Eventually(nameConflictEvents(ctx, namespace), harness.Timeout, harness.Interval).
 				Should(ContainElement(naming(foreign.kind, name)))
@@ -345,27 +329,27 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 			By("leaving the object as it is, and starting no replica")
 			Consistently(foreign.state(ctx), noProgressFor, harness.Interval).Should(Equal(before))
 			Expect(ownedDeployments(ctx, namespace)()).To(BeEmpty())
-			Expect(existing(ctx, namespace, c.needing)()).To(BeEmpty())
-			status, err := statusOf(ctx, namespace, "first")()
+			Expect(cptest.Existing(ctx, namespace, c.needing)()).To(BeEmpty())
+			status, err := cptest.StatusOf(ctx, namespace, "first")()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(status.ReadyReplicas).To(BeZero())
 			Expect(status).To(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, name)))
 			if foreign.kind == "Service" {
-				Expect(endpointOf(ctx, namespace)()).To(BeNil())
+				Expect(cptest.EndpointOf(ctx, namespace)()).To(BeNil())
 			}
-			if name == "first"+kubeconfigSuffix {
+			if name == "first"+cptest.KubeconfigSuffix {
 				// The operator does not ask the API server with credentials from the object.
-				Expect(harness.APIServers.CallsTo(harness.APIServerMethodReady, serverOf(namespace))).
+				Expect(harness.APIServers.CallsTo(harness.APIServerMethodReady, cptest.ServerOf(namespace))).
 					To(BeEmpty())
 			}
 
 			By("creating an object of its own in its place once it is gone, and going on")
 			foreign.remove(ctx)
-			cp, err := controlPlaneOf(ctx, namespace, "first")()
+			cp, err := cptest.ControlPlaneOf(ctx, namespace, "first")()
 			Expect(err).NotTo(HaveOccurred())
 			Eventually(foreign.controller(ctx), conflictSettledWithin, harness.Interval).Should(Equal(cp.UID))
 			Eventually(ownedDeployments(ctx, namespace), conflictSettledWithin, harness.Interval).Should(HaveLen(3))
-			Eventually(statusOf(ctx, namespace, "first"), conflictSettledWithin, harness.Interval).
+			Eventually(cptest.StatusOf(ctx, namespace, "first"), conflictSettledWithin, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionFalse, Not(BeEmpty())))
 		})
 
@@ -373,68 +357,69 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 			"deleted", claims, description), func() {
 			foreign := c.object(namespace)
 			before := foreign.create(ctx)
-			harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, statusServiceCIDR)
-			Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, cptest.StatusServiceCIDR)
+			Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
 
-			deleteControlPlane(ctx, namespace)
-			Eventually(stateOf(ctx, firstControlPlane(namespace)), harness.Timeout, harness.Interval).
-				Should(Equal(absent))
+			cptest.DeleteControlPlane(ctx, namespace)
+			Eventually(cptest.StateOf(ctx, cptest.FirstControlPlane(namespace)), harness.Timeout, harness.Interval).
+				Should(Equal(cptest.Absent))
 			Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
 		})
 	}
 
 	It("[CP-101] [CP-102] changes no replica that runs, and does not count the replicas of a Deployment that it "+
 		"does not own", func() {
-		readyControlPlane(ctx, namespace, 1)
-		before, err := deploymentsOf(ctx, namespace)()
+		cptest.ReadyControlPlane(ctx, namespace, 1)
+		before, err := cptest.DeploymentsOf(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 
 		By("replacing the Deployment of the scheduler by one that the operator does not own")
 		// The operator's writes of Deployments fail meanwhile, so that it cannot create its own again before the
 		// test's is there.
 		harness.Writes.Fail(namespace, "Deployment")
-		Expect(harness.K8sClient.Delete(ctx, deploymentNamed(namespace, "first-scheduler"),
+		Expect(harness.K8sClient.Delete(ctx, cptest.DeploymentNamed(namespace, "first-scheduler"),
 			client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
-		Eventually(stateOf(ctx, deploymentNamed(namespace, "first-scheduler")), harness.Timeout, harness.Interval).
-			Should(Equal(absent))
+		Eventually(cptest.StateOf(ctx, cptest.DeploymentNamed(namespace, "first-scheduler")),
+			harness.Timeout, harness.Interval).
+			Should(Equal(cptest.Absent))
 		foreign := foreignDeployment(namespace, "first-scheduler")
 		foreign.create(ctx)
 		harness.Writes.Reset()
 		setForeignReady(ctx, foreign)
 
-		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+		Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 			Should(haveNameConflict(metav1.ConditionTrue, naming("Deployment", "first-scheduler")))
 
 		By("not counting its ready replica")
-		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+		Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 			Should(HaveField("ReadyReplicas", BeZero()))
 
 		By("changing no replica of the other components when spec.replicas changes")
-		setReplicas(ctx, namespace, 2)
-		Consistently(func() (map[string]deploymentSnapshot, error) {
-			snapshots := map[string]deploymentSnapshot{}
-			for _, c := range components[:2] {
+		cptest.SetReplicas(ctx, namespace, 2)
+		Consistently(func() (map[string]cptest.DeploymentSnapshot, error) {
+			snapshots := map[string]cptest.DeploymentSnapshot{}
+			for _, c := range cptest.Components[:2] {
 				var deployment appsv1.Deployment
 				if err := harness.K8sClient.Get(ctx, types.NamespacedName{
-					Namespace: namespace, Name: "first" + c.suffix,
+					Namespace: namespace, Name: "first" + c.Suffix,
 				}, &deployment); err != nil {
 					return nil, err
 				}
-				snapshots[c.suffix] = deploymentSnapshot{
+				snapshots[c.Suffix] = cptest.DeploymentSnapshot{
 					UID: deployment.UID, Generation: deployment.Generation, Spec: deployment.Spec,
 				}
 			}
 			return snapshots, nil
-		}, noProgressFor, harness.Interval).Should(Equal(map[string]deploymentSnapshot{
+		}, noProgressFor, harness.Interval).Should(Equal(map[string]cptest.DeploymentSnapshot{
 			"-apiserver":          before["-apiserver"],
 			"-controller-manager": before["-controller-manager"],
 		}))
-		Expect(statusOf(ctx, namespace, "first")()).To(HaveField("ReadyReplicas", BeZero()))
+		Expect(cptest.StatusOf(ctx, namespace, "first")()).To(HaveField("ReadyReplicas", BeZero()))
 
 		By("going on once it is gone")
 		foreign.remove(ctx)
-		Eventually(replicasOf(ctx, namespace, "first-apiserver"), conflictSettledWithin, harness.Interval).
+		Eventually(cptest.ReplicasOf(ctx, namespace, "first-apiserver"), conflictSettledWithin, harness.Interval).
 			Should(HaveValue(Equal(int32(2))))
 		Eventually(ownedDeployments(ctx, namespace), conflictSettledWithin, harness.Interval).Should(HaveLen(3))
 	})
@@ -444,9 +429,9 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 		first.create(ctx)
 		second := foreignSecret(namespace, "first-sa")
 		second.create(ctx)
-		harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, statusServiceCIDR)
+		harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, cptest.StatusServiceCIDR)
 
-		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+		Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 			Should(haveNameConflict(metav1.ConditionTrue, naming("Secret", "first-ca")))
 		Eventually(nameConflictEvents(ctx, namespace), harness.Timeout, harness.Interval).
 			Should(ConsistOf(naming("Secret", "first-ca")))
@@ -456,7 +441,7 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 
 		By("naming the second object once the first is gone")
 		first.remove(ctx)
-		Eventually(statusOf(ctx, namespace, "first"), conflictSettledWithin, harness.Interval).
+		Eventually(cptest.StatusOf(ctx, namespace, "first"), conflictSettledWithin, harness.Interval).
 			Should(haveNameConflict(metav1.ConditionTrue, naming("Secret", "first-sa")))
 		Eventually(nameConflictEvents(ctx, namespace), harness.Timeout, harness.Interval).Should(ConsistOf(
 			naming("Secret", "first-ca"),
@@ -466,8 +451,8 @@ var _ = Describe("Objects with expected names of a control plane that the operat
 	})
 
 	It("[CP-103] has no condition NameConflict when no object is in the way", func() {
-		readyControlPlane(ctx, namespace, 1)
-		Consistently(statusOf(ctx, namespace, "first"), 5*time.Second, harness.Interval).Should(haveNoNameConflict())
+		cptest.ReadyControlPlane(ctx, namespace, 1)
+		Consistently(cptest.StatusOf(ctx, namespace, "first"), 5*time.Second, harness.Interval).Should(haveNoNameConflict())
 		Expect(nameConflictEvents(ctx, namespace)()).To(BeEmpty())
 	})
 })

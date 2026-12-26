@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+package joining
 
 import (
 	"context"
@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -69,26 +70,14 @@ func containerNamed(template *corev1.PodTemplateSpec, name string) *corev1.Conta
 	return nil
 }
 
-// component is a component of a control plane, by the suffix of the name of its Deployment and its container.
-type component struct {
-	suffix, container string
-}
-
-// components are the three components of a control plane.
-var components = []component{
-	{suffix: "-apiserver", container: "kube-apiserver"},
-	{suffix: "-controller-manager", container: "kube-controller-manager"},
-	{suffix: "-scheduler", container: "kube-scheduler"},
-}
-
 // expectKubeconfigs checks that the flags --kubeconfig, --authentication-kubeconfig, and --authorization-kubeconfig
 // of a container all name the key value of a Secret.
 func expectKubeconfigs(template *corev1.PodTemplateSpec, container *corev1.Container, secret string) {
-	flags := flagsOf(container)
+	flags := cptest.FlagsOf(container)
 	for _, flag := range []string{"kubeconfig", "authentication-kubeconfig", "authorization-kubeconfig"} {
 		ExpectWithOffset(1, flags).To(HaveKey(flag))
-		ExpectWithOffset(1, fileSource(template, container, flags[flag])).
-			To(Equal(projectedKey{Secret: secret, Key: "value"}), "--%s", flag)
+		ExpectWithOffset(1, cptest.FileSource(template, container, flags[flag])).
+			To(Equal(cptest.ProjectedKey{Secret: secret, Key: "value"}), "--%s", flag)
 	}
 }
 
@@ -110,15 +99,15 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 
 	It("starts neither while the Etcd object does not exist", func() {
 		harness.NewControlPlane(ctx, namespace, "first", "etcd-"+namespace, "10.96.0.0/16")
-		Eventually(availableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-			Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
-		for _, c := range components {
+		Eventually(cptest.AvailableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Should(cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+		for _, c := range cptest.Components {
 			var deployment appsv1.Deployment
 			Consistently(func() bool {
 				err := harness.K8sClient.Get(
-					ctx, types.NamespacedName{Namespace: namespace, Name: "first" + c.suffix}, &deployment)
+					ctx, types.NamespacedName{Namespace: namespace, Name: "first" + c.Suffix}, &deployment)
 				return err == nil
-			}, "2s", harness.Interval).Should(BeFalse(), "the Deployment first%s exists", c.suffix)
+			}, "2s", harness.Interval).Should(BeFalse(), "the Deployment first%s exists", c.Suffix)
 		}
 	})
 
@@ -126,7 +115,7 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 		var cp *kubernetesimalv1alpha1.ControlPlane
 
 		BeforeEach(func() {
-			e := readyEtcd(ctx, namespace)
+			e := cptest.ReadyEtcd(ctx, namespace)
 			cp = harness.NewControlPlane(ctx, namespace, "first", e.Name, "10.96.0.0/16")
 		})
 
@@ -143,10 +132,10 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 			expectKubeconfigs(template, container, "first-controller-manager")
 
 			By("following the root certificate to the cluster authority, of which only the certificate is mounted")
-			flags := flagsOf(container)
+			flags := cptest.FlagsOf(container)
 			Expect(flags).To(HaveKey("root-ca-file"))
-			root, projected := secretFile(template, container, flags["root-ca-file"])
-			Expect(root).To(Equal(projectedKey{Secret: "first-ca", Key: corev1.TLSCertKey}))
+			root, projected := cptest.SecretFile(template, container, flags["root-ca-file"])
+			Expect(root).To(Equal(cptest.ProjectedKey{Secret: "first-ca", Key: corev1.TLSCertKey}))
 			Expect(projected).To(ConsistOf(corev1.TLSCertKey))
 
 			By("reading the flags of leader election")
@@ -159,7 +148,7 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 		It("[CP-114] runs the controller manager so that it gives every node a /24 of spec.podCIDR, outside "+
 			"spec.serviceCIDR", func() {
 			deployment := componentDeployment(ctx, namespace, "-controller-manager")
-			flags := flagsOf(containerNamed(&deployment.Spec.Template, "kube-controller-manager"))
+			flags := cptest.FlagsOf(containerNamed(&deployment.Spec.Template, "kube-controller-manager"))
 			Expect(flags).To(HaveKeyWithValue("allocate-node-cidrs", "true"))
 			Expect(flags).To(HaveKeyWithValue("cluster-cidr", harness.ControlPlanePodCIDR))
 			Expect(flags).To(HaveKeyWithValue("node-cidr-mask-size", "24"))
@@ -180,7 +169,7 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 			expectKubeconfigs(template, container, "first-scheduler")
 
 			By("reading the flags of leader election")
-			flags := flagsOf(container)
+			flags := cptest.FlagsOf(container)
 			Expect(flags).To(HaveKeyWithValue("leader-elect", "true"))
 			Expect(flags).NotTo(HaveKey("leader-elect-resource-name"))
 			Expect(flags).NotTo(HaveKey("leader-elect-resource-namespace"))
@@ -199,25 +188,25 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 			}, harness.Timeout, harness.Interval).Should(Succeed())
 
 			templates := map[string]*corev1.PodTemplateSpec{}
-			for _, c := range components {
+			for _, c := range cptest.Components {
 				Eventually(func() (*int32, error) {
 					var deployment appsv1.Deployment
 					err := harness.K8sClient.Get(
-						ctx, types.NamespacedName{Namespace: namespace, Name: "first" + c.suffix}, &deployment)
-					templates[c.suffix] = &deployment.Spec.Template
+						ctx, types.NamespacedName{Namespace: namespace, Name: "first" + c.Suffix}, &deployment)
+					templates[c.Suffix] = &deployment.Spec.Template
 					return deployment.Spec.Replicas, err
-				}, harness.Timeout, harness.Interval).Should(HaveValue(Equal(int32(3))), "first%s", c.suffix)
+				}, harness.Timeout, harness.Interval).Should(HaveValue(Equal(int32(3))), "first%s", c.Suffix)
 			}
 
-			for _, c := range components {
-				template := templates[c.suffix]
+			for _, c := range cptest.Components {
+				template := templates[c.Suffix]
 				own := labels.Set(template.Labels)
 
-				By("reading the preference of " + c.container + " for nodes without another of its replicas")
-				Expect(template.Spec.Affinity).NotTo(BeNil(), c.suffix)
-				Expect(template.Spec.Affinity.PodAntiAffinity).NotTo(BeNil(), c.suffix)
+				By("reading the preference of " + c.Container + " for nodes without another of its replicas")
+				Expect(template.Spec.Affinity).NotTo(BeNil(), c.Suffix)
+				Expect(template.Spec.Affinity.PodAntiAffinity).NotTo(BeNil(), c.Suffix)
 				terms := template.Spec.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution
-				Expect(terms).NotTo(BeEmpty(), c.suffix)
+				Expect(terms).NotTo(BeEmpty(), c.Suffix)
 				spread := false
 				for _, term := range terms {
 					if term.PodAffinityTerm.TopologyKey != corev1.LabelHostname || term.Weight <= 0 ||
@@ -231,32 +220,32 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 					}
 					// The term is about the replicas of this component only.
 					others := true
-					for _, other := range components {
-						if other != c && selector.Matches(labels.Set(templates[other.suffix].Labels)) {
+					for _, other := range cptest.Components {
+						if other != c && selector.Matches(labels.Set(templates[other.Suffix].Labels)) {
 							others = false
 						}
 					}
 					spread = spread || others
 				}
 				Expect(spread).To(BeTrue(), "%s has no preferred anti-affinity on the host name for its own replicas",
-					c.suffix)
+					c.Suffix)
 
-				By("checking that nothing in the template of " + c.container + " keeps a replica from running " +
+				By("checking that nothing in the template of " + c.Container + " keeps a replica from running " +
 					"next to another")
 				Expect(template.Spec.Affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution).
-					To(BeEmpty(), c.suffix)
+					To(BeEmpty(), c.Suffix)
 				if template.Spec.Affinity.NodeAffinity != nil {
 					Expect(template.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution).
-						To(BeNil(), c.suffix)
+						To(BeNil(), c.Suffix)
 				}
-				Expect(template.Spec.NodeSelector).To(BeEmpty(), c.suffix)
-				Expect(template.Spec.NodeName).To(BeEmpty(), c.suffix)
+				Expect(template.Spec.NodeSelector).To(BeEmpty(), c.Suffix)
+				Expect(template.Spec.NodeName).To(BeEmpty(), c.Suffix)
 				for _, constraint := range template.Spec.TopologySpreadConstraints {
-					Expect(constraint.WhenUnsatisfiable).To(Equal(corev1.ScheduleAnyway), c.suffix)
+					Expect(constraint.WhenUnsatisfiable).To(Equal(corev1.ScheduleAnyway), c.Suffix)
 				}
 				for _, container := range template.Spec.Containers {
 					for _, port := range container.Ports {
-						Expect(port.HostPort).To(BeZero(), "%s uses a port of the node", c.suffix)
+						Expect(port.HostPort).To(BeZero(), "%s uses a port of the node", c.Suffix)
 					}
 				}
 			}

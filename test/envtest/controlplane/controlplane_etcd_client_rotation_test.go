@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -87,21 +88,21 @@ var _ = Describe("The etcd client certificate of the API server of a control pla
 
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
-		waitForEtcdReady(ctx, e)
-		harness.NewControlPlane(ctx, namespace, "first", e.Name, statusServiceCIDR)
-		setReplicas(ctx, namespace, 1)
-		for _, c := range components {
-			Eventually(replicasOf(ctx, namespace, "first"+c.suffix), harness.Timeout, harness.Interval).
-				Should(HaveValue(Equal(int32(1))), "first%s", c.suffix)
-			setReadyReplicas(ctx, namespace, "first"+c.suffix, 1)
+		cptest.WaitForEtcdReady(ctx, e)
+		harness.NewControlPlane(ctx, namespace, "first", e.Name, cptest.StatusServiceCIDR)
+		cptest.SetReplicas(ctx, namespace, 1)
+		for _, c := range cptest.Components {
+			Eventually(cptest.ReplicasOf(ctx, namespace, "first"+c.Suffix), harness.Timeout, harness.Interval).
+				Should(HaveValue(Equal(int32(1))), "first%s", c.Suffix)
+			cptest.SetReadyReplicas(ctx, namespace, "first"+c.Suffix, 1)
 		}
-		answer(ctx, namespace)
-		Eventually(statusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(
-			haveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady))
+		cptest.Answer(ctx, namespace)
+		Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(
+			cptest.HaveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady))
 
-		name := "first" + etcdClientSuffix
+		name := "first" + cptest.EtcdClientSuffix
 		authority := etcdAuthorityOf(ctx, e)
-		deployments, err := deploymentsOf(ctx, namespace)()
+		deployments, err := cptest.DeploymentsOf(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 		others := map[string]map[string][]byte{}
 		for _, suffix := range suffixes {
@@ -111,7 +112,7 @@ var _ = Describe("The etcd client certificate of the API server of a control pla
 		// expectReplaced waits for the certificate in the Secret to be replaced within one minute after the one
 		// that it holds now becomes due, and checks the new one.
 		expectReplaced := func(old *corev1.Secret) *corev1.Secret {
-			oldCertificate, oldKey := keyPairOf(old)
+			oldCertificate, oldKey := cptest.KeyPairOf(old)
 			ExpectWithOffset(1, oldCertificate.NotAfter.Sub(oldCertificate.NotBefore)).
 				To(Equal(etcdCertificateBackdate+validity),
 					"the certificate is not valid for the validity that the operator is given")
@@ -128,9 +129,9 @@ var _ = Describe("The etcd client certificate of the API server of a control pla
 			By("checking the new certificate and its private key as CP-015 says")
 			ExpectWithOffset(1, replaced.UID).To(Equal(old.UID), "the Secret was replaced instead of its contents")
 			ExpectWithOffset(1, replaced.Type).To(Equal(corev1.SecretTypeTLS))
-			certificate, key := keyPairOf(&replaced)
+			certificate, key := cptest.KeyPairOf(&replaced)
 			ExpectWithOffset(1, certificate.Subject.CommonName).To(Equal("kube-apiserver-etcd-client"))
-			ExpectWithOffset(1, verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
+			ExpectWithOffset(1, cptest.Verify(certificate, authority, x509.ExtKeyUsageClientAuth, "")).To(Succeed())
 			ExpectWithOffset(1, certificate.SerialNumber).NotTo(Equal(oldCertificate.SerialNumber))
 			ExpectWithOffset(1, key.Public()).NotTo(Equal(oldKey.Public()), "the private key was not replaced")
 			expectValidFor(certificate, dueAt, observed, validity)
@@ -151,7 +152,7 @@ var _ = Describe("The etcd client certificate of the API server of a control pla
 			"the Etcd object became ready again")
 
 		By("checking that the Deployments of the components and the other Secrets did not change")
-		Expect(deploymentsOf(ctx, namespace)()).To(Equal(deployments))
+		Expect(cptest.DeploymentsOf(ctx, namespace)()).To(Equal(deployments))
 		for secret, data := range others {
 			Expect(harness.GetSecret(ctx, namespace, secret).Data).To(Equal(data), secret)
 		}

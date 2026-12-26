@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package controlplane
+package joining
 
 import (
 	"context"
@@ -47,6 +47,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/controlplane/cptest"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
 
@@ -213,7 +214,7 @@ func deleteObjectsForJoining(ctx context.Context) {
 // servedControlPlane creates a ready Etcd object and the ControlPlane object "first" with the service network
 // joiningServiceCIDR, and serves its workload cluster.
 func servedControlPlane(ctx context.Context, namespace string) {
-	e := readyEtcd(ctx, namespace)
+	e := cptest.ReadyEtcd(ctx, namespace)
 	harness.NewControlPlane(ctx, namespace, "first", e.Name, joiningServiceCIDR)
 	harness.WorkloadClusters.Serve(namespace, "first")
 }
@@ -221,10 +222,10 @@ func servedControlPlane(ctx context.Context, namespace string) {
 // makeAvailable makes the API server of "first" answer, waits until the condition Available is True, and returns
 // when it became True.
 func makeAvailable(ctx context.Context, namespace string) time.Time {
-	answer(ctx, namespace)
+	cptest.Answer(ctx, namespace)
 	var since time.Time
 	EventuallyWithOffset(1, func() (bool, error) {
-		condition, err := availableOf(ctx, namespace, "first")()
+		condition, err := cptest.AvailableOf(ctx, namespace, "first")()
 		if err != nil || condition == nil || condition.Status != metav1.ConditionTrue {
 			return false, err
 		}
@@ -668,11 +669,11 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			Expect(err).NotTo(HaveOccurred())
 
 			By("holding the ControlPlane object, so that it stays while it is deleted")
-			setFinalizer(ctx, firstControlPlane(namespace), true)
+			cptest.SetFinalizer(ctx, cptest.FirstControlPlane(namespace), true)
 			DeferCleanup(func() {
-				cp := firstControlPlane(namespace)
+				cp := cptest.FirstControlPlane(namespace)
 				if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cp), cp); err == nil {
-					setFinalizer(ctx, cp, false)
+					cptest.SetFinalizer(ctx, cp, false)
 				}
 			})
 
@@ -689,9 +690,9 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 
 			By("deleting the ControlPlane object")
 			deletedAt := time.Now()
-			deleteControlPlane(ctx, namespace)
-			Eventually(availableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-				Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonDeleting))
+			cptest.DeleteControlPlane(ctx, namespace)
+			Eventually(cptest.AvailableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+				Should(cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonDeleting))
 			Consistently(func() []harness.WorkloadCall {
 				var calls []harness.WorkloadCall
 				for _, call := range harness.WorkloadClusters.CallsFor(namespace, "first") {
@@ -703,9 +704,9 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			}, passInterval, harness.Interval).Should(BeEmpty())
 
 			By("letting the deletion complete while every call to the workload cluster fails")
-			setFinalizer(ctx, firstControlPlane(namespace), false)
-			Eventually(stateOf(ctx, firstControlPlane(namespace)), harness.Timeout, harness.Interval).
-				Should(Equal(absent))
+			cptest.SetFinalizer(ctx, cptest.FirstControlPlane(namespace), false)
+			Eventually(cptest.StateOf(ctx, cptest.FirstControlPlane(namespace)), harness.Timeout, harness.Interval).
+				Should(Equal(cptest.Absent))
 			for _, call := range harness.WorkloadClusters.CallsFor(namespace, "first") {
 				Expect(call.At.After(deletedAt)).To(BeFalse(), "the operator made the call %+v while the "+
 					"ControlPlane object was deleted", call)
@@ -717,10 +718,10 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 	It("[CP-154] writes nothing into the workload cluster while the control plane is not Available, and writes the "+
 		"objects for joining within one minute after it becomes Available for the first time", func() {
 		servedControlPlane(ctx, namespace)
-		server := serverOf(namespace)
+		server := cptest.ServerOf(namespace)
 
 		By("not answering as the API server")
-		waitForCalls(harness.APIServerMethodReady, server, 1)
+		cptest.WaitForCalls(harness.APIServerMethodReady, server, 1)
 		Consistently(func() []harness.WorkloadCall { return harness.WorkloadClusters.CallsFor(namespace, "first") },
 			passInterval, harness.Interval).Should(BeEmpty())
 		Expect(existingObjectsForJoining(ctx)()).To(BeEmpty())
@@ -733,12 +734,12 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 
 		By("not answering any more")
 		harness.APIServers.AnswerReady(nil)
-		Eventually(availableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-			Should(haveFalse(kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady))
+		Eventually(cptest.AvailableOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Should(cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady))
 		calls := len(harness.WorkloadClusters.CallsFor(namespace, "first"))
 		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "kubelet-config"}}
 		Expect(workload().Delete(ctx, cm)).To(Succeed())
-		waitForCalls(harness.APIServerMethodReady, server, len(harness.APIServers.CallsTo(
+		cptest.WaitForCalls(harness.APIServerMethodReady, server, len(harness.APIServers.CallsTo(
 			harness.APIServerMethodReady, server)))
 		Consistently(func() int { return len(harness.WorkloadClusters.CallsFor(namespace, "first")) },
 			passInterval, harness.Interval).Should(Equal(calls))
