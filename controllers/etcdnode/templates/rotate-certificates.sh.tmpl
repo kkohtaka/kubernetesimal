@@ -1,0 +1,35 @@
+{{ define "rotate-certificates.sh.tmpl" -}}
+#!/usr/bin/env bash
+#
+# Replaces the serving and peer certificates of an etcd member, and their private keys, in /etc/etcd/pki (ETCD-193).
+# It writes nothing else and restarts nothing: etcd reads the files again for every new connection (ETCD-194).
+set -euo pipefail
+root="${KUBERNETESIMAL_SETUP_ROOT:-}"
+pki="${root}/etc/etcd/pki"
+# The files are replaced only where etcd reads them, which the setup or etcdadm put there.
+for f in server.crt server.key peer.crt peer.key; do
+  [ -f "${pki}/${f}" ] || { echo "${pki}/${f} does not exist" >&2; exit 3; }
+done
+tmp=""
+trap 'if [ -n "${tmp}" ]; then rm -f "${tmp}"; fi' EXIT
+# put NAME MODE: writes the base64 on the standard input next to the target, then renames it into place, so that etcd
+# never reads half a file.
+put() {
+  tmp=$(mktemp "${pki}/.$1.XXXXXX")
+  base64 -d > "${tmp}"
+  chmod "$2" "${tmp}"
+  if [ -z "${root}" ]; then
+    chown root:root "${tmp}"
+  fi
+  mv -f "${tmp}" "${pki}/$1"
+  tmp=""
+}
+{{- range .Files }}
+put {{ .Name }} {{ .Mode }} <<'KUBERNETESIMAL_FILE'
+{{ .Content }}
+KUBERNETESIMAL_FILE
+{{- end }}
+if command -v restorecon >/dev/null; then
+  restorecon "${pki}"/*
+fi
+{{ end }}

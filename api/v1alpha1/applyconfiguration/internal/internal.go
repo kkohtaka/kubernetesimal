@@ -359,6 +359,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: initialization
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodeInitializationStatus
+    - name: installedCertificateSerial
+      type:
+        scalar: string
     - name: memberID
       type:
         scalar: string
