@@ -259,6 +259,18 @@ func TestRunnerReportsACommandThatFails(t *testing.T) {
 	assert.Equal(t, []string{"false"}, commands)
 }
 
+func TestRunnerReportsTheExitStatusOfACommandThatFails(t *testing.T) {
+	privateKey, publicKey := newKeyPair(t)
+	s := startServer(t, publicKey, 3)
+
+	err := kssh.NewRunner().Run(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "false", nil)
+	require.Error(t, err)
+	// The setup of an etcd member tells the exit status 3 apart (ETCD-177).
+	var exited interface{ ExitStatus() int }
+	require.True(t, errors.As(err, &exited), "the error does not carry the exit status: %v", err)
+	assert.Equal(t, 3, exited.ExitStatus())
+}
+
 func TestRunnerReportsAMachineThatDoesNotAnswer(t *testing.T) {
 	privateKey, _ := newKeyPair(t)
 

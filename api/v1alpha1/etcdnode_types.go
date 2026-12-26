@@ -30,6 +30,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 type EtcdNodeTemplateSpec struct {
@@ -102,6 +103,14 @@ type EtcdNodeStatus struct {
 	// DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.
 	// +optional
 	DataDiskRef *corev1.LocalObjectReference `json:"dataDiskRef,omitempty"`
+	// MemberID is the identifier of the entry of the etcd node in the member list of its cluster, in hexadecimal, as
+	// etcdctl prints it. It is recorded once the entry exists.
+	// +optional
+	MemberID string `json:"memberID,omitempty"`
+	// ProvisionedVirtualMachineInstanceUID is the UID of the VirtualMachineInstance that the etcd node was last set up
+	// in. A VirtualMachineInstance of another UID is one that was created again after the etcd node was set up.
+	// +optional
+	ProvisionedVirtualMachineInstanceUID types.UID `json:"provisionedVirtualMachineInstanceUID,omitempty"`
 
 	// Initialization records what has happened to the etcd node at least once.
 	//+optional
