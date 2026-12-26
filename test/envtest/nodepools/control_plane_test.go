@@ -127,12 +127,26 @@ var _ = Describe("Waiting for the control plane", func() {
 		Eventually(poolStatus(ctx, unavailable), within, harness.Interval).Should(
 			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable, ContainSubstring(controlPlaneName)))
 
-		// A third node pool has its virtual machines, but none of them ever becomes a ready node, as when the
-		// virtual machines do not answer. The check of the virtual machines themselves comes with the join (#525).
+		// A third node pool has its virtual machines, which accept a connection and never finish a command, so that
+		// the check of their image never ends. The Node objects of its nodes are ready, so that only the check holds
+		// them back.
 		silent := harness.NewNamespace(ctx)
 		availableControlPlane(ctx, silent)
 		stuck := newPool(ctx, silent, 2, containerDisk(nodeImage))
-		waitForMachines(ctx, stuck, 2)
+		harness.Machines.Hang(func(call harness.CommandCall) bool {
+			addresses, err := nodeAddresses(ctx, stuck)
+			if err != nil {
+				return false
+			}
+			_, ok := addresses[call.Address]
+			return ok
+		})
+		stuckNodes := waitForMachines(ctx, stuck, 2)
+		markReady(ctx, stuckNodes...)
+		for _, name := range stuckNodes {
+			Eventually(countCalls(ctx, stuck, name, isImageCheck), within, harness.Interval).Should(
+				BeNumerically(">=", 1), "the operator did not try to check the virtual machine of %s", name)
+		}
 		Eventually(poolStatus(ctx, stuck), within, harness.Interval).Should(
 			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(BeEmpty())))
 

@@ -23,13 +23,16 @@ SOFTWARE.
 */
 
 // Package workernode holds the controller of WorkerNode objects: one node of a node pool, docs/specs/nodepool/spec.md.
-// It creates the SSH host key, the cloud-init data, and the virtual machine of a node, and reports whether the Node
-// object of the node in the workload cluster is ready. The check of the image and the join come with issue #525.
+// It creates the SSH host key, the cloud-init data, and the virtual machine of a node, checks the image of the node in
+// its virtual machine over SSH, joins the node to the workload cluster with kubeadm join and a bootstrap token, and
+// reports whether the node is ready: whether it passed the check and the Node object of the node in the workload
+// cluster is ready.
 package workernode
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -50,6 +53,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/conditions"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
+	"github.com/kkohtaka/kubernetesimal/controllers/internal/guest"
 	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -74,12 +78,32 @@ const (
 	adminKubeconfigSuffix = "-kubeconfig"
 )
 
+// CommandRunner runs a command in the virtual machine of a node, with stdin as its standard input. user is the user
+// that it logs in as, privateKey the key that it logs in with, and hostKey the public host key, as a line of an
+// authorized_keys file, that the SSH server of the machine has to prove that it holds before anything is sent to it.
+// It returns an ssh.HostKeyError when the server does not, an ssh.ConnectError when it cannot connect otherwise, and
+// an ssh.CommandError when the command ran and failed. ssh.Runner is the implementation that main.go uses.
+type CommandRunner interface {
+	Run(
+		ctx context.Context,
+		user string,
+		privateKey, hostKey []byte,
+		address string,
+		port int,
+		command string,
+		stdin io.Reader,
+	) error
+}
+
 // Reconciler reconciles a WorkerNode object.
 type Reconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
 	Tracer trace.Tracer
+
+	// CommandRunner is how the reconciler reaches the virtual machines of the nodes.
+	CommandRunner CommandRunner
 
 	// WorkloadClients gives the clients of the workload clusters, in which the reconciler reads the Node objects.
 	WorkloadClients workloadclient.Interface
@@ -159,10 +183,79 @@ func (r *Reconciler) doReconcile(
 	// Every object of the node up to its virtual machine is its own.
 	status = status.WithNameConflict(node.Generation, "")
 
-	if err := r.reconcileReadiness(ctx, node, status); err != nil {
+	cp, state, err := nodepool.GetControlPlane(ctx, r.Client, node.Namespace, node.Spec.ControlPlaneRef.Name)
+	if err != nil {
 		return status, err
 	}
-	return status, errors.NewRequeueError("polling the Node object").WithDelay(pollInterval)
+	if cp == nil {
+		// The check needs the version of the control plane. The watch of the NodePool object does not reach the
+		// node, so it looks again after a while.
+		return status, errors.NewRequeueError("waiting for the ControlPlane object").WithDelay(pollInterval)
+	}
+	if err := r.reconcileImageCheck(ctx, node, cp, status); err != nil {
+		if notOwned := k8s_object.AsNotOwned(err); notOwned != nil {
+			return status.WithNameConflict(node.Generation, notOwned.Error()),
+				errors.NewRequeueError("waiting for an object that the operator does not own to be gone").Wrap(err)
+		}
+		status.WithReady(node.Generation, false, "the image of the node has not been checked yet").DeepCopyInto(status)
+		return status, err
+	}
+	if status.HasFailedImageCheck() {
+		// The node is kept as it is (NP-021), and nothing changes it any more.
+		status.WithReady(node.Generation, false, "the node failed the check of its image").DeepCopyInto(status)
+		return status, nil
+	}
+	if state != nodepool.ControlPlaneAvailable {
+		return status, errors.NewRequeueError("waiting for the control plane to be available").WithDelay(pollInterval)
+	}
+
+	return status, r.reconcileWorkload(ctx, node, cp, status)
+}
+
+// reconcileWorkload joins a node that has passed the check of its image to the workload cluster, and then sets its
+// condition Ready from its Node object. It is called only while the control plane is available.
+func (r *Reconciler) reconcileWorkload(
+	ctx context.Context,
+	node *kubernetesimalv1alpha1.WorkerNode,
+	cp *kubernetesimalv1alpha1.ControlPlane,
+	status *kubernetesimalv1alpha1.WorkerNodeStatus,
+) error {
+	workload, err := r.workloadClient(ctx, node)
+	if err != nil {
+		return err
+	}
+	joined, err := r.reconcileJoin(ctx, node, cp, workload, status)
+	if err != nil || !joined {
+		status.WithReady(node.Generation, false, "the node has not joined the workload cluster").DeepCopyInto(status)
+		if err == nil {
+			err = errors.NewRequeueError("waiting for the node to join").WithDelay(joinPollInterval)
+		}
+		return err
+	}
+	if err := r.reconcileReadiness(ctx, node, workload, status); err != nil {
+		return err
+	}
+	return errors.NewRequeueError("polling the Node object").WithDelay(pollInterval)
+}
+
+// workloadClient returns a client of the workload cluster of a node, with the administrator's kubeconfig of its
+// control plane.
+func (r *Reconciler) workloadClient(
+	ctx context.Context,
+	node *kubernetesimalv1alpha1.WorkerNode,
+) (client.Client, error) {
+	var kubeconfig corev1.Secret
+	if err := r.Get(ctx, client.ObjectKey{
+		Namespace: node.Namespace,
+		Name:      node.Spec.ControlPlaneRef.Name + adminKubeconfigSuffix,
+	}, &kubeconfig); err != nil {
+		return nil, fmt.Errorf("unable to get the administrator's kubeconfig: %w", err)
+	}
+	workload, err := r.WorkloadClients.Client(&kubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("unable to get a client of the workload cluster: %w", err)
+	}
+	return workload, nil
 }
 
 // reconcileObjects creates the SSH host key, the cloud-init data, and the virtual machine of a node, in that order,
@@ -172,7 +265,7 @@ func (r *Reconciler) reconcileObjects(
 	node *kubernetesimalv1alpha1.WorkerNode,
 	status *kubernetesimalv1alpha1.WorkerNodeStatus,
 ) error {
-	hostKey, err := reconcileHostKey(ctx, r.Client, node)
+	hostKey, err := guest.ReconcileHostKey(ctx, r.Client, r.Scheme, node, hostKeyName(node), userDataName(node))
 	if err != nil {
 		return err
 	}
@@ -189,28 +282,14 @@ func (r *Reconciler) reconcileObjects(
 	return nil
 }
 
-// reconcileReadiness sets the condition Ready of a node from its Node object in the workload cluster. While the
-// control plane is not available, the condition is left as it is.
+// reconcileReadiness sets the condition Ready of a node that has passed the check of its image and joined from its Node
+// object in the workload cluster. It is called only while the control plane is available.
 func (r *Reconciler) reconcileReadiness(
 	ctx context.Context,
 	node *kubernetesimalv1alpha1.WorkerNode,
+	workload client.Client,
 	status *kubernetesimalv1alpha1.WorkerNodeStatus,
 ) error {
-	_, state, err := nodepool.GetControlPlane(ctx, r.Client, node.Namespace, node.Spec.ControlPlaneRef.Name)
-	if err != nil || state != nodepool.ControlPlaneAvailable {
-		return err
-	}
-	var kubeconfig corev1.Secret
-	if err := r.Get(ctx, client.ObjectKey{
-		Namespace: node.Namespace,
-		Name:      node.Spec.ControlPlaneRef.Name + adminKubeconfigSuffix,
-	}, &kubeconfig); err != nil {
-		return fmt.Errorf("unable to get the administrator's kubeconfig: %w", err)
-	}
-	workload, err := r.WorkloadClients.Client(&kubeconfig)
-	if err != nil {
-		return fmt.Errorf("unable to get a client of the workload cluster: %w", err)
-	}
 	var workloadNode corev1.Node
 	if err := workload.Get(ctx, client.ObjectKey{Name: node.Name}, &workloadNode); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -239,8 +318,17 @@ func (r *Reconciler) applyStatus(
 	owned := func(s *kubernetesimalv1alpha1.WorkerNodeStatus) *ac.WorkerNodeStatusApplyConfiguration {
 		configuration := ac.WorkerNodeStatus().WithConditions(conditions.ApplyConfigurations(s.Conditions,
 			kubernetesimalv1alpha1.WorkerNodeConditionTypeReady,
+			kubernetesimalv1alpha1.WorkerNodeConditionTypeImageChecked,
+			kubernetesimalv1alpha1.WorkerNodeConditionTypeJoined,
 			kubernetesimalv1alpha1.WorkerNodeConditionTypeNameConflict)...)
 		configuration.UserDataRef = s.UserDataRef
+		if s.BootstrapTokenID != "" {
+			configuration.BootstrapTokenID = &s.BootstrapTokenID
+		}
+		if s.JoinAttempts != 0 {
+			configuration.JoinAttempts = &s.JoinAttempts
+		}
+		configuration.LastJoinAttemptTime = s.LastJoinAttemptTime
 		configuration.VirtualMachineInstanceRef = s.VirtualMachineInstanceRef
 		return configuration
 	}

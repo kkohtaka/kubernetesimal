@@ -63,6 +63,17 @@ type WorkerNodeStatus struct {
 	//+optional
 	VirtualMachineInstanceRef *corev1.LocalObjectReference `json:"virtualMachineInstanceRef,omitempty"`
 
+	// BootstrapTokenID is the ID of the bootstrap token that the operator created in the workload cluster for the last
+	// attempt to join the node, until the operator deletes the token. The secret of the token is not recorded.
+	//+optional
+	BootstrapTokenID string `json:"bootstrapTokenID,omitempty"`
+	// JoinAttempts is how many times the operator has run kubeadm join in the virtual machine of the node.
+	//+optional
+	JoinAttempts int32 `json:"joinAttempts,omitempty"`
+	// LastJoinAttemptTime is when the last attempt to run kubeadm join in the virtual machine of the node ended.
+	//+optional
+	LastJoinAttemptTime *metav1.Time `json:"lastJoinAttemptTime,omitempty"`
+
 	// Conditions is a list of statuses respected to certain conditions.
 	//+listType=map
 	//+listMapKey=type
@@ -72,8 +83,18 @@ type WorkerNodeStatus struct {
 
 // The types of the conditions of a WorkerNode.
 const (
-	// WorkerNodeConditionTypeReady is True while the Node object of the node in the workload cluster is ready.
+	// WorkerNodeConditionTypeReady is True while the node has passed the check of its image and the Node object of
+	// the node in the workload cluster is ready.
 	WorkerNodeConditionTypeReady = "Ready"
+	// WorkerNodeConditionTypeImageChecked says whether the virtual machine of the node has passed the check of its
+	// image (NP-020). It is absent until the check has had a result, True once the node has passed it, and False once
+	// the node has failed it, with the checks that failed in its message. It does not change afterwards.
+	WorkerNodeConditionTypeImageChecked = "ImageChecked"
+	// WorkerNodeConditionTypeJoined says whether the node has joined the workload cluster: True once its Node object
+	// exists; False with the reason JoinFailed while the last attempt to join it failed, with the last line of what
+	// kubeadm join printed on its standard error in its message; and False with the reason WaitingForNode after
+	// kubeadm join succeeded and before the Node object exists. It is absent before the first attempt.
+	WorkerNodeConditionTypeJoined = "Joined"
 	// WorkerNodeConditionTypeNameConflict is True while an object that the operator would create for the node under
 	// an expected name exists and is not owned by the operator. Its message names the object.
 	WorkerNodeConditionTypeNameConflict = "NameConflict"
@@ -85,6 +106,16 @@ const (
 	WorkerNodeReasonNodeReady = "NodeReady"
 	// WorkerNodeReasonNodeNotReady is the reason of Ready when it is False.
 	WorkerNodeReasonNodeNotReady = "NodeNotReady"
+	// WorkerNodeReasonImageCheckPassed is the reason of ImageChecked when it is True.
+	WorkerNodeReasonImageCheckPassed = "ImageCheckPassed"
+	// WorkerNodeReasonImageCheckFailed is the reason of ImageChecked when it is False.
+	WorkerNodeReasonImageCheckFailed = "ImageCheckFailed"
+	// WorkerNodeReasonNodeJoined is the reason of Joined when it is True.
+	WorkerNodeReasonNodeJoined = "NodeJoined"
+	// WorkerNodeReasonJoinFailed is the reason of Joined when it is False.
+	WorkerNodeReasonJoinFailed = "JoinFailed"
+	// WorkerNodeReasonWaitingForNode is the reason of Joined when it is False after kubeadm join succeeded.
+	WorkerNodeReasonWaitingForNode = "WaitingForNode"
 	// WorkerNodeReasonObjectNotOwned is the reason of NameConflict when it is True.
 	WorkerNodeReasonObjectNotOwned = "ObjectNotOwned"
 	// WorkerNodeReasonNoConflict is the reason of NameConflict when it is False.
@@ -131,6 +162,76 @@ func (status *WorkerNodeStatus) WithReady(generation int64, ready bool, message 
 	return status.withCondition(
 		generation, WorkerNodeConditionTypeReady, ready,
 		WorkerNodeReasonNodeReady, WorkerNodeReasonNodeNotReady, message,
+	)
+}
+
+// ImageCheck returns the condition ImageChecked, or nil while the check of the image has had no result.
+func (status *WorkerNodeStatus) ImageCheck() *metav1.Condition {
+	return meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeImageChecked)
+}
+
+// HasFailedImageCheck reports whether the node has failed the check of its image.
+func (status *WorkerNodeStatus) HasFailedImageCheck() bool {
+	condition := status.ImageCheck()
+	return condition != nil && condition.Status == metav1.ConditionFalse
+}
+
+// WithImageChecked returns the status with the condition ImageChecked set, by a writer that read the given generation
+// of the object: True when the node passed the check, and False with the message otherwise.
+func (status *WorkerNodeStatus) WithImageChecked(generation int64, passed bool, message string) *WorkerNodeStatus {
+	return status.withCondition(
+		generation, WorkerNodeConditionTypeImageChecked, passed,
+		WorkerNodeReasonImageCheckPassed, WorkerNodeReasonImageCheckFailed, message,
+	)
+}
+
+// HasJoined reports whether the condition Joined is True.
+func (status *WorkerNodeStatus) HasJoined() bool {
+	return meta.IsStatusConditionTrue(status.Conditions, WorkerNodeConditionTypeJoined)
+}
+
+// JoinFailure returns the message of the condition Joined while the last attempt to join the node failed, and an
+// empty string otherwise.
+func (status *WorkerNodeStatus) JoinFailure() string {
+	condition := meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeJoined)
+	if condition != nil && condition.Status == metav1.ConditionFalse && condition.Reason == WorkerNodeReasonJoinFailed {
+		return condition.Message
+	}
+	return ""
+}
+
+// IsWaitingForNode reports whether kubeadm join succeeded and the Node object of the node does not exist yet.
+func (status *WorkerNodeStatus) IsWaitingForNode() bool {
+	condition := meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeJoined)
+	return condition != nil && condition.Status == metav1.ConditionFalse &&
+		condition.Reason == WorkerNodeReasonWaitingForNode
+}
+
+// WithJoined returns the status with the condition Joined set to True, by a writer that read the given generation of
+// the object.
+func (status *WorkerNodeStatus) WithJoined(generation int64) *WorkerNodeStatus {
+	return status.withCondition(
+		generation, WorkerNodeConditionTypeJoined, true,
+		WorkerNodeReasonNodeJoined, WorkerNodeReasonJoinFailed, "",
+	)
+}
+
+// WithJoinFailed returns the status with the condition Joined set to False with the reason JoinFailed and a message,
+// by a writer that read the given generation of the object.
+func (status *WorkerNodeStatus) WithJoinFailed(generation int64, message string) *WorkerNodeStatus {
+	return status.withCondition(
+		generation, WorkerNodeConditionTypeJoined, false,
+		WorkerNodeReasonNodeJoined, WorkerNodeReasonJoinFailed, message,
+	)
+}
+
+// WithWaitingForNode returns the status with the condition Joined set to False with the reason WaitingForNode, by a
+// writer that read the given generation of the object.
+func (status *WorkerNodeStatus) WithWaitingForNode(generation int64) *WorkerNodeStatus {
+	return status.withCondition(
+		generation, WorkerNodeConditionTypeJoined, false,
+		WorkerNodeReasonNodeJoined, WorkerNodeReasonWaitingForNode,
+		"kubeadm join succeeded, and the Node object does not exist yet",
 	)
 }
 

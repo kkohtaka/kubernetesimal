@@ -54,9 +54,10 @@ import (
 // workload cluster with the second API server of harness.WorkloadClusters, and makes the fake API server answer that
 // it is ready.
 //
-// envtest runs no kubelet, and the operator does not check or join a node before issue #525. A node is made ready
-// the way a kubelet that has joined would make it: the test creates the Node object of the name of the node in the
-// workload cluster, with the condition Ready set to True.
+// envtest runs no kubelet and no virtual machine. Unless a spec says otherwise, every command that the operator runs
+// in a virtual machine succeeds, so a node passes the check of its image and kubeadm join succeeds, and a node is made
+// ready the way a kubelet that has joined would make it: the test creates the Node object of the name of the node in
+// the workload cluster, with the condition Ready set to True.
 
 const (
 	// controlPlaneName is the name of the ControlPlane object of every node pool of these specs.
@@ -471,7 +472,8 @@ func writesFor(namespace string) []harness.WorkloadCall {
 	var writes []harness.WorkloadCall
 	for _, call := range harness.WorkloadClusters.CallsFor(namespace, controlPlaneName) {
 		switch call.Request {
-		case "Create", "Update", "Patch", "Apply", "Delete", "DeleteAllOf":
+		case "Create", "Update", "Patch", "Apply", "Delete", "DeleteAllOf",
+			"SubResourceCreate", "SubResourceUpdate", "SubResourcePatch", "SubResourceApply":
 			writes = append(writes, call)
 		}
 	}
