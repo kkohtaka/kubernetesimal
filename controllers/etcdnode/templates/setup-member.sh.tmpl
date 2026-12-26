@@ -25,6 +25,58 @@ put() {
   rm -f "${work}/file"
 }
 
+{{- if .DataDisk }}
+
+# The data disk of the member, which the operator attaches with the serial number etcd-data, holds the data directory
+# of etcd (ETCD-173). It gets an ext4 file system only when it has none, so that the data on it is never lost, and is
+# mounted by a systemd mount unit, which mounts it again at every boot before etcd starts.
+disk="${root}{{ .DataDiskPath }}"
+for _ in $(seq 60); do
+  [ -e "${disk}" ] && break
+  sleep 1
+done
+if [ ! -e "${disk}" ]; then
+  echo "the data disk {{ .DataDiskPath }} did not appear" >&2
+  exit 1
+fi
+# blkid exits with 2 when it finds no file system, and with another code when it cannot tell.
+code=0
+fstype=$(blkid -o value -s TYPE "${disk}" </dev/null) || code=$?
+if [ "${code}" -eq 2 ]; then
+  fstype=""
+elif [ "${code}" -ne 0 ]; then
+  echo "blkid could not read the data disk: exit code ${code}" >&2
+  exit 1
+fi
+case "${fstype}" in
+  "")
+    mkfs.ext4 -q -F -L etcd-data "${disk}" </dev/null
+    ;;
+  ext4)
+    echo "the data disk has an ext4 file system: nothing to make"
+    ;;
+  *)
+    echo "the data disk has a file system of the type ${fstype}, not ext4" >&2
+    exit 3
+    ;;
+esac
+install -d -m 0755 "${root}/etc/systemd/system"
+install -d -m 0700 "${root}/var/lib/etcd"
+put 0644 /etc/systemd/system/var-lib-etcd.mount <<'KUBERNETESIMAL_FILE'
+{{ .MountUnit }}
+KUBERNETESIMAL_FILE
+systemctl daemon-reload
+systemctl enable --now var-lib-etcd.mount
+if ! mountpoint -q "${root}/var/lib/etcd"; then
+  echo "the data disk is not mounted at /var/lib/etcd" >&2
+  exit 1
+fi
+chmod 0700 "${root}/var/lib/etcd"
+if command -v restorecon >/dev/null; then
+  restorecon -R "${root}/var/lib/etcd" "${root}/etc/systemd/system/var-lib-etcd.mount"
+fi
+{{- end }}
+
 have=$("${root}/usr/local/bin/etcd" --version 2>/dev/null || true)
 if [ "${have%%$'\n'*}" = "etcd Version: ${version}" ]; then
   echo "etcd ${version} is installed: nothing to download"

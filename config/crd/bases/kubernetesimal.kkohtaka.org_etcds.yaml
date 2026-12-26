@@ -91,6 +91,35 @@ spec:
                     must be set
                   rule: '[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x,
                     x).size() == 1'
+              dataDisk:
+                description: |-
+                  DataDisk asks for a disk of its own for the data of each member, a PersistentVolumeClaim that outlives its
+                  virtual machine. Without it, the data of a member is on the boot disk of its virtual machine. Every change of it
+                  replaces the members.
+                properties:
+                  size:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Size is the storage that the PersistentVolumeClaim
+                      of each member requests. At least 1Gi.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  storageClassName:
+                    description: |-
+                      StorageClassName is the storage class of the PersistentVolumeClaims. The default storage class of the cluster
+                      when unset.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - size
+                type: object
+                x-kubernetes-validations:
+                - fieldPath: .size
+                  message: spec.dataDisk.size must be at least 1Gi
+                  rule: quantity(string(self.size)).compareTo(quantity('1Gi')) >=
+                    0
               imagePersistentVolumeClaimRef:
                 description: |-
                   ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume

@@ -128,6 +128,7 @@ func createEtcdNode(
 		k8s_etcdnode.WithVersion(templateSpec.Version),
 		k8s_etcdnode.WithImagePersistentVolumeClaim(templateSpec.ImagePersistentVolumeClaimRef.Name),
 		k8s_etcdnode.WithContainerDiskImage(templateSpec.ContainerDiskImage),
+		k8s_etcdnode.WithDataDisk(templateSpec.DataDisk),
 		k8s_etcdnode.WithLoginPasswordSecretKeySelector(templateSpec.LoginPasswordSecretKeySelector),
 		k8s_etcdnode.WithCACertificateRef(templateSpec.CACertificateRef),
 		k8s_etcdnode.WithCAPrivateKeyRef(templateSpec.CAPrivateKeyRef),

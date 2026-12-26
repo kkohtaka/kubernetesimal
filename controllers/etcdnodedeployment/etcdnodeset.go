@@ -485,9 +485,10 @@ func getNewEtcdNodeSet(
 // computeHash returns a hash value calculated from EtcdNodeTemplateSpec and a collisionCount to avoid hash collision.
 // The hash will be safe encoded to avoid bad words.
 //
-// The template is hashed in the shape that it had before EtcdNodeSpec got ContainerDiskImage, and the reference of a
-// containerDisk is written into the hash after it, only when it is set. A template without a containerDisk thus keeps
-// the hash, and its EtcdNodeSet the name, that it had before the field was added (ETCD-068).
+// The template is hashed in the shape that it had before EtcdNodeSpec got ContainerDiskImage and DataDisk, and the
+// reference of a containerDisk and the data disk are written into the hash after it, each only when it is set. A
+// template without them thus keeps the hash, and its EtcdNodeSet the name, that it had before the fields were added
+// (ETCD-068, ETCD-181).
 func computeHash(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec, collisionCount *int32) string {
 	templateSpecHasher := fnv.New32a()
 	shape, containerDiskImage := hashshape.FromTemplate(template)
@@ -495,6 +496,15 @@ func computeHash(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec, collisio
 	if containerDiskImage != "" {
 		// The Write of a hash.Hash never returns an error.
 		_, _ = templateSpecHasher.Write([]byte("containerDiskImage=" + containerDiskImage))
+	}
+	if dataDisk := template.Spec.DataDisk; dataDisk != nil {
+		// The size in its canonical form, so that the same size written another way has the same hash.
+		storageClassName := "<unset>"
+		if dataDisk.StorageClassName != nil {
+			storageClassName = *dataDisk.StorageClassName
+		}
+		_, _ = fmt.Fprintf(templateSpecHasher, "dataDisk=size=%s;storageClassName=%s",
+			dataDisk.Size.String(), storageClassName)
 	}
 
 	// Add collisionCount in the hash if it exists.

@@ -50,6 +50,10 @@ type EtcdSpecApplyConfiguration struct {
 	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
 	// virtual machines.
 	LoginPasswordSecretKeySelector *v1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
+	// DataDisk asks for a disk of its own for the data of each member, a PersistentVolumeClaim that outlives its
+	// virtual machine. Without it, the data of a member is on the boot disk of its virtual machine. Every change of it
+	// replaces the members.
+	DataDisk *DataDiskApplyConfiguration `json:"dataDisk,omitempty"`
 }
 
 // EtcdSpecApplyConfiguration constructs a declarative configuration of the EtcdSpec type for use with
@@ -95,5 +99,13 @@ func (b *EtcdSpecApplyConfiguration) WithBootImage(value *BootImageApplyConfigur
 // If called multiple times, the LoginPasswordSecretKeySelector field is set to the value of the last call.
 func (b *EtcdSpecApplyConfiguration) WithLoginPasswordSecretKeySelector(value v1.SecretKeySelector) *EtcdSpecApplyConfiguration {
 	b.LoginPasswordSecretKeySelector = &value
+	return b
+}
+
+// WithDataDisk sets the DataDisk field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DataDisk field is set to the value of the last call.
+func (b *EtcdSpecApplyConfiguration) WithDataDisk(value *DataDiskApplyConfiguration) *EtcdSpecApplyConfiguration {
+	b.DataDisk = value
 	return b
 }

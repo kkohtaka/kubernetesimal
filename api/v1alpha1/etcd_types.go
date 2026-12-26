@@ -77,6 +77,12 @@ type EtcdSpec struct {
 	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
 	// virtual machines.
 	LoginPasswordSecretKeySelector *corev1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
+
+	// DataDisk asks for a disk of its own for the data of each member, a PersistentVolumeClaim that outlives its
+	// virtual machine. Without it, the data of a member is on the boot disk of its virtual machine. Every change of it
+	// replaces the members.
+	// +optional
+	DataDisk *DataDisk `json:"dataDisk,omitempty"`
 }
 
 // EtcdStatus defines the observed state of Etcd

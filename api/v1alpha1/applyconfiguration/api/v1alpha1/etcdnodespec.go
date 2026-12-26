@@ -61,6 +61,9 @@ type EtcdNodeSpecApplyConfiguration struct {
 	ServiceRef *v1.LocalObjectReference `json:"serviceRef,omitempty"`
 	// AsFirstNode is whether the node is the first node of a cluster.
 	AsFirstNode *bool `json:"asFirstNode,omitempty"`
+	// DataDisk asks for a PersistentVolumeClaim of its own for the data of the member. Without it, the data is on the
+	// boot disk of its virtual machine.
+	DataDisk *DataDiskApplyConfiguration `json:"dataDisk,omitempty"`
 }
 
 // EtcdNodeSpecApplyConfiguration constructs a declarative configuration of the EtcdNodeSpec type for use with
@@ -162,5 +165,13 @@ func (b *EtcdNodeSpecApplyConfiguration) WithServiceRef(value v1.LocalObjectRefe
 // If called multiple times, the AsFirstNode field is set to the value of the last call.
 func (b *EtcdNodeSpecApplyConfiguration) WithAsFirstNode(value bool) *EtcdNodeSpecApplyConfiguration {
 	b.AsFirstNode = &value
+	return b
+}
+
+// WithDataDisk sets the DataDisk field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DataDisk field is set to the value of the last call.
+func (b *EtcdNodeSpecApplyConfiguration) WithDataDisk(value *DataDiskApplyConfiguration) *EtcdNodeSpecApplyConfiguration {
+	b.DataDisk = value
 	return b
 }

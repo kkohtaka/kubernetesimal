@@ -222,12 +222,7 @@ func reconcileVirtualMachineInstance(
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileVirtualMachineInstance")
 	defer span.End()
 
-	if _, vmi, err := k8s_vmi.CreateOnlyIfNotExist(
-		ctx,
-		obj,
-		c,
-		newVirtualMachineInstanceName(obj),
-		obj.GetNamespace(),
+	opts := []k8s_object.ObjectOption{
 		k8s_object.WithLabel("app.kubernetes.io/name", "virtualmachineinstance"),
 		k8s_object.WithLabel("app.kubernetes.io/instance", newVirtualMachineInstanceName(obj)),
 		k8s_object.WithLabel("app.kubernetes.io/part-of", "etcd"),
@@ -237,6 +232,19 @@ func reconcileVirtualMachineInstance(
 		k8s_vmi.WithReadinessTCPProbe(&corev1.TCPSocketAction{
 			Port: intstr.FromInt(serviceContainerPortSSH),
 		}),
+	}
+	if status.DataDiskRef != nil {
+		// The data disk comes after the boot disk and the cloud-init data, and the guest finds it by its serial
+		// number (ETCD-172).
+		opts = append(opts, k8s_vmi.WithDataDisk(status.DataDiskRef.Name))
+	}
+	if _, vmi, err := k8s_vmi.CreateOnlyIfNotExist(
+		ctx,
+		obj,
+		c,
+		newVirtualMachineInstanceName(obj),
+		obj.GetNamespace(),
+		opts...,
 	); err != nil {
 		return nil, fmt.Errorf("unable to create VirtualMachineInstance: %w", err)
 	} else {

@@ -45,6 +45,18 @@ lists what the operator expects from the cluster it runs in. In short:
   the sample use, is Ubuntu 26.04 LTS from the containerDisk `quay.io/containerdisks/ubuntu:26.04` of the KubeVirt
   project, pinned by digest.
 - Each virtual machine requests 2 GiB of memory.
+- Optionally, a storage class that provisions `ReadWriteOnce` volumes for the data of the members. With
+  `spec.dataDisk`, every member keeps the data of etcd on a PersistentVolumeClaim of its own, `data-<member>`, instead
+  of the boot disk of its virtual machine, which goes with the machine. Without `storageClassName`, the default storage
+  class of the cluster applies. Setting, changing, or removing the field replaces every member, and the claim of a
+  member is deleted when the member is removed:
+
+  ```yaml
+  spec:
+    dataDisk:
+      size: 4Gi
+      storageClassName: standard   # optional
+  ```
 - The virtual machines can download from `github.com`.
 
 For a control plane, the [specification of control planes](docs/specs/controlplane/spec.md#what-a-control-plane-needs-from-its-environment)

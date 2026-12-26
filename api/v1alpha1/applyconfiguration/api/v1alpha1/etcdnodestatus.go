@@ -44,6 +44,8 @@ type EtcdNodeStatusApplyConfiguration struct {
 	VirtualMachineInstanceRef *v1.LocalObjectReference `json:"virtualMachineInstanceRef,omitempty"`
 	// PeerServiceRef is a reference to a Service of an etcd node.
 	PeerServiceRef *v1.LocalObjectReference `json:"peerServiceRef,omitempty"`
+	// DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.
+	DataDiskRef *v1.LocalObjectReference `json:"dataDiskRef,omitempty"`
 	// Initialization records what has happened to the etcd node at least once.
 	Initialization *EtcdNodeInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
 	// Conditions is a list of statuses respected to certain conditions.
@@ -85,6 +87,14 @@ func (b *EtcdNodeStatusApplyConfiguration) WithVirtualMachineInstanceRef(value v
 // If called multiple times, the PeerServiceRef field is set to the value of the last call.
 func (b *EtcdNodeStatusApplyConfiguration) WithPeerServiceRef(value v1.LocalObjectReference) *EtcdNodeStatusApplyConfiguration {
 	b.PeerServiceRef = &value
+	return b
+}
+
+// WithDataDiskRef sets the DataDiskRef field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DataDiskRef field is set to the value of the last call.
+func (b *EtcdNodeStatusApplyConfiguration) WithDataDiskRef(value v1.LocalObjectReference) *EtcdNodeStatusApplyConfiguration {
+	b.DataDiskRef = &value
 	return b
 }
 
