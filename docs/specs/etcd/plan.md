@@ -641,7 +641,11 @@ call, and changes only the `tls.Config`:
   status of a member therefore gets a `tls.Config` of its own.
 - `InsecureSkipVerify` and the two `//nolint:gosec` comments are removed.
 
-Both the HTTP client and gRPC use `ServerName` when it is set, so no other code changes.
+The HTTP client uses `ServerName` when it is set. The etcd gRPC client does not: it verifies the server under the
+address of the endpoint and ignores `ServerName`. This went unnoticed while the certificates that etcdadm issued also
+named the addresses of the Services. The first pull request of #501 found it, and `etcdclient` now wraps the TLS
+credentials of gRPC so that the server is verified under `ServerName` when it is set (`serverNameCredentials` in
+`etcdclient/client.go`).
 
 A failed verification is a failed request. For the cluster Service that makes `Ready` `False` (ETCD-041); for a
 single member it makes the `EtcdNode` not ready (ETCD-040) or `MembersHealthy` `False` with a message that names the
@@ -1397,10 +1401,10 @@ ETCD-198), and neither the `EtcdNode` nor the `Etcd` object is being deleted:
    `crypto/tls` handshake with the authority as `RootCAs` and `<member>.<namespace>.svc` as `ServerName`, so that the
    gRPC client's check of the IP address that PR #581 found does not apply. A member that does not answer is tried
    again after one minute, with a `RequeueError`.
-2. **Issue.** When something is due, the controller issues both certificates for the address of the member, as
-   `reconcileMemberCertificates` does, and updates the Secret, or creates it with the controller owner reference to the
-   `EtcdNode` for an etcdadm member. A Secret that the `EtcdNode` does not own is a `NotOwnedError` (ETCD-100 to
-   ETCD-103), and nothing is replaced.
+2. **Issue.** When something is due, the controller issues both certificates for the address of the member with
+   `pki.IssueEtcdMemberCertificates`, as `reconcileMemberCertificates` does, and updates the Secret, or creates it with
+   the controller owner reference to the `EtcdNode` for an etcdadm member. A Secret that the `EtcdNode` does not own is
+   a `NotOwnedError` (ETCD-100 to ETCD-103), and nothing is replaced.
 3. **Install.** When `server.crt` in the Secret has another serial number than `status.installedCertificateSerial`, the
    controller runs `rotate-certificates.sh` over SSH, as `sudo bash -s` with the script as the standard input, as the
    user that it uses for the setup of that member (the login user, or `fedora` for an earlier member). When the
@@ -1723,13 +1727,13 @@ Issue #504 revised this specification for the rotation of certificates (decision
 and CP-024 of the control plane specification with it. Issue #505 implements it after both pull requests of #501, in
 two pull requests:
 
-1. **The validity, the flag, and the client certificates.** The tests of ETCD-190 for the client certificate,
-   ETCD-191, ETCD-192, the client certificate part of ETCD-198, and CP-024, with its end-to-end test, first. Then
-   `WithBackdate`, `IsDue`, `DueAt`, the flag, the replacement of the client certificate of ETCD-011, and the one of
-   CP-015. The test of CONF-003 of the configuration specification gets the flag, and that specification goes back to
-   `implemented`. A change file of the kind `Added` that names the flag and its default, says that the client certificates
-   are replaced before they expire without a restart, and that the certificates of earlier versions are replaced once
-   after the upgrade. No API change and no permission change.
+1. **The validity, the flag, and the client certificates.** The tests of ETCD-190 for the client certificate, ETCD-191,
+   ETCD-192, the client certificate part of ETCD-198, and CP-024, with its end-to-end test, first. Then `WithBackdate`,
+   `IsDue`, `DueAt`, the flag, the replacement of the client certificate of ETCD-011, and the one of CP-015. The test of
+   CONF-003 of the configuration specification gets the flag, and that specification goes back to `implemented`. A
+   change file of the kind `Added` that names the flag and its default, says that the client certificates are replaced
+   before they expire without a restart, and that the certificates of earlier versions are replaced once after the
+   upgrade. No API change and no permission change.
 2. **The certificates of members.** The tests of ETCD-190 for members, ETCD-193 to ETCD-198, and of the revised
    ETCD-146 and ETCD-160 first, with the end-to-end test of ETCD-193 to ETCD-196, which is the last exit criterion of
    M2 that #505 names. Then `installedCertificateSerial`, `ServingCertificate`, the step `rotateMemberCertificates`,
