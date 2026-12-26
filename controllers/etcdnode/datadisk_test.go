@@ -120,7 +120,7 @@ func expectMounted(t *testing.T, guest *setupscript.Guest, script []byte) {
 		t.Errorf("the script did not check that /var/lib/etcd is a mount point: %v", order)
 	case start < 0:
 		t.Errorf("etcd was not started: %v", order)
-	case !(mount < check && check < start):
+	case mount >= check || check >= start:
 		t.Errorf("the mount, its check, and the start of etcd are not in this order: %v", order)
 	}
 	if reload := indexOf(order, "systemctl", "daemon-reload"); reload < 0 || reload > mount {
@@ -183,6 +183,9 @@ func TestSetupScriptPreparesTheDataDisk(t *testing.T) {
 		}
 	})
 
+}
+
+func TestSetupScriptRefusesADataDiskItCannotUse(t *testing.T) {
 	for _, fileSystem := range []string{"xfs", "btrfs", "swap"} {
 		t.Run("[ETCD-173] a data disk with the file system "+fileSystem+" fails the script, gets no new file "+
 			"system, and etcd is not started", func(t *testing.T) {
@@ -211,6 +214,9 @@ func TestSetupScriptPreparesTheDataDisk(t *testing.T) {
 		}
 	})
 
+}
+
+func TestSetupScriptWithoutADataDisk(t *testing.T) {
 	t.Run("without a data disk, the script neither looks for a disk nor mounts anything", func(t *testing.T) {
 		guest, checksum := newGuest(t)
 		script := render(t, testSetup(checksum))
