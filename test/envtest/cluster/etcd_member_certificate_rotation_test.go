@@ -629,6 +629,61 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 			}
 		})
 
+	It("[ETCD-197] issues the certificates of a member that comes back again before it sets the member up, when "+
+		"they are due", func() {
+		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithDataDisk("4Gi", ""))
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		member := m.Members()[1]
+		old := secretData(ctx, namespace, member)
+		setUp := len(m.SetupsOf(member))
+
+		By("deleting the virtual machine of " + member + ", which comes back at its address, and failing its setup")
+		vmi := virtualMachineOf(ctx, namespace, member)
+		// At the same address, its certificates are issued again only because they are due (ETCD-175).
+		harness.KubeVirt.ReuseAddress(namespace, member, harness.AddressOf(vmi))
+		m.Set(func(m *harness.MemberModel) { m.SetupFails = true })
+		m.MachineGone(member)
+		Expect(harness.K8sClient.Delete(ctx, vmi)).To(Succeed())
+		Eventually(func() int { return len(m.SetupsOf(member)) }, harness.Timeout, harness.Interval).
+			Should(BeNumerically(">", setUp), "the member was not tried to be set up again")
+
+		By("restarting the operator with a validity of one minute, under which the certificates are due")
+		const validity = time.Minute
+		restartedAt := restartWithValidity(validity)
+		m.Set(func(m *harness.MemberModel) { m.SetupFails = false })
+		m.Drive(harness.AnyMember, func() error {
+			node, err := harness.GetNodeOf(ctx, namespace, member)
+			if err != nil {
+				return err
+			}
+			current := virtualMachineOf(ctx, namespace, member)
+			if current.UID == vmi.UID || node.Status.ProvisionedVirtualMachineInstanceUID != current.UID {
+				return fmt.Errorf("%s has not come back yet", member)
+			}
+			return harness.SettledAt(ctx, m, e, 3, "3.5.1")()
+		})
+
+		var after []harness.CommandCall
+		for _, call := range m.SetupsOf(member) {
+			if call.At.After(restartedAt) {
+				after = append(after, call)
+			}
+		}
+		Expect(after).NotTo(BeEmpty())
+		for _, call := range after {
+			_, script, err := harness.ParseSetup(call.Stdin)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(script.ExpectData).To(BeTrue(), "the member was not set up as one that comes back")
+			for _, path := range []string{"/etc/etcd/pki/server.crt", "/etc/etcd/pki/peer.crt"} {
+				content := script.Files[path].Content
+				Expect(content).NotTo(Equal(old[filepath.Base(path)]), "%s came back with due certificates", path)
+				Expect(parseCertificate(content).NotAfter.Sub(call.At)).To(SatisfyAll(
+					BeNumerically(">=", validity/3), BeNumerically("<=", validity)),
+					"%s was due when the member came back with it", path)
+			}
+		}
+	})
+
 	Describe("a member whose certificates are not replaced", func() {
 		// expectNoRotation checks for a while that the operator neither changes the Secret of a member nor runs a
 		// script that replaces its certificates.
