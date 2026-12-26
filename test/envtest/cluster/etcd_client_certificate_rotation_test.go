@@ -306,6 +306,13 @@ var _ = Describe("The client certificate of an etcd cluster", func() {
 			g.Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current)).To(Succeed())
 			g.Expect(current.DeletionTimestamp).NotTo(BeNil())
 		}, harness.Timeout, harness.Interval).Should(Succeed())
+		// The operator deletes the Secrets of an Etcd object that is being deleted, so the Secret that the test holds
+		// is being deleted too. Both are, while the test watches.
+		Eventually(func(g Gomega) {
+			var current corev1.Secret
+			g.Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(old), &current)).To(Succeed())
+			g.Expect(current.DeletionTimestamp).NotTo(BeNil())
+		}, harness.Timeout, harness.Interval).Should(Succeed())
 
 		dueAt := oldCertificate.NotAfter.Add(-validity / 3)
 		By("watching the Secret until one minute after the certificate became due at " + dueAt.String())
