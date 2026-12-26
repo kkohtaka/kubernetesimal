@@ -27,7 +27,8 @@ package v1alpha1
 
 import (
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/client-go/applyconfigurations/meta/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	applyconfigurationsmetav1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
 // WorkerNodeStatusApplyConfiguration represents a declarative configuration of the WorkerNodeStatus type for use
@@ -39,8 +40,15 @@ type WorkerNodeStatusApplyConfiguration struct {
 	UserDataRef *v1.LocalObjectReference `json:"userDataRef,omitempty"`
 	// VirtualMachineInstanceRef is a reference to the VirtualMachineInstance of the node.
 	VirtualMachineInstanceRef *v1.LocalObjectReference `json:"virtualMachineInstanceRef,omitempty"`
+	// BootstrapTokenID is the ID of the bootstrap token that the operator created in the workload cluster for the last
+	// attempt to join the node, until the operator deletes the token. The secret of the token is not recorded.
+	BootstrapTokenID *string `json:"bootstrapTokenID,omitempty"`
+	// JoinAttempts is how many times the operator has run kubeadm join in the virtual machine of the node.
+	JoinAttempts *int32 `json:"joinAttempts,omitempty"`
+	// LastJoinAttemptTime is when the operator last started to run kubeadm join in the virtual machine of the node.
+	LastJoinAttemptTime *metav1.Time `json:"lastJoinAttemptTime,omitempty"`
 	// Conditions is a list of statuses respected to certain conditions.
-	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	Conditions []applyconfigurationsmetav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
 // WorkerNodeStatusApplyConfiguration constructs a declarative configuration of the WorkerNodeStatus type for use with
@@ -65,10 +73,34 @@ func (b *WorkerNodeStatusApplyConfiguration) WithVirtualMachineInstanceRef(value
 	return b
 }
 
+// WithBootstrapTokenID sets the BootstrapTokenID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the BootstrapTokenID field is set to the value of the last call.
+func (b *WorkerNodeStatusApplyConfiguration) WithBootstrapTokenID(value string) *WorkerNodeStatusApplyConfiguration {
+	b.BootstrapTokenID = &value
+	return b
+}
+
+// WithJoinAttempts sets the JoinAttempts field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the JoinAttempts field is set to the value of the last call.
+func (b *WorkerNodeStatusApplyConfiguration) WithJoinAttempts(value int32) *WorkerNodeStatusApplyConfiguration {
+	b.JoinAttempts = &value
+	return b
+}
+
+// WithLastJoinAttemptTime sets the LastJoinAttemptTime field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the LastJoinAttemptTime field is set to the value of the last call.
+func (b *WorkerNodeStatusApplyConfiguration) WithLastJoinAttemptTime(value metav1.Time) *WorkerNodeStatusApplyConfiguration {
+	b.LastJoinAttemptTime = &value
+	return b
+}
+
 // WithConditions adds the given value to the Conditions field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Conditions field.
-func (b *WorkerNodeStatusApplyConfiguration) WithConditions(values ...*metav1.ConditionApplyConfiguration) *WorkerNodeStatusApplyConfiguration {
+func (b *WorkerNodeStatusApplyConfiguration) WithConditions(values ...*applyconfigurationsmetav1.ConditionApplyConfiguration) *WorkerNodeStatusApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
 			panic("nil value passed to WithConditions")

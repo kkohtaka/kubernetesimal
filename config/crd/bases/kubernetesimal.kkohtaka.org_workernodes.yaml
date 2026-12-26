@@ -157,6 +157,11 @@ spec:
           status:
             description: WorkerNodeStatus defines the observed state of WorkerNode
             properties:
+              bootstrapTokenID:
+                description: |-
+                  BootstrapTokenID is the ID of the bootstrap token that the operator created in the workload cluster for the last
+                  attempt to join the node, until the operator deletes the token. The secret of the token is not recorded.
+                type: string
               conditions:
                 description: Conditions is a list of statuses respected to certain
                   conditions.
@@ -218,6 +223,16 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              joinAttempts:
+                description: JoinAttempts is how many times the operator has run kubeadm
+                  join in the virtual machine of the node.
+                format: int32
+                type: integer
+              lastJoinAttemptTime:
+                description: LastJoinAttemptTime is when the operator last started
+                  to run kubeadm join in the virtual machine of the node.
+                format: date-time
+                type: string
               userDataRef:
                 description: UserDataRef is a reference to the Secret that holds the
                   cloud-init data of the virtual machine.

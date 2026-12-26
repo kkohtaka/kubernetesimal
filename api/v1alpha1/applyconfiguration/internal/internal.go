@@ -661,6 +661,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeStatus
   map:
     fields:
+    - name: bootstrapTokenID
+      type:
+        scalar: string
     - name: conditions
       type:
         list:
@@ -669,6 +672,12 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - type
+    - name: joinAttempts
+      type:
+        scalar: numeric
+    - name: lastJoinAttemptTime
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
     - name: userDataRef
       type:
         namedType: io.k8s.api.core.v1.LocalObjectReference
