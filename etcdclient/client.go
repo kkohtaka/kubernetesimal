@@ -29,6 +29,7 @@ package etcdclient
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -124,6 +125,10 @@ type Interface interface {
 	// an address, given as host:port. An error that IsRefusedForNow recognizes says that etcd refused the change for
 	// now.
 	MemberUpdate(ctx context.Context, address string, tlsConfig *tls.Config, id uint64, peerURLs []string) error
+
+	// ServingCertificate returns the certificate that the server at an address, given as host:port, presents in a TLS
+	// handshake, which it verifies against the RootCAs of the TLS configuration under its ServerName.
+	ServingCertificate(ctx context.Context, address string, tlsConfig *tls.Config) (*x509.Certificate, error)
 
 	// Learner asks the member at a client URL whether it is a learner, and returns an error when it does not answer.
 	Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error)
@@ -301,6 +306,14 @@ func (c *Client) MemberUpdate(
 		return fmt.Errorf("unable to update the etcd member %x: %w", id, membershipError(err))
 	}
 	return nil
+}
+
+func (c *Client) ServingCertificate(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+) (*x509.Certificate, error) {
+	return nil, errors.New("not implemented")
 }
 
 func (c *Client) Learner(ctx context.Context, clientURL string, tlsConfig *tls.Config) (bool, error) {

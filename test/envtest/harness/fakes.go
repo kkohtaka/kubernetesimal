@@ -27,6 +27,7 @@ package harness
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -313,6 +314,9 @@ const (
 	EtcdMethodPromote      = "MemberPromote"
 	EtcdMethodLearner      = "Learner"
 	EtcdMethodMemberUpdate = "MemberUpdate"
+	// EtcdMethodServingCertificate is the TLS handshake in which the operator reads the certificate that a member
+	// presents.
+	EtcdMethodServingCertificate = "ServingCertificate"
 )
 
 // FakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
@@ -578,6 +582,25 @@ func (c *FakeEtcdClient) MemberUpdate(
 		return fmt.Errorf("unable to update the etcd member %x: the fake cluster does not answer", id)
 	}
 	return memberUpdate(address, id, append([]string(nil), peerURLs...))
+}
+
+// ServingCertificate returns the certificate that the server at an address presents, once the operator has accepted
+// it in a TLS handshake. A server that presents none does not answer.
+func (c *FakeEtcdClient) ServingCertificate(
+	ctx context.Context,
+	address string,
+	tlsConfig *tls.Config,
+) (*x509.Certificate, error) {
+	if err := c.record(ctx, EtcdMethodServingCertificate, address, tlsConfig); err != nil {
+		return nil, err
+	}
+	c.Mu.Lock()
+	certificate, presents := c.presented[address]
+	c.Mu.Unlock()
+	if !presents {
+		return nil, fmt.Errorf("unable to connect to %s: the fake server presents no certificate", address)
+	}
+	return x509.ParseCertificate(certificate.Certificate[0])
 }
 
 // AnswerMemberUpdate decides what the cluster or the member behind an address does when it is asked to change the

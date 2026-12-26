@@ -287,6 +287,9 @@ func verifyEtcdClientRotation(t *testing.T, c controlPlaneClients) {
 	generation := mustOutput(t, kubectl("-n", etcdNamespace, "get", "deployment", controlPlaneName+"-apiserver",
 		"-o", "jsonpath={.metadata.generation}"))
 	oldKey := readSecretData(t, secret, "tls.key")
+	// The certificates of the members of the etcd cluster become due and expire in the same minutes (ETCD-193 to
+	// ETCD-196).
+	members := startMemberRotation(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
 	probe := startCreationProbe(t, c.admin)
 	probeStarted := time.Now()
 
@@ -309,11 +312,14 @@ func verifyEtcdClientRotation(t *testing.T, c controlPlaneClients) {
 		t.Error("the private key was not replaced")
 	}
 
+	members.verifyReplaced(t)
+
 	// The certificate that the API server was started with expires, and the replicas keep running on the new one.
 	if wait := time.Until(old.NotAfter.Add(30 * time.Second)); wait > 0 {
 		t.Logf("waiting %v until the replaced certificate has expired", wait.Round(time.Second))
 		time.Sleep(wait)
 	}
+	members.verifyAfterExpiry(t)
 	probed := time.Since(probeStarted)
 	c.admin.mustRun(t, "touch "+probe.file+".stop")
 	// The last requests may still be on their way.
@@ -337,6 +343,7 @@ func verifyEtcdClientRotation(t *testing.T, c controlPlaneClients) {
 		t.Logf("restarting etcd in the member %s", m.Name)
 		restartEtcdIn(t, m)
 	}
+	members.verifyIdentifiers(t)
 	name := fmt.Sprintf("after-rotation-%d", time.Now().Unix())
 	deadline := time.Now().Add(etcdRestartReadyTimeout)
 	for {

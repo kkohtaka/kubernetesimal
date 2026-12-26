@@ -93,6 +93,10 @@ type Reconciler struct {
 	// MaxConcurrentReconciles is how many etcd members are reconciled at the same time. Zero means the default.
 	MaxConcurrentReconciles int
 
+	// CertificateValidity is the validity of the serving and peer certificates of members (ETCD-190). Zero means
+	// pki.DefaultEtcdCertificateValidity.
+	CertificateValidity time.Duration
+
 	// notSetUpAgain holds, by the UID of an EtcdNode without a data disk, the UID of the virtual machine that was
 	// created again after the member had been set up and that the reconciler logged, so that it logs each once.
 	notSetUpAgain sync.Map
