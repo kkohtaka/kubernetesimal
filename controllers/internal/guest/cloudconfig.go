@@ -42,6 +42,8 @@ const LoginUser = "kubernetesimal"
 
 // CloudConfig is what the cloud-config of a virtual machine sets up.
 type CloudConfig struct {
+	// Hostname is the host name of the machine. It is not set when empty.
+	Hostname string
 	// LoginUser is the user that the cloud-config creates.
 	LoginUser string
 	// LoginPassword is the password of the login user. It is not set when empty.

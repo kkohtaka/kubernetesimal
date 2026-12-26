@@ -25,16 +25,11 @@ SOFTWARE.
 package workernode
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"embed"
 	"fmt"
 	"strings"
-	"text/template"
 	"time"
 
-	"github.com/Masterminds/sprig/v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -45,19 +40,14 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controllers/internal/guest"
 	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	k8s_vmi "github.com/kkohtaka/kubernetesimal/k8s/vmi"
-	"github.com/kkohtaka/kubernetesimal/ssh"
 )
 
-//go:embed templates/*.tmpl
-var cloudConfigTemplates embed.FS
-
 const (
-	// loginUser is the user that the cloud-config of a node creates, as for etcd members.
-	loginUser = "kubernetesimal"
 	// sshPort is the port of the SSH server of a node.
 	sshPort = 22
 	// userDataKey is the key of the Secret of the cloud-init data that KubeVirt reads.
@@ -69,41 +59,9 @@ func userDataName(node client.Object) string {
 	return node.GetName() + "-userdata"
 }
 
-// hostKeyName returns the name of the Secret of the SSH host key of a node.
+// hostKeyName returns the name of the Secret of the SSH host key of a node (NP-087).
 func hostKeyName(node client.Object) string {
 	return node.GetName() + "-ssh-host-keypair"
-}
-
-// reconcileHostKey returns the SSH host key of a node, from its Secret, which it creates first with a new key unless
-// it exists. The Secret is created before the cloud-init data that holds the key, and never changed.
-func reconcileHostKey(
-	ctx context.Context,
-	c client.Client,
-	node *kubernetesimalv1alpha1.WorkerNode,
-) (*corev1.Secret, error) {
-	var secret corev1.Secret
-	err := c.Get(ctx, client.ObjectKey{Namespace: node.Namespace, Name: hostKeyName(node)}, &secret)
-	if err == nil {
-		return &secret, k8s_object.CheckOwned("Secret", &secret, node)
-	}
-	if !apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("unable to get the Secret of the SSH host key: %w", err)
-	}
-	privateKey, publicKey, err := ssh.GenerateEd25519KeyPair(rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	return k8s_secret.CreateOnlyIfNotExist(
-		ctx,
-		node,
-		c,
-		hostKeyName(node),
-		node.Namespace,
-		k8s_object.WithOwner(node, c.Scheme()),
-		k8s_secret.WithType(corev1.SecretTypeSSHAuth),
-		k8s_secret.WithDataWithKey(corev1.SSHAuthPrivateKey, privateKey),
-		k8s_secret.WithDataWithKey(nodepool.SSHPublicKeyKey, publicKey),
-	)
 }
 
 // getAuthorizedKey returns the public key of the SSH key pair of the node pool of a node. It is used only while the
@@ -133,31 +91,31 @@ func getAuthorizedKey(
 	return strings.TrimSpace(string(secret.Data[node.Spec.SSHPublicKeyRef.Key])), nil
 }
 
-// reconcileUserData creates the Secret of the cloud-init data of a node unless it exists, and returns its name.
+// reconcileUserData creates the Secret of the cloud-init data of a node unless it exists, and returns its name. The
+// cloud-config sets the host name to the name of the node (NP-080), creates the login user (NP-086), and installs the
+// host key (NP-087).
 func reconcileUserData(
 	ctx context.Context,
 	c client.Client,
 	node *kubernetesimalv1alpha1.WorkerNode,
-	hostKey *corev1.Secret,
+	hostKey *guest.HostKey,
 ) (string, error) {
 	authorizedKey, err := getAuthorizedKey(ctx, c, node)
 	if err != nil {
 		return "", err
 	}
-	tmpl, err := template.New("cloud-init.tmpl").Funcs(sprig.FuncMap()).ParseFS(cloudConfigTemplates,
-		"templates/cloud-init.tmpl")
-	if err != nil {
-		return "", fmt.Errorf("unable to parse the template of the cloud-config: %w", err)
+	config := guest.CloudConfig{
+		Hostname:       node.Name,
+		LoginUser:      guest.LoginUser,
+		AuthorizedKeys: []string{authorizedKey},
 	}
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, map[string]string{
-		"Hostname":       node.Name,
-		"LoginUser":      loginUser,
-		"AuthorizedKey":  authorizedKey,
-		"HostPrivateKey": string(hostKey.Data[corev1.SSHAuthPrivateKey]),
-		"HostPublicKey":  strings.TrimSpace(string(hostKey.Data[nodepool.SSHPublicKeyKey])),
-	}); err != nil {
-		return "", fmt.Errorf("unable to render the cloud-config: %w", err)
+	if hostKey != nil {
+		config.HostPrivateKey = string(hostKey.PrivateKey)
+		config.HostPublicKey = strings.TrimSpace(string(hostKey.PublicKey))
+	}
+	cloudConfig, err := guest.RenderCloudConfig(&config)
+	if err != nil {
+		return "", err
 	}
 	secret, err := k8s_secret.CreateOnlyIfNotExist(
 		ctx,
@@ -166,7 +124,7 @@ func reconcileUserData(
 		userDataName(node),
 		node.Namespace,
 		k8s_object.WithOwner(node, c.Scheme()),
-		k8s_secret.WithDataWithKey(userDataKey, buf.Bytes()),
+		k8s_secret.WithDataWithKey(userDataKey, cloudConfig),
 	)
 	if err != nil {
 		return "", err
