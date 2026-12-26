@@ -63,8 +63,8 @@ func TestImageCheck(t *testing.T) {
 
 	// Each case breaks one item of the check, and the check that fails is named first in what is reported.
 	for _, tc := range []struct {
-		name  string
-		check string
+		name   string
+		check  string
 		break_ func(*fakeimage.Image)
 	}{
 		{"cgroup v1 at /sys/fs/cgroup", "cgroup", func(i *fakeimage.Image) { i.CgroupFS = "tmpfs" }},
