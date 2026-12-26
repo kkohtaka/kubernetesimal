@@ -285,7 +285,33 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			}, within, harness.Interval).Should(BeZero(), "the removal of the node did not complete")
 			Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
 		})
+
+		It(fmt.Sprintf("[NP-130] [NP-134] does not delete %s that it does not own when the NodePool object is deleted",
+			o.description), func() {
+			pool, node, _, release := newHeldNode()
+			foreign := o.object(namespace, node)
+			before := foreign.create(ctx)
+			release()
+			Eventually(poolStatus(ctx, pool), within, harness.Interval).
+				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+
+			deletePool(ctx, pool)
+			Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
+		})
 	}
+
+	It("[NP-130] [NP-134] does not delete the SSH key pair of the node pool that it does not own when the NodePool "+
+		"object is deleted", func() {
+		availableControlPlane(ctx, namespace)
+		foreign := foreignSecret(namespace, "pool-"+namespace+"-ssh-keypair")
+		before := foreign.create(ctx)
+		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		Eventually(poolStatus(ctx, pool), within, harness.Interval).
+			Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+
+		deletePool(ctx, pool)
+		Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
+	})
 
 	It("[NP-130] [NP-131] [NP-132] [NP-133] creates no node while the SSH key pair of the node pool is not owned, and "+
 		"continues within a minute after it is gone", func() {
