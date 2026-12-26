@@ -542,17 +542,30 @@ var _ = Describe("The tunnel of a control plane", func() {
 						createNode(ctx, name)
 						created = append(created, name)
 					}
+					// A pass may have seen only some of the nodes, so the test waits for the message to name ten of
+					// them.
+					namedNodes := func(message string) int {
+						named := 0
+						for _, name := range created {
+							if strings.Contains(message, name) {
+								named++
+							}
+						}
+						return named
+					}
 					Eventually(tunnelReadyOf(ctx, namespace), conditionsWithin, harness.Interval).
-						Should(haveCondition(metav1.ConditionFalse, "AgentsNotReady", Not(BeEmpty())))
+						Should(haveCondition(metav1.ConditionFalse, "AgentsNotReady",
+							WithTransform(namedNodes, Equal(10))))
+					By("not naming more than ten in a later pass, which saw every node")
+					// A pass reads the nodes after it writes to the workload cluster, and writes the status last. The
+					// pass that the first waitForPass sees reads the nodes after all of them exist, and once the next
+					// pass has written too, the first one has written its status.
+					waitForPass(namespace)
+					waitForPass(namespace)
 					condition, err := tunnelReadyOf(ctx, namespace)()
 					Expect(err).NotTo(HaveOccurred())
-					named := 0
-					for _, name := range created {
-						if strings.Contains(condition.Message, name) {
-							named++
-						}
-					}
-					Expect(named).To(Equal(10), "the message names %d nodes: %s", named, condition.Message)
+					Expect(condition).To(haveCondition(metav1.ConditionFalse, "AgentsNotReady",
+						WithTransform(namedNodes, Equal(10))), "the message names ten nodes")
 
 					By("checking the condition as CP-064 says, once every condition has observed the generation")
 					var cp *kubernetesimalv1alpha1.ControlPlane
