@@ -130,11 +130,11 @@ func TestComputeHashWithDataDisk(t *testing.T) {
 	t.Run("[ETCD-060] every data disk of another size or storage class has a hash of its own", func(t *testing.T) {
 		hashes := map[string]string{"no data disk": computeHash(without, nil)}
 		for name, template := range map[string]*kubernetesimalv1alpha1.EtcdNodeTemplateSpec{
-			"4Gi":                     withDisk("4Gi", nil),
-			"8Gi":                     withDisk("8Gi", nil),
-			"4Gi of the class fast":   withDisk("4Gi", ptr.To("fast")),
-			"4Gi of the class slow":   withDisk("4Gi", ptr.To("slow")),
-			"8Gi of the class fast":   withDisk("8Gi", ptr.To("fast")),
+			"4Gi":                   withDisk("4Gi", nil),
+			"8Gi":                   withDisk("8Gi", nil),
+			"4Gi of the class fast": withDisk("4Gi", ptr.To("fast")),
+			"4Gi of the class slow": withDisk("4Gi", ptr.To("slow")),
+			"8Gi of the class fast": withDisk("8Gi", ptr.To("fast")),
 			"4Gi with a containerDisk": func() *kubernetesimalv1alpha1.EtcdNodeTemplateSpec {
 				template := withDisk("4Gi", nil)
 				template.Spec.ContainerDiskImage = "quay.io/containerdisks/ubuntu:26.04@sha256:" +
