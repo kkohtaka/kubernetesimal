@@ -35,6 +35,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
@@ -114,6 +116,45 @@ func claimUIDs(ctx context.Context, namespace string) (map[string]types.UID, err
 }
 
 // commandCount returns how many commands the operator ran on the machines of the members of the model.
+// forgetProvisionedMachines removes provisionedVirtualMachineInstanceUID from the status of every EtcdNode of a
+// namespace, as a version of the operator before it was added leaves the status, and returns the UID of the
+// VirtualMachineInstance of each EtcdNode, by its name. The operator is stopped while it runs.
+func forgetProvisionedMachines(ctx context.Context, namespace string) map[string]types.UID {
+	machines := map[string]types.UID{}
+	var nodes kubernetesimalv1alpha1.EtcdNodeList
+	ExpectWithOffset(1, harness.K8sClient.List(ctx, &nodes, client.InNamespace(namespace))).To(Succeed())
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		ExpectWithOffset(1, node.Status.ProvisionedVirtualMachineInstanceUID).NotTo(BeEmpty(),
+			"%s has no provisionedVirtualMachineInstanceUID to remove", node.Name)
+		machines[node.Name] = harness.GetVirtualMachine(ctx, node).UID
+		ExpectWithOffset(1, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			var current kubernetesimalv1alpha1.EtcdNode
+			if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(node), &current); err != nil {
+				return err
+			}
+			current.Status.ProvisionedVirtualMachineInstanceUID = ""
+			return harness.K8sClient.Status().Update(ctx, &current)
+		})).To(Succeed())
+	}
+	return machines
+}
+
+// provisionedMachines returns provisionedVirtualMachineInstanceUID of every EtcdNode of a namespace, by its name.
+func provisionedMachines(ctx context.Context, namespace string) func() (map[string]types.UID, error) {
+	return func() (map[string]types.UID, error) {
+		var nodes kubernetesimalv1alpha1.EtcdNodeList
+		if err := harness.K8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
+			return nil, err
+		}
+		machines := map[string]types.UID{}
+		for i := range nodes.Items {
+			machines[nodes.Items[i].Name] = nodes.Items[i].Status.ProvisionedVirtualMachineInstanceUID
+		}
+		return machines, nil
+	}
+}
+
 func commandCount(m *harness.MemberModel) int {
 	count := 0
 	for _, name := range m.CalledMembers() {
@@ -190,14 +231,20 @@ var _ = Describe("The data disks of an etcd cluster", func() {
 		members, left := m.Members(), m.LeftMembers()
 		commands := commandCount(m)
 
-		By("restarting the operator")
-		harness.RestartManager()
+		By("stopping the operator and leaving the status of each EtcdNode as a version before this one leaves it")
+		harness.StopManager()
+		machines := forgetProvisionedMachines(ctx, namespace)
+		Expect(machines).To(HaveLen(3))
+		By("starting the operator again")
+		harness.StartManager()
 
 		Consistently(unchanged(ctx, m, e, before, members, left), beyondReconciliation, harness.Interval).
 			Should(Succeed())
 		Expect(commandCount(m)).To(Equal(commands))
 		Expect(harness.Claims(ctx, namespace)).To(BeEmpty())
 		Expect(m.RecordedViolations()).To(BeEmpty())
+		// The operator records the virtual machine that each member runs in, without setting it up (decision 56).
+		Eventually(provisionedMachines(ctx, namespace), harness.Timeout, harness.Interval).Should(Equal(machines))
 	})
 
 	// A cluster with spec.dataDisk did not exist before the field, so this is no upgrade of ETCD-181, and claims no

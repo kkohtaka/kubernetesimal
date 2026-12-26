@@ -25,7 +25,9 @@ SOFTWARE.
 package etcdnode
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -237,4 +239,82 @@ func TestSetupScriptWithoutADataDisk(t *testing.T) {
 			t.Errorf("etcd.service requires a mount:\n%s", etcdUnit)
 		}
 	})
+}
+
+// comebackSetup is the setup of a member that comes back with its data disk, which the script is told to expect data
+// on (ETCD-174, ETCD-177).
+func comebackSetup(checksum string) *memberSetup {
+	setup := dataDiskSetup(checksum)
+	setup.ExpectData = true
+	return setup
+}
+
+// exitCodeOf returns the exit code with which a run of the script failed, or 0 when it succeeded.
+func exitCodeOf(t *testing.T, err error) int {
+	t.Helper()
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("the script did not run: %v", err)
+	}
+	return exitErr.ExitCode()
+}
+
+func TestSetupScriptExpectsDataOnADataDisk(t *testing.T) {
+	t.Run("[ETCD-177] when data is expected, a data disk without a file system makes the script exit with 3, "+
+		"without a new file system and without starting etcd", func(t *testing.T) {
+		guest, checksum := guestWithDataDisk(t, "")
+		out, err := guest.Run(render(t, comebackSetup(checksum)))
+		if code := exitCodeOf(t, err); code != 3 {
+			t.Fatalf("the script exited with %d, want 3:\n%s", code, out)
+		}
+		if mkfs := calls(t, guest, "mkfs.ext4"); len(mkfs) != 0 {
+			t.Errorf("mkfs.ext4 was called: %v", mkfs)
+		}
+		if indexOf(allCalls(t, guest), "systemctl", "enable", "--now", "etcd.service") >= 0 {
+			t.Error("etcd was started")
+		}
+	})
+
+	t.Run("[ETCD-177] when data is expected, an ext4 file system without the data of etcd makes the script exit "+
+		"with 3, without a new file system and without starting etcd", func(t *testing.T) {
+		guest, checksum := guestWithDataDisk(t, "ext4")
+		out, err := guest.Run(render(t, comebackSetup(checksum)))
+		if code := exitCodeOf(t, err); code != 3 {
+			t.Fatalf("the script exited with %d, want 3:\n%s", code, out)
+		}
+		if mkfs := calls(t, guest, "mkfs.ext4"); len(mkfs) != 0 {
+			t.Errorf("mkfs.ext4 was called: %v", mkfs)
+		}
+		if indexOf(allCalls(t, guest), "systemctl", "enable", "--now", "etcd.service") >= 0 {
+			t.Error("etcd was started")
+		}
+	})
+
+	t.Run("[ETCD-174] [ETCD-177] when data is expected and the data disk holds the data of etcd, the script "+
+		"mounts it and starts etcd, without a new file system", func(t *testing.T) {
+		guest, checksum := guestWithDataDisk(t, "ext4")
+		if err := os.MkdirAll(guest.Path("/var/lib/etcd/member"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		script := render(t, comebackSetup(checksum))
+		run(t, guest, script)
+		if mkfs := calls(t, guest, "mkfs.ext4"); len(mkfs) != 0 {
+			t.Errorf("mkfs.ext4 was called: %v", mkfs)
+		}
+		expectMounted(t, guest, script)
+	})
+
+	t.Run("[ETCD-173] when no data is expected, an ext4 file system without the data of etcd is used as it is",
+		func(t *testing.T) {
+			guest, checksum := guestWithDataDisk(t, "ext4")
+			script := render(t, dataDiskSetup(checksum))
+			run(t, guest, script)
+			if mkfs := calls(t, guest, "mkfs.ext4"); len(mkfs) != 0 {
+				t.Errorf("mkfs.ext4 was called: %v", mkfs)
+			}
+			expectMounted(t, guest, script)
+		})
 }

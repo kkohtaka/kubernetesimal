@@ -137,6 +137,17 @@ type MemberModel struct {
 	// NoChangeWhileLearner turns on the rule of ETCD-151, with ETCD-025 and ETCD-061: while a member is a learner, no
 	// other member is added and no member is removed.
 	NoChangeWhileLearner bool
+	// stopped holds the names of the members whose virtual machines are gone, so that their etcd does not run until
+	// the operator sets them up again (ETCD-174).
+	stopped map[string]bool
+	// updates holds the changes of peer URLs that the cluster made, each as the name of the member and its new peer
+	// URL, in order.
+	updates []string
+	// NoDataOnDisk makes the setup script of a member that expects data on its data disk find none, so that it
+	// exits with the code 3 without starting etcd (ETCD-177).
+	NoDataOnDisk bool
+	// RefuseUpdates makes the cluster refuse to change the peer URLs of a member, as one that does not answer.
+	RefuseUpdates bool
 
 	// calls holds the commands that the operator ran on the machines of the cluster, by the name of the member, in
 	// order.
@@ -183,6 +194,7 @@ func NewEtcdWithModel(
 		started:   map[string]bool{},
 		learners:  map[string]bool{},
 		peerURLs:  map[string]string{},
+		stopped:   map[string]bool{},
 	}
 	Machines.Answer(m.Run)
 	EtcdCluster.AnswerHealth(m.health)
@@ -194,6 +206,7 @@ func NewEtcdWithModel(
 	EtcdCluster.AnswerMemberAddAsLearner(m.addLearner)
 	EtcdCluster.AnswerMemberPromote(m.promote)
 	EtcdCluster.AnswerLearner(m.learnerAt)
+	EtcdCluster.AnswerMemberUpdate(m.memberUpdate)
 	Writes.BeforeDelete(m.BeforeDelete)
 
 	e := NewEtcd(ctx, namespace, changes...)
@@ -267,9 +280,34 @@ func (m *MemberModel) Run(call CommandCall) error {
 	return m.setUp(name, call.Stdin)
 }
 
+// ExitError is the error of a command that ran and exited with a status other than zero, as the command runner of the
+// operator reports it.
+type ExitError struct {
+	Status int
+}
+
+func (e *ExitError) Error() string {
+	return fmt.Sprintf("unable to complete a command: Process exited with status %d", e.Status)
+}
+
+// ExitStatus returns the status with which the command exited.
+func (e *ExitError) ExitStatus() int {
+	return e.Status
+}
+
+// MachineGone tells the model that the virtual machine of a member is gone, or has stopped: its etcd does not run, and
+// it does not answer, until the operator sets the member up again in a new one. Its entry in the member list and the
+// data on its data disk stay.
+func (m *MemberModel) MachineGone(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopped[name] = true
+	m.Ready[name] = false
+}
+
 // setUp is what the setup script does on the machine of a member: it starts etcd there with its configuration.
 func (m *MemberModel) setUp(name string, script []byte) error {
-	config, _, err := ParseSetup(script)
+	config, parsed, err := ParseSetup(script)
 	if err != nil {
 		return err
 	}
@@ -277,6 +315,18 @@ func (m *MemberModel) setUp(name string, script []byte) error {
 	defer m.mu.Unlock()
 	if config.Name != name {
 		m.violate("the machine of %s started etcd under the name %s", name, config.Name)
+	}
+	if m.started[name] && m.stopped[name] {
+		// The member comes back in a new virtual machine. Its etcd starts on the data that it had, and ignores the
+		// initial cluster of its configuration, as etcd does with a data directory that holds data.
+		if !parsed.ExpectData {
+			m.violate("%s, which had started, was set up again without expecting its data", name)
+		}
+		if m.NoDataOnDisk {
+			return &ExitError{Status: 3}
+		}
+		delete(m.stopped, name)
+		return nil
 	}
 	switch config.InitialClusterState {
 	case "new":
@@ -289,7 +339,13 @@ func (m *MemberModel) setUp(name string, script []byte) error {
 		}
 		m.joinLocked(name, config.InitialAdvertisePeerURLs)
 		m.started[name] = true
+		delete(m.stopped, name)
 	case "existing":
+		if m.started[name] && m.listed[name] {
+			// The operator ran the script again on a machine whose etcd runs: starting a running unit does not
+			// restart it, so etcd keeps the configuration it started with (ETCD-145).
+			return nil
+		}
 		if !m.listed[name] {
 			m.violate("%s started without being added to the member list", name)
 			return errors.New("etcd: member has not been added to the cluster")
@@ -299,6 +355,7 @@ func (m *MemberModel) setUp(name string, script []byte) error {
 				config.InitialAdvertisePeerURLs, m.peerURLs[name])
 		}
 		m.started[name] = true
+		delete(m.stopped, name)
 	default:
 		m.violate("%s started with the initial cluster state %q", name, config.InitialClusterState)
 	}
@@ -409,7 +466,7 @@ func (m *MemberModel) learnerAt(clientURL string) (bool, error) {
 	name := m.NameAt(strings.TrimPrefix(clientURL, "https://"))
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if name == "" || !m.listed[name] || !m.started[name] || !m.Ready[name] {
+	if name == "" || !m.listed[name] || !m.started[name] || m.stopped[name] || !m.Ready[name] {
 		return false, fmt.Errorf("unable to get the status of the etcd member at %s: the fake member does not answer",
 			clientURL)
 	}
@@ -587,14 +644,83 @@ func (m *MemberModel) health(address string) (bool, error) {
 	name := m.NameAt(address)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return name != "" && m.listed[name] && m.started[name] && m.Ready[name], nil
+	return name != "" && m.listed[name] && m.started[name] && !m.stopped[name] && m.Ready[name], nil
 }
 
+// memberUpdate is what the cluster does when the operator asks it to change the peer URLs of a member: through its
+// Service while one of its voting members is ready, or through the member itself at the client URL of its virtual
+// machine while its etcd runs, as the only member of a cluster that comes back is reached.
+func (m *MemberModel) memberUpdate(address string, id uint64, peerURLs []string) error {
+	machine := m.nameOfPeerURL("https://" + strings.TrimSuffix(address, ":2379") + ":2380")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var answers bool
+	switch {
+	case m.RefuseUpdates || m.ClusterDown && address == m.clusterAddress:
+	case m.clusterAddress != "" && address == m.clusterAddress:
+		answers = m.readyCount() > 0
+	case machine != "":
+		answers = m.listed[machine] && m.started[machine] && !m.stopped[machine]
+	}
+	if !answers {
+		return fmt.Errorf("unable to update the etcd member %x: the fake cluster does not answer at %s", id, address)
+	}
+	if len(peerURLs) != 1 {
+		return fmt.Errorf("unable to update the etcd member %x: the fake cluster takes one peer URL, not %v", id,
+			peerURLs)
+	}
+	for name, i := range m.ids {
+		if i != id || !m.listed[name] {
+			continue
+		}
+		m.peerURLs[name] = peerURLs[0]
+		m.updates = append(m.updates, name+"="+peerURLs[0])
+		return nil
+	}
+	return fmt.Errorf("unable to update the etcd member %x: etcdserver: member not found", id)
+}
+
+// Updates returns the changes of peer URLs that the cluster made, each as the name of the member and its new peer URL,
+// in order.
+func (m *MemberModel) Updates() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.updates...)
+}
+
+// IDs returns the identifier of each member in the member list, by name.
+func (m *MemberModel) IDs() map[string]uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := map[string]uint64{}
+	for name := range m.listed {
+		ids[name] = m.ids[name]
+	}
+	return ids
+}
+
+// PeerURLOf returns the peer URL of a member in the member list.
+func (m *MemberModel) PeerURLOf(name string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.peerURLs[name]
+}
+
+// memberList is what the cluster answers when the operator asks it for its member list: through its Service, or at the
+// client URL of the virtual machine of a member whose etcd runs.
 func (m *MemberModel) memberList(address string) ([]etcdclient.Member, error) {
 	m.mu.Lock()
 	down := m.ClusterDown
 	m.mu.Unlock()
-	if !m.isClusterAddress(address) || down {
+	answers := m.isClusterAddress(address) && !down
+	if !answers && !m.isClusterAddress(address) {
+		if machine := m.nameOfPeerURL("https://" + strings.TrimSuffix(address, ":2379") + ":2380"); machine != "" {
+			m.mu.Lock()
+			answers = m.listed[machine] && m.started[machine] && !m.stopped[machine]
+			m.mu.Unlock()
+		}
+	}
+	if !answers {
 		return nil, errors.New("unable to list etcd members: the fake cluster does not answer")
 	}
 	var members []etcdclient.Member
@@ -776,9 +902,9 @@ func (m *MemberModel) RecordedViolations() []string {
 func (m *MemberModel) notReady(mayBeReady func(string) bool) string {
 	for _, name := range m.Members() {
 		m.mu.Lock()
-		ready, started := m.Ready[name], m.started[name]
+		ready, started, stopped := m.Ready[name], m.started[name], m.stopped[name]
 		m.mu.Unlock()
-		if started && !ready && mayBeReady(name) {
+		if started && !stopped && !ready && mayBeReady(name) {
 			return name
 		}
 	}

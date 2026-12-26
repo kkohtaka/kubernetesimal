@@ -64,11 +64,15 @@ type Script struct {
 	URL      string
 	// Files holds the files that it writes, by their paths in the guest.
 	Files map[string]File
+	// ExpectData is whether it prepares a data disk on which it expects the data of etcd, as for a member that comes
+	// back (ETCD-174, ETCD-177).
+	ExpectData bool
 }
 
 var (
 	assignment = regexp.MustCompile(`^(version|checksum|url)='([^']*)'$`)
 	putLine    = regexp.MustCompile(`^put ([0-7]{4}) (/\S+) <<'KUBERNETESIMAL_FILE'$`)
+	expectData = regexp.MustCompile(`^expect_data=(true|false)$`)
 )
 
 // Parse reads what a setup script says.
@@ -87,6 +91,10 @@ func Parse(script []byte) (*Script, error) {
 			case "url":
 				s.URL = m[2]
 			}
+			continue
+		}
+		if m := expectData.FindStringSubmatch(line); m != nil {
+			s.ExpectData = m[1] == "true"
 			continue
 		}
 		m := putLine.FindStringSubmatch(line)

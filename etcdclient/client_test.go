@@ -182,6 +182,22 @@ func (c *cluster) MemberPromote(
 	return nil, status.Error(codes.NotFound, "etcdserver: member not found")
 }
 
+func (c *cluster) MemberUpdate(
+	_ context.Context,
+	req *etcdserverpb.MemberUpdateRequest,
+) (*etcdserverpb.MemberUpdateResponse, error) {
+	if c.refuse != nil {
+		return nil, c.refuse
+	}
+	for _, member := range c.members {
+		if member.ID == req.ID {
+			member.PeerURLs = req.PeerURLs
+			return &etcdserverpb.MemberUpdateResponse{Header: &etcdserverpb.ResponseHeader{}, Members: c.members}, nil
+		}
+	}
+	return nil, status.Error(codes.NotFound, "etcdserver: member not found")
+}
+
 func (c *cluster) MemberRemove(
 	_ context.Context,
 	req *etcdserverpb.MemberRemoveRequest,
@@ -461,6 +477,37 @@ func TestMemberPromoteReportsAMemberThatTheClusterDoesNotHave(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "unable to promote the etcd member 2: "), "got %v", err)
 	assert.False(t, etcdclient.IsRefusedForNow(err))
+}
+
+func TestMemberUpdateChangesThePeerURLsOfTheMemberOfTheID(t *testing.T) {
+	c := &cluster{members: []*etcdserverpb.Member{
+		{ID: 1, Name: "member-a", PeerURLs: []string{"https://10.0.0.1:2380"}},
+		{ID: 2, Name: "member-b", PeerURLs: []string{"https://10.0.0.2:2380"}},
+	}}
+	address, tlsConfig := startCluster(t, c)
+
+	require.NoError(t, etcdclient.New().MemberUpdate(context.Background(), address, tlsConfig, 2,
+		[]string{"https://10.0.0.3:2380"}))
+	assert.Equal(t, []string{"https://10.0.0.1:2380"}, c.members[0].PeerURLs)
+	assert.Equal(t, []string{"https://10.0.0.3:2380"}, c.members[1].PeerURLs)
+}
+
+func TestMemberUpdateReportsAMemberThatTheClusterDoesNotHave(t *testing.T) {
+	address, tlsConfig := startCluster(t, &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}}})
+
+	err := etcdclient.New().MemberUpdate(context.Background(), address, tlsConfig, 2, []string{"https://10.0.0.3:2380"})
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "unable to update the etcd member 2: "), "got %v", err)
+	assert.False(t, etcdclient.IsRefusedForNow(err))
+}
+
+func TestMemberUpdateReportsARefusalForNow(t *testing.T) {
+	c := &cluster{members: []*etcdserverpb.Member{{ID: 1, Name: "member-a"}}, refuse: errUnhealthy}
+	address, tlsConfig := startCluster(t, c)
+
+	err := etcdclient.New().MemberUpdate(context.Background(), address, tlsConfig, 1, []string{"https://10.0.0.3:2380"})
+	require.Error(t, err)
+	assert.True(t, etcdclient.IsRefusedForNow(err), "got %v", err)
 }
 
 func TestMemberAddAsLearnerReportsAClusterThatDoesNotAnswerTheCall(t *testing.T) {
