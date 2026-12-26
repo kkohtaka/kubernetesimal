@@ -56,14 +56,16 @@ func dataDiskClaimOf(member string) string {
 	return "data-" + member
 }
 
-// claims returns the names of the PersistentVolumeClaims in etcdNamespace, sorted.
+// claims returns the names of the PersistentVolumeClaims of data disks in etcdNamespace, the claims whose names start
+// with data-, sorted. The namespace can hold other claims, such as one of a boot image that the cluster of the tests
+// was prepared with, which are not the operator's.
 func claims(t *testing.T) []string {
 	t.Helper()
 	out := mustOutput(t, kubectl("-n", etcdNamespace, "get", "persistentvolumeclaims", "-o",
 		"jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}"))
 	var names []string
 	for _, line := range strings.Split(out, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, dataDiskClaimOf("")) {
 			names = append(names, line)
 		}
 	}
@@ -240,7 +242,7 @@ func rebootMember(t *testing.T, name string, member machine, clientSecret string
 	verifyClusterService(t, name, clientSecret)
 }
 
-// verifyClaimsOf checks that the claims of etcdNamespace are exactly the claims of the data disks of the members,
+// verifyClaimsOf checks that the claims of data disks in etcdNamespace are exactly the claims of the members,
 // within a minute: the claims of members that were removed are gone (ETCD-179).
 func verifyClaimsOf(t *testing.T, members []machine) {
 	t.Helper()
@@ -262,8 +264,8 @@ func verifyClaimsOf(t *testing.T, members []machine) {
 	}
 }
 
-// verifyNoClaims checks, right after the Etcd object of the tests is gone, that no claim is left (ETCD-180): the Etcd
-// object goes only after the claims of its members.
+// verifyNoClaims checks, right after the Etcd object of the tests is gone, that no claim of a data disk is left
+// (ETCD-180): the Etcd object goes only after the claims of its members.
 func verifyNoClaims(t *testing.T) {
 	t.Helper()
 	if got := claims(t); len(got) != 0 {
