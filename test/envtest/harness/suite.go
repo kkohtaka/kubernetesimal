@@ -240,7 +240,7 @@ func startManager() {
 		Scheme:          mgr.GetScheme(),
 		Tracer:          tracer,
 		CommandRunner:   Machines,
-		WorkloadClients: WorkloadClusters,
+		WorkloadClients: WorkloadClusters.As(WorkerNodeCaller),
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
 	ctx, cancel := context.WithCancel(suiteCtx)

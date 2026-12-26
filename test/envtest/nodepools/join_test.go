@@ -30,6 +30,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -63,6 +64,9 @@ const (
 	// controlPlaneFieldManager is the field manager under which reconciling a ControlPlane object writes into the
 	// workload cluster (CP-191).
 	controlPlaneFieldManager = "kubernetesimal-controlplane-reconciler"
+	// nodeFieldManager is the field manager under which the controller of the nodes of node pools writes into the
+	// workload cluster (NP-089).
+	nodeFieldManager = "kubernetesimal-workernode-reconciler"
 )
 
 // joinRun is one run of kubeadm join in the virtual machine of a node.
@@ -350,6 +354,40 @@ var _ = Describe("Joining a node", func() {
 		Expect(poolStatus(ctx, pool)()).To(haveCounts(1, 1))
 	})
 
+	It("[NP-081] does not join a node that has passed its check while the control plane is not available, and joins "+
+		"it once the control plane is available again", func() {
+		availableControlPlane(ctx, namespace)
+		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		// The machines cannot be reached yet, so the node is not checked while the control plane is available.
+		harness.Machines.Answer(func(harness.CommandCall) error {
+			return errors.New("could not dial: connection refused")
+		})
+		name := waitForMachines(ctx, pool, 1)[0]
+		makeUnavailable(ctx, namespace)
+
+		recorded := joinOn(ctx, pool, fakeimage.Good(harness.ControlPlaneVersion), true)
+		Eventually(func() (*metav1.Condition, error) {
+			node, err := workerNode(ctx, namespace, name)()
+			return node.Status.ImageCheck(), err
+		}, within, harness.Interval).Should(HaveField("Status", metav1.ConditionTrue))
+		nodeCreates := func() int {
+			n := 0
+			for _, write := range writesFor(namespace) {
+				if write.Caller == harness.WorkerNodeCaller && write.Request == "Create" {
+					n++
+				}
+			}
+			return n
+		}
+		Consistently(recorded.count(name), noProgressFor, harness.Interval).Should(BeZero(),
+			"the node was joined while the control plane was not available")
+		Expect(nodeCreates()).To(BeZero(), "a bootstrap token was created while the control plane was not available")
+
+		makeAvailable(ctx, namespace)
+		Eventually(recorded.count(name), within, harness.Interval).Should(Equal(1))
+		Expect(nodeCreates()).To(Equal(1))
+	})
+
 	It("[NP-085] [NP-084] tries a failed join again after 30 seconds or more, with kubeadm reset first and a new "+
 		"token, and neither removes the node nor fails its check", func() {
 		image := fakeimage.Good(harness.ControlPlaneVersion)
@@ -400,20 +438,25 @@ var _ = Describe("Joining a node", func() {
 			}, within, harness.Interval).Should(BeEmpty())
 		}
 
-		// Every write is the creation or the deletion of a bootstrap token Secret of a node of the pool.
+		// Every write of the controller of the nodes, of any kind and under any field manager, is the creation or the
+		// deletion of a bootstrap token Secret of a node of the pool. The other writes into this workload cluster are
+		// those of reconciling the ControlPlane object.
 		var tokens []string
 		for _, name := range names {
 			for _, run := range recorded.of(name) {
 				tokens = append(tokens, harness.WorkloadObjectName("Secret", "kube-system", tokenSecretName(run.tokenID())))
 			}
 		}
-		writes := writesFor(namespace)
-		Expect(writes).NotTo(BeEmpty())
-		for _, write := range writes {
-			if write.Object != "" && strings.Contains(write.Object, "bootstrap-token-") {
-				Expect(write.Request).To(BeElementOf("Create", "Delete"))
-				Expect(tokens).To(ContainElement(write.Object))
+		var nodeWrites []harness.WorkloadCall
+		for _, write := range writesFor(namespace) {
+			if write.Caller == harness.WorkerNodeCaller {
+				nodeWrites = append(nodeWrites, write)
 			}
+		}
+		Expect(nodeWrites).NotTo(BeEmpty())
+		for _, write := range nodeWrites {
+			Expect(write.Request).To(BeElementOf("Create", "Delete"), "the node controller wrote %s", write.Object)
+			Expect(tokens).To(ContainElement(write.Object), "the node controller wrote %s", write.Object)
 		}
 
 		// The tokens were written under a field manager of their own, not the one of reconciling a ControlPlane.
@@ -424,18 +467,18 @@ var _ = Describe("Joining a node", func() {
 			for _, entry := range token.ManagedFields {
 				managers = append(managers, entry.Manager)
 			}
-			Expect(managers).NotTo(BeEmpty())
-			Expect(managers).NotTo(ContainElement(controlPlaneFieldManager))
+			Expect(managers).To(ConsistOf(nodeFieldManager))
 		}
-		// No object of the workload cluster carries a field manager of the node pool other than a bootstrap token.
-		for manager, objects := range managedBy(ctx) {
-			if manager == controlPlaneFieldManager || !strings.HasPrefix(manager, "kubernetesimal-") {
-				continue
-			}
-			for _, object := range objects {
-				Expect(object).To(HavePrefix("Secret kube-system/bootstrap-token-"),
-					"the field manager %s wrote %s", manager, object)
-			}
+		// No other object of the workload cluster carries the field manager of the nodes, and no bootstrap token
+		// carries the one of reconciling a ControlPlane.
+		managed := managedBy(ctx)
+		for _, object := range managed[nodeFieldManager] {
+			Expect(object).To(HavePrefix("Secret kube-system/bootstrap-token-"),
+				"the field manager %s wrote %s", nodeFieldManager, object)
+		}
+		for _, object := range managed[controlPlaneFieldManager] {
+			Expect(object).NotTo(HavePrefix("Secret kube-system/bootstrap-token-"),
+				"the field manager %s wrote %s", controlPlaneFieldManager, object)
 		}
 	})
 

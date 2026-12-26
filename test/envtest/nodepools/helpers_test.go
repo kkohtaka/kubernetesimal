@@ -472,7 +472,8 @@ func writesFor(namespace string) []harness.WorkloadCall {
 	var writes []harness.WorkloadCall
 	for _, call := range harness.WorkloadClusters.CallsFor(namespace, controlPlaneName) {
 		switch call.Request {
-		case "Create", "Update", "Patch", "Apply", "Delete", "DeleteAllOf":
+		case "Create", "Update", "Patch", "Apply", "Delete", "DeleteAllOf",
+			"SubResourceCreate", "SubResourceUpdate", "SubResourcePatch", "SubResourceApply":
 			writes = append(writes, call)
 		}
 	}
