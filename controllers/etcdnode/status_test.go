@@ -294,7 +294,7 @@ func TestFinalizeEtcdMemberWritesMemberFinalizedInTheStandardForm(t *testing.T) 
 		c := removalClient(t, removalObjects(t), "", "", false)
 		cluster := &fakeCluster{listErr: stderrors.New("unable to list etcd members: timeout")}
 
-		newStatus, _ := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		newStatus, _ := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		condition := expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeMemberFinalized,
 			metav1.ConditionFalse, kubernetesimalv1alpha1.EtcdNodeReasonMemberRemovalFailed)
 		if condition.Message == "" {
@@ -308,7 +308,7 @@ func TestFinalizeEtcdMemberWritesMemberFinalizedInTheStandardForm(t *testing.T) 
 		c := removalClient(t, removalObjects(t), "", "", false)
 		cluster := &fakeCluster{members: []etcdclient.Member{{ID: 9, Name: "node"}}}
 
-		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "", false)
 		expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeMemberFinalized,
 			metav1.ConditionTrue, kubernetesimalv1alpha1.EtcdNodeReasonMemberRemoved)

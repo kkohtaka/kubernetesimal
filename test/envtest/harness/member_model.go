@@ -64,9 +64,8 @@ const (
 // machine with the state "existing", which starts it. A started member answers a health check once the test makes it
 // ready. The cluster promotes a learner to a voting member only once it has started: before that, it refuses for now,
 // as etcd does with a learner that has not caught up. A learner with no data to catch up on, as in these tests, is in
-// sync with the leader as soon as its etcd runs. A member leaves the member list when the
-// operator asks the cluster to remove it. The leave script of etcdadm is not on the machines of the members that the
-// setup script set up, so it fails there.
+// sync with the leader as soon as its etcd runs. A member leaves the member list when the operator asks the cluster
+// to remove it. A command other than the setup script does nothing.
 //
 // The cluster answers health checks and member lists through its Service while one of its voting members is ready,
 // and removes a member through its Service while another voting member is ready, since the Service no longer reaches
@@ -100,7 +99,7 @@ type MemberModel struct {
 	peerURLs map[string]string
 	// Ready holds the names of the members whose etcd answers.
 	Ready map[string]bool
-	// leaving holds the names of the members whose leave script is running.
+	// leaving holds the names of the members that are leaving the member list.
 	leaving map[string]bool
 	// Left holds the names of the members that have left the member list, in order.
 	Left []string
@@ -143,7 +142,7 @@ type MemberModel struct {
 	// order.
 	calls map[string][]CommandCall
 
-	// LeaveTakes is how long the leave script runs.
+	// LeaveTakes is how long a member takes to leave the member list once the cluster is asked to remove it.
 	LeaveTakes time.Duration
 	// JoinOnlyWhenReady turns on the rule of ETCD-025: a member joins only when every other member is ready.
 	JoinOnlyWhenReady bool
@@ -256,19 +255,16 @@ func (m *MemberModel) Run(call CommandCall) error {
 	m.mu.Lock()
 	m.calls[name] = append(m.calls[name], call)
 	m.mu.Unlock()
-	switch call.Command {
-	case SetupCommand:
-		m.mu.Lock()
-		fails := m.SetupFails
-		m.mu.Unlock()
-		if fails {
-			return errors.New("the setup script failed: the test makes it fail")
-		}
-		return m.setUp(name, call.Stdin)
-	case LeaveScript:
-		return errors.New("bash: line 1: /opt/bin/leave-cluster.sh: No such file or directory")
+	if call.Command != SetupCommand {
+		return nil
 	}
-	return nil
+	m.mu.Lock()
+	fails := m.SetupFails
+	m.mu.Unlock()
+	if fails {
+		return errors.New("the setup script failed: the test makes it fail")
+	}
+	return m.setUp(name, call.Stdin)
 }
 
 // setUp is what the setup script does on the machine of a member: it starts etcd there with its configuration.

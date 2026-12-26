@@ -56,7 +56,7 @@ import (
 )
 
 // The tests below pin what removing a member does when something it needs is missing or fails: which missing object
-// requeues, which failure is an error, and that the leave script is skipped rather than failing the removal.
+// requeues, and which failure is an error.
 
 // testCertificate returns a self-signed certificate and its private key in PEM, which serves as both the certificate
 // authority and the client certificate.
@@ -210,16 +210,6 @@ func (c *fakeCluster) MoveLeader(_ context.Context, _ string, _ *tls.Config, tra
 	}
 	c.moved = append(c.moved, transfereeID)
 	c.leader = transfereeID
-	return nil
-}
-
-// recordingRunner records the commands that it is asked to run.
-type recordingRunner struct {
-	commands []string
-}
-
-func (r *recordingRunner) Run(context.Context, string, []byte, []byte, string, int, string, io.Reader) error {
-	r.commands = append(r.commands, leaveClusterCommand)
 	return nil
 }
 
@@ -430,15 +420,11 @@ func TestFinalizeEtcdMember(t *testing.T) {
 		node, spec, status := removalNode()
 		c := removalClient(t, removalObjects(t), "", "", false)
 		cluster := &fakeCluster{listErr: stderrors.New("unable to list etcd members: timeout")}
-		runner := &recordingRunner{}
 
-		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, runner, node, spec, status)
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "unable to list etcd members: timeout", true)
 		if newStatus.IsMemberFinalized() {
 			t.Error("the member is finalized, want it not to be")
-		}
-		if len(runner.commands) != 0 {
-			t.Errorf("ran %v, want nothing before the member is removed", runner.commands)
 		}
 	})
 
@@ -446,7 +432,7 @@ func TestFinalizeEtcdMember(t *testing.T) {
 		node, spec, status := removalNode()
 		c := removalClient(t, removalObjects(t), "", "", true)
 
-		_, err := finalizeEtcdMember(context.Background(), c, &fakeCluster{}, &recordingRunner{}, node, spec, status)
+		_, err := finalizeEtcdMember(context.Background(), c, &fakeCluster{}, node, spec, status)
 		checkError(t, err, "unable to list the EtcdNodes of the Etcd object test/etcd", false)
 	})
 
@@ -457,45 +443,12 @@ func TestFinalizeEtcdMember(t *testing.T) {
 		c := removalClient(t, objects[:len(objects)-1], "", "", false)
 		cluster := &fakeCluster{members: []etcdclient.Member{{ID: 9, Name: "node"}}}
 
-		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, &recordingRunner{}, node, spec, status)
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
 		checkError(t, err, "", false)
 		if !newStatus.IsMemberFinalized() || len(cluster.removed) != 1 {
 			t.Errorf("finalized %t and removed %v, want the member removed", newStatus.IsMemberFinalized(), cluster.removed)
 		}
 	})
-}
-
-func TestRunLeaveScriptSkipsWhatItCannotReach(t *testing.T) {
-	for _, tc := range []struct {
-		name             string
-		noMachine        bool
-		missing, failing string
-		wantRun          bool
-	}{
-		{name: "everything is there", wantRun: true},
-		{name: "the member has no virtual machine", noMachine: true},
-		{name: "the virtual machine is gone", missing: "node"},
-		{name: "no SSH private key", missing: "ssh"},
-		{name: "[ETCD-093] no Secret of the SSH host key", missing: "ssh-host-keypair-node"},
-		{name: "the Secret of the SSH host key cannot be read", failing: "ssh-host-keypair-node"},
-		{name: "the peer Service cannot be read", failing: "peer"},
-		{name: "no user data", missing: "userdata-node"},
-		{name: "the user data cannot be read", failing: "userdata-node"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			node, spec, status := removalNode()
-			if tc.noMachine {
-				status.VirtualMachineInstanceRef = nil
-			}
-			c := removalClient(t, removalObjects(t), tc.missing, tc.failing, false)
-			runner := &recordingRunner{}
-
-			runLeaveScript(context.Background(), c, runner, node, spec, status)
-			if got := len(runner.commands) > 0; got != tc.wantRun {
-				t.Errorf("ran %v, want a run: %t", runner.commands, tc.wantRun)
-			}
-		})
-	}
 }
 
 // addressRunner records the address and the port at which it is asked to run each command.
@@ -535,17 +488,6 @@ func TestSSHUsesThePortOfTheService(t *testing.T) {
 
 		err := provisionEtcdMember(context.Background(), c, runner, nil, node, spec, status, &memberTLS{address: "10.244.0.10"})
 		checkError(t, err, "", false)
-		if want := []string{"10.0.0.2:2222"}; fmt.Sprint(runner.addresses) != fmt.Sprint(want) {
-			t.Errorf("ran commands at %v, want %v", runner.addresses, want)
-		}
-	})
-
-	t.Run("running the leave script", func(t *testing.T) {
-		node, spec, status := removalNode()
-		c := removalClient(t, objectsWithPorts(t), "", "", false)
-		runner := &addressRunner{}
-
-		runLeaveScript(context.Background(), c, runner, node, spec, status)
 		if want := []string{"10.0.0.2:2222"}; fmt.Sprint(runner.addresses) != fmt.Sprint(want) {
 			t.Errorf("ran commands at %v, want %v", runner.addresses, want)
 		}

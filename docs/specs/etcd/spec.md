@@ -856,14 +856,11 @@ Secrets, and the certificates reach the virtual machines over SSH.
 
 ## Differences from the current behavior
 
-The code meets every requirement above but those of removing and upgrading members without etcdadm, of data disks,
-and of rotating certificates, which the table names, and each of them is claimed by a test that passes.
+The code meets every requirement above but those of data disks and of rotating certificates, which the table names,
+and each of them is claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
-| ETCD-153 | A member is found in the member list by its name. Only for a member that the operator did not record as set up is an entry without a name taken out by its peer URL, and only when the peer certificate of no other member names the same address. No test claims it yet. |
-| ETCD-154, ETCD-163 | The operator runs `leave-cluster.sh`, which runs `etcdadm reset`, as a best effort. A member set up without etcdadm has no such script, so etcd keeps running in its virtual machine until the virtual machine is deleted. |
-| ETCD-160 to ETCD-162 | No test claims them yet. The etcdadm members of a cluster that an earlier version set up are kept, and no command is run in their virtual machines. Members added to such a cluster join it as learners. No test in virtual machines has etcdadm members and new members in one cluster. |
 | ETCD-006, ETCD-170, ETCD-171 | The `Etcd` kind has no field `spec.dataDisk`. |
 | ETCD-060 | Holds for the fields that exist. |
 | ETCD-102 | No PersistentVolumeClaim exists for a member. |
@@ -885,7 +882,9 @@ The term "ready" and ETCD-006 and ETCD-102 were revised, and ETCD-130 to ETCD-13
 ETCD-154, and ETCD-160 to ETCD-163 added, on 2026-12-25 for issue #499, when the operator was specified to set up
 members without etcdadm and without the private key of the authority, as
 [ADR 0010](../../adr/0010-what-replaces-etcdadm.md) decides, together with the rows of the table above. The
-requirements on an image and the preconditions on downloads were revised at the same time.
+requirements on an image and the preconditions on downloads were revised at the same time. The last of those rows,
+of ETCD-153, ETCD-154, and ETCD-160 to ETCD-163, were removed on 2026-12-26, when no command came to run in a member
+that leaves and the upgrade from members that etcdadm set up came to be tested.
 
 ETCD-170 to ETCD-181 were added, and ETCD-006, ETCD-060, ETCD-102, ETCD-136, and the term "objects with expected
 names" revised, on 2026-12-25 for issue #502, when the data of members was specified to be kept on persistent disks, as
