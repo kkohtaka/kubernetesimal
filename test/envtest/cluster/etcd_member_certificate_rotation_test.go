@@ -444,8 +444,8 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 			"the script left a file behind")
 		installed := filesOf(rotation)
 		for _, key := range memberCertificateKeys {
-			path := guest.Path(filepath.Join("/etc/etcd/pki", key))
-			content, err := os.ReadFile(path)
+			path := guest.Path("/etc/etcd/pki/" + key)
+			content, err := os.ReadFile(guest.Path("/etc/etcd/pki/" + key))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(content).To(Equal(installed[key]), key)
 			mode := os.FileMode(0o644)
