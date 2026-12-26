@@ -223,6 +223,10 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 			}
 		})
 
+	// The fake etcd of envtest makes no peer connections, so this test does not show the clause of ETCD-162 that
+	// etcdadm members and new members accept each other's peer connections. That clause rests on the manual upgrade
+	// from v0.1.0 in real virtual machines that docs/specs/etcd/plan.md asks for, which the pull request of #501
+	// that added this test describes.
 	It("[ETCD-162] [ETCD-163] [ETCD-154] sets up the members that it adds to a cluster of etcdadm members as new "+
 		"members, and removes the etcdadm members without running a command in them", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
