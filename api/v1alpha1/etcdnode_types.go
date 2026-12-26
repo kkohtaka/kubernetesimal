@@ -79,6 +79,11 @@ type EtcdNodeSpec struct {
 
 	// AsFirstNode is whether the node is the first node of a cluster.
 	AsFirstNode bool `json:"asFirstNode"`
+
+	// DataDisk asks for a PersistentVolumeClaim of its own for the data of the member. Without it, the data is on the
+	// boot disk of its virtual machine.
+	// +optional
+	DataDisk *DataDisk `json:"dataDisk,omitempty"`
 }
 
 // EtcdNodeStatus defines the observed state of EtcdNode
@@ -94,6 +99,9 @@ type EtcdNodeStatus struct {
 	VirtualMachineInstanceRef *corev1.LocalObjectReference `json:"virtualMachineInstanceRef,omitempty"`
 	// PeerServiceRef is a reference to a Service of an etcd node.
 	PeerServiceRef *corev1.LocalObjectReference `json:"peerServiceRef,omitempty"`
+	// DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.
+	// +optional
+	DataDiskRef *corev1.LocalObjectReference `json:"dataDiskRef,omitempty"`
 
 	// Initialization records what has happened to the etcd node at least once.
 	//+optional

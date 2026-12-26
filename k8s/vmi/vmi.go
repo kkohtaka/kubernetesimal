@@ -47,6 +47,11 @@ import (
 const (
 	DiskKeyForBoot      = "boot"
 	DiskKeyForCloudInit = "cloud-init"
+	DiskKeyForData      = "data"
+
+	// DataDiskSerial is the serial number of the data disk, by which the guest finds it at
+	// /dev/disk/by-id/virtio-etcd-data, whatever the order of the disks.
+	DataDiskSerial = "etcd-data"
 )
 
 var (
@@ -148,6 +153,43 @@ func WithUserDataSecret(userDataRef *corev1.LocalObjectReference) k8s_object.Obj
 		})
 		vmi.Spec.Domain.Devices.Disks = append(vmi.Spec.Domain.Devices.Disks, kubevirtv1.Disk{
 			Name: DiskKeyForCloudInit,
+			DiskDevice: kubevirtv1.DiskDevice{
+				Disk: &kubevirtv1.DiskTarget{
+					Bus: kubevirtv1.DiskBusVirtio,
+				},
+			},
+		})
+		return nil
+	}
+}
+
+// WithDataDisk attaches a PersistentVolumeClaim to the virtual machine as a disk on the virtio bus, with the serial
+// number DataDiskSerial. KubeVirt creates the image of the disk in a claim of the volume mode Filesystem the first time,
+// and uses the one that it finds after that.
+func WithDataDisk(claimName string) k8s_object.ObjectOption {
+	return func(o runtime.Object) error {
+		vmi, ok := o.(*kubevirtv1.VirtualMachineInstance)
+		if !ok {
+			return errors.New("not a instance of VirtualMachineInstance")
+		}
+		for i := range vmi.Spec.Volumes {
+			if vmi.Spec.Volumes[i].Name == DiskKeyForData {
+				return fmt.Errorf("data disk is already set")
+			}
+		}
+		vmi.Spec.Volumes = append(vmi.Spec.Volumes, kubevirtv1.Volume{
+			Name: DiskKeyForData,
+			VolumeSource: kubevirtv1.VolumeSource{
+				PersistentVolumeClaim: &kubevirtv1.PersistentVolumeClaimVolumeSource{
+					PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{
+						ClaimName: claimName,
+					},
+				},
+			},
+		})
+		vmi.Spec.Domain.Devices.Disks = append(vmi.Spec.Domain.Devices.Disks, kubevirtv1.Disk{
+			Name:   DiskKeyForData,
+			Serial: DataDiskSerial,
 			DiskDevice: kubevirtv1.DiskDevice{
 				Disk: &kubevirtv1.DiskTarget{
 					Bus: kubevirtv1.DiskBusVirtio,

@@ -114,6 +114,7 @@ func provisionEtcdMember(
 		Checksum:            checksum,
 		InitialClusterToken: token,
 		TLS:                 tls,
+		DataDisk:            spec.DataDisk != nil,
 	}
 	if spec.AsFirstNode {
 		// The first member starts a new cluster of its own, and nothing is asked of etcd (ETCD-150).

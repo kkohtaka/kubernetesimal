@@ -87,6 +87,7 @@ func reconcileEtcdNodeDeployment(
 			SSHPrivateKeyRef:               *status.SSHPrivateKeyRef,
 			SSHPublicKeyRef:                *status.SSHPublicKeyRef,
 			ServiceRef:                     *status.ServiceRef,
+			DataDisk:                       spec.DataDisk.DeepCopy(),
 		},
 	}
 

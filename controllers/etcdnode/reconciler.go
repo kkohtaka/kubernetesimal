@@ -113,6 +113,7 @@ func maxConcurrentReconciles(configured int) int {
 //+kubebuilder:rbac:groups=kubevirt.io,resources=virtualmachineinstances/status,verbs=get
 //+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch;create;delete
 
 // waitDelay is how long the reconciler waits before it looks again for something that it waits for and that does not
 // say how long to wait. Some of what it waits for, such as a Secret that the user creates, is not watched, and without
@@ -240,6 +241,12 @@ func (r *Reconciler) finalizeExternalResources(
 		status = newStatus
 	}
 
+	if newStatus, err := finalizeDataDisk(ctx, r.APIReader, r.Client, obj, status); err != nil {
+		return newStatus, err
+	} else {
+		status = newStatus
+	}
+
 	if err := finalizeHostKey(ctx, r.Client, obj); err != nil {
 		return status, err
 	}
@@ -289,6 +296,12 @@ func (r *Reconciler) reconcileExternalResources(
 		return status, fmt.Errorf("unable to prepare a userdata: %w", err)
 	} else {
 		status.UserDataRef = userDataRef
+	}
+
+	if dataDiskRef, err := reconcileDataDisk(ctx, r.Client, r.Scheme, obj, spec); err != nil {
+		return status, fmt.Errorf("unable to prepare a data disk: %w", err)
+	} else {
+		status.DataDiskRef = dataDiskRef
 	}
 
 	if vmiRef, err := reconcileVirtualMachineInstance(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
@@ -359,6 +372,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		).
 		Owns(
 			&corev1.Service{},
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
+		Owns(
+			&corev1.PersistentVolumeClaim{},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
 		Owns(

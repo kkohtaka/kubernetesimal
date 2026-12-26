@@ -861,15 +861,9 @@ and each of them is claimed by a test that passes.
 
 | Requirement | Today |
 |---|---|
-| ETCD-006, ETCD-170, ETCD-171 | The `Etcd` kind has no field `spec.dataDisk`. |
-| ETCD-060 | Holds for the fields that exist. |
-| ETCD-102 | No PersistentVolumeClaim exists for a member. |
 | ETCD-136 | The operator never issues the certificates of a member that is set up again, because it never sets one up again. |
-| ETCD-172, ETCD-173 | The data of etcd is always on the boot disk. |
 | ETCD-174, ETCD-175 | A member whose virtual machine is deleted gets a new one, which is not set up. A virtual machine that fails stays as it is. |
 | ETCD-176 | The operator records no identifier of a member's entry in the member list. |
-| ETCD-179, ETCD-180 | No PersistentVolumeClaim exists for a member. |
-| ETCD-181 | No version with `spec.dataDisk` exists yet. |
 | ETCD-014, ETCD-136, ETCD-190 to ETCD-198 | Every certificate that the operator issues is valid for ten years and is never replaced. The operator has no flag `--etcd-certificate-validity`. |
 
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
@@ -889,7 +883,9 @@ that leaves and the upgrade from members that etcdadm set up came to be tested.
 ETCD-170 to ETCD-181 were added, and ETCD-006, ETCD-060, ETCD-102, ETCD-136, and the term "objects with expected
 names" revised, on 2026-12-25 for issue #502, when the data of members was specified to be kept on persistent disks, as
 decision D7 of the breakdown of M4 (#495) adopted, together with the rows of the table above. The requirements on an
-image and the preconditions were revised at the same time.
+image and the preconditions were revised at the same time. The rows of ETCD-006, ETCD-060, ETCD-102, ETCD-170 to
+ETCD-173, and ETCD-179 to ETCD-181 were removed on 2026-12-26, when `spec.dataDisk` and the claims of members were
+implemented, the first step of issue #503.
 
 ETCD-190 to ETCD-198 and the terms "validity", "due", and "certificates of a member" were added, and ETCD-014,
 ETCD-136, ETCD-146, and ETCD-160 revised, on 2026-12-25 for issue #504, when the leaf certificates of the etcd layer

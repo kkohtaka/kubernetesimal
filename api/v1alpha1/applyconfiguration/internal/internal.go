@@ -136,6 +136,15 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: version
       type:
         scalar: string
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.DataDisk
+  map:
+    fields:
+    - name: size
+      type:
+        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: storageClassName
+      type:
+        scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.Etcd
   map:
     fields:
@@ -312,6 +321,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: containerDiskImage
       type:
         scalar: string
+    - name: dataDisk
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.DataDisk
     - name: imagePersistentVolumeClaimRef
       type:
         namedType: io.k8s.api.core.v1.LocalObjectReference
@@ -341,6 +353,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - type
+    - name: dataDiskRef
+      type:
+        namedType: io.k8s.api.core.v1.LocalObjectReference
     - name: initialization
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodeInitializationStatus
@@ -374,6 +389,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: bootImage
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.BootImage
+    - name: dataDisk
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.DataDisk
     - name: imagePersistentVolumeClaimRef
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalPersistentVolumeClaimReference
@@ -537,6 +555,16 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: boolean
     elementRelationship: atomic
+- name: io.k8s.apimachinery.pkg.api.resource.Quantity
+  scalar: untyped
+  list:
+    elementType:
+      namedType: __untyped_atomic_
+    elementRelationship: atomic
+  map:
+    elementType:
+      namedType: __untyped_deduced_
+    elementRelationship: separable
 - name: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
   map:
     fields:

@@ -72,6 +72,18 @@ func WithContainerDiskImage(image string) k8s_object.ObjectOption {
 	}
 }
 
+// WithDataDisk gives the EtcdNode a data disk of its own, or none when dataDisk is nil.
+func WithDataDisk(dataDisk *kubernetesimalv1alpha1.DataDisk) k8s_object.ObjectOption {
+	return func(o runtime.Object) error {
+		node, ok := o.(*kubernetesimalv1alpha1.EtcdNode)
+		if !ok {
+			return errors.New("not a instance of EtcdNode")
+		}
+		node.Spec.DataDisk = dataDisk.DeepCopy()
+		return nil
+	}
+}
+
 func WithLoginPasswordSecretKeySelector(selector *corev1.SecretKeySelector) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		node, ok := o.(*kubernetesimalv1alpha1.EtcdNode)

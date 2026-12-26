@@ -1,0 +1,3 @@
+kind: Added
+body: Etcd has the field spec.dataDisk, with a size of at least 1Gi and an optional storageClassName. With it, every member keeps the data of etcd on a PersistentVolumeClaim of its own, data-<member>, which the default storage class provisions when storageClassName is unset, instead of the boot disk of its virtual machine. Setting, changing, or removing the field on an existing cluster replaces every member, one at a time, which is how a cluster moves its data onto data disks. The claim of a member is deleted when the member is removed and when the Etcd object is deleted; whether its volume is kept follows the reclaim policy of the storage class. Clusters that exist are not changed by the upgrade.
+time: 2026-12-26T04:19:56.985793791Z

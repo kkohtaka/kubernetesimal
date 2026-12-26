@@ -15,6 +15,10 @@ spec:
     # that holds the image works too, with persistentVolumeClaim.name instead of containerDisk.
     containerDisk:
       image: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+  dataDisk:
+    # Every member keeps the data of etcd on a PersistentVolumeClaim of its own, data-<member>, of this size. The
+    # default storage class of the cluster provisions it, unless storageClassName names another one.
+    size: 4Gi
   loginPasswordSecretKeySelector:
     # The console password of the user kubernetesimal, which the operator creates in every virtual machine. This
     # Secret can be created with the following manifest. Choose a password of your own.

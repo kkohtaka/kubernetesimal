@@ -53,6 +53,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/etcdrelease"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
+	k8s_vmi "github.com/kkohtaka/kubernetesimal/k8s/vmi"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 	"github.com/kkohtaka/kubernetesimal/pki"
 )
@@ -308,7 +309,12 @@ type memberSetup struct {
 	InitialClusterToken string
 	// TLS holds the certificates of the member.
 	TLS *memberTLS
+	// DataDisk is whether the member has a data disk, which holds the data directory of etcd (ETCD-173).
+	DataDisk bool
 }
+
+// dataDiskPath is where the data disk of a member appears in its guest, by the serial number of k8s_vmi.WithDataDisk.
+const dataDiskPath = "/dev/disk/by-id/virtio-" + k8s_vmi.DataDiskSerial
 
 const (
 	initialClusterStateNew      = "new"
@@ -370,9 +376,19 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	unit, err := renderTemplate("etcd.service.tmpl", nil)
+	unit, err := renderTemplate("etcd.service.tmpl", &struct{ DataDisk bool }{DataDisk: setup.DataDisk})
 	if err != nil {
 		return nil, err
+	}
+	var mountUnit string
+	if setup.DataDisk {
+		content, err := renderTemplate("var-lib-etcd.mount.tmpl", &struct{ DataDiskPath string }{
+			DataDiskPath: dataDiskPath,
+		})
+		if err != nil {
+			return nil, err
+		}
+		mountUnit = encodeFile(content)
 	}
 	files := []setupFile{
 		{Path: "/etc/etcd/pki/ca.crt", Mode: "0644", Content: encodeFile(setup.TLS.caCertificate)},
@@ -384,17 +400,23 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 		{Path: "/etc/systemd/system/etcd.service", Mode: "0644", Content: encodeFile(unit)},
 	}
 	return renderTemplate("setup-member.sh.tmpl", &struct {
-		Version     string
-		ArchiveName string
-		ArchiveURL  string
-		Checksum    string
-		Files       []setupFile
+		Version      string
+		ArchiveName  string
+		ArchiveURL   string
+		Checksum     string
+		Files        []setupFile
+		DataDisk     bool
+		DataDiskPath string
+		MountUnit    string
 	}{
-		Version:     setup.Version,
-		ArchiveName: etcdrelease.ArchiveName(setup.Version),
-		ArchiveURL:  etcdrelease.ArchiveURL(setup.Version),
-		Checksum:    setup.Checksum,
-		Files:       files,
+		Version:      setup.Version,
+		ArchiveName:  etcdrelease.ArchiveName(setup.Version),
+		ArchiveURL:   etcdrelease.ArchiveURL(setup.Version),
+		Checksum:     setup.Checksum,
+		Files:        files,
+		DataDisk:     setup.DataDisk,
+		DataDiskPath: dataDiskPath,
+		MountUnit:    mountUnit,
 	})
 }
 

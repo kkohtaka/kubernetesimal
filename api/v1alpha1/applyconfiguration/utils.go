@@ -53,6 +53,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.ControlPlaneSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneStatus"):
 		return &apiv1alpha1.ControlPlaneStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("DataDisk"):
+		return &apiv1alpha1.DataDiskApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("Etcd"):
 		return &apiv1alpha1.EtcdApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("EtcdInitializationStatus"):
