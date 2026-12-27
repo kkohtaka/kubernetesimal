@@ -23,8 +23,9 @@ SOFTWARE.
 */
 
 // Package members holds the envtest specs of the members of an etcd cluster: their objects, their host keys, their
-// readiness, and the cluster Service. See the package harness for the operator and the fakes that the specs run
-// against.
+// readiness, and the cluster Service. The specs of objects with expected names that the operator does not own and of
+// members that change are in its packages conflicts and changes, which go test runs in parallel with it. See the
+// package harness for the operator and the fakes that the specs run against.
 package members
 
 import (

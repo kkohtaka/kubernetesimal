@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package members
+package conflicts
 
 import (
 	"context"
@@ -82,11 +82,6 @@ func haveNameConflict(status metav1.ConditionStatus, message gomegatypes.GomegaM
 		HaveField("LastTransitionTime.Time", Not(BeZero())),
 		HaveField("ObservedGeneration", BeNumerically(">", 0)),
 	)))
-}
-
-// naming matches a text that names the kind and the name of an object.
-func naming(kind, name string) gomegatypes.GomegaMatcher {
-	return SatisfyAll(ContainSubstring(kind), ContainSubstring(name))
 }
 
 // nameConflictEvents returns the notes of the events of the type Warning with the reason NameConflict that were
@@ -398,9 +393,9 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			e := harness.NewEtcd(ctx, namespace)
 
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+				Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 			Eventually(nameConflictEvents(ctx, e), harness.Timeout, harness.Interval).
-				Should(ContainElement(naming(foreign.kind, foreign.obj.GetName())))
+				Should(ContainElement(harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 			// The operator neither changes nor adopts the object, does not name it in the status, and adds no
 			// member while it is there.
@@ -409,7 +404,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			status, err := harness.EtcdStatus(ctx, e)()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(c.named(status)).To(BeFalse(), "the status names the object: %+v", status)
-			Expect(status).To(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+			Expect(status).To(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 			// Once the object is gone, the operator creates its own in its place and goes on to the members,
 			// without any change to the Etcd object.
@@ -428,7 +423,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 
 			e := harness.NewEtcd(ctx, namespace)
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+				Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 			Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 			Eventually(func() (bool, error) { return harness.EtcdExists(ctx, e) }, harness.Timeout, harness.Interval).
@@ -447,7 +442,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 
 		e := harness.NewEtcd(ctx, namespace)
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-			Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+			Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 		Consistently(foreign.state(ctx), noProgressFor, harness.Interval).Should(Equal(before))
 		Consistently(componentNodes(ctx, e), noProgressFor, harness.Interval).Should(BeEmpty())
 
@@ -625,9 +620,9 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			e, node, foreign, before := m.conflict()
 
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+				Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 			Eventually(nameConflictEvents(ctx, e), harness.Timeout, harness.Interval).
-				Should(ContainElement(naming(foreign.kind, foreign.obj.GetName())))
+				Should(ContainElement(harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 			// The operator neither changes nor adopts the object, and makes no progress past it: it creates no
 			// virtual machine of its own, runs no command on any machine, and the member does not become ready.
@@ -670,7 +665,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			Expect(commands()).To(BeEmpty())
 			Expect(harness.EtcdStatus(ctx, e)()).To(SatisfyAll(
 				HaveField("ReadyReplicas", int32(0)),
-				haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())),
+				haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())),
 			))
 
 			// Once the object is gone, the operator creates its own in its place and builds the member, without any
@@ -686,7 +681,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			m.deletion, m.description), func() {
 			e, _, foreign, before := m.conflict()
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+				Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 			Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 			Eventually(func() (bool, error) { return harness.EtcdExists(ctx, e) }, harness.Timeout, harness.Interval).
@@ -698,7 +693,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			m.removal, m.description), func() {
 			e, node, foreign, before := m.conflict()
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+				Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 			// A change of the version replaces the member, which has not become ready (ETCD-064).
 			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), e)).To(Succeed())
@@ -747,7 +742,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 		harness.Writes.Reset()
 
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-			Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
+			Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 		// A new version and more replicas would replace the member and add two more.
 		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), e)).To(Succeed())
@@ -768,20 +763,20 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 
 		e := harness.NewEtcd(ctx, namespace)
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-			Should(haveNameConflict(metav1.ConditionTrue, naming(first.kind, first.obj.GetName())))
+			Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(first.kind, first.obj.GetName())))
 		Eventually(nameConflictEvents(ctx, e), harness.Timeout, harness.Interval).
-			Should(ConsistOf(naming(first.kind, first.obj.GetName())))
+			Should(ConsistOf(harness.Naming(first.kind, first.obj.GetName())))
 		// The conflict lasts over several attempts, and is reported once.
 		Consistently(nameConflictEvents(ctx, e), noProgressFor, harness.Interval).
-			Should(ConsistOf(naming(first.kind, first.obj.GetName())))
+			Should(ConsistOf(harness.Naming(first.kind, first.obj.GetName())))
 
 		// Once the first object is gone, the operator gets as far as the second one.
 		first.remove(ctx)
 		Eventually(harness.EtcdStatus(ctx, e), conflictSettledWithin, harness.Interval).
-			Should(haveNameConflict(metav1.ConditionTrue, naming(second.kind, second.obj.GetName())))
+			Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(second.kind, second.obj.GetName())))
 		Eventually(nameConflictEvents(ctx, e), harness.Timeout, harness.Interval).Should(ConsistOf(
-			naming(first.kind, first.obj.GetName()),
-			naming(second.kind, second.obj.GetName()),
+			harness.Naming(first.kind, first.obj.GetName()),
+			harness.Naming(second.kind, second.obj.GetName()),
 		))
 		Consistently(nameConflictEvents(ctx, e), noProgressFor, harness.Interval).Should(HaveLen(2))
 	})

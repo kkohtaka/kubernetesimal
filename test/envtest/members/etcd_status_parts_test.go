@@ -262,7 +262,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		By("making the other part write the condition NameConflict as well")
 		disownService(ctx, namespace, e.Name)
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-			Should(WithTransform((*kubernetesimalv1alpha1.EtcdStatus).NameConflict, naming("Service", e.Name)))
+			Should(WithTransform((*kubernetesimalv1alpha1.EtcdStatus).NameConflict, harness.Naming("Service", e.Name)))
 		before, err := harness.EtcdStatus(ctx, e)()
 		Expect(err).NotTo(HaveOccurred())
 
@@ -299,7 +299,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		By("letting the held write through")
 		var written kubernetesimalv1alpha1.Etcd
 		releaseHold(hold, &written)
-		Expect(written.Status.NameConflict()).To(naming("Service", e.Name))
+		Expect(written.Status.NameConflict()).To(harness.Naming("Service", e.Name))
 		Expect(etcdProberPart(&written.Status)).To(Equal(etcdProberPart(before)))
 	})
 
@@ -362,7 +362,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		disownService(ctx, namespace, node.Status.PeerServiceRef.Name)
 		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).Should(
 			WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).NameConflict,
-				naming("Service", node.Status.PeerServiceRef.Name)))
+				harness.Naming("Service", node.Status.PeerServiceRef.Name)))
 		before, err := harness.NodeStatus(ctx, node)()
 		Expect(err).NotTo(HaveOccurred())
 
@@ -395,7 +395,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		By("letting the held write through")
 		var written kubernetesimalv1alpha1.EtcdNode
 		releaseHold(hold, &written)
-		Expect(written.Status.NameConflict()).To(naming("Service", node.Status.PeerServiceRef.Name))
+		Expect(written.Status.NameConflict()).To(harness.Naming("Service", node.Status.PeerServiceRef.Name))
 		Expect(nodeProberPart(&written.Status)).To(Equal(nodeProberPart(before)))
 	})
 })
