@@ -387,12 +387,7 @@ func setReady(
 	counts *nodeCounts,
 ) {
 	cpName := pool.Spec.ControlPlaneRef.Name
-	desired := int(*pool.Spec.Replicas)
-	// A node pool that is being deleted wants no node, so that its nodes being removed are reported as a scale-down
-	// (NP-121).
-	if !pool.DeletionTimestamp.IsZero() {
-		desired = 0
-	}
+	desired := desiredNodes(pool)
 	condition := metav1.Condition{
 		Type:               kubernetesimalv1alpha1.NodePoolConditionTypeReady,
 		Status:             metav1.ConditionFalse,
@@ -436,6 +431,16 @@ func setReady(
 		condition.Message = fmt.Sprintf("all %d nodes are ready", counts.active)
 	}
 	meta.SetStatusCondition(&status.Conditions, condition)
+}
+
+// desiredNodes returns the desired number of nodes of a node pool that the conditions Ready and BootImageUpToDate
+// report against: spec.replicas, and zero for a node pool that is being deleted, so that its nodes being removed are
+// reported as a scale-down (NP-121, NP-050).
+func desiredNodes(pool *kubernetesimalv1alpha1.NodePool) int {
+	if !pool.DeletionTimestamp.IsZero() {
+		return 0
+	}
+	return int(*pool.Spec.Replicas)
 }
 
 // setNameConflict sets the condition NameConflict of the status of a node pool: True with a message that names the

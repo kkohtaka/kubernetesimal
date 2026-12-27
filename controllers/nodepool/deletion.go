@@ -61,13 +61,18 @@ func IsPoolDeleted(ctx context.Context, reader client.Reader, namespace, name st
 // WorkerNodeDeployment, the WorkerNodeSets, and the WorkerNode objects of the pool all at once, so that the nodes are
 // drained at the same time, each in the finalizer of its WorkerNode, and waits until no WorkerNode is left, that is,
 // until the virtual machines of all of the nodes are gone. Then it deletes the Secret of the SSH key pair, unless the
-// operator does not own it (NP-134), and lets the NodePool object go. Meanwhile it keeps the status up to date.
+// operator does not own it (NP-134), and lets the NodePool object go. Meanwhile it keeps the status up to date,
+// with the conditions Ready and BootImageUpToDate (NP-121, NP-050).
 func (r *Reconciler) reconcileDeletion(
 	ctx context.Context,
 	pool *kubernetesimalv1alpha1.NodePool,
 ) (*kubernetesimalv1alpha1.NodePoolStatus, error) {
 	status := pool.Status.DeepCopy()
 	cp, cpState, err := GetControlPlane(ctx, r.Client, pool.Namespace, pool.Spec.ControlPlaneRef.Name)
+	if err != nil {
+		return status, err
+	}
+	claimFound, err := r.bootImageClaimExists(ctx, pool)
 	if err != nil {
 		return status, err
 	}
@@ -78,6 +83,7 @@ func (r *Reconciler) reconcileDeletion(
 	status.Replicas = intconv.ClampToInt32(counts.active)
 	status.ReadyReplicas = intconv.ClampToInt32(counts.ready)
 	setReady(status, pool, cp, cpState, counts)
+	setBootImageUpToDate(status, pool, claimFound, counts)
 
 	left, err := r.deleteInternalObjects(ctx, pool)
 	if err != nil {
