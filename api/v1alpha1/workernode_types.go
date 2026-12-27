@@ -98,6 +98,12 @@ const (
 	// WorkerNodeConditionTypeNameConflict is True while an object that the operator would create for the node under
 	// an expected name exists and is not owned by the operator. Its message names the object.
 	WorkerNodeConditionTypeNameConflict = "NameConflict"
+	// WorkerNodeConditionTypeDraining says how the drain of a node that is being removed goes (NP-040 to NP-042):
+	// True with the reason Draining while the operator waits for the Pods of the node to be evicted, True with the
+	// reason DrainBlocked while the last eviction of a Pod on the node was refused, with the node and the Pods in its
+	// message, and False with the reason Drained once nothing is left to evict, or when the node needs no drain. It is
+	// absent until the node is being removed.
+	WorkerNodeConditionTypeDraining = "Draining"
 )
 
 // The reasons of the conditions of a WorkerNode.
@@ -106,6 +112,10 @@ const (
 	WorkerNodeReasonNodeReady = "NodeReady"
 	// WorkerNodeReasonNodeNotReady is the reason of Ready when it is False.
 	WorkerNodeReasonNodeNotReady = "NodeNotReady"
+	// WorkerNodeReasonVMLost is the reason of Ready when it is False because the virtual machine of the node is lost:
+	// its VirtualMachineInstance no longer exists, or has the phase Succeeded or Failed. A node whose virtual machine
+	// is lost stays so, and is removed (NP-100).
+	WorkerNodeReasonVMLost = "VMLost"
 	// WorkerNodeReasonImageCheckPassed is the reason of ImageChecked when it is True.
 	WorkerNodeReasonImageCheckPassed = "ImageCheckPassed"
 	// WorkerNodeReasonImageCheckFailed is the reason of ImageChecked when it is False.
@@ -120,6 +130,13 @@ const (
 	WorkerNodeReasonObjectNotOwned = "ObjectNotOwned"
 	// WorkerNodeReasonNoConflict is the reason of NameConflict when it is False.
 	WorkerNodeReasonNoConflict = "NoConflict"
+	// WorkerNodeReasonDraining is the reason of Draining while the operator waits for the Pods of the node to be
+	// evicted.
+	WorkerNodeReasonDraining = "Draining"
+	// WorkerNodeReasonDrainBlocked is the reason of Draining while the last eviction of a Pod on the node was refused.
+	WorkerNodeReasonDrainBlocked = "DrainBlocked"
+	// WorkerNodeReasonDrained is the reason of Draining when it is False.
+	WorkerNodeReasonDrained = "Drained"
 )
 
 //+kubebuilder:object:root=true
@@ -163,6 +180,58 @@ func (status *WorkerNodeStatus) WithReady(generation int64, ready bool, message 
 		generation, WorkerNodeConditionTypeReady, ready,
 		WorkerNodeReasonNodeReady, WorkerNodeReasonNodeNotReady, message,
 	)
+}
+
+// IsVMLost reports whether the virtual machine of the node is lost: whether the condition Ready is False with the
+// reason VMLost.
+func (status *WorkerNodeStatus) IsVMLost() bool {
+	condition := meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeReady)
+	return condition != nil && condition.Status == metav1.ConditionFalse && condition.Reason == WorkerNodeReasonVMLost
+}
+
+// WithVMLost returns the status with the condition Ready set to False with the reason VMLost and a message, by a
+// writer that read the given generation of the object.
+func (status *WorkerNodeStatus) WithVMLost(generation int64, message string) *WorkerNodeStatus {
+	return status.withCondition(
+		generation, WorkerNodeConditionTypeReady, false,
+		WorkerNodeReasonNodeReady, WorkerNodeReasonVMLost, message,
+	)
+}
+
+// IsDrained reports whether the condition Draining is False: whether the drain of the node has finished, or the node
+// needs none.
+func (status *WorkerNodeStatus) IsDrained() bool {
+	condition := meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeDraining)
+	return condition != nil && condition.Status == metav1.ConditionFalse
+}
+
+// DrainBlocked returns the message of the condition Draining while the last eviction of a Pod on the node was refused,
+// and an empty string otherwise.
+func (status *WorkerNodeStatus) DrainBlocked() string {
+	condition := meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeDraining)
+	if condition != nil && condition.Status == metav1.ConditionTrue && condition.Reason == WorkerNodeReasonDrainBlocked {
+		return condition.Message
+	}
+	return ""
+}
+
+// WithDraining returns the status with the condition Draining set to True, by a writer that read the given generation
+// of the object: with the reason DrainBlocked and the message when blocked is not empty, and with the reason Draining
+// otherwise.
+func (status *WorkerNodeStatus) WithDraining(generation int64, blocked string) *WorkerNodeStatus {
+	reason, message := WorkerNodeReasonDraining, "waiting for the Pods of the node to be evicted"
+	if blocked != "" {
+		reason, message = WorkerNodeReasonDrainBlocked, blocked
+	}
+	return status.withCondition(generation, WorkerNodeConditionTypeDraining, true, reason, WorkerNodeReasonDrained,
+		message)
+}
+
+// WithDrained returns the status with the condition Draining set to False with a message, by a writer that read the
+// given generation of the object.
+func (status *WorkerNodeStatus) WithDrained(generation int64, message string) *WorkerNodeStatus {
+	return status.withCondition(generation, WorkerNodeConditionTypeDraining, false,
+		WorkerNodeReasonDraining, WorkerNodeReasonDrained, message)
 }
 
 // ImageCheck returns the condition ImageChecked, or nil while the check of the image has had no result.

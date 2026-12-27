@@ -64,6 +64,21 @@ type Refusal struct {
 	Message string
 }
 
+// Option changes how a round of a drain runs.
+type Option func(*options)
+
+type options struct {
+	// notReady treats the Node as one whose condition Ready is not True.
+	notReady bool
+}
+
+// AsNotReady makes a round treat the Node as one whose condition Ready is not True, whatever the condition says: it
+// does not wait for the Pods that it evicts to terminate. It is for a Node whose machine is known to be gone, whose
+// condition Ready may still say True until the workload cluster notices.
+func AsNotReady() Option {
+	return func(o *options) { o.notReady = true }
+}
+
 // Done reports whether the drain has nothing left to wait for.
 func (r Result) Done() bool {
 	return len(r.Left) == 0
@@ -83,7 +98,11 @@ func (r Result) Done() bool {
 // other error stops the round and is returned.
 //
 // A Node that does not exist has nothing to drain: the round changes nothing and is done.
-func Node(ctx context.Context, c client.Client, name string, fieldOwner string) (Result, error) {
+func Node(ctx context.Context, c client.Client, name string, fieldOwner string, opts ...Option) (Result, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	var node corev1.Node
 	if err := c.Get(ctx, client.ObjectKey{Name: name}, &node); err != nil {
 		if apierrors.IsNotFound(err) {
