@@ -287,27 +287,40 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 		return time.Now()
 	}
 
-	// waitForRotation waits until the operator has run a script that replaces the certificates of a member with
-	// other certificates than old, and returns the first such script.
-	waitForRotation := func(m *harness.MemberModel, member string, old map[string][]byte, within time.Duration) (
-		harness.CommandCall, *setupscript.Rotation,
-	) {
+	// waitForRotationOtherThan waits until the operator has run a script that replaces the certificates of a member
+	// with certificates other than every one of seen, and returns the first such script.
+	// offset is the number of calls between the test and this function.
+	waitForRotationOtherThan := func(offset int, m *harness.MemberModel, member string, within time.Duration,
+		seen ...map[string][]byte,
+	) (harness.CommandCall, *setupscript.Rotation) {
 		var call harness.CommandCall
 		var rotation *setupscript.Rotation
-		EventuallyWithOffset(1, func() error {
+		EventuallyWithOffset(offset, func() error {
+		calls:
 			for _, c := range m.RotationsOf(member) {
 				r, err := setupscript.ParseRotation(c.Stdin)
 				if err != nil {
 					return err
 				}
-				if !sameCertificates(filesOf(r), old) {
-					call, rotation = c, r
-					return nil
+				for _, old := range seen {
+					if sameCertificates(filesOf(r), old) {
+						continue calls
+					}
 				}
+				call, rotation = c, r
+				return nil
 			}
 			return fmt.Errorf("no new certificates were installed in %s", member)
 		}, within, harness.Interval).Should(Succeed())
 		return call, rotation
+	}
+
+	// waitForRotation waits until the operator has run a script that replaces the certificates of a member with
+	// other certificates than old, and returns the first such script.
+	waitForRotation := func(m *harness.MemberModel, member string, old map[string][]byte, within time.Duration) (
+		harness.CommandCall, *setupscript.Rotation,
+	) {
+		return waitForRotationOtherThan(2, m, member, within, old)
 	}
 
 	// expectMemberValidity creates an Etcd object of one member and checks the times of the certificates of the
@@ -357,6 +370,7 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 		ready := sampleReady(ctx, e)
 		history := recordSecrets(ctx, namespace, members)
 		DeferCleanup(history.Stop)
+		firstInstalled := map[string]map[string][]byte{}
 
 		By("restarting the operator with a validity of one minute, under which every certificate is due")
 		const validity = time.Minute
@@ -369,6 +383,7 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 			Expect(call.User).To(Equal(harness.LoginUser), "the certificates were installed as another user")
 			Expect(call.Command).To(Equal(harness.SetupCommand))
 			installed := filesOf(rotation)
+			firstInstalled[member] = installed
 
 			By("checking that the Secret held them first, and that they are for the member, with new keys")
 			current := secretData(ctx, namespace, member)
@@ -391,9 +406,12 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 
 		By("waiting for the replaced certificates of one member to become due and to be replaced again")
 		member := members[0]
-		first := secretData(ctx, namespace, member)
+		// The second replacement is the first script that installs neither the old certificates nor those of the first
+		// replacement, which on a slow run may have happened by now already.
+		first := firstInstalled[member]
 		secondDueAt := parseCertificate(first["server.crt"]).NotAfter.Add(-validity / 3)
-		call, _ := waitForRotation(m, member, first, untilWithin(secondDueAt, memberRotationWithin+10*time.Second))
+		call, _ := waitForRotationOtherThan(1, m, member, untilWithin(secondDueAt, memberRotationWithin+10*time.Second),
+			old[member], first)
 		Expect(call.At).To(BeTemporally("<=", secondDueAt.Add(memberRotationWithin)))
 
 		By("checking that nothing else changed (ETCD-194)")
