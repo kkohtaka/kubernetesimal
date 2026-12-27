@@ -26,7 +26,7 @@ virtual machines, and the etcd cluster that runs in them.
   objects only.
 - **Installing the operator.** See the [installation specification](../install/spec.md).
 - **Everything under [Known limitations](#known-limitations).** Those are weaknesses that this specification
-  deliberately leaves as they are. Most of them are the subject of the next milestone.
+  deliberately leaves as they are. Some of them are the subject of later milestones or of the issues they link.
 
 ## Background
 
@@ -858,6 +858,10 @@ Secrets, and the certificates reach the virtual machines over SSH.
 
 None. The code meets every requirement above, and each of them is claimed by a test that passes.
 
+The known limitations were checked against the code on 2026-12-27 for issue #507, after the members with a data disk
+came to come back and the certificates of members came to be replaced. They were found to hold. The limitation that
+there is no backup was added then, and the limitations that an issue now covers came to link it.
+
 ETCD-007 to ETCD-009, ETCD-027, ETCD-067, and ETCD-068 were added, and ETCD-004, ETCD-006, ETCD-022, and ETCD-060
 revised, on 2026-12-23 for issue #506, when `Etcd` got the boot image of the node pools, as the owner had decided on
 2026-12-19 (decision 2 of the [node pool plan](../nodepool/plan.md#decided-by-the-owner)), together with rows of the
@@ -944,7 +948,8 @@ on them staying this way.
   or the API server of a control plane stop accepting the one that presents it.
 - A replacement that keeps failing is seen only in the log of the operator, or by reading the end of the validity of
   the certificates in the Secrets, until a certificate expires. Nothing in the status of the `Etcd` object or in an
-  event says so before.
+  event says so before. Reporting it is an input to M6, see
+  [#543](https://github.com/kkohtaka/kubernetesimal/issues/543).
 - The certificate of the Secret `peer-<name>` is valid for ten years and is never replaced. It is used for nothing.
 - In the virtual machine of an etcdadm member, the client certificates that etcdadm issued for `etcdctl` and for an
   API server, `etcdctl-etcd-client.crt` and `apiserver-etcd-client.crt` in `/etc/etcd/pki/`, are not replaced, and
@@ -965,11 +970,16 @@ on them staying this way.
   than 200 MB once etcd is installed, while the default quota of etcd is 2 GB.
 - Without `spec.dataDisk`, a member whose virtual machine is deleted or fails is not set up again (ETCD-178). A
   virtual machine that is deleted is created again, one that fails stays as it is, and the member stays not ready
-  until a change of ETCD-060 replaces it.
+  until a change of ETCD-060 replaces it. Repairing it is
+  [#600](https://github.com/kkohtaka/kubernetesimal/issues/600).
 - A member whose data is lost, because it comes back without a data disk or with an empty one (ETCD-177), is not
-  removed from the member list and added again by the operator.
+  removed from the member list and added again by the operator. Repairing it is
+  [#600](https://github.com/kkohtaka/kubernetesimal/issues/600).
 - A member whose data disk is a volume that can be attached only on one node, as local volumes can, does not come back
-  while that node is gone. The operator does not move its data.
+  while that node is gone. The operator does not move its data, and does not repair the member (#600).
+- The operator makes no backup of etcd and cannot restore a cluster from one. A cluster whose members all lose their
+  data, or whose data is deleted or corrupted, cannot be brought back by the operator. Backup and restore are
+  [#599](https://github.com/kkohtaka/kubernetesimal/issues/599).
 - The size of a data disk is never expanded. A change of `spec.dataDisk.size` replaces the members (ETCD-060). The
   quota of etcd stays at its default, whatever the size.
 - The first member is replaced once, right after the cluster becomes ready for the first time. ETCD-065 gives the
