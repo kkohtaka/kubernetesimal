@@ -1365,6 +1365,10 @@ func TestEtcdThreeMembers(t *testing.T) {
 		for _, dip := range replacement.readinessDips {
 			t.Error(dip)
 		}
+		// The elections of a new leader that ETCD-061 allows are not failures, but a growing number of them should
+		// be visible.
+		t.Logf("%d observations were the election of a new leader after the removal of the old one, which "+
+			"ETCD-061 allows", replacement.leaderChanges)
 	})
 
 	t.Run("[ETCD-021] after the replacement, every member runs the changed version", func(t *testing.T) {
