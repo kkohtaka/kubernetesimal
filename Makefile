@@ -126,12 +126,24 @@ node-image: ## Build the node image as a containerDisk on this machine, and chec
 e2e-local: ## Optional: run the end-to-end tests of CI locally, in a throwaway VM made with e2e-vm. See hack/e2e/local.sh.
 	@hack/e2e/local.sh
 
+# ENVTEST_INDEX is the index that setup-envtest downloads the binaries of envtest from. Empty for its default.
+ENVTEST_INDEX ?=
+
+# envtest-assets gets the binaries of envtest into LOCALBIN before the tests, and stops with an error when it cannot.
+# It needs no network when they are there already, and tries the download a few times otherwise. See
+# hack/envtest-assets.sh.
+.PHONY: envtest-assets
+envtest-assets: envtest ## Download the binaries of envtest (etcd, kube-apiserver, kubectl) if necessary.
+	@ENVTEST_INDEX='$(ENVTEST_INDEX)' hack/envtest-assets.sh $(ENVTEST) $(ENVTEST_K8S_VERSION) $(LOCALBIN)
+
 # GO_TEST runs go test as 'make test' and 'make test-shard' do: with the assets of envtest, a timeout, and coverage of
-# every package of the module.
-GO_TEST = KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m
+# every package of the module. The assets come from envtest-assets, which the targets need first, so setup-envtest
+# only looks at what is installed here. make stops before go test if the path is empty all the same, because every
+# envtest package would fail without it.
+GO_TEST = KUBEBUILDER_ASSETS="$(or $(shell $(ENVTEST) use --installed-only $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path),$(error The binaries of envtest $(ENVTEST_K8S_VERSION) are not in $(LOCALBIN); run 'make envtest-assets'))" go test -timeout 30m
 
 .PHONY: test
-test: manifests generate fmt vet envtest ## Run tests.
+test: manifests generate fmt vet envtest-assets ## Run tests.
 	mkdir -p $(dir $(COVERPROFILE))
 	$(GO_TEST) ./... -coverpkg=./... -coverprofile $(COVERPROFILE)
 
@@ -145,7 +157,7 @@ SHARD ?= 1
 SHARD_DIR = $(dir $(COVERPROFILE))
 
 .PHONY: test-shard
-test-shard: envtest ## Run the tests of one shard of the packages, as CI does. Usage: make test-shard SHARD=1 SHARDS=4
+test-shard: envtest-assets ## Run the tests of one shard of the packages, as CI does. Usage: make test-shard SHARD=1 SHARDS=4
 	mkdir -p $(SHARD_DIR)
 	go run ./hack/testshard packages -shards $(SHARDS) -shard $(SHARD) >$(SHARD_DIR)shard-$(SHARD).packages
 	@packages=$$(cat $(SHARD_DIR)shard-$(SHARD).packages); \
