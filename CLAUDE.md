@@ -1,7 +1,7 @@
 # Kubernetesimal
 
 A Kubernetes operator that builds Kubernetes clusters on top of Kubernetes, using KubeVirt virtual machines. Today it
-manages etcd clusters and control planes, and node pools of worker nodes are being built (see `docs/roadmap.md`).
+manages etcd clusters, control planes, and node pools of worker nodes; `docs/roadmap.md` says what comes next.
 
 ## Language
 
@@ -43,8 +43,7 @@ etcd and node pool layers form the same hierarchy as Deployment / ReplicaSet / P
 - Node pools: `NodePool`, which names one `ControlPlane`, → `WorkerNodeDeployment` → `WorkerNodeSet` → `WorkerNode`
   (`docs/specs/nodepool`).
 
-Each kind has one controller in `controllers/<kind>`. `main.go` starts the controllers of the etcd and control plane
-layers; it does not start the controllers of the node pool layer yet.
+Each kind has one controller in `controllers/<kind>`, and `main.go` starts all of them.
 
 - `controllers/etcd` owns the PKI, the SSH key pair, the Service, and the EndpointSlice of an etcd cluster, and its
   EtcdNodeDeployment. `controllers/etcdnode` provisions one member in a KubeVirt VirtualMachineInstance over SSH. Both
