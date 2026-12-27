@@ -33,11 +33,11 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 	"github.com/kkohtaka/kubernetesimal/test/fakeimage"
@@ -337,18 +337,11 @@ var _ = Describe("Replacing the nodes of a node pool when its boot image changes
 			p.Annotations["example.com/applied"] = "again"
 		})
 		// The same manifest applied again, as kubectl apply --server-side does.
-		manifest := &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": kubernetesimalv1alpha1.GroupVersion.String(),
-			"kind":       "NodePool",
-			"metadata":   map[string]any{"namespace": pool.Namespace, "name": pool.Name},
-			"spec": map[string]any{
-				"controlPlaneRef": map[string]any{"name": nptest.ControlPlaneName},
-				"replicas":        int64(2),
-				"bootImage":       map[string]any{"containerDisk": map[string]any{"image": nptest.NodeImage}},
-			},
-		}}
-		Expect(harness.K8sClient.Patch(ctx, manifest, client.Apply, client.FieldOwner("kubectl"),
-			client.ForceOwnership)).To(Succeed())
+		manifest := ac.NodePool(pool.Name, pool.Namespace).WithSpec(ac.NodePoolSpec().
+			WithControlPlaneRef(ac.LocalControlPlaneReference().WithName(nptest.ControlPlaneName)).
+			WithReplicas(2).
+			WithBootImage(ac.BootImage().WithContainerDisk(ac.ContainerDiskSource().WithImage(nptest.NodeImage))))
+		Expect(harness.K8sClient.Apply(ctx, manifest, client.FieldOwner("kubectl"), client.ForceOwnership)).To(Succeed())
 
 		Consistently(func(g Gomega) {
 			g.Expect(nptest.MachineUIDs(ctx, pool)()).To(Equal(uids))
@@ -471,7 +464,7 @@ var _ = Describe("Replacing the nodes of a node pool when its boot image changes
 				Expect(cordoned).To(nptest.BeCordoned())
 				var managers []string
 				for _, entry := range cordoned.ManagedFields {
-					if strings.Contains(string(entry.FieldsV1.Raw), `"f:unschedulable"`) {
+					if strings.Contains(entry.FieldsV1.GetRawString(), `"f:unschedulable"`) {
 						managers = append(managers, entry.Manager)
 					}
 				}
