@@ -59,8 +59,11 @@ type probedCluster struct {
 	silent    map[string]bool
 }
 
-func (c *probedCluster) Health(context.Context, string, *tls.Config) (bool, error) {
-	return c.healthy, c.healthErr
+func (c *probedCluster) Health(context.Context, string, *tls.Config) (bool, string, error) {
+	if c.healthy {
+		return true, "", c.healthErr
+	}
+	return false, "the fake cluster is not healthy", c.healthErr
 }
 
 func (c *probedCluster) MemberList(context.Context, string, *tls.Config) ([]etcdclient.Member, error) {
@@ -384,7 +387,7 @@ type countingCluster struct {
 	checks *int
 }
 
-func (c *countingCluster) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, error) {
+func (c *countingCluster) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, string, error) {
 	*c.checks++
 	return c.probedCluster.Health(ctx, address, tlsConfig)
 }

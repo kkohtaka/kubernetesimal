@@ -419,19 +419,26 @@ func (c *FakeEtcdClient) Present(target string, certificate tls.Certificate) {
 	c.presented[target] = certificate
 }
 
-func (c *FakeEtcdClient) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, error) {
+func (c *FakeEtcdClient) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, string, error) {
 	if err := c.record(ctx, EtcdMethodHealth, address, tlsConfig); err != nil {
-		return false, err
+		return false, "", err
 	}
 
 	c.Mu.Lock()
 	health := c.health
 	c.Mu.Unlock()
 	if health == nil {
-		return false, nil
+		return false, fakeNotHealthy, nil
 	}
-	return health(address)
+	healthy, err := health(address)
+	if err != nil || healthy {
+		return healthy, "", err
+	}
+	return false, fakeNotHealthy, nil
 }
+
+// fakeNotHealthy is why the fake says that a member or a cluster is not healthy.
+const fakeNotHealthy = "the fake etcd answers that it is not healthy"
 
 func (c *FakeEtcdClient) MemberList(
 	ctx context.Context,

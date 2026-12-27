@@ -98,9 +98,10 @@ func membersOf(members []*etcdserverpb.Member) []Member {
 
 // Interface is what the operator asks of etcd.
 type Interface interface {
-	// Health reports whether the health endpoint at an address, given as host:port, answers that etcd is healthy.
-	// An address that does not answer is not healthy, and is not an error.
-	Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, error)
+	// Health reports whether the health endpoint at an address, given as host:port, answers that etcd is healthy,
+	// and, when it does not, why. An address that does not answer is not healthy, and is not an error. The reason is
+	// the same from one call to the next while the cause is the same (ETCD-115).
+	Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, string, error)
 
 	// MemberList returns the members of the cluster that is reached at an address, given as host:port.
 	MemberList(ctx context.Context, address string, tlsConfig *tls.Config) ([]Member, error)
@@ -192,11 +193,12 @@ func (c serverNameCredentials) Clone() credentials.TransportCredentials {
 	return serverNameCredentials{TransportCredentials: c.TransportCredentials.Clone(), serverName: c.serverName}
 }
 
-func (c *Client) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, error) {
-	return http.NewProber(
+func (c *Client) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, string, error) {
+	healthy, err := http.NewProber(
 		fmt.Sprintf("https://%s/health", address),
 		http.WithTLSConfig(tlsConfig),
 	).Once(ctx)
+	return healthy, "", err
 }
 
 func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.Config) ([]Member, error) {

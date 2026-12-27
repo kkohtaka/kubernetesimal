@@ -28,6 +28,8 @@ import (
 	"context"
 	"crypto/tls"
 	stderrors "errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -54,16 +56,21 @@ const testGeneration = 3
 type healthCluster struct {
 	etcdclient.Interface
 	healthy bool
-	err     error
-	checks  int
+	// why is why the member is not healthy, when it is not.
+	why    string
+	err    error
+	checks int
 	// learner is what the member answers when it is asked whether it is a learner, and learnerErr fails that.
 	learner    bool
 	learnerErr error
 }
 
-func (c *healthCluster) Health(context.Context, string, *tls.Config) (bool, error) {
+func (c *healthCluster) Health(context.Context, string, *tls.Config) (bool, string, error) {
 	c.checks++
-	return c.healthy, c.err
+	if c.healthy {
+		return true, "", c.err
+	}
+	return false, c.why, c.err
 }
 
 func (c *healthCluster) Learner(context.Context, string, *tls.Config) (bool, error) {
@@ -312,5 +319,111 @@ func TestFinalizeEtcdMemberWritesMemberFinalizedInTheStandardForm(t *testing.T) 
 		checkError(t, err, "", false)
 		expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeMemberFinalized,
 			metav1.ConditionTrue, kubernetesimalv1alpha1.EtcdNodeReasonMemberRemoved)
+	})
+}
+
+// readyMessage probes a member and returns the message of its condition Ready, which it checks to be False with the
+// reason HealthCheckFailed and a message that is not empty.
+func readyMessage(
+	t *testing.T,
+	prober *Prober,
+	node *kubernetesimalv1alpha1.EtcdNode,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+) (string, *kubernetesimalv1alpha1.EtcdNodeStatus) {
+	t.Helper()
+	newStatus, _ := prober.doReconcile(context.Background(), node, spec, status.DeepCopy())
+	condition := expectCondition(t, newStatus, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady,
+		metav1.ConditionFalse, kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
+	if condition.Message == "" {
+		t.Error("the message is empty, want one that says why the member is not ready")
+	}
+	return condition.Message, newStatus
+}
+
+func TestProberSaysWhyAMemberIsNotReady(t *testing.T) {
+	t.Run("[ETCD-115] a failed health check gives its reason", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		why := "the connection to the member was refused"
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{why: why}}
+		if message, _ := readyMessage(t, prober, node, spec, status); message != why {
+			t.Errorf("the message is %q, want %q", message, why)
+		}
+	})
+
+	t.Run("[ETCD-115] a second failure for the same cause changes nothing in the status", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{why: "the member did not answer in time"}}
+		_, first := readyMessage(t, prober, node, spec, status)
+		_, second := readyMessage(t, prober, node, spec, first)
+		if !apiequality.Semantic.DeepEqual(first, second) {
+			t.Errorf("the status changed from %+v to %+v", first, second)
+		}
+	})
+
+	t.Run("[ETCD-115] a learner says that it is a learner", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true, learner: true}}
+		if message, _ := readyMessage(t, prober, node, spec, status); !strings.Contains(message, "learner") {
+			t.Errorf("the message is %q, want one that says that the member is a learner", message)
+		}
+	})
+
+	t.Run("[ETCD-115] a member that does not say whether it is a learner gives the cause, without the ports of its "+
+		"error", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		var messages []string
+		for _, port := range []int{54321, 54322} {
+			prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true, learnerErr: fmt.Errorf(
+				"unable to get the status of the etcd member at https://10.0.0.2:2379: rpc error: code = "+
+					"Unavailable desc = connection error: desc = \"transport: Error while dialing: dial tcp "+
+					"10.0.0.1:%d->10.0.0.2:2379: connect: connection refused\"", port)}}
+			message, _ := readyMessage(t, prober, node, spec, status)
+			messages = append(messages, message)
+			if strings.Contains(message, strconv.Itoa(port)) {
+				t.Errorf("the message %q has the port %d of the operator's end", message, port)
+			}
+		}
+		if messages[0] != messages[1] {
+			t.Errorf("the messages %q and %q differ for the same cause", messages[0], messages[1])
+		}
+		if !strings.Contains(messages[0], "learner") || !strings.Contains(messages[0], "refused") {
+			t.Errorf("the message is %q, want one that says that the question whether the member is a learner was "+
+				"refused", messages[0])
+		}
+	})
+
+	t.Run("[ETCD-115] a member that has not been set up in its current virtual machine says so", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		status.ProvisionedVirtualMachineInstanceUID = "an-earlier-virtual-machine"
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		if message, _ := readyMessage(t, prober, node, spec, status); !strings.Contains(message, "virtual machine") {
+			t.Errorf("the message is %q, want one that names the virtual machine", message)
+		}
+	})
+
+	t.Run("[ETCD-115] a member without its Service says so", func(t *testing.T) {
+		node, spec, status, _ := probedNode(t)
+		c := removalClient(t, nil, "", "", false)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		if message, _ := readyMessage(t, prober, node, spec, status); !strings.Contains(message, "Service") {
+			t.Errorf("the message is %q, want one that names the Service", message)
+		}
+	})
+
+	t.Run("[ETCD-115] a member whose client certificate cannot be read says so", func(t *testing.T) {
+		node, spec, status, _ := probedNode(t)
+		certificate, _ := testCertificate(t)
+		peer := testService("peer", "10.0.0.2")
+		peer.Spec.Ports = []corev1.ServicePort{{Name: "etcd", Port: 2379}}
+		c := removalClient(t, []client.Object{
+			testSecret("ca", "tls.crt", string(certificate)),
+			testSecret("client-cert", "tls.crt", string(certificate)),
+			peer,
+		}, "", "", false)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		if message, _ := readyMessage(t, prober, node, spec, status); !strings.Contains(message, "private key") {
+			t.Errorf("the message is %q, want one that says that the private key is missing", message)
+		}
 	})
 }
