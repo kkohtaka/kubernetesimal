@@ -149,6 +149,10 @@ func TestReconcileDeletionKeepsTheFinalizerOnFailure(t *testing.T) {
 				if _, ok := target.(*corev1.Secret); ok {
 					return errInjected
 				}
+			case *corev1.PersistentVolumeClaim:
+				if _, ok := target.(*corev1.PersistentVolumeClaim); ok {
+					return errInjected
+				}
 			}
 			return c.Get(ctx, key, obj, opts...)
 		}}
@@ -169,9 +173,11 @@ func TestReconcileDeletionKeepsTheFinalizerOnFailure(t *testing.T) {
 		{"the WorkerNodes cannot be listed", listFails(&kubernetesimalv1alpha1.WorkerNodeList{})},
 		{"a WorkerNode cannot be deleted", deleteFails},
 		{"the SSH key pair cannot be read", getFails(&corev1.Secret{})},
+		{"the PersistentVolumeClaim of the boot image cannot be read", getFails(&corev1.PersistentVolumeClaim{})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := deletedPool()
+			pool.Spec.BootImage.PersistentVolumeClaim = &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: "image"}
 			objects := []client.Object{pool}
 			if tc.name == "a WorkerNode cannot be deleted" {
 				objects = append(objects, &kubernetesimalv1alpha1.WorkerNode{ObjectMeta: metav1.ObjectMeta{
