@@ -1,7 +1,7 @@
 # Kubernetesimal
 
 A Kubernetes operator that builds Kubernetes clusters on top of Kubernetes, using KubeVirt virtual machines. Today it
-manages etcd clusters only; control plane and worker node management are planned.
+manages etcd clusters and control planes; worker node management is in progress.
 
 ## Language
 
