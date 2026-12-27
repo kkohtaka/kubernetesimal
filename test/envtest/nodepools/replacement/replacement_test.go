@@ -395,6 +395,28 @@ var _ = Describe("Replacing the nodes of a node pool when its boot image changes
 		Expect(firstUID()).To(Equal(uid), "the new node was created again")
 	})
 
+	It("[NP-070] creates and removes no node while the control plane is not available during a replacement, and "+
+		"goes on once it is available", func() {
+		pool, olds := nptest.ReadyPool(ctx, namespace, 2)
+		changeImage(pool, nptest.ContainerDisk(nptest.OtherImage))
+		added := nptest.WaitForNewMachine(ctx, pool, 3, olds...)
+		uids, err := nptest.MachineUIDs(ctx, pool)()
+		Expect(err).NotTo(HaveOccurred())
+		nodes, err := nptest.WorkerNodes(ctx, namespace)()
+		Expect(err).NotTo(HaveOccurred())
+
+		nptest.MakeUnavailable(ctx, namespace)
+		// The new node becomes ready meanwhile, and still no old node is removed.
+		nptest.MarkReady(ctx, added)
+		Consistently(func(g Gomega) {
+			g.Expect(nptest.MachineUIDs(ctx, pool)()).To(Equal(uids))
+			g.Expect(nptest.WorkerNodes(ctx, namespace)()).To(Equal(nodes))
+		}, 2*nptest.NoProgressFor, harness.Interval).Should(Succeed())
+
+		nptest.MakeAvailable(ctx, namespace)
+		completeRollout(pool, nptest.OtherImage, 2)
+	})
+
 	It("[NP-094] ends up with the new desired number of nodes, all of them new, when spec.replicas is raised "+
 		"during a replacement, with never more than the desired number plus one nodes", func() {
 		pool, olds := nptest.ReadyPool(ctx, namespace, 2)
