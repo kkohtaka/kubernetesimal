@@ -22,11 +22,13 @@ requests. This holds regardless of the language used in the conversation.
 | `make change-check` | Check that a change to what users get comes with a change file. |
 | `make manifests generate` | Regenerate CRDs, RBAC, webhook manifests, and deepcopy code. |
 | `make build` | Build the manager binary into `bin/`. |
+| `make ci-local` | Optional: run the checks that CI runs on a pull request, except the end-to-end tests. Takes about 20 minutes. |
 
-Run a single test package with:
+Run a single test package with the envtest binaries in `bin/`, after `make envtest-assets` (or `make test`) has fetched
+them:
 
 ```bash
-KUBEBUILDER_ASSETS="$(bin/setup-envtest-release-0.25/setup-envtest use 1.37.x --bin-dir bin -p path)" go test ./controllers/...
+KUBEBUILDER_ASSETS="$(bin/setup-envtest-release-0.25/setup-envtest use --installed-only 1.37.x --bin-dir "$PWD/bin" -p path)" go test ./controllers/...
 ```
 
 `make deploy`, `make install`, and `make docker-push` act on a real cluster or registry. Do not run them unless asked.
