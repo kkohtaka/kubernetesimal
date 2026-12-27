@@ -212,6 +212,27 @@ jobs:
       # These tests read what the operator did during the whole run, so they come after everything else.
       - name: Check what the operator did
         run: hack/e2e/group.sh last
+      # The step "Collect diagnostics" prints only the end of this log, which often starts after the failure.
+      - name: Keep the log of the operator
+        if: ${{ failure() }}
+        run: |
+          mkdir -p e2e-operator-logs
+          for pod in $(kubectl -n kubernetesimal get pods -l control-plane=controller-manager \
+            -o jsonpath='{.items[*].metadata.name}'); do
+            {
+              kubectl -n kubernetesimal logs "${pod}" --all-containers --timestamps --previous 2>/dev/null || true
+              kubectl -n kubernetesimal logs "${pod}" --all-containers --timestamps --tail=-1 || true
+            } | grep -v -e 'PRIVATE KEY' -e 'client-key-data' -e 'client-certificate-data' \
+              >"e2e-operator-logs/operator-${pod}.log" || true
+          done
+      - name: Upload the log of the operator
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-operator-log-${{ matrix.shard }}
+          path: e2e-operator-logs/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Collect diagnostics
         if: ${{ failure() }}
         run: |
