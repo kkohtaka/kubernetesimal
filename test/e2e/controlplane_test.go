@@ -638,6 +638,18 @@ type controlPlaneClients struct {
 // its condition Available. A cleanup that a test registers before it runs after the objects are deleted.
 func setUpControlPlane(t *testing.T) time.Time {
 	t.Helper()
+	startControlPlane(t, controlPlaneEtcdReplicas)
+	waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
+	status := waitUntilAvailable(t, controlPlaneAvailableTimeout)
+	_, _, availableSince := status.available()
+	return availableSince
+}
+
+// startControlPlane creates the Etcd object controlPlaneEtcd of etcdReplicas members and the ControlPlane object of
+// the test with two replicas on it, and deletes both when the test ends. It does not wait for either. A cleanup that
+// a test registers before it runs after the objects are deleted, and one that it registers after it runs before.
+func startControlPlane(t *testing.T, etcdReplicas int) {
+	t.Helper()
 	t.Cleanup(func() {
 		// The control plane goes first, so that its API server does not lose the etcd cluster while it runs.
 		if out, err := output(kubectl("-n", etcdNamespace, "delete", "controlplane", controlPlaneName,
@@ -659,12 +671,8 @@ func setUpControlPlane(t *testing.T) time.Time {
 	// The ControlPlane object is created right after the Etcd object, while the etcd cluster is not ready yet: the
 	// operator waits for it (CP-020).
 	checkManagementRanges(t)
-	createEtcdOfVersion(t, controlPlaneEtcd, controlPlaneEtcdVersion, controlPlaneEtcdReplicas)
+	createEtcdOfVersion(t, controlPlaneEtcd, controlPlaneEtcdVersion, etcdReplicas)
 	createControlPlane(t)
-	waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
-	status := waitUntilAvailable(t, controlPlaneAvailableTimeout)
-	_, _, availableSince := status.available()
-	return availableSince
 }
 
 // TestControlPlane creates an etcd cluster of three members and a control plane of two replicas on it, and verifies

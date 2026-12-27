@@ -74,6 +74,22 @@ type sshSession struct {
 	exit   string
 }
 
+// sshSecrets names the Secrets of the SSH keys of a group of virtual machines: the key pair that the operator logs in
+// with, and the host key pair of each virtual machine by its name.
+type sshSecrets struct {
+	keyPair     string
+	hostKeyPair func(machine string) string
+}
+
+// etcdSSHSecrets returns the Secrets of the SSH keys of the members of the Etcd object name: the key pair
+// ssh-keypair-<name> of ETCD-012, and the host key pair ssh-host-keypair-<member> of ETCD-090.
+func etcdSSHSecrets(name string) sshSecrets {
+	return sshSecrets{
+		keyPair:     "ssh-keypair-" + name,
+		hostKeyPair: func(member string) string { return "ssh-host-keypair-" + member },
+	}
+}
+
 // runOverSSH runs a shell script with bash on every member of the Etcd object name, over SSH as each of the users,
 // with the private key of ETCD-012 in the Secret ssh-keypair-<name>. The client accepts only the host key of the
 // member in its Secret ssh-host-keypair-<member> (ETCD-090), so that a session that runs shows the member itself. It
@@ -81,19 +97,29 @@ type sshSession struct {
 func runOverSSH(t *testing.T, name string, members []machine, users []string,
 	script string) map[string]map[string]sshSession {
 	t.Helper()
+	return runOverSSHWith(t, etcdSSHSecrets(name), members, users, script)
+}
+
+// runOverSSHWith runs a shell script with bash on every virtual machine, over SSH as each of the users, with the
+// private key of the key pair of secrets. The client accepts only the host key of each virtual machine in its host
+// key pair of secrets, so that a session that runs shows that virtual machine itself. It returns what each session
+// printed and how it exited, by virtual machine and user.
+func runOverSSHWith(t *testing.T, secrets sshSecrets, members []machine, users []string,
+	script string) map[string]map[string]sshSession {
+	t.Helper()
 	if len(members) == 0 {
-		t.Fatal("no member exists, so logging in to members shows nothing")
+		t.Fatal("no virtual machine exists, so logging in to one shows nothing")
 	}
-	keyPair := "ssh-keypair-" + name
-	secrets := []string{keyPair}
+	keyPair := secrets.keyPair
+	mounted := []string{keyPair}
 	encoded := base64.StdEncoding.EncodeToString([]byte(script))
 
 	// ssh refuses a private key that others can read, and the files of a mounted Secret can be read by everyone.
 	var client strings.Builder
 	fmt.Fprintf(&client, "install -m 0600 /secrets/%s/ssh-privatekey /tmp/id\n", keyPair)
 	for _, m := range members {
-		hostKeyPair := "ssh-host-keypair-" + m.Name
-		secrets = append(secrets, hostKeyPair)
+		hostKeyPair := secrets.hostKeyPair(m.Name)
+		mounted = append(mounted, hostKeyPair)
 		fmt.Fprintf(&client, "printf '%%s %%s\\n' %s \"$(cat /secrets/%s/ssh-publickey)\" >>/tmp/known_hosts\n",
 			m.Address, hostKeyPair)
 	}
@@ -107,7 +133,7 @@ func runOverSSH(t *testing.T, name string, members []machine, users []string,
 			fmt.Fprintf(&client, "echo \"END %s $?\"\n", label)
 		}
 	}
-	out := runPod(t, sshClientImage, client.String(), secrets...)
+	out := runPod(t, sshClientImage, client.String(), mounted...)
 
 	sessions := map[string]map[string]sshSession{}
 	var (
@@ -136,7 +162,7 @@ func runOverSSH(t *testing.T, name string, members []machine, users []string,
 	for _, m := range members {
 		for _, user := range users {
 			if _, ok := sessions[m.Name][user]; !ok {
-				t.Fatalf("the client reported nothing for the member %s and the user %s", m.Name, user)
+				t.Fatalf("the client reported nothing for %s and the user %s", m.Name, user)
 			}
 		}
 	}
@@ -153,18 +179,19 @@ func (s sshSession) valueOf(key string) (string, bool) {
 	return "", false
 }
 
-// readLoginPublicKey reads the public key of ETCD-012 from the Secret ssh-keypair-<name>.
-func readLoginPublicKey(t *testing.T, name string) ssh.PublicKey {
+// readPublicKey reads the public key in ssh-publickey of a Secret in etcdNamespace, a line of an authorized_keys
+// file.
+func readPublicKey(t *testing.T, secret string) ssh.PublicKey {
 	t.Helper()
-	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", "ssh-keypair-"+name,
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", secret,
 		"-o", "jsonpath={.data.ssh-publickey}"))
 	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
 	if err != nil {
-		t.Fatalf("the Secret ssh-keypair-%s cannot be read: %v", name, err)
+		t.Fatalf("the Secret %s cannot be read: %v", secret, err)
 	}
 	key, _, _, _, err := ssh.ParseAuthorizedKey(decoded)
 	if err != nil {
-		t.Fatalf("ssh-publickey of the Secret ssh-keypair-%s is not an authorized_keys line: %v", name, err)
+		t.Fatalf("ssh-publickey of the Secret %s is not an authorized_keys line: %v", secret, err)
 	}
 	return key
 }
@@ -195,12 +222,18 @@ const otherUserScript = `echo "RAN_AS=$(id -un)"
 // a command over SSH with any key.
 func verifyLoginUser(t *testing.T, name string, members []machine) {
 	t.Helper()
-	want := readLoginPublicKey(t, name)
-	defaultUser := imageDefaultUser(t)
-	login := runOverSSH(t, name, members, []string{loginUser}, loginUserScript(defaultUser))
+	verifyLoginUserWith(t, etcdSSHSecrets(name), imageDefaultUser(t), true, members)
+}
 
-	// Every user with a login shell on any member is tried, besides root and the default user of the image, which
-	// cloud-init would have set up with the key.
+// verifyLoginUserWith is verifyLoginUser for every virtual machine of members, with the SSH keys of secrets and the
+// default user of their image. It checks that the default user does not exist only when noDefaultUser is set.
+func verifyLoginUserWith(t *testing.T, secrets sshSecrets, defaultUser string, noDefaultUser bool, members []machine) {
+	t.Helper()
+	want := readPublicKey(t, secrets.keyPair)
+	login := runOverSSHWith(t, secrets, members, []string{loginUser}, loginUserScript(defaultUser))
+
+	// Every user with a login shell on any virtual machine is tried, besides root and the default user of the image,
+	// which cloud-init would have set up with the key.
 	otherUsers := []string{"root", defaultUser}
 	for _, m := range members {
 		for _, line := range strings.Split(login[m.Name][loginUser].output, "\n") {
@@ -210,33 +243,33 @@ func verifyLoginUser(t *testing.T, name string, members []machine) {
 			}
 		}
 	}
-	t.Logf("trying the key of ETCD-012 as the users %v", otherUsers)
-	others := runOverSSH(t, name, members, otherUsers, otherUserScript)
+	t.Logf("trying the key of the Secret %s as the users %v", secrets.keyPair, otherUsers)
+	others := runOverSSHWith(t, secrets, members, otherUsers, otherUserScript)
 
 	for _, m := range members {
 		s := login[m.Name][loginUser]
 		if s.exit != "0" {
-			t.Errorf("as %s on the member %s, the script exited with %s:\n%s", loginUser, m.Name, s.exit, s.output)
+			t.Errorf("as %s on %s, the script exited with %s:\n%s", loginUser, m.Name, s.exit, s.output)
 			continue
 		}
 		if who, _ := s.valueOf("WHOAMI"); who != loginUser {
-			t.Errorf("on the member %s, the session of %s runs as %q", m.Name, loginUser, who)
+			t.Errorf("on %s, the session of %s runs as %q", m.Name, loginUser, who)
 		}
 		if sudo, _ := s.valueOf("SUDO"); sudo != "ok" {
-			t.Errorf("on the member %s, sudo -n true failed for %s:\n%s", m.Name, loginUser, s.output)
+			t.Errorf("on %s, sudo -n true failed for %s:\n%s", m.Name, loginUser, s.output)
 		}
 		if root, _ := s.valueOf("SUDO_USER"); root != "root" {
-			t.Errorf("on the member %s, sudo -n id -un printed %q for %s, want root", m.Name, root, loginUser)
+			t.Errorf("on %s, sudo -n id -un printed %q for %s, want root", m.Name, root, loginUser)
 		}
 		passwd, _ := s.valueOf("PASSWD")
 		fields := strings.Split(passwd, ":")
 		if len(fields) != 7 || fields[0] != loginUser {
-			t.Errorf("on the member %s, getent passwd %s printed %q", m.Name, loginUser, passwd)
+			t.Errorf("on %s, getent passwd %s printed %q", m.Name, loginUser, passwd)
 		} else if fields[6] != "/bin/bash" {
-			t.Errorf("on the member %s, the login shell of %s is %q, want /bin/bash", m.Name, loginUser, fields[6])
+			t.Errorf("on %s, the login shell of %s is %q, want /bin/bash", m.Name, loginUser, fields[6])
 		}
-		if def, _ := s.valueOf("DEFAULT_USER"); def != "none" {
-			t.Errorf("on the member %s, the default user %s of the image exists (%q)", m.Name, defaultUser, def)
+		if def, _ := s.valueOf("DEFAULT_USER"); noDefaultUser && def != "none" {
+			t.Errorf("on %s, the default user %s of the image exists (%q)", m.Name, defaultUser, def)
 		}
 
 		var keys []ssh.PublicKey
@@ -247,24 +280,24 @@ func verifyLoginUser(t *testing.T, name string, members []machine) {
 			}
 			key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(entry))
 			if err != nil {
-				t.Errorf("on the member %s, the authorized keys of %s have a line that cannot be read: %q: %v",
+				t.Errorf("on %s, the authorized keys of %s have a line that cannot be read: %q: %v",
 					m.Name, loginUser, entry, err)
 				continue
 			}
 			keys = append(keys, key)
 		}
 		if len(keys) != 1 {
-			t.Errorf("on the member %s, the authorized keys of %s hold %d keys, want one", m.Name, loginUser, len(keys))
+			t.Errorf("on %s, the authorized keys of %s hold %d keys, want one", m.Name, loginUser, len(keys))
 		} else if !bytes.Equal(keys[0].Marshal(), want.Marshal()) {
-			t.Errorf("on the member %s, the authorized key of %s is %s, want %s of the Secret ssh-keypair-%s",
-				m.Name, loginUser, ssh.FingerprintSHA256(keys[0]), ssh.FingerprintSHA256(want), name)
+			t.Errorf("on %s, the authorized key of %s is %s, want %s of the Secret %s",
+				m.Name, loginUser, ssh.FingerprintSHA256(keys[0]), ssh.FingerprintSHA256(want), secrets.keyPair)
 		}
 
 		for _, user := range otherUsers {
 			o := others[m.Name][user]
 			if ran, ok := o.valueOf("RAN_AS"); ok || o.exit == "0" {
-				t.Errorf("on the member %s, a command ran over SSH as %s with the key of ETCD-012 (as %q, exit %s):\n%s",
-					m.Name, user, ran, o.exit, o.output)
+				t.Errorf("on %s, a command ran over SSH as %s with the key of the Secret %s (as %q, exit "+
+					"%s):\n%s", m.Name, user, secrets.keyPair, ran, o.exit, o.output)
 			}
 		}
 	}

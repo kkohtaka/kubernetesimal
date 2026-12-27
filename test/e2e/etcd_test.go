@@ -115,18 +115,33 @@ func (s etcdStatus) reason(conditionType string) string {
 // machine is a virtual machine in etcdNamespace.
 type machine struct {
 	Name     string
+	UID      string
 	Address  string
 	Deleting bool
+	Created  time.Time
 }
 
-// machines lists the virtual machines in etcdNamespace. They all belong to Etcd objects of the tests.
+// etcdMachineSelector selects the virtual machines of etcd members. The operator labels them so; the virtual machines
+// of the nodes of a node pool have the name of their NodePool object under the same label instead.
+const etcdMachineSelector = partOfLabel + "=etcd"
+
+// machines lists the virtual machines of the etcd members in etcdNamespace. They all belong to Etcd objects of the
+// tests.
 func machines(t *testing.T) []machine {
+	t.Helper()
+	return machinesWith(t, etcdMachineSelector)
+}
+
+// machinesWith lists the virtual machines in etcdNamespace that a label selector selects.
+func machinesWith(t *testing.T, selector string) []machine {
 	t.Helper()
 	var list struct {
 		Items []struct {
 			Metadata struct {
-				Name              string `json:"name"`
-				DeletionTimestamp string `json:"deletionTimestamp"`
+				Name              string    `json:"name"`
+				UID               string    `json:"uid"`
+				CreationTimestamp time.Time `json:"creationTimestamp"`
+				DeletionTimestamp string    `json:"deletionTimestamp"`
 			} `json:"metadata"`
 			Status struct {
 				Interfaces []struct {
@@ -135,13 +150,18 @@ func machines(t *testing.T) []machine {
 			} `json:"status"`
 		} `json:"items"`
 	}
-	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstances", "-o", "json"))
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstances", "-l", selector, "-o", "json"))
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
 		t.Fatal(err)
 	}
 	var result []machine
 	for _, item := range list.Items {
-		m := machine{Name: item.Metadata.Name, Deleting: item.Metadata.DeletionTimestamp != ""}
+		m := machine{
+			Name:     item.Metadata.Name,
+			UID:      item.Metadata.UID,
+			Deleting: item.Metadata.DeletionTimestamp != "",
+			Created:  item.Metadata.CreationTimestamp,
+		}
 		if len(item.Status.Interfaces) > 0 {
 			m.Address = item.Status.Interfaces[0].IPAddress
 		}
@@ -967,6 +987,13 @@ func logResourceUsage(t *testing.T) {
 // in the Secret ssh-host-keypair-<member> that the operator generated, and no two members present the same key.
 func verifyHostKeys(t *testing.T, members []machine) {
 	t.Helper()
+	verifyHostKeysWith(t, members, etcdSSHSecrets("").hostKeyPair)
+}
+
+// verifyHostKeysWith checks that the SSH server of every virtual machine presents an Ed25519 host key, which is the
+// public key in the Secret that hostKeyPair names for it, and that no two of them present the same key.
+func verifyHostKeysWith(t *testing.T, members []machine, hostKeyPair func(machine string) string) {
+	t.Helper()
 	if len(members) == 0 {
 		t.Fatal("no member exists, so the host keys show nothing")
 	}
@@ -996,33 +1023,24 @@ func verifyHostKeys(t *testing.T, members []machine) {
 
 	owners := map[string]string{}
 	for _, m := range members {
-		raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", "ssh-host-keypair-"+m.Name,
-			"-o", "jsonpath={.data.ssh-publickey}"))
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
-		if err != nil {
-			t.Fatalf("the Secret ssh-host-keypair-%s cannot be read: %v", m.Name, err)
-		}
-		want, _, _, _, err := ssh.ParseAuthorizedKey(decoded)
-		if err != nil {
-			t.Fatalf("ssh-publickey of the Secret ssh-host-keypair-%s is not an authorized_keys line: %v", m.Name, err)
-		}
+		want := readPublicKey(t, hostKeyPair(m.Name))
 		if want.Type() != ssh.KeyAlgoED25519 {
-			t.Errorf("the Secret ssh-host-keypair-%s holds a key of the type %s, want %s",
-				m.Name, want.Type(), ssh.KeyAlgoED25519)
+			t.Errorf("the Secret %s holds a key of the type %s, want %s",
+				hostKeyPair(m.Name), want.Type(), ssh.KeyAlgoED25519)
 		}
 
 		keys := presented[m.Name]
 		if len(keys) != 1 {
-			t.Errorf("the member %s at %s presented %d Ed25519 host keys, want one", m.Name, m.Address, len(keys))
+			t.Errorf("%s at %s presented %d Ed25519 host keys, want one", m.Name, m.Address, len(keys))
 			continue
 		}
 		if !bytes.Equal(keys[0].Marshal(), want.Marshal()) {
-			t.Errorf("the member %s presents the host key %s, want %s of its Secret",
+			t.Errorf("%s presents the host key %s, want %s of its Secret",
 				m.Name, ssh.FingerprintSHA256(keys[0]), ssh.FingerprintSHA256(want))
 		}
 		fingerprint := ssh.FingerprintSHA256(keys[0])
 		if other, ok := owners[fingerprint]; ok {
-			t.Errorf("the members %s and %s present the same host key %s", other, m.Name, fingerprint)
+			t.Errorf("%s and %s present the same host key %s", other, m.Name, fingerprint)
 		}
 		owners[fingerprint] = m.Name
 	}
