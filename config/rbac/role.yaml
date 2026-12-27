@@ -62,6 +62,7 @@ rules:
   - kubernetesimal.kkohtaka.org
   resources:
   - controlplanes
+  - nodepools
   verbs:
   - get
   - list
@@ -76,6 +77,10 @@ rules:
   - etcdnodes/finalizers
   - etcdnodesets/finalizers
   - etcds/finalizers
+  - nodepools/finalizers
+  - workernodedeployments/finalizers
+  - workernodes/finalizers
+  - workernodesets/finalizers
   verbs:
   - update
 - apiGroups:
@@ -86,6 +91,10 @@ rules:
   - etcdnodes/status
   - etcdnodesets/status
   - etcds/status
+  - nodepools/status
+  - workernodedeployments/status
+  - workernodes/status
+  - workernodesets/status
   verbs:
   - get
   - patch
@@ -97,6 +106,9 @@ rules:
   - etcdnodes
   - etcdnodesets
   - etcds
+  - workernodedeployments
+  - workernodes
+  - workernodesets
   verbs:
   - create
   - delete

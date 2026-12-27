@@ -216,8 +216,7 @@ func startManager() {
 		CertificateValidity: certificateValidity,
 	}).SetupWithManager(mgr)).To(gomega.Succeed())
 
-	// The controllers of node pools, which main.go does not start until node pools are complete (step 6 of
-	// docs/specs/nodepool/plan.md).
+	// The controllers of node pools, as main.go starts them.
 	gomega.ExpectWithOffset(1, (&nodepool.Reconciler{
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),

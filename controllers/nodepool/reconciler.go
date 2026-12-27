@@ -131,6 +131,17 @@ type nodeCounts struct {
 	bootImage bootImageCounts
 }
 
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=nodepools,verbs=get;list;watch;update;patch
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=nodepools/status,verbs=get;update;patch
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=nodepools/finalizers,verbs=update
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodedeployments,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodesets,verbs=get;list;watch;delete
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodes,verbs=get;list;watch;delete
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch
+//+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx).WithValues("nodepool", req.NamespacedName)
 	ctx = log.IntoContext(ctx, logger)
