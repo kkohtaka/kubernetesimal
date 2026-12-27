@@ -388,7 +388,11 @@ var _ = Describe("Replacing the nodes of a node pool when its boot image changes
 		removed, err := removedOf(pool, olds)()
 		Expect(err).NotTo(HaveOccurred())
 		harness.RestartManager()
-		releases[removed[0]]()
+		Expect(removedOf(pool, olds)()).To(Equal(removed), "the restart changed which old node is removed")
+		// The old nodes are no longer held, so that the one being removed goes and the other one can go after it.
+		for _, release := range releases {
+			release()
+		}
 
 		names := completeRollout(pool, nptest.OtherImage, 2)
 		Expect(names).To(ContainElement(first))
