@@ -15,7 +15,8 @@
 #
 # Usage: cluster.sh
 #
-# Needs docker, kubectl, and curl. Downloads kind into bin/, see hack/e2e/kind.sh. In a run of e2e-vm, also ssh.
+# Needs docker, kubectl, and curl. Downloads kind into bin/, see hack/e2e/kind.sh, and the manifests of Calico and
+# KubeVirt with hack/e2e/download.sh, which tries again when a download fails. In a run of e2e-vm, also ssh.
 set -euo pipefail
 
 # The versions are pinned, and updated like other dependencies. The Kubernetes version is that of the node image.
@@ -102,11 +103,24 @@ elif "${kind}" get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
   fi
 fi
 
+manifests=
 if [ "${reuse}" = false ]; then
+  # The manifests are downloaded before anything is created, and applied from these files, so that only the download
+  # is tried again: a download that fails for good stops the setup before it changes the cluster, and no manifest is
+  # applied twice or in part.
+  manifests=$(mktemp -d)
+  trap 'rm -rf "${manifests}"' EXIT
+  hack/e2e/download.sh \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/calico.yaml" \
+    "${manifests}/calico.yaml"
+  kubevirt="https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}"
+  hack/e2e/download.sh "${kubevirt}/kubevirt-operator.yaml" "${manifests}/kubevirt-operator.yaml"
+  hack/e2e/download.sh "${kubevirt}/kubevirt-cr.yaml" "${manifests}/kubevirt-cr.yaml"
+
   # The node only becomes ready once the network plugin is installed.
   "${kind}" create cluster --name "${CLUSTER_NAME}" --image "${KIND_NODE_IMAGE}" --config hack/e2e/kind.yaml
 
-  kubectl apply -f "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/calico.yaml"
+  kubectl apply -f "${manifests}/calico.yaml"
   kubectl wait nodes --all --for=condition=Ready --timeout=10m
   kubectl -n kube-system wait deployment --all --for=condition=Available --timeout=10m
 fi
@@ -115,9 +129,8 @@ docker build --quiet --tag kubernetesimal:e2e .
 "${kind}" load docker-image --name "${CLUSTER_NAME}" kubernetesimal:e2e
 
 if [ "${reuse}" = false ]; then
-  kubevirt="https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}"
-  kubectl create -f "${kubevirt}/kubevirt-operator.yaml"
-  kubectl create -f "${kubevirt}/kubevirt-cr.yaml"
+  kubectl create -f "${manifests}/kubevirt-operator.yaml"
+  kubectl create -f "${manifests}/kubevirt-cr.yaml"
 
   kubectl -n kubevirt wait kubevirt kubevirt --for=condition=Available --timeout=15m
 fi

@@ -4,7 +4,7 @@
 #
 # Usage: kind.sh
 #
-# Needs curl.
+# Needs curl. The download is tried again when it fails, see hack/e2e/download.sh.
 set -euo pipefail
 
 # The version is pinned, and updated like other dependencies.
@@ -17,7 +17,8 @@ if [ ! -x "${kind}" ]; then
   mkdir -p "$(dirname "${kind}")"
   tmp=$(mktemp bin/.install-XXXXXX)
   trap 'rm -f "${tmp}"' EXIT
-  curl -fsSL -o "${tmp}" "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+  # download.sh prints only to stderr, so that the path below is all that this script prints.
+  hack/e2e/download.sh "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64" "${tmp}"
   chmod +x "${tmp}"
   mv -f "${tmp}" "${kind}"
 fi
