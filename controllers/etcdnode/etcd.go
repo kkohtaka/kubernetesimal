@@ -50,6 +50,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/etcdrelease"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	k8s_service "github.com/kkohtaka/kubernetesimal/k8s/service"
+	"github.com/kkohtaka/kubernetesimal/net/failure"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -442,6 +443,9 @@ func promoteLearner(
 	return nil
 }
 
+// probeEtcdMember reports whether a member is ready, and, when it is not, why, in words that stay the same while the
+// cause stays the same (ETCD-115). With an error, the reason is the message for the condition Ready, or nothing when
+// the error itself is.
 func probeEtcdMember(
 	ctx context.Context,
 	c client.Client,
@@ -449,35 +453,38 @@ func probeEtcdMember(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
-) (bool, error) {
+) (bool, string, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "probeEtcdMember")
 	defer span.End()
 
 	address, err := k8s_service.GetAddressFromServiceRef(ctx, c, obj.GetNamespace(), "etcd", status.PeerServiceRef)
 	if err != nil {
-		return false, fmt.Errorf("unable to get an etcd address from a peer Service: %w", err)
+		return false, "", fmt.Errorf("unable to get an etcd address from a peer Service: %w", err)
 	}
 
 	// The member's Service has the name of the member.
 	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec, serviceServerName(obj, status.PeerServiceRef.Name))
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 
-	healthy, _, err := etcd.Health(ctx, address, tlsConfig)
+	healthy, why, err := etcd.Health(ctx, address, tlsConfig)
 	if err != nil || !healthy {
-		return healthy, err
+		return healthy, why, err
 	}
 	// A learner answers a health check, but it does not count for the quorum, so it is not ready (the term "ready").
 	learner, err := etcd.Learner(ctx, "https://"+address, tlsConfig)
 	if err != nil {
-		return false, fmt.Errorf("unable to tell whether the etcd member is a learner: %w", err)
+		// The error of gRPC holds the port of the operator's end of the connection, so the message has only its
+		// cause, and the error goes to the log.
+		return false, "unable to tell whether the etcd member is a learner: " + failure.Describe(err),
+			fmt.Errorf("unable to tell whether the etcd member is a learner: %w", err)
 	}
 	if learner {
-		return false, errMemberIsLearner
+		return false, errMemberIsLearner.Error(), errMemberIsLearner
 	}
-	return true, nil
+	return true, "", nil
 }
 
 // errMemberIsLearner says that a member that answers a health check is a learner, which is not ready.

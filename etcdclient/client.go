@@ -30,9 +30,11 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
@@ -194,11 +196,36 @@ func (c serverNameCredentials) Clone() credentials.TransportCredentials {
 }
 
 func (c *Client) Health(ctx context.Context, address string, tlsConfig *tls.Config) (bool, string, error) {
-	healthy, err := http.NewProber(
+	return http.NewProber(
 		fmt.Sprintf("https://%s/health", address),
 		http.WithTLSConfig(tlsConfig),
-	).Once(ctx)
-	return healthy, "", err
+		http.WithAnswerDescriber(describeHealth),
+	).Probe(ctx)
+}
+
+// noLeader is the reason with which /health of etcd answers that the member has no leader.
+const noLeader = "RAFT NO LEADER"
+
+// maxHealthReasonLength is the most of the reason of an answer of /health that describeHealth repeats.
+const maxHealthReasonLength = 200
+
+// describeHealth says why an answer of /health says that etcd is not healthy, from the reason that etcd gives in its
+// body, such as {"health":"false","reason":"RAFT NO LEADER"}. etcd gives a fixed reason for each cause.
+func describeHealth(statusCode int, body []byte) string {
+	var answer struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil || answer.Reason == "" {
+		return fmt.Sprintf("/health answered with the HTTP status %d", statusCode)
+	}
+	if strings.Contains(answer.Reason, noLeader) {
+		return "/health answered that the member has no leader"
+	}
+	reason := answer.Reason
+	if len(reason) > maxHealthReasonLength {
+		reason = reason[:maxHealthReasonLength]
+	}
+	return fmt.Sprintf("/health answered that the member is not healthy: %s", reason)
 }
 
 func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.Config) ([]Member, error) {

@@ -138,19 +138,24 @@ func (r *Prober) doReconcile(
 		return status, nil
 	}
 
-	if probed, err := probeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); stderrors.Is(err, errMemberIsLearner) {
+	// The message of a member that is not ready says why (ETCD-115).
+	if probed, why, err := probeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); stderrors.Is(err, errMemberIsLearner) {
 		// A learner is not ready (the term "ready"). That is a state of the member, not an error of the operator.
-		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
+		status.WithReady(obj.GetGeneration(), false, why).DeepCopyInto(status)
 	} else if err != nil {
-		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
+		if why == "" {
+			why = err.Error()
+		}
+		status.WithReady(obj.GetGeneration(), false, why).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to probe an etcd member: %w", err)
 	} else {
 		if probed {
 			logger.V(4).Info("Probing an etcd member was succeeded.")
+			why = ""
 		} else {
-			logger.V(4).Info("Probing an etcd member was failed.")
+			logger.V(4).Info("Probing an etcd member was failed.", "reason", why)
 		}
-		status.WithReady(obj.GetGeneration(), probed, "").DeepCopyInto(status)
+		status.WithReady(obj.GetGeneration(), probed, why).DeepCopyInto(status)
 	}
 	return status, nil
 }
