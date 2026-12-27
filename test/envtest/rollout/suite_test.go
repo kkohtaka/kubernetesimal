@@ -22,7 +22,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package rollout holds the envtest specs of the rollout of the members of an etcd cluster, one at a time. See the
+// Package rollout holds the envtest specs of the rollout of the members of an etcd cluster, one at a time. The specs
+// of the boot image and the data disks are in its package disks, which go test runs in parallel with it. See the
 // package harness for the operator and the fakes that the specs run against.
 package rollout
 
