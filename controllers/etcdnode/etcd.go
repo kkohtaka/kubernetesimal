@@ -460,13 +460,14 @@ func probeEtcdMember(
 
 	address, err := k8s_service.GetAddressFromServiceRef(ctx, c, obj.GetNamespace(), "etcd", status.PeerServiceRef)
 	if err != nil {
-		return false, "", fmt.Errorf("unable to get an etcd address from a peer Service: %w", err)
+		return false, whyNoAddress(err, status.PeerServiceRef.Name),
+			fmt.Errorf("unable to get an etcd address from a peer Service: %w", err)
 	}
 
 	// The member's Service has the name of the member.
 	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec, serviceServerName(obj, status.PeerServiceRef.Name))
 	if err != nil {
-		return false, "", err
+		return false, whyNoTLSConfig(err, spec), err
 	}
 
 	healthy, why, err := etcd.Health(ctx, address, tlsConfig)
@@ -485,6 +486,49 @@ func probeEtcdMember(
 		return false, errMemberIsLearner.Error(), errMemberIsLearner
 	}
 	return true, "", nil
+}
+
+// whyNoAddress says why the address of a member cannot be read from its Service, without the error of the API server,
+// whose text may change from one probe to the next (ETCD-115).
+func whyNoAddress(err error, service string) string {
+	switch {
+	case apierrors.IsNotFound(err):
+		return fmt.Sprintf("the Service %s of the member does not exist", service)
+	case isAPIError(err):
+		return fmt.Sprintf("the Service %s of the member cannot be read", service)
+	default:
+		return fmt.Sprintf("the Service %s of the member has no port named etcd", service)
+	}
+}
+
+// whyNoTLSConfig says why the TLS configuration for probing a member cannot be made, from the fixed words with which
+// clientTLSConfig says which step failed, without the error of the API server, and without anything that the Secrets
+// hold (ETCD-115).
+func whyNoTLSConfig(err error, spec *kubernetesimalv1alpha1.EtcdNodeSpec) string {
+	text := err.Error()
+	var what, secret string
+	switch {
+	case strings.Contains(text, "unable to load a client"):
+		return "the CA certificate, the client certificate, or its private key cannot be loaded for probing the member"
+	case strings.Contains(text, "client private key"):
+		what, secret = "the client private key", spec.ClientPrivateKeyRef.Name
+	case strings.Contains(text, "client certificate"):
+		what, secret = "the client certificate", spec.ClientCertificateRef.Name
+	case strings.Contains(text, "CA certificate"):
+		what, secret = "the CA certificate", spec.CACertificateRef.Name
+	default:
+		return "the Secrets for probing the member cannot be read"
+	}
+	if apierrors.IsNotFound(err) {
+		return fmt.Sprintf("%s for probing the member cannot be read: the Secret %s does not exist", what, secret)
+	}
+	return fmt.Sprintf("%s for probing the member cannot be read from the Secret %s", what, secret)
+}
+
+// isAPIError reports whether an error is one of the API server.
+func isAPIError(err error) bool {
+	var apiStatus apierrors.APIStatus
+	return stderrors.As(err, &apiStatus)
 }
 
 // errMemberIsLearner says that a member that answers a health check is a learner, which is not ready.

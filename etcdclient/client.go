@@ -36,6 +36,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
@@ -223,7 +224,11 @@ func describeHealth(statusCode int, body []byte) string {
 	}
 	reason := answer.Reason
 	if len(reason) > maxHealthReasonLength {
+		// Cut on the boundary of a character, so that the message stays valid UTF-8.
 		reason = reason[:maxHealthReasonLength]
+		for !utf8.ValidString(reason) {
+			reason = reason[:len(reason)-1]
+		}
 	}
 	return fmt.Sprintf("/health answered that the member is not healthy: %s", reason)
 }
