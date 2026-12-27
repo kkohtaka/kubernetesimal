@@ -542,7 +542,8 @@ Finalizing an `EtcdNode` first removes the member through the cluster: the opera
 with the client certificate, finds the member by its name, and calls the member API to remove it. Not finding it
 counts as done. Before it removes a member that is the leader, it asks that member to hand the leadership to another
 member that has started (ETCD-061), because etcd has no leader for about an election timeout after its leader leaves,
-and no member answers a health check as ready in the meantime. A member that does not answer is removed without
+and no member answers a health check as ready in the meantime. Even a handover leaves a short moment without a leader,
+while the new leader is elected, which the exception of ETCD-061 allows for at most two seconds (issue #609). A member that does not answer is removed without
 being asked, and so is a member that has no other started member to hand the leadership to. While the leader does
 not hand over the leadership, the removal is retried. Then it tries the leave script inside the virtual machine, with a timeout, and ignores its failure.
 Then it deletes the virtual machine. Issue #501 drops the leave script (decision 31), see
@@ -1510,7 +1511,7 @@ writing the status of the objects the operator creates.
 | ETCD-053 | envtest and end-to-end | End-to-end stops a virtual machine and scales down. |
 | ETCD-060, ETCD-061, ETCD-063, ETCD-064 | envtest | Counts members and ready members throughout. |
 | ETCD-065, ETCD-066 | envtest | Makes members look not ready at the moment a removal would leave no ready member. |
-| ETCD-060 to ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. Counts the members that answer a health check as ready throughout. |
+| ETCD-060 to ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. Counts the members that answer a health check as ready throughout. A remaining member that answers that it has no leader is asked again two seconds after that answer, and counts as ready only if it is healthy then and the leader that the members named before has left the member list (the exception of ETCD-061). The `test/e2e/readiness` package decides this, with unit tests. |
 | ETCD-070 | envtest and end-to-end | |
 | ETCD-071 | envtest and end-to-end | envtest makes the fakes fail. End-to-end stops the virtual machines first. |
 | ETCD-072 | envtest | Holds the cluster Service and two Secrets with a finalizer of the test, so that the deletion stops at known steps, and checks at each stop that the status names exactly the objects that are left. While the Service is being deleted, the EndpointSlice is not yet. |
