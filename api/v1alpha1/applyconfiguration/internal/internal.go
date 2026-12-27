@@ -581,6 +581,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNodeDeploymentSpec
   map:
     fields:
+    - name: paused
+      type:
+        scalar: boolean
     - name: replicas
       type:
         scalar: numeric

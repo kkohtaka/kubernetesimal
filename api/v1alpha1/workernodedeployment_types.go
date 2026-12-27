@@ -44,6 +44,12 @@ type WorkerNodeDeploymentSpec struct {
 	//+kubebuilder:validation:Minimum=0
 	//+optional
 	RevisionHistoryLimit *int32 `json:"revisionHistoryLimit,omitempty"`
+
+	// Paused stops the rollout: while it is set, no WorkerNode object is created or removed, and the replicas of each
+	// WorkerNodeSet are lowered to the WorkerNode objects that it has. The NodePool controller sets it while the
+	// control plane is not available (NP-070).
+	//+optional
+	Paused bool `json:"paused,omitempty"`
 }
 
 // WorkerNodeDeploymentStatus defines the observed state of WorkerNodeDeployment
