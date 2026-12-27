@@ -36,7 +36,6 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -225,12 +224,8 @@ func observed(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) func() error 
 		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current); err != nil {
 			return err
 		}
-		condition := meta.FindStatusCondition(current.Status.Conditions, kubernetesimalv1alpha1.EtcdConditionTypeReady)
-		if condition == nil || condition.ObservedGeneration != current.Generation {
-			return fmt.Errorf("the condition Ready %v has not observed the generation %d", condition,
-				current.Generation)
-		}
-		return nil
+		return harness.GenerationObserved(current.Generation, current.Status.Conditions,
+			kubernetesimalv1alpha1.EtcdConditionTypeReady)
 	}
 }
 

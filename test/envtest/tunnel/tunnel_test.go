@@ -573,9 +573,7 @@ var _ = Describe("The tunnel of a control plane", func() {
 						var err error
 						cp, err = controlPlaneOf(ctx, namespace, "first")()
 						g.Expect(err).NotTo(HaveOccurred())
-						for _, c := range cp.Status.Conditions {
-							g.Expect(c.ObservedGeneration).To(Equal(cp.Generation), c.Type)
-						}
+						g.Expect(harness.GenerationObserved(cp.Generation, cp.Status.Conditions)).To(Succeed())
 					}, conditionsWithin, harness.Interval).Should(Succeed())
 					Expect(expectWellFormedConditions(cp)).To(HaveKey(tunnelReady))
 				})
