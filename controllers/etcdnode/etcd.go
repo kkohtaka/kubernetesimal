@@ -465,7 +465,7 @@ func probeEtcdMember(
 		return false, err
 	}
 
-	healthy, err := etcd.Health(ctx, address, tlsConfig)
+	healthy, _, err := etcd.Health(ctx, address, tlsConfig)
 	if err != nil || !healthy {
 		return healthy, err
 	}

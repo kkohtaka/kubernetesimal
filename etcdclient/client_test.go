@@ -271,7 +271,7 @@ func startTrackedCluster(t *testing.T, c *cluster) (string, *tls.Config, *connec
 func TestHealthIsTrueWhenTheEndpointAnswersOK(t *testing.T) {
 	address, tlsConfig := startHealthServer(t, http.StatusOK)
 
-	healthy, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
+	healthy, _, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
 	require.NoError(t, err)
 	assert.True(t, healthy)
 }
@@ -279,7 +279,7 @@ func TestHealthIsTrueWhenTheEndpointAnswersOK(t *testing.T) {
 func TestHealthIsFalseWhenTheEndpointAnswersAnError(t *testing.T) {
 	address, tlsConfig := startHealthServer(t, http.StatusServiceUnavailable)
 
-	healthy, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
+	healthy, _, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
 	require.NoError(t, err)
 	assert.False(t, healthy)
 }
@@ -290,7 +290,7 @@ func TestHealthIsFalseWhenNothingAnswers(t *testing.T) {
 	address := listener.Addr().String()
 	require.NoError(t, listener.Close())
 
-	healthy, err := etcdclient.New().Health(context.Background(), address, nil)
+	healthy, _, err := etcdclient.New().Health(context.Background(), address, nil)
 	require.NoError(t, err)
 	assert.False(t, healthy)
 }
@@ -298,7 +298,7 @@ func TestHealthIsFalseWhenNothingAnswers(t *testing.T) {
 func TestHealthClosesItsConnection(t *testing.T) {
 	address, tlsConfig, tracked := startTrackedHealthServer(t, http.StatusOK)
 
-	healthy, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
+	healthy, _, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
 	require.NoError(t, err)
 	require.True(t, healthy)
 	tracked.expectAllClosed(t)
@@ -584,4 +584,129 @@ func TestLearnerReportsAMemberThatDoesNotAnswerTheCall(t *testing.T) {
 
 	_, err := etcdclient.New().Learner(context.Background(), "https://"+address, tlsConfig)
 	assert.Error(t, err)
+}
+
+// startAnsweringHealthServer starts a server that answers /health with a status and a body.
+func startAnsweringHealthServer(t *testing.T, status int, body string) (string, *tls.Config) {
+	t.Helper()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	return strings.TrimPrefix(server.URL, "https://"), &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+}
+
+// startSilentServer starts a server that accepts connections and never answers on them.
+func startSilentServer(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, conn)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range held {
+			_ = conn.Close()
+		}
+	})
+	return listener.Addr().String()
+}
+
+// whyNotHealthy checks the health at an address twice, each time with a connection of its own, and fails the test
+// unless the address is not healthy both times, for the same reason. It returns the reason.
+func whyNotHealthy(t *testing.T, address string, tlsConfig *tls.Config) string {
+	t.Helper()
+	var reasons []string
+	for range 2 {
+		healthy, why, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
+		require.NoError(t, err)
+		require.False(t, healthy)
+		reasons = append(reasons, why)
+	}
+	require.Equal(t, reasons[0], reasons[1], "the reason differs between two checks of the same cause")
+	return reasons[0]
+}
+
+func TestHealthSaysWhyAMemberIsNotHealthy(t *testing.T) {
+	t.Run("[ETCD-115] a connection that is refused", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		address := listener.Addr().String()
+		require.NoError(t, listener.Close())
+
+		assert.Contains(t, whyNotHealthy(t, address, nil), "refused")
+	})
+
+	t.Run("[ETCD-115] a member that does not answer in time", func(t *testing.T) {
+		_, tlsConfig := certificate(t)
+		assert.Contains(t, whyNotHealthy(t, startSilentServer(t), tlsConfig), "did not answer in time")
+	})
+
+	t.Run("[ETCD-115] a member that answers /health that it has no leader", func(t *testing.T) {
+		address, tlsConfig := startAnsweringHealthServer(t, http.StatusServiceUnavailable,
+			`{"health":"false","reason":"RAFT NO LEADER"}`)
+		why := whyNotHealthy(t, address, tlsConfig)
+		assert.Contains(t, why, "/health")
+		assert.Contains(t, why, "no leader")
+	})
+
+	t.Run("[ETCD-115] a member that answers /health that it is not healthy for another reason", func(t *testing.T) {
+		address, tlsConfig := startAnsweringHealthServer(t, http.StatusServiceUnavailable,
+			`{"health":"false","reason":"ALARM NOSPACE"}`)
+		assert.Contains(t, whyNotHealthy(t, address, tlsConfig), "ALARM NOSPACE")
+	})
+
+	t.Run("[ETCD-115] a member that answers /health with an error and nothing else", func(t *testing.T) {
+		address, tlsConfig := startAnsweringHealthServer(t, http.StatusInternalServerError, "")
+		assert.Contains(t, whyNotHealthy(t, address, tlsConfig), "500")
+	})
+
+	t.Run("[ETCD-115] a member whose certificate is not signed by the authority", func(t *testing.T) {
+		address, _ := startAnsweringHealthServer(t, http.StatusOK, "")
+		why := whyNotHealthy(t, address, &tls.Config{RootCAs: x509.NewCertPool(), MinVersion: tls.VersionTLS12})
+		assert.Contains(t, why, "certificate")
+		assert.Contains(t, why, "authority")
+	})
+
+	t.Run("[ETCD-115] a member that does not accept the client certificate", func(t *testing.T) {
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		server.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool(),
+			MinVersion: tls.VersionTLS12}
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		roots := x509.NewCertPool()
+		roots.AddCert(server.Certificate())
+
+		why := whyNotHealthy(t, strings.TrimPrefix(server.URL, "https://"),
+			&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+		assert.Contains(t, why, "client certificate")
+	})
+
+	t.Run("[ETCD-115] a member that is healthy has no reason", func(t *testing.T) {
+		address, tlsConfig := startHealthServer(t, http.StatusOK)
+		healthy, why, err := etcdclient.New().Health(context.Background(), address, tlsConfig)
+		require.NoError(t, err)
+		assert.True(t, healthy)
+		assert.Empty(t, why)
+	})
 }

@@ -170,7 +170,8 @@ func probeEtcd(
 		return false, "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
 	}
 
-	probed, err := etcd.Health(ctx, address, tlsConfig)
+	// The condition Ready of an Etcd object keeps an empty message for a failed health check (decision 75 of the plan).
+	probed, _, err := etcd.Health(ctx, address, tlsConfig)
 	if err != nil {
 		return false, "", err
 	}
