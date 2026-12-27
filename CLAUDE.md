@@ -64,7 +64,8 @@ its own (`controllers/membership`, `controllers/internal/guest`).
 Everything except the API server of the management cluster is reached through an interface with a fake in tests: etcd
 through `etcdclient`, the API server of a control plane through `apiserverclient`, the workload cluster through
 `workloadclient`, the addresses of the management cluster through `managementaddress`, and commands in virtual machines
-through a `CommandRunner` (`ssh`). A controller gets them as fields of its reconciler, set in `main.go`.
+through the `CommandRunner` interface of the controller, implemented by `ssh.Runner`. A controller gets them as fields
+of its reconciler, set in `main.go`.
 
 Reconcilers take a copy of the spec and status, return the new status, and let the caller write it. The kinds with
 conditions write their status with server-side apply: each writer (a reconciler or a prober) has its own field
