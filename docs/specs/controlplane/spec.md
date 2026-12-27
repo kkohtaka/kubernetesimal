@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # Control planes
@@ -881,12 +881,7 @@ should rely on them staying this way.
 
 ## Differences from the current behavior
 
-The code meets every requirement above except the ones in the table below, and each requirement that it meets is
-claimed by a test that passes.
-
-| Requirement | Today |
-|---|---|
-| CP-162 | No test claims it until the end-to-end test of node pools (issue #529). The pull request of issue #518 showed it by hand. |
+None. The code meets every requirement above, and each of them is claimed by a test that passes.
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -901,6 +896,8 @@ came to run the tunnel (issue #519).
 CP-024 was revised on 2026-12-28 for issue #637, together with ETCD-195 of the etcd specification, when the owner
 decided that the election of a new leader of the etcd cluster that the replacement of certificates did not cause may
 fail requests to the API server, within the limits that the requirement states.
+The row of CP-162 was removed, and the specification became `implemented`, on 2026-12-28, when the end-to-end test of
+node pools came to claim it with real nodes (issue #529).
 CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
 replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
 CP-024. That row was removed on 2026-12-26, when the operator came to replace the certificate of CP-015
