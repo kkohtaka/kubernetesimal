@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 )
 
 // These specs claim the requirements of booting that envtest can show, NP-010, NP-011, and NP-013: what a virtual
@@ -64,18 +65,18 @@ var _ = Describe("The boot image of the nodes", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
-	for _, image := range []string{otherImage, nodeImage} {
+	for _, image := range []string{nptest.OtherImage, nptest.NodeImage} {
 		It(fmt.Sprintf("[NP-010] boots every node from the containerDisk of spec.bootImage, by its digest: %s", image),
 			func() {
-				availableControlPlane(ctx, namespace)
-				pool := newPool(ctx, namespace, 2, containerDisk(image))
+				nptest.AvailableControlPlane(ctx, namespace)
+				pool := nptest.NewPool(ctx, namespace, 2, nptest.ContainerDisk(image))
 
 				// The reference goes to the virtual machine as it is, with its digest, and with its tag when it has
 				// one.
-				names := waitForMachines(ctx, pool, 2)
+				names := nptest.WaitForMachines(ctx, pool, 2)
 				Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
 					names[0]: {ContainerDisk: image},
 					names[1]: {ContainerDisk: image},
@@ -86,11 +87,11 @@ var _ = Describe("The boot image of the nodes", func() {
 	It("[NP-011] boots every node from a copy of the PersistentVolumeClaim of spec.bootImage, several at a time, and "+
 		"does not write to the claim", func() {
 		claim := newClaim(ctx, namespace, "node-image")
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 2, claimImage(claim.Name))
+		nptest.AvailableControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 2, claimImage(claim.Name))
 
 		// BootSources fails unless each machine boots from an ephemeral volume that mounts the claim read-only.
-		names := waitForMachines(ctx, pool, 2)
+		names := nptest.WaitForMachines(ctx, pool, 2)
 		Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
 			names[0]: {Claim: claim.Name},
 			names[1]: {Claim: claim.Name},
@@ -103,8 +104,8 @@ var _ = Describe("The boot image of the nodes", func() {
 
 	It("[NP-013] creates no node while the PersistentVolumeClaim does not exist, and continues within a minute after "+
 		"it is created", func() {
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 1, claimImage("node-image"))
+		nptest.AvailableControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 1, claimImage("node-image"))
 
 		// A node exists from the moment that the operator starts to create its objects: neither its Secrets nor its
 		// virtual machine are created.
@@ -115,23 +116,23 @@ var _ = Describe("The boot image of the nodes", func() {
 			}
 			var names []string
 			for i := range list.Items {
-				if isNodeOf(pool, list.Items[i].Name) && list.Items[i].Name != pool.Name+"-ssh-keypair" {
+				if nptest.IsNodeOf(pool, list.Items[i].Name) && list.Items[i].Name != pool.Name+"-ssh-keypair" {
 					names = append(names, list.Items[i].Name)
 				}
 			}
 			return names, nil
 		}
-		Consistently(machineNames(ctx, pool), noProgressFor, harness.Interval).Should(BeEmpty())
+		Consistently(nptest.MachineNames(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(BeEmpty())
 		Expect(secrets()).To(BeEmpty())
 		generation := func() (int64, error) {
-			current, err := getPool(ctx, pool)()
+			current, err := nptest.GetPool(ctx, pool)()
 			return current.Generation, err
 		}
 		before, err := generation()
 		Expect(err).NotTo(HaveOccurred())
 
 		newClaim(ctx, namespace, "node-image")
-		names := waitForMachines(ctx, pool, 1)
+		names := nptest.WaitForMachines(ctx, pool, 1)
 		Expect(bootSources(ctx, pool)).To(Equal(map[string]harness.BootSource{
 			names[0]: {Claim: "node-image"},
 		}))

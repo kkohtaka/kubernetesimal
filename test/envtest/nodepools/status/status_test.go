@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package nodepools
+package status
 
 import (
 	"context"
@@ -39,6 +39,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 )
 
 // These specs claim NP-120 to NP-124, the status of a node pool. The reasons JoinFailed and DrainBlocked of NP-121
@@ -56,13 +57,13 @@ var _ = Describe("The status of a node pool", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
 	// holdMachines keeps the VirtualMachineInstances of a node pool while they are being deleted, until release is
 	// called.
 	holdMachines := func(pool *kubernetesimalv1alpha1.NodePool) (release func()) {
-		names, err := machineNames(ctx, pool)()
+		names, err := nptest.MachineNames(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
 		change := func(name string, change func(client.Object) bool) {
 			Eventually(func() error {
@@ -90,95 +91,104 @@ var _ = Describe("The status of a node pool", func() {
 
 	It("[NP-120] [NP-121] [NP-123] counts the nodes and the ready nodes, and reports why the pool is not ready, "+
 		"within a minute", func() {
-		pool := newPool(ctx, namespace, 2, containerDisk(nodeImage))
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(0, 0),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound, ContainSubstring(controlPlaneName)),
+		pool := nptest.NewPool(ctx, namespace, 2, nptest.ContainerDisk(nptest.NodeImage))
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(0, 0),
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound,
+				ContainSubstring(nptest.ControlPlaneName),
+			),
 		))
 
-		servedControlPlane(ctx, namespace)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(0, 0),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable, ContainSubstring(controlPlaneName)),
+		nptest.ServedControlPlane(ctx, namespace)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(0, 0),
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable,
+				ContainSubstring(nptest.ControlPlaneName),
+			),
 		))
 
-		makeAvailable(ctx, namespace)
-		names := waitForMachines(ctx, pool, 2)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 0),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
+		nptest.MakeAvailable(ctx, namespace)
+		names := nptest.WaitForMachines(ctx, pool, 2)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 0),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
 				SatisfyAll(ContainSubstring(names[0]), ContainSubstring(names[1]))),
 		))
 
-		markReady(ctx, names[0])
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 1),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
+		nptest.MarkReady(ctx, names[0])
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 1),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
 				SatisfyAll(ContainSubstring(names[1]), Not(ContainSubstring(names[0])))),
 		))
 
-		markReady(ctx, names[1])
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 2),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
+		nptest.MarkReady(ctx, names[1])
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 2),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
 		))
 
 		// The operator cannot create the third node: fewer nodes than desired, and all of them ready.
 		harness.Writes.Fail(namespace, "WorkerNode")
-		scale(ctx, pool, 3)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 2),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonScalingUp, Not(BeNil())),
+		nptest.Scale(ctx, pool, 3)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 2),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonScalingUp, Not(BeNil())),
 		))
 		harness.Writes.Reset()
-		names = waitForMachines(ctx, pool, 3)
-		markReady(ctx, names...)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(3, 3),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
+		names = nptest.WaitForMachines(ctx, pool, 3)
+		nptest.MarkReady(ctx, names...)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(3, 3),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
 		))
 
 		// A node that is being removed is not counted, and the pool is scaling down until it is gone.
 		release := holdMachines(pool)
-		scale(ctx, pool, 2)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 2),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonScalingDown, Not(BeNil())),
+		nptest.Scale(ctx, pool, 2)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 2),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonScalingDown, Not(BeNil())),
 		))
 		release()
-		Eventually(machineNames(ctx, pool), within, harness.Interval).Should(HaveLen(2))
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 2),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
+		Eventually(nptest.MachineNames(ctx, pool), nptest.Within, harness.Interval).Should(HaveLen(2))
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 2),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
 		))
 	})
 
 	It("[NP-121] reports the first reason of the table that applies, also when every node is ready", func() {
-		pool, names := readyPool(ctx, namespace, 2)
+		pool, names := nptest.ReadyPool(ctx, namespace, 2)
 
-		makeUnavailable(ctx, namespace)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 2),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable, ContainSubstring(controlPlaneName)),
+		nptest.MakeUnavailable(ctx, namespace)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 2),
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable,
+				ContainSubstring(nptest.ControlPlaneName),
+			),
 		))
-		makeAvailable(ctx, namespace)
+		nptest.MakeAvailable(ctx, namespace)
 
 		// A node that is not ready comes before fewer nodes than desired, and before a node that is being removed.
-		markNode(ctx, names[0], false)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(2, 1),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, ContainSubstring(names[0])),
+		nptest.MarkNode(ctx, names[0], false)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(2, 1),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, ContainSubstring(names[0])),
 		))
 		harness.Writes.Fail(namespace, "WorkerNode")
-		scale(ctx, pool, 3)
-		Consistently(poolStatus(ctx, pool), noProgressFor, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, ContainSubstring(names[0])))
+		nptest.Scale(ctx, pool, 3)
+		Consistently(nptest.PoolStatus(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, ContainSubstring(names[0])))
 		harness.Writes.Reset()
-		scale(ctx, pool, 2)
+		nptest.Scale(ctx, pool, 2)
 
 		// A ControlPlane object that is being deleted counts as one that does not exist, and comes first.
 		var cp kubernetesimalv1alpha1.ControlPlane
-		Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: controlPlaneName}, &cp)).
+		Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: nptest.ControlPlaneName}, &cp)).
 			To(Succeed())
 		controllerutil.AddFinalizer(&cp, holdFinalizer)
 		Expect(harness.K8sClient.Update(ctx, &cp)).To(Succeed())
@@ -193,17 +203,20 @@ var _ = Describe("The status of a node pool", func() {
 			}, harness.Timeout, harness.Interval).Should(Succeed())
 		})
 		Expect(harness.K8sClient.Delete(ctx, &cp)).To(Succeed())
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound, ContainSubstring(controlPlaneName)))
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound,
+				ContainSubstring(nptest.ControlPlaneName),
+			))
 	})
 
 	It("[NP-121] reports a node that is not ready before a node that is being removed", func() {
-		pool, names := readyPool(ctx, namespace, 3)
-		markNode(ctx, names[0], false)
-		markNode(ctx, names[1], false)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(3, 1),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
+		pool, names := nptest.ReadyPool(ctx, namespace, 3)
+		nptest.MarkNode(ctx, names[0], false)
+		nptest.MarkNode(ctx, names[1], false)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(3, 1),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
 				SatisfyAll(ContainSubstring(names[0]), ContainSubstring(names[1]))),
 		))
 
@@ -211,7 +224,7 @@ var _ = Describe("The status of a node pool", func() {
 		// still not ready, which comes first.
 		release := holdMachines(pool)
 		DeferCleanup(release)
-		scale(ctx, pool, 2)
+		nptest.Scale(ctx, pool, 2)
 		Eventually(func() (int, error) {
 			var nodes kubernetesimalv1alpha1.WorkerNodeList
 			if err := harness.K8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
@@ -224,21 +237,21 @@ var _ = Describe("The status of a node pool", func() {
 				}
 			}
 			return deleting, nil
-		}, within, harness.Interval).Should(Equal(1), "no node is being removed")
-		Consistently(poolStatus(ctx, pool), noProgressFor, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
+		}, nptest.Within, harness.Interval).Should(Equal(1), "no node is being removed")
+		Consistently(nptest.PoolStatus(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady,
 				Or(ContainSubstring(names[0]), ContainSubstring(names[1]))))
 	})
 
 	It("[NP-121] names up to ten nodes that are not ready", func() {
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 11, containerDisk(nodeImage))
-		names := waitForMachines(ctx, pool, 11)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(11, 0),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(BeEmpty())),
+		nptest.AvailableControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 11, nptest.ContainerDisk(nptest.NodeImage))
+		names := nptest.WaitForMachines(ctx, pool, 11)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(11, 0),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(BeEmpty())),
 		))
-		status, err := poolStatus(ctx, pool)()
+		status, err := nptest.PoolStatus(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
 		message := condition(status, kubernetesimalv1alpha1.NodePoolConditionTypeReady).Message
 		named := 0
@@ -253,18 +266,18 @@ var _ = Describe("The status of a node pool", func() {
 	It("[NP-122] changes lastTransitionTime when the status of a condition changes", func() {
 		conditionOf := func(pool *kubernetesimalv1alpha1.NodePool, conditionType string) func() (*metav1.Condition, error) {
 			return func() (*metav1.Condition, error) {
-				status, err := poolStatus(ctx, pool)()
+				status, err := nptest.PoolStatus(ctx, pool)()
 				if err != nil {
 					return nil, err
 				}
 				return condition(status, conditionType), nil
 			}
 		}
-		availableControlPlane(ctx, namespace)
+		nptest.AvailableControlPlane(ctx, namespace)
 		foreign := foreignSecret(namespace, "pool-"+namespace+"-ssh-keypair")
 		foreign.create(ctx)
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
-		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict), within,
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict), nptest.Within,
 			harness.Interval).Should(HaveField("Status", metav1.ConditionTrue))
 		conflict, err := conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict)()
 		Expect(err).NotTo(HaveOccurred())
@@ -272,22 +285,22 @@ var _ = Describe("The status of a node pool", func() {
 		// lastTransitionTime has a precision of a second, so a change of it shows after one.
 		time.Sleep(1100 * time.Millisecond)
 		foreign.remove(ctx)
-		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict), within,
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict), nptest.Within,
 			harness.Interval).Should(SatisfyAll(
 			HaveField("Status", metav1.ConditionFalse),
 			HaveField("LastTransitionTime.Time", BeTemporally(">", conflict.LastTransitionTime.Time)),
 		))
 
-		names := waitForMachines(ctx, pool, 1)
-		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady), within,
+		names := nptest.WaitForMachines(ctx, pool, 1)
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady), nptest.Within,
 			harness.Interval).Should(HaveField("Reason", kubernetesimalv1alpha1.NodePoolReasonNodeNotReady))
 		notReady, err := conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady)()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(notReady.Status).To(Equal(metav1.ConditionFalse))
 
 		time.Sleep(1100 * time.Millisecond)
-		markReady(ctx, names...)
-		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady), within,
+		nptest.MarkReady(ctx, names...)
+		Eventually(conditionOf(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady), nptest.Within,
 			harness.Interval).Should(SatisfyAll(
 			HaveField("Status", metav1.ConditionTrue),
 			HaveField("LastTransitionTime.Time", BeTemporally(">", notReady.LastTransitionTime.Time)),
@@ -296,40 +309,41 @@ var _ = Describe("The status of a node pool", func() {
 
 	It("[NP-122] gives every condition a reason, a message, a lastTransitionTime that changes only with the status, "+
 		"and the generation that the operator acted on", func() {
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
 		var first *metav1.Condition
 		Eventually(func() (*metav1.Condition, error) {
-			status, err := poolStatus(ctx, pool)()
+			status, err := nptest.PoolStatus(ctx, pool)()
 			if err != nil {
 				return nil, err
 			}
 			first = condition(status, kubernetesimalv1alpha1.NodePoolConditionTypeReady)
 			return first, nil
-		}, within, harness.Interval).Should(SatisfyAll(
+		}, nptest.Within, harness.Interval).Should(SatisfyAll(
 			Not(BeNil()),
 			HaveField("Reason", kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound),
 		))
-		Expect(poolStatus(ctx, pool)()).To(haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound,
-			ContainSubstring(controlPlaneName)))
+		Expect(nptest.PoolStatus(ctx, pool)()).To(nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound,
+			ContainSubstring(nptest.ControlPlaneName)))
 
 		// lastTransitionTime has a precision of a second, so a change of it would show after one.
 		time.Sleep(1100 * time.Millisecond)
-		harness.NewControlPlane(ctx, namespace, controlPlaneName, "absent", harness.WorkloadServiceCIDR)
-		scale(ctx, pool, 2)
-		current, err := getPool(ctx, pool)()
+		harness.NewControlPlane(ctx, namespace, nptest.ControlPlaneName, "absent", harness.WorkloadServiceCIDR)
+		nptest.Scale(ctx, pool, 2)
+		current, err := nptest.GetPool(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(HaveField("Conditions", ContainElement(
-			SatisfyAll(
-				HaveField("Type", kubernetesimalv1alpha1.NodePoolConditionTypeReady),
-				HaveField("Status", metav1.ConditionFalse),
-				HaveField("Reason", kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable),
-				HaveField("Message", ContainSubstring(controlPlaneName)),
-				HaveField("LastTransitionTime", Equal(first.LastTransitionTime)),
-				HaveField("ObservedGeneration", current.Generation),
-			),
-		)))
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
+			Should(HaveField("Conditions", ContainElement(
+				SatisfyAll(
+					HaveField("Type", kubernetesimalv1alpha1.NodePoolConditionTypeReady),
+					HaveField("Status", metav1.ConditionFalse),
+					HaveField("Reason", kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable),
+					HaveField("Message", ContainSubstring(nptest.ControlPlaneName)),
+					HaveField("LastTransitionTime", Equal(first.LastTransitionTime)),
+					HaveField("ObservedGeneration", current.Generation),
+				),
+			)))
 		Expect(current.Generation).To(BeNumerically(">", first.ObservedGeneration))
-		status, err := poolStatus(ctx, pool)()
+		status, err := nptest.PoolStatus(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
 		for _, c := range status.Conditions {
 			Expect(c.Status).To(BeElementOf(metav1.ConditionTrue, metav1.ConditionFalse))
@@ -341,18 +355,24 @@ var _ = Describe("The status of a node pool", func() {
 
 	It("[NP-124] tries again until the status is written, and keeps running meanwhile", func() {
 		harness.Writes.FailStatus(namespace, "NodePool")
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
-		Eventually(func() int { return harness.Writes.StatusAttempts(namespace, "NodePool") }, within,
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
+		Eventually(func() int { return harness.Writes.StatusAttempts(namespace, "NodePool") }, nptest.Within,
 			harness.Interval).Should(BeNumerically(">=", 3))
-		Expect(poolStatus(ctx, pool)()).To(HaveField("Conditions", BeEmpty()))
+		Expect(nptest.PoolStatus(ctx, pool)()).To(HaveField("Conditions", BeEmpty()))
 
 		// The node pool of another namespace gets its status meanwhile.
-		other := newPool(ctx, harness.NewNamespace(ctx), 1, containerDisk(nodeImage))
-		Eventually(poolStatus(ctx, other), within, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound, ContainSubstring(controlPlaneName)))
+		other := nptest.NewPool(ctx, harness.NewNamespace(ctx), 1, nptest.ContainerDisk(nptest.NodeImage))
+		Eventually(nptest.PoolStatus(ctx, other), nptest.Within, harness.Interval).Should(
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound,
+				ContainSubstring(nptest.ControlPlaneName),
+			))
 
 		harness.Writes.Reset()
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound, ContainSubstring(controlPlaneName)))
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound,
+				ContainSubstring(nptest.ControlPlaneName),
+			))
 	})
 })

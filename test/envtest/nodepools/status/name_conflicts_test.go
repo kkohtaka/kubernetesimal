@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package nodepools
+package status
 
 import (
 	"context"
@@ -43,6 +43,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 )
 
 // These specs claim NP-130 to NP-134, objects with expected names that the operator does not own. Each spec creates
@@ -60,7 +61,7 @@ func haveNameConflict(status metav1.ConditionStatus, message gomegatypes.GomegaM
 	if status == metav1.ConditionTrue {
 		reason = kubernetesimalv1alpha1.NodePoolReasonObjectNotOwned
 	}
-	return haveCondition(kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict, status, reason, message)
+	return nptest.HaveCondition(kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict, status, reason, message)
 }
 
 // naming matches a text that names the kind and the name of an object.
@@ -196,7 +197,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
 	// newHeldNode creates an available control plane and a node pool of one node, and holds the node back before the
@@ -204,13 +205,13 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 	// It returns the pool, the name of the node, and the UID of its WorkerNode object, which owns the objects of the
 	// node. release lets the node go on.
 	newHeldNode := func() (pool *kubernetesimalv1alpha1.NodePool, node string, owner types.UID, release func()) {
-		availableControlPlane(ctx, namespace)
+		nptest.AvailableControlPlane(ctx, namespace)
 		harness.Writes.FailNamed(namespace, "Secret", func(name string) bool {
 			return strings.HasSuffix(name, "-ssh-host-keypair")
 		})
-		pool = newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		pool = nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
 		node = waitForWorkerNode(ctx, namespace)
-		nodes, err := workerNodes(ctx, namespace)()
+		nodes, err := nptest.WorkerNodes(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 		return pool, node, nodes[node], harness.Writes.Reset
 	}
@@ -242,26 +243,26 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			before := foreign.create(ctx)
 			release()
 
-			Eventually(poolStatus(ctx, pool), within, harness.Interval).
+			Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
-			Eventually(nameConflictEvents(ctx, pool), within, harness.Interval).
+			Eventually(nameConflictEvents(ctx, pool), nptest.Within, harness.Interval).
 				Should(ContainElement(naming(foreign.kind, foreign.obj.GetName())))
 
 			// A kubelet in the virtual machine of that name would make the node ready, if the operator used it.
-			markReady(ctx, node)
-			Consistently(foreign.state(ctx), noProgressFor, harness.Interval).Should(Equal(before))
+			nptest.MarkReady(ctx, node)
+			Consistently(foreign.state(ctx), nptest.NoProgressFor, harness.Interval).Should(Equal(before))
 			if foreign.kind == "Secret" {
 				Expect(ownMachine(node)()).To(BeEmpty(), "the operator created the virtual machine of the node")
 			}
-			Expect(poolStatus(ctx, pool)()).To(SatisfyAll(
+			Expect(nptest.PoolStatus(ctx, pool)()).To(SatisfyAll(
 				HaveField("ReadyReplicas", int32(0)),
 				haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())),
 			))
 
 			foreign.remove(ctx)
-			Eventually(foreign.controller(ctx), within, harness.Interval).Should(Equal(owner))
-			Eventually(ownMachine(node), within, harness.Interval).Should(Equal(owner))
-			Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
+			Eventually(foreign.controller(ctx), nptest.Within, harness.Interval).Should(Equal(owner))
+			Eventually(ownMachine(node), nptest.Within, harness.Interval).Should(Equal(owner))
+			Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
 				haveNameConflict(metav1.ConditionFalse, BeEmpty()),
 				HaveField("ReadyReplicas", int32(1)),
 			))
@@ -273,16 +274,16 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			foreign := o.object(namespace, node)
 			before := foreign.create(ctx)
 			release()
-			Eventually(poolStatus(ctx, pool), within, harness.Interval).
+			Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
 
-			scale(ctx, pool, 0)
-			Eventually(workerNodes(ctx, namespace), within, harness.Interval).Should(BeEmpty())
+			nptest.Scale(ctx, pool, 0)
+			Eventually(nptest.WorkerNodes(ctx, namespace), nptest.Within, harness.Interval).Should(BeEmpty())
 			Eventually(func() (int, error) {
 				var nodes kubernetesimalv1alpha1.WorkerNodeList
 				err := harness.K8sClient.List(ctx, &nodes, client.InNamespace(namespace))
 				return len(nodes.Items), err
-			}, within, harness.Interval).Should(BeZero(), "the removal of the node did not complete")
+			}, nptest.Within, harness.Interval).Should(BeZero(), "the removal of the node did not complete")
 			Consistently(foreign.state(ctx), 2*time.Second, harness.Interval).Should(Equal(before))
 		})
 
@@ -292,7 +293,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			foreign := o.object(namespace, node)
 			before := foreign.create(ctx)
 			release()
-			Eventually(poolStatus(ctx, pool), within, harness.Interval).
+			Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
 				Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
 
 			deletePool(ctx, pool)
@@ -302,11 +303,11 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 
 	It("[NP-130] [NP-134] does not delete the SSH key pair of the node pool that it does not own when the NodePool "+
 		"object is deleted", func() {
-		availableControlPlane(ctx, namespace)
+		nptest.AvailableControlPlane(ctx, namespace)
 		foreign := foreignSecret(namespace, "pool-"+namespace+"-ssh-keypair")
 		before := foreign.create(ctx)
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
 			Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
 
 		deletePool(ctx, pool)
@@ -315,32 +316,32 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 
 	It("[NP-130] [NP-131] [NP-132] [NP-133] creates no node while the SSH key pair of the node pool is not owned, and "+
 		"continues within a minute after it is gone", func() {
-		availableControlPlane(ctx, namespace)
+		nptest.AvailableControlPlane(ctx, namespace)
 		foreign := foreignSecret(namespace, "pool-"+namespace+"-ssh-keypair")
 		before := foreign.create(ctx)
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
 
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
 			Should(haveNameConflict(metav1.ConditionTrue, naming(foreign.kind, foreign.obj.GetName())))
-		Eventually(nameConflictEvents(ctx, pool), within, harness.Interval).
+		Eventually(nameConflictEvents(ctx, pool), nptest.Within, harness.Interval).
 			Should(ContainElement(naming(foreign.kind, foreign.obj.GetName())))
-		Consistently(foreign.state(ctx), noProgressFor, harness.Interval).Should(Equal(before))
-		Expect(workerNodes(ctx, namespace)()).To(BeEmpty())
-		Expect(machineNames(ctx, pool)()).To(BeEmpty())
+		Consistently(foreign.state(ctx), nptest.NoProgressFor, harness.Interval).Should(Equal(before))
+		Expect(nptest.WorkerNodes(ctx, namespace)()).To(BeEmpty())
+		Expect(nptest.MachineNames(ctx, pool)()).To(BeEmpty())
 
 		foreign.remove(ctx)
-		Eventually(foreign.controller(ctx), within, harness.Interval).Should(Equal(pool.UID))
-		names := waitForMachines(ctx, pool, 1)
+		Eventually(foreign.controller(ctx), nptest.Within, harness.Interval).Should(Equal(pool.UID))
+		names := nptest.WaitForMachines(ctx, pool, 1)
 		// The virtual machine is given the public key of the operator's key pair, not the one of the object that was
 		// in the way.
 		own := harness.GetSecret(ctx, namespace, foreign.obj.GetName())
-		vmis, err := machines(ctx, pool)()
+		vmis, err := nptest.Machines(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fmt.Sprint(harness.GetCloudConfig(ctx, vmis[names[0]]))).To(SatisfyAll(
 			ContainSubstring(string(own.Data["ssh-publickey"][:40])),
 			Not(ContainSubstring("not mine")),
 		))
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
 			Should(haveNameConflict(metav1.ConditionFalse, BeEmpty()))
 	})
 
@@ -354,34 +355,34 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 
 		// The operator creates the objects of a node in turn, the Secret of the host key first, so the condition
 		// names that Secret first.
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).
 			Should(haveNameConflict(metav1.ConditionTrue, naming(hostKey.kind, hostKey.obj.GetName())))
-		Eventually(nameConflictEvents(ctx, pool), within, harness.Interval).
+		Eventually(nameConflictEvents(ctx, pool), nptest.Within, harness.Interval).
 			Should(ConsistOf(naming(hostKey.kind, hostKey.obj.GetName())))
-		status, err := poolStatus(ctx, pool)()
+		status, err := nptest.PoolStatus(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
 		first := condition(status, kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict)
 
 		// Once the Secret is gone, the virtual machine of the node is in the way. The condition stays True, as its
 		// lastTransitionTime shows, and comes to name the virtual machine.
 		hostKey.remove(ctx)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
 			haveNameConflict(metav1.ConditionTrue, naming(machine.kind, machine.obj.GetName())),
 			HaveField("Conditions", ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict),
 				HaveField("LastTransitionTime", Equal(first.LastTransitionTime)),
 			))),
 		))
-		Eventually(nameConflictEvents(ctx, pool), within, harness.Interval).Should(ConsistOf(
+		Eventually(nameConflictEvents(ctx, pool), nptest.Within, harness.Interval).Should(ConsistOf(
 			naming(hostKey.kind, hostKey.obj.GetName()),
 			naming(machine.kind, machine.obj.GetName()),
 		))
 	})
 
 	It("[NP-133] has no condition NameConflict when no object is in the way", func() {
-		pool, _ := readyPool(ctx, namespace, 1)
+		pool, _ := nptest.ReadyPool(ctx, namespace, 1)
 		Consistently(func() (*metav1.Condition, error) {
-			status, err := poolStatus(ctx, pool)()
+			status, err := nptest.PoolStatus(ctx, pool)()
 			if err != nil {
 				return nil, err
 			}

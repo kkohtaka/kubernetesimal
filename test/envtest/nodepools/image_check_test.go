@@ -42,6 +42,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 	"github.com/kkohtaka/kubernetesimal/test/fakeimage"
 )
 
@@ -50,56 +51,11 @@ import (
 // scripts of the operator on a fake image (package fakeimage), so a spec says what the image has, not what a script
 // prints.
 
-// isImageCheck reports whether a command is the check of NP-020: a script that asks kubeadm for its version and does
-// not join.
-func isImageCheck(call harness.CommandCall) bool {
-	script := string(call.Stdin)
-	return strings.Contains(script, "kubeadm version") && !strings.Contains(script, "kubeadm join")
-}
-
-// isJoin reports whether a command runs kubeadm join.
-func isJoin(call harness.CommandCall) bool {
-	return strings.Contains(string(call.Stdin), "kubeadm join") || strings.Contains(call.Command, "kubeadm join")
-}
-
-// nodeAddresses returns the names of the nodes of a NodePool object by the addresses of their virtual machines.
-func nodeAddresses(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) (map[string]string, error) {
-	found, err := machines(ctx, pool)()
-	if err != nil {
-		return nil, err
-	}
-	addresses := map[string]string{}
-	for name, vmi := range found {
-		if address := harness.AddressOf(vmi); address != "" {
-			addresses[address] = name
-		}
-	}
-	return addresses, nil
-}
-
-// waitForAddress waits until the virtual machine of a node of a NodePool object has an address, and returns it.
-func waitForAddress(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, name string) string {
-	var address string
-	EventuallyWithOffset(1, func() (string, error) {
-		addresses, err := nodeAddresses(ctx, pool)
-		if err != nil {
-			return "", err
-		}
-		for a, n := range addresses {
-			if n == name {
-				address = a
-			}
-		}
-		return address, nil
-	}, harness.Timeout, harness.Interval).ShouldNot(BeEmpty())
-	return address
-}
-
 // runOnImage makes the machines of the nodes of a NodePool object run every command on an image, from now on. The
 // commands of other machines succeed.
 func runOnImage(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, image fakeimage.Image) {
 	harness.Machines.Answer(func(call harness.CommandCall) error {
-		addresses, err := nodeAddresses(ctx, pool)
+		addresses, err := nptest.NodeAddresses(ctx, pool)
 		if err != nil {
 			return err
 		}
@@ -110,42 +66,10 @@ func runOnImage(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, imag
 	})
 }
 
-// callsToNode returns the commands that were run on the machine of a node of a NodePool object.
-func callsToNode(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, name string) []harness.CommandCall {
-	return harness.Machines.CallsTo(waitForAddress(ctx, pool, name))
-}
-
-// countCalls returns a function that counts the commands that were run on the machine of a node and that match.
-func countCalls(
-	ctx context.Context,
-	pool *kubernetesimalv1alpha1.NodePool,
-	name string,
-	match func(harness.CommandCall) bool,
-) func() int {
-	return func() int {
-		n := 0
-		for _, call := range callsToNode(ctx, pool, name) {
-			if match(call) {
-				n++
-			}
-		}
-		return n
-	}
-}
-
-// workerNode reads the WorkerNode object of a node.
-func workerNode(ctx context.Context, namespace, name string) func() (*kubernetesimalv1alpha1.WorkerNode, error) {
-	return func() (*kubernetesimalv1alpha1.WorkerNode, error) {
-		var node kubernetesimalv1alpha1.WorkerNode
-		err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &node)
-		return &node, err
-	}
-}
-
 // cloudConfigOf returns the cloud-config that the virtual machine of a node gets: the user data of the Secret that its
 // VirtualMachineInstance names.
 func cloudConfigOf(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, name string) (string, map[string]any) {
-	found, err := machines(ctx, pool)()
+	found, err := nptest.Machines(ctx, pool)()
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	ExpectWithOffset(1, found).To(HaveKey(name))
 	var secretName string
@@ -183,39 +107,39 @@ var _ = Describe("Checking the image of a node", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
 	// failingPool creates an available control plane and a node pool of one node whose image fails the check, makes
 	// the Node object of the node ready, and waits until the node has failed the check.
 	failingPool := func(image fakeimage.Image) (*kubernetesimalv1alpha1.NodePool, string) {
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		nptest.AvailableControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
 		runOnImage(ctx, pool, image)
-		name := waitForMachines(ctx, pool, 1)[0]
-		markReady(ctx, name)
+		name := nptest.WaitForMachines(ctx, pool, 1)[0]
+		nptest.MarkReady(ctx, name)
 		EventuallyWithOffset(1, func() (*metav1.Condition, error) {
-			node, err := workerNode(ctx, namespace, name)()
+			node, err := nptest.WorkerNode(ctx, namespace, name)()
 			if err != nil {
 				return nil, err
 			}
 			return node.Status.ImageCheck(), nil
-		}, within, harness.Interval).Should(And(Not(BeNil()), HaveField("Status", metav1.ConditionFalse)))
+		}, nptest.Within, harness.Interval).Should(And(Not(BeNil()), HaveField("Status", metav1.ConditionFalse)))
 		return pool, name
 	}
 
 	It("[NP-020] makes a node ready only after its virtual machine has passed the check of its image", func() {
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		nptest.AvailableControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
 		runOnImage(ctx, pool, fakeimage.Good(harness.ControlPlaneVersion))
-		name := waitForMachines(ctx, pool, 1)[0]
-		markReady(ctx, name)
+		name := nptest.WaitForMachines(ctx, pool, 1)[0]
+		nptest.MarkReady(ctx, name)
 
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-			haveCounts(1, 1),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(1, 1),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
 		))
-		Expect(countCalls(ctx, pool, name, isImageCheck)()).To(BeNumerically(">=", 1),
+		Expect(nptest.CountCalls(ctx, pool, name, nptest.IsImageCheck)()).To(BeNumerically(">=", 1),
 			"the node became ready without a check of its image")
 	})
 
@@ -223,16 +147,16 @@ var _ = Describe("Checking the image of a node", func() {
 		"even when its Node object is ready", func() {
 		pool, name := failingPool(fakeimage.Good("v1.36.0"))
 
-		node, err := workerNode(ctx, namespace, name)()
+		node, err := nptest.WorkerNode(ctx, namespace, name)()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(node.Status.ImageCheck().Message).To(SatisfyAll(ContainSubstring("kubelet"), ContainSubstring("kubeadm")))
 		Expect(node.Status.ImageCheck().Message).NotTo(ContainSubstring("cgroup"))
 		Expect(node.Status.ImageCheck().Message).NotTo(ContainSubstring("containerd"))
-		Consistently(poolStatus(ctx, pool), noProgressFor, harness.Interval).Should(SatisfyAll(
-			haveCounts(1, 0),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, ContainSubstring(name)),
+		Consistently(nptest.PoolStatus(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(1, 0),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, ContainSubstring(name)),
 		))
-		Expect(countCalls(ctx, pool, name, isJoin)()).To(BeZero(), "a node that failed the check was joined")
+		Expect(nptest.CountCalls(ctx, pool, name, nptest.IsJoin)()).To(BeZero(), "a node that failed the check was joined")
 	})
 
 	for _, tc := range []struct {
@@ -249,24 +173,24 @@ var _ = Describe("Checking the image of a node", func() {
 		It(fmt.Sprintf("[NP-020] does not make a node ready whose image %s", tc.what), func() {
 			pool, name := failingPool(tc.image)
 
-			node, err := workerNode(ctx, namespace, name)()
+			node, err := nptest.WorkerNode(ctx, namespace, name)()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(node.Status.ImageCheck().Message).To(ContainSubstring(tc.check))
-			Consistently(poolStatus(ctx, pool), noProgressFor, harness.Interval).Should(haveCounts(1, 0))
-			Expect(countCalls(ctx, pool, name, isJoin)()).To(BeZero(), "a node that failed the check was joined")
+			Consistently(nptest.PoolStatus(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(nptest.HaveCounts(1, 0))
+			Expect(nptest.CountCalls(ctx, pool, name, nptest.IsJoin)()).To(BeZero(), "a node that failed the check was joined")
 		})
 	}
 
 	It("[NP-021] keeps a node that failed the check, and its virtual machine", func() {
 		pool, name := failingPool(fakeimage.Stock())
-		uids, err := machineUIDs(ctx, pool)()
+		uids, err := nptest.MachineUIDs(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
-		nodes, err := workerNodes(ctx, namespace)()
+		nodes, err := nptest.WorkerNodes(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 
-		Consistently(machineUIDs(ctx, pool), 2*noProgressFor, harness.Interval).Should(Equal(uids))
-		Expect(workerNodes(ctx, namespace)()).To(Equal(nodes))
-		Expect(workerNode(ctx, namespace, name)()).To(HaveField("Status.Conditions", ContainElement(SatisfyAll(
+		Consistently(nptest.MachineUIDs(ctx, pool), 2*nptest.NoProgressFor, harness.Interval).Should(Equal(uids))
+		Expect(nptest.WorkerNodes(ctx, namespace)()).To(Equal(nodes))
+		Expect(nptest.WorkerNode(ctx, namespace, name)()).To(HaveField("Status.Conditions", ContainElement(SatisfyAll(
 			HaveField("Type", kubernetesimalv1alpha1.WorkerNodeConditionTypeImageChecked),
 			HaveField("Status", metav1.ConditionFalse),
 		))))
@@ -275,9 +199,9 @@ var _ = Describe("Checking the image of a node", func() {
 	It("[NP-022] creates no further node from an image while a node from it has failed the check", func() {
 		pool, name := failingPool(fakeimage.Stock())
 
-		scale(ctx, pool, 3)
-		Consistently(machineNames(ctx, pool), 2*noProgressFor, harness.Interval).Should(Equal([]string{name}))
-		Expect(workerNodes(ctx, namespace)()).To(HaveLen(1))
+		nptest.Scale(ctx, pool, 3)
+		Consistently(nptest.MachineNames(ctx, pool), 2*nptest.NoProgressFor, harness.Interval).Should(Equal([]string{name}))
+		Expect(nptest.WorkerNodes(ctx, namespace)()).To(HaveLen(1))
 	})
 })
 
@@ -289,27 +213,27 @@ var _ = Describe("The names, the login user, and the host keys of the nodes", fu
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
 	It("[NP-080] names each node after its node pool, and gives the virtual machine the name of the node as its host "+
 		"name, for a name of 40 characters", func() {
-		availableControlPlane(ctx, namespace)
+		nptest.AvailableControlPlane(ctx, namespace)
 		// The longest name that NP-064 allows, unique in the suite.
 		name := strings.Repeat("p", 40-len(namespace)-1) + "-" + namespace
 		Expect(name).To(HaveLen(40))
 		pool := &kubernetesimalv1alpha1.NodePool{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 			Spec: kubernetesimalv1alpha1.NodePoolSpec{
-				ControlPlaneRef: kubernetesimalv1alpha1.LocalControlPlaneReference{Name: controlPlaneName},
+				ControlPlaneRef: kubernetesimalv1alpha1.LocalControlPlaneReference{Name: nptest.ControlPlaneName},
 				Replicas:        ptr.To(int32(3)),
-				BootImage:       containerDisk(nodeImage),
+				BootImage:       nptest.ContainerDisk(nptest.NodeImage),
 			},
 		}
 		Expect(harness.K8sClient.Create(ctx, pool)).To(Succeed())
 
-		names := waitForMachines(ctx, pool, 3)
-		nodes, err := workerNodes(ctx, namespace)()
+		names := nptest.WaitForMachines(ctx, pool, 3)
+		nodes, err := nptest.WorkerNodes(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(nodes).To(HaveLen(3))
 		label := regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
@@ -325,9 +249,9 @@ var _ = Describe("The names, the login user, and the host keys of the nodes", fu
 
 	It("[NP-086] gives every node the login user with the key of the node pool alone, and logs in as it with that key "+
 		"alone", func() {
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 2, containerDisk(nodeImage))
-		names := waitForMachines(ctx, pool, 2)
+		nptest.AvailableControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 2, nptest.ContainerDisk(nptest.NodeImage))
+		names := nptest.WaitForMachines(ctx, pool, 2)
 		keyPair := keyPairOf(ctx, pool)
 
 		for _, name := range names {
@@ -336,8 +260,9 @@ var _ = Describe("The names, the login user, and the host keys of the nodes", fu
 			Expect(config).To(HaveKeyWithValue("ssh_pwauth", false), "the SSH server accepts passwords")
 			Expect(raw).NotTo(ContainSubstring("password:"))
 
-			Eventually(countCalls(ctx, pool, name, isImageCheck), within, harness.Interval).Should(BeNumerically(">=", 1))
-			for _, call := range callsToNode(ctx, pool, name) {
+			Eventually(nptest.CountCalls(ctx, pool, name, nptest.IsImageCheck), nptest.Within, harness.Interval).
+				Should(BeNumerically(">=", 1))
+			for _, call := range nptest.CallsToNode(ctx, pool, name) {
 				Expect(call.User).To(Equal(harness.LoginUser))
 				Expect(call.PrivateKey).To(Equal(keyPair.Data[corev1.SSHAuthPrivateKey]))
 			}
@@ -346,9 +271,9 @@ var _ = Describe("The names, the login user, and the host keys of the nodes", fu
 
 	It("[NP-087] gives every node a host key of its own, and runs a command only on a machine that proves that it "+
 		"holds it", func() {
-		availableControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 2, containerDisk(nodeImage))
-		names := waitForMachines(ctx, pool, 2)
+		nptest.AvailableControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 2, nptest.ContainerDisk(nptest.NodeImage))
+		names := nptest.WaitForMachines(ctx, pool, 2)
 
 		seen := map[string]string{}
 		for _, name := range names {
@@ -364,8 +289,9 @@ var _ = Describe("The names, the login user, and the host keys of the nodes", fu
 			_, config := cloudConfigOf(ctx, pool, name)
 			Expect(config).To(HaveKeyWithValue("ssh_keys", HaveKeyWithValue("ed25519_public",
 				strings.TrimSpace(string(secret.Data["ssh-publickey"])))))
-			Eventually(countCalls(ctx, pool, name, isImageCheck), within, harness.Interval).Should(BeNumerically(">=", 1))
-			for _, call := range callsToNode(ctx, pool, name) {
+			Eventually(nptest.CountCalls(ctx, pool, name, nptest.IsImageCheck), nptest.Within, harness.Interval).
+				Should(BeNumerically(">=", 1))
+			for _, call := range nptest.CallsToNode(ctx, pool, name) {
 				Expect(call.HostKey).To(Equal(secret.Data["ssh-publickey"]))
 			}
 		}
@@ -382,21 +308,21 @@ var _ = Describe("The names, the login user, and the host keys of the nodes", fu
 	})
 
 	It("[NP-087] does not check a node whose SSH server presents another host key, and tries again", func() {
-		availableControlPlane(ctx, namespace)
+		nptest.AvailableControlPlane(ctx, namespace)
 		harness.Machines.Answer(harness.HostKeyMismatch)
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
-		name := waitForMachines(ctx, pool, 1)[0]
-		markReady(ctx, name)
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
+		name := nptest.WaitForMachines(ctx, pool, 1)[0]
+		nptest.MarkReady(ctx, name)
 
 		// Every attempt is refused before any command runs, so the node is neither checked nor ready.
-		attempts := countCalls(ctx, pool, name, func(harness.CommandCall) bool { return true })
-		Eventually(attempts, within, harness.Interval).Should(BeNumerically(">=", 2), "the operator did not try again")
-		Expect(workerNode(ctx, namespace, name)()).To(HaveField("Status.Conditions", Not(ContainElement(
+		attempts := nptest.CountCalls(ctx, pool, name, func(harness.CommandCall) bool { return true })
+		Eventually(attempts, nptest.Within, harness.Interval).Should(BeNumerically(">=", 2), "the operator did not try again")
+		Expect(nptest.WorkerNode(ctx, namespace, name)()).To(HaveField("Status.Conditions", Not(ContainElement(
 			HaveField("Type", kubernetesimalv1alpha1.WorkerNodeConditionTypeImageChecked)))))
-		Expect(poolStatus(ctx, pool)()).To(haveCounts(1, 0))
+		Expect(nptest.PoolStatus(ctx, pool)()).To(nptest.HaveCounts(1, 0))
 
 		// Once the machine proves that it holds its key, the node is checked and becomes ready.
 		runOnImage(ctx, pool, fakeimage.Good(harness.ControlPlaneVersion))
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(haveCounts(1, 1))
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(nptest.HaveCounts(1, 1))
 	})
 })
