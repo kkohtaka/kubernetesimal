@@ -30,6 +30,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"strconv"
@@ -71,6 +72,8 @@ type memberChange struct {
 
 // memberRotation follows the replacement of the certificates of the members of an Etcd object (ETCD-193 to ETCD-196).
 type memberRotation struct {
+	// t is the test that the watcher logs to.
+	t            *testing.T
 	name         string
 	clientSecret string
 	members      []machine
@@ -88,7 +91,12 @@ type memberRotation struct {
 	// beforeKey is a key that the test wrote before the replacement, with the value beforeValue.
 	beforeKey, beforeValue string
 
-	mu       sync.Mutex
+	// started is when the test started to follow the replacement.
+	started time.Time
+
+	mu sync.Mutex
+	// ended is when the test stopped following the replacement, or zero until then.
+	ended    time.Time
 	changes  map[string]*memberChange
 	lowest   int
 	watchErr []string
@@ -156,6 +164,8 @@ func memberIDs(t *testing.T, p clientPod, name, clientSecret string) map[string]
 func startMemberRotation(t *testing.T, name string, replicas int) *memberRotation {
 	t.Helper()
 	r := &memberRotation{
+		t:            t,
+		started:      time.Now(),
 		name:         name,
 		clientSecret: "api-client-" + name,
 		oldServer:    map[string]*x509.Certificate{},
@@ -191,6 +201,9 @@ func startMemberRotation(t *testing.T, name string, replicas int) *memberRotatio
 	r.ids = memberIDs(t, r.pod, name, r.clientSecret)
 	r.vmis = virtualMachineUIDs(t)
 	t.Logf("before the replacement: units %v, members %v, virtual machines %v", r.units, r.ids, r.vmis)
+	r.logLeaders("before the replacement")
+	// Registered before the cleanups that stop the watcher and the client, so that it runs after them.
+	t.Cleanup(r.logOperatorIfFailed)
 
 	r.client = startEtcdctlClient(t, r.pod, name, r.clientSecret)
 	r.beforeKey = fmt.Sprintf("before-rotation-%d", time.Now().Unix())
@@ -227,6 +240,7 @@ func (r *memberRotation) watch() {
 }
 
 func (r *memberRotation) observe() {
+	sampled := time.Now()
 	if raw, err := output(kubectl("-n", etcdNamespace, "get", "etcd", r.name, "-o",
 		"jsonpath={.status.readyReplicas}")); err == nil {
 		if ready, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
@@ -235,6 +249,10 @@ func (r *memberRotation) observe() {
 				r.lowest = ready
 			}
 			r.mu.Unlock()
+			if ready < len(r.members) {
+				r.t.Logf("the Etcd object %s had %d ready replicas at %s: %s", r.name, ready, timeOf(sampled),
+					readyConditions(r.name))
+			}
 		}
 	}
 	for _, m := range r.members {
@@ -276,6 +294,90 @@ func (r *memberRotation) recordError(message string) {
 	if len(r.watchErr) < 20 {
 		r.watchErr = append(r.watchErr, message)
 	}
+}
+
+// readyConditions says, for every EtcdNode object of the Etcd object name, the status, the message, and the last
+// transition time of its condition Ready, or why it cannot read them. It does not fail the test, because the watcher
+// calls it.
+func readyConditions(name string) string {
+	raw, err := output(kubectl("-n", etcdNamespace, "get", "etcdnodes", "-l", partOfLabel+"="+name, "-o", "json"))
+	if err != nil {
+		return fmt.Sprintf("the EtcdNode objects cannot be listed: %v", err)
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Status struct {
+				Conditions []struct {
+					Type               string `json:"type"`
+					Status             string `json:"status"`
+					Message            string `json:"message"`
+					LastTransitionTime string `json:"lastTransitionTime"`
+				} `json:"conditions"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return fmt.Sprintf("the EtcdNode objects cannot be read: %v", err)
+	}
+	said := make([]string, 0, len(list.Items))
+	for _, item := range list.Items {
+		ready := "has no condition Ready"
+		for _, c := range item.Status.Conditions {
+			if c.Type == "Ready" {
+				ready = fmt.Sprintf("is Ready=%s since %s with the message %q", c.Status, c.LastTransitionTime,
+					c.Message)
+			}
+		}
+		said = append(said, item.Metadata.Name+" "+ready)
+	}
+	return strings.Join(said, "; ")
+}
+
+// logLeaders logs which member each member of the cluster takes to be the leader, and in which raft term, or why it
+// cannot. It does not fail the test, because it only adds to what the test logs.
+func (r *memberRotation) logLeaders(when string) {
+	members, err := readMemberList(r.pod, r.name, r.clientSecret)
+	if err != nil {
+		r.t.Logf("%s, the member list of %s cannot be read to ask for the leader: %v", when, r.name, err)
+		return
+	}
+	answers, err := countReady(r.pod, r.name, members, r.clientSecret)
+	if err != nil {
+		r.t.Logf("%s, the members of %s cannot be asked for the leader: %v", when, r.name, err)
+		return
+	}
+	r.t.Logf("%s, the members of %s were asked at %s: %s", when, r.name, timeOf(answers.asked),
+		strings.Join(answers.answers, ", "))
+}
+
+// aboutProbeOrCertificate reports whether a line of the log of the operator is about a probe that failed or about a
+// certificate.
+func aboutProbeOrCertificate(logged string) bool {
+	lower := strings.ToLower(logged)
+	return strings.Contains(lower, "certificate") ||
+		strings.Contains(lower, "prob") && containsAny(lower, []string{"fail", "unable", "error"})
+}
+
+// logOperatorIfFailed logs, when the test failed, what the operator logged about failed probes and certificates while
+// the test followed the replacement, so that a member that stopped being ready can be compared with what the
+// operator did at the time. It must run before the cleanup of TestControlPlaneCertificateRotation restarts the
+// operator, which loses that log.
+func (r *memberRotation) logOperatorIfFailed() {
+	if !r.t.Failed() {
+		return
+	}
+	since := r.started.Add(-time.Minute)
+	r.mu.Lock()
+	until := r.ended
+	r.mu.Unlock()
+	if until.IsZero() {
+		until = time.Now()
+	}
+	r.t.Logf("the operator logged about failed probes and certificates from %s to %s:\n%s", timeOf(since),
+		timeOf(until), operatorLogBetween(since, until, aboutProbeOrCertificate))
 }
 
 // secretValue reads a key of a Secret in etcdNamespace without failing the test.
@@ -412,8 +514,10 @@ func (r *memberRotation) verifyAfterExpiry(t *testing.T) {
 	}
 	r.stopWatching()
 	r.mu.Lock()
+	r.ended = time.Now()
 	lowest, watchErr := r.lowest, append([]string(nil), r.watchErr...)
 	r.mu.Unlock()
+	r.logLeaders("after the replacement")
 	if len(watchErr) > 0 {
 		t.Logf("the watcher of the members could not read everything: %v", watchErr)
 	}

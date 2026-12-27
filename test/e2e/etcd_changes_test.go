@@ -716,6 +716,15 @@ func containsAny(s string, substrings []string) bool {
 // .github/workflows/main.yaml do, and the lines with secretSigns. It returns why it cannot read the log instead of failing the test, because it only
 // adds to what a test logs.
 func operatorLogSince(since time.Time) string {
+	return operatorLogBetween(since, time.Time{}, func(logged string) bool {
+		return !containsAny(logged, operatorLogNoise)
+	})
+}
+
+// operatorLogBetween is operatorLogSince with another filter: it keeps the lines logged until a time, unless that is
+// zero, for which keep, given the line without the time, returns true. It leaves out the continuation lines of stack
+// traces and the lines with secretSigns all the same.
+func operatorLogBetween(since, until time.Time, keep func(logged string) bool) string {
 	pods, err := output(kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
 		"-o", "jsonpath={.items[*].metadata.name}"))
 	if err != nil {
@@ -730,9 +739,12 @@ func operatorLogSince(since time.Time) string {
 			continue
 		}
 		for _, line := range strings.Split(out, "\n") {
-			_, logged, _ := strings.Cut(line, " ")
-			if logged == "" || strings.TrimLeft(logged, " \t") != logged || containsAny(logged, operatorLogNoise) ||
+			stamp, logged, _ := strings.Cut(line, " ")
+			if logged == "" || strings.TrimLeft(logged, " \t") != logged || !keep(logged) ||
 				containsAny(logged, secretSigns) {
+				continue
+			}
+			if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil && !until.IsZero() && at.After(until) {
 				continue
 			}
 			lines = append(lines, line)
