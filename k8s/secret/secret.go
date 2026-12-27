@@ -38,9 +38,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
@@ -104,44 +102,6 @@ func CreateOnlyIfNotExist(
 		"name", secret.Name,
 	)
 	logger.Info("Secret was created")
-
-	return &secret, nil
-}
-
-func Reconcile(
-	ctx context.Context,
-	owner metav1.Object,
-	c client.Client,
-	name, namespace string,
-	opts ...k8s_object.ObjectOption,
-) (*corev1.Secret, error) {
-	var secret corev1.Secret
-	secret.Name = name
-	secret.Namespace = namespace
-	opRes, err := ctrl.CreateOrUpdate(ctx, c, &secret, func() error {
-		for _, fn := range opts {
-			if err := fn(&secret); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("unable to create Secret %s: %w", k8s_object.ObjectName(&secret.ObjectMeta), err)
-	}
-
-	logger := log.FromContext(ctx).WithValues(
-		"namespace", secret.Namespace,
-		"name", secret.Name,
-	)
-	switch opRes {
-	case controllerutil.OperationResultCreated:
-		logger.Info("Secret was created")
-	case controllerutil.OperationResultUpdated:
-		logger.Info("Secret was updated")
-	case controllerutil.OperationResultNone:
-		logger.V(4).Info("Secret was unchanged")
-	}
 
 	return &secret, nil
 }

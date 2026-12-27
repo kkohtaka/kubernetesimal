@@ -208,32 +208,3 @@ func Create(
 
 	return &node, nil
 }
-
-func Update(
-	ctx context.Context,
-	c client.Client,
-	name, namespace string,
-	opts ...k8s_object.ObjectOption,
-) (*kubernetesimalv1alpha1.EtcdNode, error) {
-	var node kubernetesimalv1alpha1.EtcdNode
-	node.Name = name
-	node.Namespace = namespace
-	node.Spec.AsFirstNode = false
-
-	for _, fn := range opts {
-		if err := fn(&node); err != nil {
-			return nil, err
-		}
-	}
-	if err := c.Update(ctx, &node); err != nil {
-		return nil, fmt.Errorf("unable to update EtcdNode %s: %w", k8s_object.ObjectName(&node.ObjectMeta), err)
-	}
-
-	logger := log.FromContext(ctx).WithValues(
-		"namespace", node.Namespace,
-		"name", node.Name,
-	)
-	logger.Info("EtcdNode was created")
-
-	return &node, nil
-}

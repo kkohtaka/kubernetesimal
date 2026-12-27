@@ -76,39 +76,6 @@ func WithRevisionHistoryLimit(limit *int32) k8s_object.ObjectOption {
 	}
 }
 
-func Create(
-	ctx context.Context,
-	c client.Client,
-	name, namespace string,
-	opts ...k8s_object.ObjectOption,
-) (controllerutil.OperationResult, *kubernetesimalv1alpha1.EtcdNodeDeployment, error) {
-	var span trace.Span
-	ctx, span = tracing.FromContext(ctx).Start(ctx, "Create")
-	defer span.End()
-
-	logger := log.FromContext(ctx).WithValues(
-		"namespace", namespace,
-		"name", name,
-	)
-
-	var deployment kubernetesimalv1alpha1.EtcdNodeDeployment
-	deployment.Name = name
-	deployment.Namespace = namespace
-
-	for _, fn := range opts {
-		if err := fn(&deployment); err != nil {
-			return controllerutil.OperationResultNone, nil, err
-		}
-	}
-
-	if err := c.Create(ctx, &deployment); err != nil {
-		return controllerutil.OperationResultNone, nil, fmt.Errorf("unable to create EtcdNodeDeployment: %w", err)
-	}
-
-	logger.Info("EtcdNodeDeployment was created.")
-	return controllerutil.OperationResultCreated, &deployment, nil
-}
-
 func Update(
 	ctx context.Context,
 	owner metav1.Object,
