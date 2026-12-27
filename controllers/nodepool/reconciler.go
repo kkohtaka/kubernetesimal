@@ -377,6 +377,11 @@ func setReady(
 ) {
 	cpName := pool.Spec.ControlPlaneRef.Name
 	desired := int(*pool.Spec.Replicas)
+	// A node pool that is being deleted wants no node, so that its nodes being removed are reported as a scale-down
+	// (NP-121).
+	if !pool.DeletionTimestamp.IsZero() {
+		desired = 0
+	}
 	condition := metav1.Condition{
 		Type:               kubernetesimalv1alpha1.NodePoolConditionTypeReady,
 		Status:             metav1.ConditionFalse,
