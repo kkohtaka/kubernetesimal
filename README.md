@@ -5,17 +5,19 @@
 Kubernetesimal is a Kubernetes operator that builds Kubernetes clusters on top of Kubernetes, out of
 [KubeVirt](https://kubevirt.io) virtual machines.
 
-Today it builds etcd clusters and control planes. You describe an etcd cluster with one `Etcd` object, and the
-operator creates the virtual machines, provisions etcd on them, and keeps the cluster at the size and version you
-asked for. You describe a control plane with one `ControlPlane` object that names an `Etcd` object, and the operator
-runs kube-apiserver, kube-controller-manager, and kube-scheduler for it as Pods, and publishes a kubeconfig for
-administrators. Worker nodes, and a single resource that creates a whole cluster, are the goal, not the present. The
-[roadmap](docs/roadmap.md) says how the project gets there.
+Today it builds etcd clusters, control planes, and worker nodes. You describe an etcd cluster with one `Etcd` object,
+and the operator creates the virtual machines, provisions etcd on them, and keeps the cluster at the size and version
+you asked for. You describe a control plane with one `ControlPlane` object that names an `Etcd` object, and the
+operator runs kube-apiserver, kube-controller-manager, and kube-scheduler for it as Pods, and publishes a kubeconfig
+for administrators. You describe a group of worker nodes with one `NodePool` object that names a `ControlPlane`
+object, and the operator boots them as virtual machines from a node image and joins them to the cluster of that
+control plane. A single resource that creates a whole cluster, and a cluster that passes Kubernetes conformance, are
+the goal, not the present. The [roadmap](docs/roadmap.md) says how the project gets there.
 
 ## Status
 
 The project is pre-release. Version [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0) has
-etcd clusters only; control planes come with the next version. Until then, [Try a control plane](#try-a-control-plane)
+etcd clusters only; control planes and node pools come with the next version. Until then, [Try a control plane](#try-a-control-plane)
 builds the operator from a checkout.
 
 ## What the operator needs
@@ -75,7 +77,8 @@ adds:
 These steps create a kind cluster on your machine, install the operator built from this checkout, create an `Etcd`
 object and a `ControlPlane` object from [`config/samples`](config/samples), and run `kubectl` against the API server
 that the operator runs. They need Linux with hardware virtualization (`/dev/kvm`), Docker, `kubectl`, and `curl`, and
-about 10 GiB of memory for the three etcd virtual machines and the cluster.
+about 10 GiB of memory for the three etcd virtual machines and the cluster, and 2 GiB more for each node of the node
+pool of the last steps.
 
 1. Create a kind cluster named `e2e` with Calico and KubeVirt, and build the operator image and load it into the
    cluster. This is the script that the end-to-end tests use.
@@ -125,9 +128,32 @@ about 10 GiB of memory for the three etcd virtual machines and the cluster.
 
    A Pod of the cluster reaches the server of the kubeconfig directly, and needs no flags.
 
-The workload cluster has no nodes yet, so it accepts objects but runs no Pods. To clean up, stop the port forward
-and delete the cluster with `bin/kind delete cluster --name e2e`. Deleting the `ControlPlane` object removes the
-control plane and leaves the `Etcd` object and its data; deleting the `Etcd` object removes the etcd cluster.
+6. Install a network plugin in the workload cluster. The operator does not install one, and nodes do not become ready
+   without it. The range of Pod addresses of the sample control plane is the one of flannel's default configuration.
+
+   ```sh
+   kubectl --kubeconfig controlplane-sample.kubeconfig --server https://127.0.0.1:6443 \
+     --tls-server-name controlplane-sample-apiserver.kubernetesimal-test.svc \
+     apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml
+   ```
+
+7. Create a node pool of two nodes. Their virtual machines boot from the node image that this repository publishes,
+   which the sample names by digest; pulling it takes a few minutes. Each node joins the workload cluster and becomes
+   ready once flannel runs on it.
+
+   ```sh
+   kubectl apply -f config/samples/kubernetesimal_v1alpha1_nodepool.yaml
+   kubectl -n kubernetesimal-test wait nodepool nodepool-sample --for=condition=Ready --timeout=30m
+   kubectl --kubeconfig controlplane-sample.kubeconfig --server https://127.0.0.1:6443 \
+     --tls-server-name controlplane-sample-apiserver.kubernetesimal-test.svc get nodes
+   ```
+
+   Changing `spec.replicas` adds nodes, or drains and removes them one at a time. Changing `spec.bootImage` replaces
+   the nodes, one new node before each old one is drained, and the condition `BootImageUpToDate` says how far it is.
+
+To clean up, stop the port forward and delete the cluster with `bin/kind delete cluster --name e2e`. Deleting the
+`NodePool` object drains and removes its nodes. Deleting the `ControlPlane` object removes the control plane and
+leaves the `Etcd` object and its data; deleting the `Etcd` object removes the etcd cluster.
 
 ## How it is built
 
