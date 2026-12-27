@@ -114,9 +114,10 @@ func (r *Reconciler) reconcileLost(
 // NP-042), deletes the virtual machine, and then the Node object and the bootstrap token of the node in the workload
 // cluster (NP-043), and the Secrets of the node. It returns a RequeueError until it has finished.
 //
-// The drain and the writes into the workload cluster need the control plane to be available. While it is not, a node
-// that may have joined is not drained, and nothing is written into the workload cluster (NP-070). A node that never
-// ran kubeadm join has nothing there, and is removed without a drain.
+// The drain and the writes into the workload cluster need the control plane to be available. While it is not, nothing
+// is written into the workload cluster (NP-070), and a node that may have joined is removed without a drain only when
+// its NodePool object is being deleted or is gone (NP-111). Otherwise it waits for the control plane. A node that
+// never ran kubeadm join has nothing there, and is removed without a drain.
 func (r *Reconciler) finalize(
 	ctx context.Context,
 	node *kubernetesimalv1alpha1.WorkerNode,
@@ -127,10 +128,17 @@ func (r *Reconciler) finalize(
 		return err
 	}
 	available := state == nodepool.ControlPlaneAvailable
-	mayHaveJoined := status.HasJoined() || status.JoinAttempts > 0
-	if !available && mayHaveJoined {
-		return errors.NewRequeueError("waiting for the control plane to be available to remove the node").
-			WithDelay(pollInterval)
+	notDrained := "the node has not joined the workload cluster"
+	if !available && (status.HasJoined() || status.JoinAttempts > 0) {
+		poolDeleted, err := nodepool.IsPoolDeleted(ctx, r.APIReader, node.Namespace, node.Labels[nodepool.PoolLabel])
+		if err != nil {
+			return err
+		}
+		if !poolDeleted {
+			return errors.NewRequeueError("waiting for the control plane to be available to remove the node").
+				WithDelay(pollInterval)
+		}
+		notDrained = "the node pool is being deleted while its control plane is not available"
 	}
 	var workload client.Client
 	if available {
@@ -141,7 +149,7 @@ func (r *Reconciler) finalize(
 
 	if !status.IsDrained() {
 		if workload == nil {
-			status.WithDrained(node.Generation, "the node has not joined the workload cluster").DeepCopyInto(status)
+			status.WithDrained(node.Generation, notDrained).DeepCopyInto(status)
 		} else if err := r.drain(ctx, node, workload, status); err != nil {
 			return err
 		}

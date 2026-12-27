@@ -23,7 +23,8 @@ SOFTWARE.
 */
 
 // Package nodepool holds the controller of NodePool objects, docs/specs/nodepool/spec.md. It keeps the SSH key pair of
-// a node pool and its WorkerNodeDeployment, and writes the status of the pool from its WorkerNode objects.
+// a node pool and its WorkerNodeDeployment, writes the status of the pool from its WorkerNode objects, and removes the
+// nodes and the key pair when the NodePool object is deleted.
 package nodepool
 
 import (
@@ -57,6 +58,7 @@ import (
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/conditions"
 	controllererrors "github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	"github.com/kkohtaka/kubernetesimal/intconv"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
@@ -142,14 +144,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, err
 	}
-	// The deletion of a node pool is not handled before issue #528: its objects go with it through their owner
-	// references.
-	if !pool.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, nil
-	}
 
-	status, err := r.doReconcile(ctx, &pool)
-	r.recordNameConflict(&pool, status)
+	var status *kubernetesimalv1alpha1.NodePoolStatus
+	var err error
+	switch {
+	case !pool.DeletionTimestamp.IsZero() && !finalizer.HasFinalizer(&pool):
+		return ctrl.Result{}, nil
+	case !pool.DeletionTimestamp.IsZero():
+		status, err = r.reconcileDeletion(ctx, &pool)
+	default:
+		status, err = r.doReconcile(ctx, &pool)
+		r.recordNameConflict(&pool, status)
+	}
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff (NP-124).
 	err = controllererrors.WithStatusError(err, r.applyStatus(ctx, &pool, status))
 	if err != nil {
@@ -167,6 +173,15 @@ func (r *Reconciler) doReconcile(
 	pool *kubernetesimalv1alpha1.NodePool,
 ) (*kubernetesimalv1alpha1.NodePoolStatus, error) {
 	status := pool.Status.DeepCopy()
+	// The finalizer keeps the NodePool object until its nodes are removed (NP-110).
+	if !finalizer.HasFinalizer(pool) {
+		if err := finalizer.SetFinalizer(ctx, r.Client, pool); err != nil {
+			if apierrors.IsNotFound(err) {
+				return status, nil
+			}
+			return status, fmt.Errorf("unable to set finalizer: %w", err)
+		}
+	}
 
 	keyPairConflict := ""
 	if err := r.reconcileSSHKeyPair(ctx, pool); err != nil {
