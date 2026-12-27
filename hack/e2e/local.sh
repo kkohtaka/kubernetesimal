@@ -149,6 +149,7 @@ keep_logs() {
       >"${dir}/operator-${pod}.log" || true
   done
   kubectl get etcd,etcdnodedeployment,etcdnodeset,etcdnode,controlplane -A -o yaml >"${dir}/objects.yaml" 2>&1 || true
+  kubectl get nodepool,workernodedeployment,workernodeset,workernode -A -o yaml >"${dir}/node-pools.yaml" 2>&1 || true
   kubectl get vm,vmi -A -o yaml >"${dir}/virtual-machines.yaml" 2>&1 || true
   kubectl get pods -A -o wide >"${dir}/pods.txt" 2>&1 || true
   kubectl get events -A --sort-by=.lastTimestamp >"${dir}/events.txt" 2>&1 || true

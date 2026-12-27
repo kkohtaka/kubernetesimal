@@ -18,6 +18,9 @@ controlplane TestControlPlane
 # Waits about eight minutes for certificates to become due, be replaced, and expire (CP-024), so it has a control
 # plane and a shard of its own.
 controlplane-rotation TestControlPlaneCertificateRotation
+# Boots two nodes of 2 GiB next to one etcd member and a control plane, and changes and deletes their node pool, so it
+# has a cluster of its own (D13 of #495).
+nodepool TestNodePool
 
 # These read what the operator did during the whole run, so they come after everything else.
 last TestMetricsAreNotExposed TestNoTraces TestEtcdNoRefusedRequests
