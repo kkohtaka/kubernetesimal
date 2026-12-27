@@ -278,7 +278,7 @@ func TestProbeEtcdMemberReportsMissingSecrets(t *testing.T) {
 	peer.Spec.Ports = append(peer.Spec.Ports, corev1.ServicePort{Name: serviceNameEtcd, Port: 2379})
 	c := removalClient(t, objects, "ca", "", false)
 
-	_, err := probeEtcdMember(context.Background(), c, &fakeCluster{}, node, spec, status)
+	_, _, err := probeEtcdMember(context.Background(), c, &fakeCluster{}, node, spec, status)
 	checkError(t, err, "waiting for a CA certificate prepared", true)
 }
 
