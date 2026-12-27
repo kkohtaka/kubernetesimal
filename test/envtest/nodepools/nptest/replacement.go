@@ -241,14 +241,40 @@ type RolloutWatch struct {
 	mu         sync.Mutex
 	violations []string
 	samples    int
-	stop       chan struct{}
-	done       chan struct{}
+	// known holds the nodes seen so far, when only the creation of nodes is checked, and is nil otherwise.
+	known map[string]bool
+	stop  chan struct{}
+	done  chan struct{}
 }
 
 // WatchRollout starts a RolloutWatch of a NodePool object, until the spec ends or Stop is called. minReady is the
 // fewest ready nodes that the pool may have meanwhile.
 func WatchRollout(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, minReady int) *RolloutWatch {
-	w := &RolloutWatch{stop: make(chan struct{}), done: make(chan struct{})}
+	return startWatch(ctx, pool, minReady, nil)
+}
+
+// WatchCreations starts a RolloutWatch of a NodePool object that records only each node that appears while the pool
+// has more than the desired number plus one nodes with it, as NP-094 forbids for a node that the operator creates.
+// The nodes that exist when it starts are not checked. It suits a spec that lowers spec.replicas, after which the pool
+// has more nodes than that until the operator removes them.
+func WatchCreations(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) *RolloutWatch {
+	return startWatch(ctx, pool, 0, map[string]bool{})
+}
+
+func startWatch(
+	ctx context.Context,
+	pool *kubernetesimalv1alpha1.NodePool,
+	minReady int,
+	known map[string]bool,
+) *RolloutWatch {
+	w := &RolloutWatch{known: known, stop: make(chan struct{}), done: make(chan struct{})}
+	if known != nil {
+		nodes, err := PoolNodes(ctx, pool)()
+		gomega.ExpectWithOffset(2, err).NotTo(gomega.HaveOccurred())
+		for name := range nodes {
+			known[name] = true
+		}
+	}
 	go func() {
 		defer ginkgo.GinkgoRecover()
 		defer close(w.done)
@@ -293,6 +319,18 @@ func (w *RolloutWatch) sample(ctx context.Context, pool *kubernetesimalv1alpha1.
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.samples++
+	if w.known != nil {
+		for _, name := range names {
+			if !w.known[name] {
+				w.known[name] = true
+				if counted > desired+1 {
+					w.violations = append(w.violations,
+						fmt.Sprintf("%s appeared with %d nodes for %d desired: %v", name, counted, desired, names))
+				}
+			}
+		}
+		return
+	}
 	if counted > desired+1 {
 		w.violations = append(w.violations,
 			fmt.Sprintf("%d nodes for %d desired: %v", counted, desired, names))

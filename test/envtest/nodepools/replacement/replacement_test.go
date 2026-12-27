@@ -44,7 +44,7 @@ import (
 )
 
 // These specs claim NP-030 to NP-036, replacing the nodes of a node pool when spec.bootImage changes, NP-094 for
-// raising spec.replicas during a replacement, NP-089 for what a replacement writes into the workload cluster, and the
+// changing spec.replicas during a replacement, NP-089 for what a replacement writes into the workload cluster, and the
 // part of NP-021 about a node that failed the check of its image being removed because spec.bootImage changes. Every
 // pool starts with nodes of nptest.NodeImage that are ready.
 
@@ -426,6 +426,20 @@ var _ = Describe("Replacing the nodes of a node pool when its boot image changes
 		Expect(nptest.BootSources(ctx, pool)).To(HaveEach(HaveField("ContainerDisk", nptest.OtherImage)))
 		watch.ExpectNoViolation()
 	})
+
+	It("[NP-094] ends up with the new desired number of nodes, all of them new, when spec.replicas is lowered "+
+		"during a replacement, and creates no node that would make more than the desired number plus one nodes",
+		func() {
+			pool, olds := nptest.ReadyPool(ctx, namespace, 3)
+
+			changeImage(pool, nptest.ContainerDisk(nptest.OtherImage))
+			nptest.WaitForNewMachine(ctx, pool, 4, olds...)
+			watch := nptest.WatchCreations(ctx, pool)
+			nptest.Scale(ctx, pool, 2)
+			completeRollout(pool, nptest.OtherImage, 2)
+			Expect(nptest.BootSources(ctx, pool)).To(HaveEach(HaveField("ContainerDisk", nptest.OtherImage)))
+			watch.ExpectNoViolation()
+		})
 
 	It("[NP-089] writes into the workload cluster, for a replacement, only the bootstrap tokens of its new nodes and "+
 		"the cordon, the evictions, and the deletion of the Nodes of its old nodes, under a field manager of its own",
