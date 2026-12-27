@@ -1,7 +1,7 @@
 /*
 MIT License
 
-Copyright (c) 2022 Kazumasa Kohtaka
+Copyright (c) 2026 Kazumasa Kohtaka
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -22,23 +22,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package joining
+// Package removal holds the envtest specs of removing the nodes of node pools, docs/specs/nodepool/spec.md: the
+// drain of a node, scaling a pool down, and nodes whose virtual machines are lost. They are a package of their own, apart
+// from the package nodepools, so that the two run side by side. See the package nptest for what they share.
+package removal
 
 import (
+	"testing"
+
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
-	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 )
 
-// writesFor returns the requests that write which the operator made for the workload cluster of the control plane of
-// a namespace.
-func writesFor(namespace string) []harness.WorkloadCall {
-	var writes []harness.WorkloadCall
-	for _, call := range harness.WorkloadClusters.CallsFor(namespace, nptest.ControlPlaneName) {
-		switch call.Request {
-		case "Create", "Update", "Patch", "Apply", "Delete", "DeleteAllOf",
-			"SubResourceCreate", "SubResourceUpdate", "SubResourcePatch", "SubResourceApply":
-			writes = append(writes, call)
-		}
-	}
-	return writes
+func TestAPIs(t *testing.T) {
+	harness.Run(t, "Node Pool Removal Suite")
 }

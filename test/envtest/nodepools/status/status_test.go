@@ -45,10 +45,6 @@ import (
 // These specs claim NP-120 to NP-124, the status of a node pool. The reasons JoinFailed and DrainBlocked of NP-121
 // need the join and the drain, and their specs come with them (issues #525 and #526).
 
-// holdFinalizer is a finalizer of the tests that keeps an object that is being deleted, as KubeVirt keeps a
-// VirtualMachineInstance until its virtual machine has stopped.
-const holdFinalizer = "test.kubernetesimal.kkohtaka.org/hold"
-
 var _ = Describe("The status of a node pool", func() {
 	var (
 		ctx       context.Context
@@ -80,11 +76,11 @@ var _ = Describe("The status of a node pool", func() {
 			}, harness.Timeout, harness.Interval).Should(Succeed())
 		}
 		for _, name := range names {
-			change(name, func(o client.Object) bool { return controllerutil.AddFinalizer(o, holdFinalizer) })
+			change(name, func(o client.Object) bool { return controllerutil.AddFinalizer(o, nptest.HoldFinalizer) })
 		}
 		return func() {
 			for _, name := range names {
-				change(name, func(o client.Object) bool { return controllerutil.RemoveFinalizer(o, holdFinalizer) })
+				change(name, func(o client.Object) bool { return controllerutil.RemoveFinalizer(o, nptest.HoldFinalizer) })
 			}
 		}
 	}
@@ -190,7 +186,7 @@ var _ = Describe("The status of a node pool", func() {
 		var cp kubernetesimalv1alpha1.ControlPlane
 		Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: nptest.ControlPlaneName}, &cp)).
 			To(Succeed())
-		controllerutil.AddFinalizer(&cp, holdFinalizer)
+		controllerutil.AddFinalizer(&cp, nptest.HoldFinalizer)
 		Expect(harness.K8sClient.Update(ctx, &cp)).To(Succeed())
 		DeferCleanup(func() {
 			Eventually(func() error {
@@ -198,7 +194,7 @@ var _ = Describe("The status of a node pool", func() {
 				if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(&cp), &current); err != nil {
 					return client.IgnoreNotFound(err)
 				}
-				controllerutil.RemoveFinalizer(&current, holdFinalizer)
+				controllerutil.RemoveFinalizer(&current, nptest.HoldFinalizer)
 				return harness.K8sClient.Update(ctx, &current)
 			}, harness.Timeout, harness.Interval).Should(Succeed())
 		})

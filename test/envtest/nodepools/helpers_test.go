@@ -25,12 +25,7 @@ SOFTWARE.
 package nodepools
 
 import (
-	"context"
-	"fmt"
-
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
-	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
-	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 )
 
 // claimImage returns a boot image of a PersistentVolumeClaim.
@@ -38,23 +33,4 @@ func claimImage(name string) kubernetesimalv1alpha1.BootImage {
 	return kubernetesimalv1alpha1.BootImage{
 		PersistentVolumeClaim: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: name},
 	}
-}
-
-// bootSources returns the boot images of the VirtualMachineInstances of the nodes of a NodePool object, by name, and
-// an error unless each of them boots from exactly one image, as harness.BootSourceOf says. The virtual machines of the
-// etcd members of the namespace are left out.
-func bootSources(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) (map[string]harness.BootSource, error) {
-	found, err := nptest.Machines(ctx, pool)()
-	if err != nil {
-		return nil, err
-	}
-	sources := map[string]harness.BootSource{}
-	for name, vmi := range found {
-		source, err := harness.BootSourceOf(vmi)
-		if err != nil {
-			return nil, fmt.Errorf("virtual machine %q: %w", name, err)
-		}
-		sources[name] = source
-	}
-	return sources, nil
 }

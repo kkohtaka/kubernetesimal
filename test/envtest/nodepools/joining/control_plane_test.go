@@ -98,7 +98,7 @@ var _ = Describe("Waiting for the control plane", func() {
 				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable,
 				ContainSubstring(nptest.ControlPlaneName),
 			))
-		writes := len(writesFor(namespace))
+		writes := len(nptest.WritesFor(namespace))
 
 		// Fewer replicas would remove a node that has joined, and more would create one.
 		nptest.Scale(ctx, pool, 1)
@@ -106,7 +106,7 @@ var _ = Describe("Waiting for the control plane", func() {
 		nptest.Scale(ctx, pool, 3)
 		Consistently(nptest.MachineUIDs(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(Equal(uids))
 		Expect(nptest.WorkerNodes(ctx, namespace)()).To(HaveLen(len(names)))
-		Expect(writesFor(namespace)).To(HaveLen(writes), "the operator wrote into the workload cluster")
+		Expect(nptest.WritesFor(namespace)).To(HaveLen(writes), "the operator wrote into the workload cluster")
 
 		// Once the control plane is available again, the pool goes on to the desired number without any other
 		// change of the NodePool object.
