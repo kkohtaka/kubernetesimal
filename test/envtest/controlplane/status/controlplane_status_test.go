@@ -397,9 +397,7 @@ var _ = Describe("The status of a control plane", func() {
 				cp, err = cptest.ControlPlaneOf(ctx, namespace, "first")()
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(&cp.Status).To(cptest.HaveAvailable(status, reason))
-				for _, condition := range cp.Status.Conditions {
-					g.Expect(condition.ObservedGeneration).To(Equal(cp.Generation), condition.Type)
-				}
+				g.Expect(harness.GenerationObserved(cp.Generation, cp.Status.Conditions)).To(Succeed())
 			}, harness.Timeout, harness.Interval).Should(Succeed())
 			conditions := expectWellFormedConditions(cp)
 			Expect(conditions).To(HaveKey(kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable))
@@ -428,15 +426,14 @@ var _ = Describe("The status of a control plane", func() {
 
 		By("changing spec.replicas: the observed generation follows, and the status does not change")
 		cptest.SetReplicas(ctx, namespace, 2)
-		Eventually(func() (bool, error) {
+		Eventually(func() error {
 			cp, err := cptest.ControlPlaneOf(ctx, namespace, "first")()
 			if err != nil {
-				return false, err
+				return err
 			}
-			condition := meta.FindStatusCondition(
-				cp.Status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable)
-			return condition != nil && condition.ObservedGeneration == cp.Generation, nil
-		}, harness.Timeout, harness.Interval).Should(BeTrue())
+			return harness.GenerationObserved(cp.Generation, cp.Status.Conditions,
+				kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable)
+		}, harness.Timeout, harness.Interval).Should(Succeed())
 		changed := available(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady)
 		Expect(changed.LastTransitionTime).To(Equal(ready.LastTransitionTime))
 

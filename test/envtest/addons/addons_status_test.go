@@ -228,9 +228,7 @@ func eventuallyAddonsReady(ctx context.Context, namespace string, matcher OmegaM
 		condition = meta.FindStatusCondition(cp.Status.Conditions,
 			kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady)
 		g.Expect(condition).To(matcher)
-		for _, c := range cp.Status.Conditions {
-			g.Expect(c.ObservedGeneration).To(Equal(cp.Generation), c.Type)
-		}
+		g.Expect(harness.GenerationObserved(cp.Generation, cp.Status.Conditions)).To(Succeed())
 	}, writtenWithin, harness.Interval).Should(Succeed())
 	conditions := expectWellFormedConditions(cp)
 	ExpectWithOffset(1, conditions[kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable].Status).
