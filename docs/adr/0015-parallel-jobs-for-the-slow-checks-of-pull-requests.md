@@ -69,7 +69,9 @@ KubeVirt, using KVM. Only the layout of the jobs changes.
 - A failing shard shows as a failed job "Run tests (shard N)" or "Run end-to-end tests (shard)", and the gathering
   job fails with a message that names it. The log of the shard shows the failure.
 - The checks that read what the operator did during a whole run read it once per shard. The check of refused
-  requests (INST-010) moved from the end of the test of three etcd members to those final checks, so that it still
-  sees what the operator did for both etcd clusters, and now also for the control plane.
+  requests (INST-010) moved from the end of the test of three etcd members to those final checks, as
+  `TestEtcdNoRefusedRequests`, so that it still sees what the operator did for both etcd clusters. It runs in the
+  shard of the control plane too, but sees little there: `TestControlPlane` restarts the operator with other flags at
+  its start and its end, and the log of a replaced Pod is gone.
 - A new end-to-end test function fails `make test` until `hack/e2e/shards` names it. A new shard of end-to-end tests
   also needs an entry in the matrix of the workflow, or the job "Run end-to-end tests" fails.

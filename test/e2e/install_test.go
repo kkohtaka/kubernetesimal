@@ -423,11 +423,12 @@ func TestNoTraces(t *testing.T) {
 	})
 }
 
-// TestNoRefusedRequests reads the log of the operator for requests that the API server refused for lack of permission.
-// Run it at the end, so that it sees everything the operator did. Every shard of the end-to-end tests runs it last:
-// in the shards of etcd clusters, the operator has created, resized, and deleted clusters by then, and its log covers
-// all of it since it was installed.
-func TestNoRefusedRequests(t *testing.T) {
+// TestEtcdNoRefusedRequests reads the log of the operator for requests that the API server refused for lack of
+// permission. Run it at the end, so that it sees everything the operator did. Every shard of the end-to-end tests runs
+// it last: in the shards of etcd clusters, the operator has created, resized, and deleted clusters by then, and its log
+// covers all of it since it was installed. Its name begins with TestEtcd so that a run of '-run ^TestEtcd', such as
+// the workflow e2e-second-image, runs it after the tests of etcd clusters, which come first in the source files.
+func TestEtcdNoRefusedRequests(t *testing.T) {
 	t.Run("[INST-010] while it creates, resizes, and deletes an etcd cluster, the API server refuses none of the "+
 		"operator's requests for lack of permission", func(t *testing.T) {
 		for _, line := range refusedRequests(operatorLog(t)) {

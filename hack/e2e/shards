@@ -17,4 +17,4 @@ etcd-three TestEtcdThreeMembers
 controlplane TestControlPlane
 
 # These read what the operator did during the whole run, so they come after everything else.
-last TestMetricsAreNotExposed TestNoTraces TestNoRefusedRequests
+last TestMetricsAreNotExposed TestNoTraces TestEtcdNoRefusedRequests
