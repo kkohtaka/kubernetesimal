@@ -2,7 +2,7 @@
 # Ubuntu 26.04 LTS. Nothing builds this file: test/e2e reads the image of the FROM line and names it, tag and digest
 # as they are, in spec.bootImage.containerDisk.image of every Etcd object, so the virtual machines boot from the
 # containerDisk. hack/e2e/image.sh still imports it with the Containerized Data Importer, through
-# hack/e2e/image.yaml, for the probes that boot from a PersistentVolumeClaim; it drops the tag, since the importer
+# hack/e2e/image.yaml, for a boot from a PersistentVolumeClaim; it drops the tag, since the importer
 # does not take a reference with both a tag and a digest. The image is a containerDisk of the KubeVirt project, pinned
 # by digest. It is in a Dockerfile so that Dependabot proposes its updates, see .github/dependabot.yaml. The tag tells
 # Dependabot the version.

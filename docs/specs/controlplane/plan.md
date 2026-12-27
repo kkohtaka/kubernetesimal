@@ -990,7 +990,10 @@ node pools (issue #529): `controlPlaneVersion` of `test/e2e` becomes the version
 
 Issue #438 started the three components by hand, with two replicas each, as Deployments with the names, the
 Secrets, the arguments, the probes, and the security settings of this plan, on the cluster of the end-to-end job:
-`hack/e2e/controlplane-probe.sh` and `hack/e2e/controlplane-probe.yaml`, run by the workflow `control-plane-probe`.
+[`hack/e2e/controlplane-probe.sh`](https://github.com/kkohtaka/kubernetesimal/blob/456dbf2ede517ed814a43f63ab3eaddb0ea29925/hack/e2e/controlplane-probe.sh) and
+[`hack/e2e/controlplane-probe.yaml`](https://github.com/kkohtaka/kubernetesimal/blob/456dbf2ede517ed814a43f63ab3eaddb0ea29925/hack/e2e/controlplane-probe.yaml), run by the workflow
+[`control-plane-probe`](https://github.com/kkohtaka/kubernetesimal/blob/456dbf2ede517ed814a43f63ab3eaddb0ea29925/.github/workflows/control-plane-probe.yaml). They were removed after the measurement; the links
+point to the last commit that has them.
 The numbers are from its run of 2026-12-19 on `ubuntu-24.04` hosted runners (4 CPUs, 16 GB), one job per row.
 Memory is the working set and CPU the usage in cores, as the kubelet reports them, sampled every five seconds.
 

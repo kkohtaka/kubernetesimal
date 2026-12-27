@@ -63,16 +63,13 @@ These change in one pull request, because none of them builds without the others
 - [ ] `hack/nodeimage/versions`: a line with the new version, last, so that the workflow `node-image` publishes a node
       image for it ([ADR 0014](adr/0014-building-and-publishing-the-node-image.md)). The line of the old minor version
       stays while the operator supports it.
-- [ ] The defaults and examples in `hack/nodeimage/` and `hack/e2e/controlplane-probe.sh`.
-- [ ] The defaults in `.github/workflows/control-plane-probe.yaml`. The control plane probe also names the etcd
-      versions that the Kubernetes version is released with and supports.
+- [ ] The defaults and examples in `hack/nodeimage/`.
 - [ ] `config/samples/`: the version of the ControlPlane sample, and the etcd version of the Etcd sample if the new
       Kubernetes needs a newer etcd.
 - [ ] Every other place that names the tested version. Search the repository for the old minor version. A
       specification that names it is revised with the `spec-draft` skill, not in passing.
 - [ ] A change file: the Kubernetes version that the operator is tested with changes for users.
-- [ ] Every check of [Before finishing](../CLAUDE.md#before-finishing), the end-to-end tests, and the probes with
-      their new defaults.
+- [ ] Every check of [Before finishing](../CLAUDE.md#before-finishing), and the end-to-end tests.
 
 ## Guardrails
 
