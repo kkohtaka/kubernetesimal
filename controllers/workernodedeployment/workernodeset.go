@@ -181,8 +181,11 @@ func countWorkerNodes(
 //   - Old WorkerNodeSets never grow.
 //   - Nodes are removed one at a time: nothing is removed while a node is being deleted.
 //   - An old node that is not ready is removed first. That does not make the pool less available.
-//   - An old node that is ready is removed only while more than replicas nodes are ready, so that a replacement
-//     never leaves fewer than replicas ready nodes.
+//   - While the pool has more nodes than replicas, plus one while old nodes are left, a node is removed in the order
+//     of NP-092: a new node that is not ready, then an old node, then the new node that was created last. Old nodes
+//     that are not ready are gone by then, so the old node that is removed is ready, and so are all others.
+//   - Otherwise, an old node that is ready is removed only while more than replicas nodes are ready, so that a
+//     replacement never leaves fewer than replicas ready nodes.
 func stepRollout(
 	ctx context.Context,
 	c client.Client,
@@ -210,28 +213,33 @@ func stepRollout(
 
 	newCount := counts[newSet.UID]
 	oldTotal := total - newCount.active
+	limit := desired
+	if oldTotal > 0 {
+		limit++
+	}
 	if deleting == 0 {
 		for _, set := range oldSets {
 			if count := counts[set.UID]; count.ready < count.active {
 				return scaleWorkerNodeSet(ctx, c, set, intconv.ClampToInt32(count.active-1))
 			}
 		}
-		if newCount.active > desired {
+		if total > limit && newCount.ready < newCount.active {
+			// The new set removes a node that is not ready first.
 			return scaleWorkerNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active-1))
 		}
-		if oldTotal > 0 && ready > desired {
+		if total > limit || (oldTotal > 0 && ready > desired) {
 			for _, set := range oldSets {
 				if count := counts[set.UID]; count.active > 0 {
 					return scaleWorkerNodeSet(ctx, c, set, intconv.ClampToInt32(count.active-1))
 				}
 			}
 		}
+		if total > limit {
+			// The new set removes the node that was created last.
+			return scaleWorkerNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active-1))
+		}
 	}
 
-	limit := desired
-	if oldTotal > 0 {
-		limit++
-	}
 	target := newCount.active
 	if room := limit - total; target < desired && room > 0 {
 		target = min(desired, target+room)

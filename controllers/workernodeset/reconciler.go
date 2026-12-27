@@ -119,6 +119,18 @@ func (r *Reconciler) reconcileWorkerNodes(
 		return syncStatus(set, active), nil
 	}
 
+	// A node whose virtual machine is lost is removed at once, whatever else is being removed (NP-100). The set
+	// creates a node in its place once the removal has started.
+	var lost []*kubernetesimalv1alpha1.WorkerNode
+	for _, node := range active {
+		if node.Status.IsVMLost() {
+			lost = append(lost, node)
+		}
+	}
+	if len(lost) > 0 {
+		return syncStatus(set, active), r.deleteWorkerNodes(ctx, key, lost)
+	}
+
 	replicas := int(*set.Spec.Replicas)
 	switch {
 	case len(active) < replicas && hasFailedImageCheck(nodes):
@@ -126,12 +138,36 @@ func (r *Reconciler) reconcileWorkerNodes(
 		log.FromContext(ctx).V(2).Info("A node of the set has failed the check of its image. No node is created.")
 		return syncStatus(set, active), nil
 	case len(active) < replicas:
+		current, err := r.isCurrent(ctx, set)
+		if err != nil || !current {
+			// An old set only shrinks: its WorkerNodeDeployment lowers its replicas to the nodes that are left, and
+			// the nodes in place of the removed ones come from the new set, from the current boot image (NP-100).
+			return syncStatus(set, active), err
+		}
 		created, err := r.createWorkerNodes(ctx, set, key, replicas-len(active))
 		return syncStatus(set, append(active, created...)), err
 	case len(active) > replicas && deleting == 0:
-		return syncStatus(set, active), r.deleteWorkerNode(ctx, key, pickWorkerNodeToDelete(active))
+		return syncStatus(set, active), r.deleteWorkerNodes(ctx, key,
+			[]*kubernetesimalv1alpha1.WorkerNode{pickWorkerNodeToDelete(active)})
 	}
 	return syncStatus(set, active), nil
+}
+
+// isCurrent reports whether a set has the template of its WorkerNodeDeployment, so that it is the set that new nodes
+// come from. A set whose WorkerNodeDeployment does not exist is not current.
+func (r *Reconciler) isCurrent(ctx context.Context, set *kubernetesimalv1alpha1.WorkerNodeSet) (bool, error) {
+	owner := metav1.GetControllerOf(set)
+	if owner == nil {
+		return false, nil
+	}
+	var deployment kubernetesimalv1alpha1.WorkerNodeDeployment
+	if err := r.Get(ctx, client.ObjectKey{Namespace: set.Namespace, Name: owner.Name}, &deployment); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if deployment.UID != owner.UID {
+		return false, nil
+	}
+	return apiequality.Semantic.DeepEqual(set.Spec.Template.Spec, deployment.Spec.Template.Spec), nil
 }
 
 func (r *Reconciler) createWorkerNodes(
@@ -169,17 +205,29 @@ func (r *Reconciler) createWorkerNodes(
 	return created, nil
 }
 
-func (r *Reconciler) deleteWorkerNode(ctx context.Context, key string, node *kubernetesimalv1alpha1.WorkerNode) error {
-	nodeKey := client.ObjectKeyFromObject(node).String()
-	if err := r.Expectations.ExpectDeletions(key, []string{nodeKey}); err != nil {
+// deleteWorkerNodes deletes WorkerNode objects of a set, and expects their deletions.
+func (r *Reconciler) deleteWorkerNodes(
+	ctx context.Context,
+	key string,
+	nodes []*kubernetesimalv1alpha1.WorkerNode,
+) error {
+	nodeKeys := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		nodeKeys = append(nodeKeys, client.ObjectKeyFromObject(node).String())
+	}
+	if err := r.Expectations.ExpectDeletions(key, nodeKeys); err != nil {
 		return fmt.Errorf("unable to increment deletion expectations: %w", err)
 	}
-	if err := r.Delete(ctx, node); err != nil {
-		// The deletion will not be observed, so the expectation is lowered here.
-		r.Expectations.DeletionObserved(key, nodeKey)
-		return client.IgnoreNotFound(err)
+	for i, node := range nodes {
+		if err := r.Delete(ctx, node); err != nil {
+			// The deletions that are left will not be observed, so the expectations are lowered here.
+			for _, nodeKey := range nodeKeys[i:] {
+				r.Expectations.DeletionObserved(key, nodeKey)
+			}
+			return client.IgnoreNotFound(err)
+		}
+		log.FromContext(ctx).Info("WorkerNode is being deleted.", "node", nodeKeys[i])
 	}
-	log.FromContext(ctx).Info("WorkerNode is being deleted.", "node", nodeKey)
 	return nil
 }
 
@@ -276,6 +324,18 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 						if ownerRef := metav1.GetControllerOf(ce.Object); ownerRef != nil {
 							r.Expectations.CreationObserved(
 								client.ObjectKey{Namespace: ce.Object.GetNamespace(), Name: ownerRef.Name}.String())
+						}
+						return true
+					},
+					// A WorkerNode keeps a finalizer while it is being removed. Its deletion is observed when it
+					// starts, so that the set creates a node in place of a removed one meanwhile (NP-100).
+					UpdateFunc: func(ue event.UpdateEvent) bool {
+						if ue.ObjectOld.GetDeletionTimestamp() == nil && ue.ObjectNew.GetDeletionTimestamp() != nil {
+							if ownerRef := metav1.GetControllerOf(ue.ObjectNew); ownerRef != nil {
+								r.Expectations.DeletionObserved(
+									client.ObjectKey{Namespace: ue.ObjectNew.GetNamespace(), Name: ownerRef.Name}.String(),
+									client.ObjectKeyFromObject(ue.ObjectNew).String())
+							}
 						}
 						return true
 					},

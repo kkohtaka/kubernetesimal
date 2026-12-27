@@ -122,6 +122,9 @@ type nodeCounts struct {
 	// joinFailed names the first active WorkerNode object, in the order of their names, that has not joined and whose
 	// last attempt to join failed, and joinFailure is the message of that failure.
 	joinFailed, joinFailure string
+	// drainBlocked names the first WorkerNode object being deleted, in the order of their names, whose last eviction
+	// of a Pod was refused, and drainBlockage is the message of its condition Draining.
+	drainBlocked, drainBlockage string
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -281,6 +284,9 @@ func (r *Reconciler) countNodes(ctx context.Context, pool *kubernetesimalv1alpha
 		switch {
 		case !node.DeletionTimestamp.IsZero():
 			counts.deleting++
+			if blocked := node.Status.DrainBlocked(); blocked != "" && counts.drainBlocked == "" {
+				counts.drainBlocked, counts.drainBlockage = node.Name, blocked
+			}
 		case node.Status.IsReady():
 			counts.active++
 			counts.ready++
@@ -368,6 +374,10 @@ func setReady(
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonJoinFailed
 		condition.Message = fmt.Sprintf("the last attempt to join the node %s failed: %s",
 			counts.joinFailed, counts.joinFailure)
+	case counts.drainBlocked != "":
+		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonDrainBlocked
+		condition.Message = fmt.Sprintf("the drain of the node %s is blocked: %s",
+			counts.drainBlocked, counts.drainBlockage)
 	case len(counts.notReady) > 0:
 		names := counts.notReady
 		if len(names) > maxNamedNodes {
