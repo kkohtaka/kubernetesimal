@@ -59,7 +59,7 @@ end-to-end tests deploy it directly, with an overlay only for the image that was
 | INST-007 | end-to-end | Requests the metrics port from another Pod and expects no answer. |
 | INST-008 | end-to-end | Reads the restart count of the container at the end of the suite. |
 | INST-009 | end-to-end | Applies twice and compares. |
-| INST-010 | end-to-end | Reads the operator's log for refused requests at the end of the suite. |
+| INST-010 | end-to-end | Reads the operator's log for refused requests at the end of the suite: `TestEtcdNoRefusedRequests`, in the group `last` of `hack/e2e/shards`, which ends every shard, so after the tests of etcd clusters in their shards. |
 
 Most of these are assertions at the start and at the end of the end-to-end suite of the etcd specification, not
 tests of their own. They need the Go test for claims, so the suite has one test function per requirement that the
@@ -74,7 +74,8 @@ workflow can call at the right moment.
    pull request adds the test of INST-006, which passes the address of the collector as a flag. INST-006.
 3. **Set the memory limit from the measurement**, once three members can be created. INST-008.
 4. **Remove what the webhook needed**, together with step 3 of the etcd plan. INST-002.
-5. **Check the permissions** at the end of the complete end-to-end suite. INST-010.
+5. **Check the permissions** at the end of the complete end-to-end suite, which CI runs in shards that each end with
+   the check. INST-010.
 6. Set `status: implemented`.
 
 Each step that changes what users get comes with a change file.
