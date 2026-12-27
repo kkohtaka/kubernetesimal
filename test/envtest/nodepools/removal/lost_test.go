@@ -148,6 +148,28 @@ var _ = Describe("A node whose virtual machine is lost", func() {
 		}
 	})
 
+	It("[NP-100] [NP-070] does not replace a node whose virtual machine is lost while the control plane is not "+
+		"available, and does within a minute after it is", func() {
+		pool, names := nptest.ReadyPool(ctx, namespace, 1)
+		lost := names[0]
+		nptest.MakeUnavailable(ctx, namespace)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(nptest.HaveReady(
+			kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable, ContainSubstring(nptest.ControlPlaneName)))
+		writes := len(nptest.WritesFor(namespace))
+
+		deleteMachine(lost)
+		Consistently(func(g Gomega) {
+			g.Expect(nptest.MachineNames(ctx, pool)()).To(BeEmpty(), "a virtual machine was created")
+			g.Expect(nptest.WorkerNodes(ctx, namespace)()).To(HaveKey(lost), "the node is being removed")
+		}, nptest.NoProgressFor, harness.Interval).Should(Succeed())
+		Expect(nptest.NodeObject(ctx, lost)()).NotTo(BeNil())
+		Expect(nptest.WritesFor(namespace)).To(HaveLen(writes), "the operator wrote into the workload cluster")
+
+		nptest.MakeAvailable(ctx, namespace)
+		expectReplaced(pool, lost)
+		Eventually(nptest.NodeObject(ctx, lost), nptest.Within, harness.Interval).Should(BeNil())
+	})
+
 	It("[NP-102] does not remove a node whose virtual machine runs and whose Node is not ready", func() {
 		pool, names := nptest.ReadyPool(ctx, namespace, 2)
 		uids, err := nptest.MachineUIDs(ctx, pool)()
