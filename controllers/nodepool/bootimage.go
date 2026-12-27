@@ -71,14 +71,14 @@ func (counts *bootImageCounts) add(pool *kubernetesimalv1alpha1.NodePool, node *
 
 // setBootImageUpToDate sets the condition BootImageUpToDate of the status of a node pool (NP-050): True when the pool
 // has the desired number of nodes, and every node boots from spec.bootImage and is ready, and otherwise False with the
-// first reason of the table of NP-050 that applies.
+// first reason of the table of NP-050 that applies. A node pool that is being deleted wants no node, as for Ready.
 func setBootImageUpToDate(
 	status *kubernetesimalv1alpha1.NodePoolStatus,
 	pool *kubernetesimalv1alpha1.NodePool,
 	claimFound bool,
 	counts *nodeCounts,
 ) {
-	desired := int(*pool.Spec.Replicas)
+	desired := desiredNodes(pool)
 	images := &counts.bootImage
 	condition := metav1.Condition{
 		Type:               kubernetesimalv1alpha1.NodePoolConditionTypeBootImageUpToDate,
@@ -89,7 +89,7 @@ func setBootImageUpToDate(
 	case counts.active == desired && images.upToDate == images.all:
 		condition.Status = metav1.ConditionTrue
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonNodesUpToDate
-		condition.Message = fmt.Sprintf("all %d nodes boot from spec.bootImage and are ready", desired)
+		condition.Message = upToDateMessage(desired, images.all)
 	case !claimFound:
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonPersistentVolumeClaimNotFound
 		condition.Message = fmt.Sprintf("the PersistentVolumeClaim %s does not exist",
@@ -107,8 +107,53 @@ func setBootImageUpToDate(
 		condition.Message = fmt.Sprintf("the node %s boots from spec.bootImage and is not ready", images.newNotReady)
 	default:
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonReplacing
-		condition.Message = fmt.Sprintf("%d of %d nodes boot from spec.bootImage and are ready, and %d nodes exist",
-			images.upToDate, desired, images.all)
+		condition.Message = replacingMessage(desired, images.all, images.upToDate)
 	}
 	meta.SetStatusCondition(&status.Conditions, condition)
+}
+
+// upToDateMessage is the message of BootImageUpToDate when it is True: the pool has the desired number of nodes, and
+// all of the nodes that exist, which are more than the desired number when some are being removed, boot from
+// spec.bootImage and are ready.
+func upToDateMessage(desired, all int) string {
+	switch {
+	case desired == 0 && all == 0:
+		return "no node is desired, and none exists"
+	case desired == 0 && all == 1:
+		return "no node is desired, and the 1 node that is being removed boots from spec.bootImage and is ready"
+	case desired == 0:
+		return fmt.Sprintf(
+			"no node is desired, and the %d nodes that are being removed boot from spec.bootImage and are ready", all)
+	case desired == 1:
+		return "the 1 node boots from spec.bootImage and is ready"
+	default:
+		return fmt.Sprintf("all %d nodes boot from spec.bootImage and are ready", desired)
+	}
+}
+
+// replacingMessage is the message of BootImageUpToDate with the reason Replacing: how many nodes exist for how many
+// desired, and how many of them boot from spec.bootImage and are ready. With this reason every node from
+// spec.bootImage is ready, so that the others boot from an old image. The message reads as well for a scale-up or a
+// scale-down, where every node may be from spec.bootImage, as for a replacement.
+func replacingMessage(desired, all, upToDate int) string {
+	switch {
+	case all == 0:
+		return fmt.Sprintf("no node exists for %d desired", desired)
+	case all == 1 && upToDate == 1:
+		return fmt.Sprintf("1 node exists for %d desired, and it boots from spec.bootImage and is ready", desired)
+	case all == 1:
+		return fmt.Sprintf("1 node exists for %d desired, and it does not boot from spec.bootImage", desired)
+	}
+	var images string
+	switch upToDate {
+	case all:
+		images = "all of them boot from spec.bootImage and are ready"
+	case 0:
+		images = "none of them boots from spec.bootImage"
+	case 1:
+		images = "1 of them boots from spec.bootImage and is ready"
+	default:
+		images = fmt.Sprintf("%d of them boot from spec.bootImage and are ready", upToDate)
+	}
+	return fmt.Sprintf("%d nodes exist for %d desired, and %s", all, desired, images)
 }
