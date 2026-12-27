@@ -80,7 +80,7 @@ func Labeled(app string) func(*corev1.Pod) {
 	return func(pod *corev1.Pod) { pod.Labels = map[string]string{"app": app} }
 }
 
-// PodOn creates a Pod in the workload cluster that is bound to the Node of a name.
+// PodOn creates a Pod in the workload cluster that is bound to the Node of a name, and runs on it.
 func PodOn(ctx context.Context, namespace, name, node string, mutate ...func(*corev1.Pod)) {
 	pod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
@@ -93,6 +93,11 @@ func PodOn(ctx context.Context, namespace, name, node string, mutate ...func(*co
 		m(&pod)
 	}
 	gomega.ExpectWithOffset(1, Workload().Create(ctx, &pod)).To(gomega.Succeed())
+	// The Pod runs and is ready, as the kubelet would report. The Eviction API ignores the PodDisruptionBudgets of a
+	// Pod that is pending, and evicts it.
+	pod.Status.Phase = corev1.PodRunning
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	gomega.ExpectWithOffset(1, Workload().Status().Update(ctx, &pod)).To(gomega.Succeed())
 }
 
 // PodState returns a function that reads a Pod of the workload cluster, or nil once it is gone.
