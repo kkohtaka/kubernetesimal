@@ -354,7 +354,9 @@ write fails, and when both parts write at the same time.
   has finished, the cluster has `spec.replicas` members again, all of them new.
 - **ETCD-061**: During the replacement the operator adds a new member and waits until it is ready before it removes
   an old one. The cluster never has fewer than `spec.replicas` ready members because of the replacement, and never
-  more than `spec.replicas` plus one members.
+  more than `spec.replicas` plus one members. The one exception is the election of a new leader that follows when the
+  operator removes the member that is the leader: during it, a remaining member may answer its health check that it
+  has no leader, and so not be ready, as long as it is healthy again two seconds after that answer.
 - **ETCD-062**: Data that was written to the cluster before the replacement can be read from it afterwards.
 - **ETCD-063**: When the specification changes again while a replacement is in progress, the cluster ends up with
   `spec.replicas` members that are all built from the latest specification.
@@ -374,6 +376,13 @@ write fails, and when both parts write at the same time.
 - **ETCD-068**: When the operator is upgraded from a version that did not have `spec.bootImage`, the members of the
   clusters that exist are kept. No member is replaced or removed, and no virtual machine is created again, because of
   the upgrade.
+
+The exception of ETCD-061 exists because the leader of the cluster is an old member, so a replacement of every
+member has to change the leader at least once, and etcd has no leader for a moment whenever its leader changes, even
+when the old leader hands the leadership over before it is removed. A member answers its health check that it is not
+ready during that moment. Two seconds is twice the election timeout of etcd that the members run with (one second,
+etcd's default), which is the longest that etcd waits before it starts an election. The exception covers only that
+moment: a remaining member that is not ready for any other reason, or for longer, counts as before.
 
 ETCD-066 does not apply before the cluster has become ready for the first time, because a cluster that has never been
 ready holds no data. Without this exception, a first member that cannot become ready under the original
@@ -857,6 +866,11 @@ Secrets, and the certificates reach the virtual machines over SSH.
 ## Differences from the current behavior
 
 None. The code meets every requirement above, and each of them is claimed by a test that passes.
+
+ETCD-061 was revised on 2026-12-27 for issue #609, when the owner decided that the election of a new leader that
+follows the removal of the old leader may leave a remaining member not ready, as long as it is healthy again two
+seconds after it answered that it has no leader. That changes the decision of 2026-12-09 in issue #367 to keep the
+requirement as it was. The handover of the leadership that issue #367 added stays.
 
 The known limitations were checked against the code on 2026-12-27 for issue #507, after the members with a data disk
 came to come back and the certificates of members came to be replaced. They were found to hold. The limitation that
