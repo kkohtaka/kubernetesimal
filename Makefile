@@ -126,10 +126,40 @@ node-image: ## Build the node image as a containerDisk on this machine, and chec
 e2e-local: ## Optional: run the end-to-end tests of CI locally, in a throwaway VM made with e2e-vm. See hack/e2e/local.sh.
 	@hack/e2e/local.sh
 
+# GO_TEST runs go test as 'make test' and 'make test-shard' do: with the assets of envtest, a timeout, and coverage of
+# every package of the module.
+GO_TEST = KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m
+
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
 	mkdir -p $(dir $(COVERPROFILE))
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m ./... -coverpkg=./... -coverprofile $(COVERPROFILE)
+	$(GO_TEST) ./... -coverpkg=./... -coverprofile $(COVERPROFILE)
+
+# The job "Run tests" of CI splits the packages into SHARDS shards that run side by side. 'make test-shard' runs the
+# tests of the shard SHARD, from 1 to SHARDS, without what 'make test' does before them, which CI runs once. It writes
+# the packages that it ran and its coverage profile next to COVERPROFILE, and 'make test-merge' checks the lists and
+# merges the profiles into COVERPROFILE. hack/testshard deals the packages: see there. 'make test' runs everything at
+# once, as before.
+SHARDS ?= 4
+SHARD ?= 1
+SHARD_DIR = $(dir $(COVERPROFILE))
+
+.PHONY: test-shard
+test-shard: envtest ## Run the tests of one shard of the packages, as CI does. Usage: make test-shard SHARD=1 SHARDS=4
+	mkdir -p $(SHARD_DIR)
+	go run ./hack/testshard packages -shards $(SHARDS) -shard $(SHARD) >$(SHARD_DIR)shard-$(SHARD).packages
+	@packages=$$(cat $(SHARD_DIR)shard-$(SHARD).packages); \
+	if [ -z "$$packages" ]; then \
+	  echo "The shard $(SHARD) of $(SHARDS) has no packages."; : >$(SHARD_DIR)shard-$(SHARD).out; \
+	else \
+	  echo "The shard $(SHARD) of $(SHARDS) runs the packages:" $$packages; \
+	  $(GO_TEST) $$packages -coverpkg=./... -coverprofile $(SHARD_DIR)shard-$(SHARD).out; \
+	fi
+
+.PHONY: test-merge
+test-merge: ## Check that the shards of 'make test-shard' ran every package once, and merge their coverage into COVERPROFILE.
+	go run ./hack/testshard check-packages $(SHARD_DIR)shard-*.packages
+	go run ./hack/testshard merge-cover -o $(COVERPROFILE) $(SHARD_DIR)shard-*.out
 
 # E2E_RUN selects the end-to-end tests to run, as a pattern for 'go test -run'. All of them run when it is empty.
 E2E_RUN ?=

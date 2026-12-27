@@ -171,11 +171,20 @@ worktrees can share one `bin/`. With Orca, [`orca.yaml`](orca.yaml) makes
 `bin/` in every new worktree a link to the `bin/` of the main checkout, but only when that directory exists: run
 `mkdir bin` once in the main checkout. `make test` writes its coverage profile to `coverage/cover.out`.
 
+### Tests in CI
+
+`make test` tests every package at once. CI splits the packages into four shards that run side by side, each with
+`make test-shard SHARD=<n>`, and the job "Run tests" gathers them with `make test-merge`
+([ADR 0015](docs/adr/0015-parallel-jobs-for-the-slow-checks-of-pull-requests.md)). The shards are dealt by
+[`hack/testshard`](hack/testshard/main.go), so a new package needs no edit.
+
 ### End-to-end tests
 
 The end-to-end tests run in a kind cluster with Calico and KubeVirt, and need hardware virtualization (`/dev/kvm`).
-CI creates a new cluster for every run with [`hack/e2e/cluster.sh`](hack/e2e/cluster.sh). Optionally,
-`make e2e-local` runs the same steps on a development machine, each run in a throwaway virtual machine of its own
+CI runs them in the shards of [`hack/e2e/shards`](hack/e2e/shards), and creates a new cluster for every shard with
+[`hack/e2e/cluster.sh`](hack/e2e/cluster.sh). Every end-to-end test function is in exactly one group of that file, and
+`make test` fails for one that is not. Optionally, `make e2e-local` runs every group on one cluster on a development
+machine, each run in a throwaway virtual machine of its own
 that the owner's tool `e2e-vm` makes from a golden image with the cluster already in it, so that runs share nothing
 and can go at the same time. `E2E_KEEP=1` keeps the virtual machine of a failed run. Without `e2e-vm`,
 `E2E_LOCAL_KIND=1` uses a kind cluster of the machine's own Docker that is kept between runs, reset before each run,

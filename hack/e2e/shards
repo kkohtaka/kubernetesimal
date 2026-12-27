@@ -1,0 +1,20 @@
+# The groups of end-to-end tests, one a line: the name of the group, then its test functions, which run in the order
+# of the source files. hack/testshard reads this file.
+#
+# CI runs each group that is not "first" or "last" as a shard: a job of its own, with a cluster of its own, which
+# runs the group "first", then the shard's own group, then the group "last". 'make e2e-local' runs every group on one
+# cluster: first, the shards in the order of this file, and last.
+#
+# Every test function of test/e2e is in exactly one group. A new test function fails the check of hack/testshard,
+# which 'make test' runs, until it is added here. A new shard also needs an entry in the matrix of the e2e-shard job
+# of .github/workflows/main.yaml, or the job "Run end-to-end tests" fails because the shard left no log.
+
+# Installs the operator.
+first TestInstall
+
+etcd-one TestEtcdOneMember
+etcd-three TestEtcdThreeMembers
+controlplane TestControlPlane
+
+# These read what the operator did during the whole run, so they come after everything else.
+last TestMetricsAreNotExposed TestNoTraces TestNoRefusedRequests

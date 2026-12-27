@@ -12,7 +12,8 @@
 #  1. It reuses the kind cluster of the virtual machine, which must have the pinned versions, and loads the operator
 #     image built from this checkout: see hack/e2e/cluster.sh. When the versions differ, it fails and says to build
 #     the golden image again (e2e-vm golden build kubernetesimal --checkout .).
-#  2. It runs the steps of the e2e job of .github/workflows/main.yaml in the same order.
+#  2. It runs every group of end-to-end tests of hack/e2e/shards on that one cluster: first, the shards in the order
+#     of the file, and last. CI runs each shard on a cluster of its own, between first and last.
 #
 # A failed run removes the virtual machine, unless E2E_KEEP=1: then e2e-vm keeps it to be looked at, and prints how
 # to reach it and how to remove it.
@@ -25,7 +26,7 @@
 #  2. It removes what earlier runs left in the cluster, if the cluster exists: see hack/e2e/reset.sh.
 #  3. It reuses the cluster, or creates it when it is missing or differs from the pinned versions, and loads the
 #     operator image built from this checkout: see hack/e2e/cluster.sh.
-#  4. It runs the steps of the e2e job of .github/workflows/main.yaml in the same order.
+#  4. It runs every group of end-to-end tests of hack/e2e/shards on the cluster, as in step 2 above.
 #
 # There, a failed run leaves the cluster as it is, to be looked at, and the next run resets it. The kubeconfig of the
 # cluster is kept in a file of its own, so the current context of ~/.kube/config is neither used nor changed. To look
@@ -141,8 +142,8 @@ if [ -z "${E2E_VM_RUN:-}" ]; then
   fi
 fi
 step "Create or reuse a cluster with KubeVirt" hack/e2e/cluster.sh
-step "Install the operator" make e2e E2E_RUN='^TestInstall$'
-step "Run the tests of etcd clusters" make e2e E2E_RUN='^TestEtcd'
-step "Run the tests of control planes" make e2e E2E_RUN='^TestControlPlane$'
-step "Check what the operator did" make e2e E2E_RUN='^(TestMetricsAreNotExposed|TestNoTraces)$'
+groups=$(go run ./hack/testshard e2e-groups)
+for group in ${groups}; do
+  step "Run the end-to-end tests of the group ${group}" hack/e2e/group.sh "${group}"
+done
 report
