@@ -36,6 +36,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -708,5 +709,15 @@ func TestHealthSaysWhyAMemberIsNotHealthy(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, healthy)
 		assert.Empty(t, why)
+	})
+}
+
+func TestHealthCutsALongReasonOnTheBoundaryOfACharacter(t *testing.T) {
+	t.Run("[ETCD-115] a long reason of /health with characters of several bytes stays valid UTF-8", func(t *testing.T) {
+		address, tlsConfig := startAnsweringHealthServer(t, http.StatusServiceUnavailable,
+			`{"health":"false","reason":"x`+strings.Repeat("é", 300)+`"}`)
+		why := whyNotHealthy(t, address, tlsConfig)
+		assert.True(t, utf8.ValidString(why), "the reason %q is not valid UTF-8", why)
+		assert.Less(t, len(why), 300, "the reason is not cut")
 	})
 }
