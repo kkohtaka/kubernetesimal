@@ -37,6 +37,7 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -60,6 +61,10 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodeset"
+	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
+	"github.com/kkohtaka/kubernetesimal/controllers/workernode"
+	"github.com/kkohtaka/kubernetesimal/controllers/workernodedeployment"
+	"github.com/kkohtaka/kubernetesimal/controllers/workernodeset"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/managementaddress"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -290,6 +295,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")
 		return 1
 	}
+	if name, err := setupNodePoolControllers(mgr, provider); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", name)
+		return 1
+	}
 	//+kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
@@ -307,4 +316,44 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// setupNodePoolControllers starts the controllers of node pools: NodePool and its internal kinds. It returns the kind
+// of the controller that could not be created, and the error.
+func setupNodePoolControllers(mgr ctrl.Manager, provider trace.TracerProvider) (string, error) {
+	if err := (&nodepool.Reconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Tracer:   provider.Tracer("nodepool-controller"),
+		Recorder: mgr.GetEventRecorder("nodepool-controller"),
+	}).SetupWithManager(mgr); err != nil {
+		return "NodePool", err
+	}
+	if err := (&workernodedeployment.Reconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Tracer: provider.Tracer("workernodedeployment-reconciler"),
+	}).SetupWithManager(mgr); err != nil {
+		return "WorkerNodeDeployment", err
+	}
+	if err := (&workernodeset.Reconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Tracer: provider.Tracer("workernodeset-reconciler"),
+		Expectations: expectations.NewUIDTrackingControllerExpectations(
+			expectations.NewControllerExpectations(),
+		),
+	}).SetupWithManager(mgr); err != nil {
+		return "WorkerNodeSet", err
+	}
+	if err := (&workernode.Reconciler{
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		Tracer:          provider.Tracer("workernode-controller"),
+		CommandRunner:   ssh.NewRunner(),
+		WorkloadClients: workloadclient.New(),
+	}).SetupWithManager(mgr); err != nil {
+		return "WorkerNode", err
+	}
+	return "", nil
 }

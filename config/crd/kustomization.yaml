@@ -7,6 +7,10 @@ resources:
 - bases/kubernetesimal.kkohtaka.org_etcdnodesets.yaml
 - bases/kubernetesimal.kkohtaka.org_etcdnodedeployments.yaml
 - bases/kubernetesimal.kkohtaka.org_controlplanes.yaml
+- bases/kubernetesimal.kkohtaka.org_nodepools.yaml
+- bases/kubernetesimal.kkohtaka.org_workernodedeployments.yaml
+- bases/kubernetesimal.kkohtaka.org_workernodesets.yaml
+- bases/kubernetesimal.kkohtaka.org_workernodes.yaml
 #+kubebuilder:scaffold:crdkustomizeresource
 
 # the following config is for teaching kustomize how to do kustomization for CRDs.

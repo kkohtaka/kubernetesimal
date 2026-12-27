@@ -61,6 +61,12 @@ type Reconciler struct {
 	Expectations *expectations.UIDTrackingControllerExpectations
 }
 
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodesets,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodesets/status,verbs=get;update;patch
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodesets/finalizers,verbs=update
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodes,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=workernodedeployments,verbs=get;list;watch
+
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx).WithValues("workernodeset", req.NamespacedName)
 	ctx = log.IntoContext(ctx, logger)
