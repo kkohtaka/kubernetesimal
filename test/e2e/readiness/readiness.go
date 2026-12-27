@@ -29,7 +29,13 @@ SOFTWARE.
 // that. While a member is replaced, the operator may make a new member ready and remove an old one between those two
 // requests. The test then counts the new member as not ready, because the list it read had no client URL for it yet,
 // and the old member as not ready, because it has already stopped, although no moment had that few ready members.
+//
+// It also decides whether such an observation is the moment without a leader that ETCD-061 allows, while the members
+// elect a new leader after the operator removed the old one.
 package readiness
+
+// NoLeader is the reason with which the health check of etcd answers while the member knows no leader.
+const NoLeader = "RAFT NO LEADER"
 
 // Member is one member of a member list, with what it answered when it was asked whether it is ready.
 type Member struct {
@@ -40,6 +46,11 @@ type Member struct {
 	Started bool
 	// Ready is whether the member answered that it is healthy. It is false for a member that was not asked.
 	Ready bool
+	// Leaderless is whether the member answered that it is not healthy because it has no leader, with NoLeader.
+	Leaderless bool
+	// Recovered is whether a Leaderless member answered that it is healthy when it was asked again, two seconds after
+	// it answered that it has no leader.
+	Recovered bool
 }
 
 // ToAskAgain returns the IDs of the members of the second member list, later, that had not started in the first
@@ -96,4 +107,41 @@ func OutOfDate(replicas int, earlier, later []Member) bool {
 		}
 	}
 	return ready >= replicas
+}
+
+// LeaderChange reports whether an observation that OutOfDate counts is the election of a new leader that follows the
+// removal of the old leader, which ETCD-061 allows, and should not count either. earlier and later are as OutOfDate
+// takes them, and formerLeader is the ID of the leader that the members named before the observation, or empty if
+// none was named.
+//
+// The observation is the election of a new leader only if all of these hold:
+//
+//   - At least one member of earlier answered that it has no leader.
+//   - The former leader is known, and has left later: it was removed.
+//   - Every member of earlier that answered that it has no leader either was healthy when it was asked again, or has
+//     left later as well, as the old leader does when it answers while it hands the leadership over.
+//   - OutOfDate holds when the members that were healthy when they were asked again count as ready. So every other
+//     member that had started and was not ready has left later, and enough members are ready.
+//
+// In any other case, the observation counts as fewer than replicas ready members, as it does when later is nil
+// because it could not be read.
+func LeaderChange(replicas int, earlier, later []Member, formerLeader string) bool {
+	if later == nil || formerLeader == "" {
+		return false
+	}
+	for _, m := range later {
+		if m.ID == formerLeader {
+			return false
+		}
+	}
+	leaderless := false
+	counted := make([]Member, len(earlier))
+	for i, m := range earlier {
+		counted[i] = m
+		if m.Leaderless {
+			leaderless = true
+			counted[i].Ready = m.Recovered
+		}
+	}
+	return leaderless && OutOfDate(replicas, counted, later)
 }
