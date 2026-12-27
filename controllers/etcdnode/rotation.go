@@ -157,6 +157,12 @@ func (r *Reconciler) rotateMemberCertificates(
 		if !pki.IsDue(presented, validity, now) {
 			return status, newWaitForDueError(pki.DueAt(presented, validity))
 		}
+		if serial := presented.SerialNumber.Text(16); status.InstalledCertificateSerial != serial {
+			// The status records the certificate that etcdadm installed before the Secret exists, so that an
+			// installation that fails is tried again rather than taken for done (ETCD-193).
+			status.InstalledCertificateSerial = serial
+			return status, errors.NewRequeueError("recording the certificate of an etcdadm member before replacing it")
+		}
 		created, err := createMemberCertificates(ctx, r.Client, r.Scheme, obj, spec, address, r.KeySize, validity)
 		if err != nil {
 			return status, fmt.Errorf("unable to replace the certificates of an etcd member: %w", err)
