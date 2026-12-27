@@ -1,7 +1,7 @@
 # Roadmap
 
 Kubernetesimal builds Kubernetes clusters on top of Kubernetes, using KubeVirt virtual machines. Today it manages
-etcd clusters only. This roadmap takes it from there to a complete, conformant cluster created from a single
+etcd clusters and control planes. This roadmap takes it from there to a complete, conformant cluster created from a single
 resource, and then to the final goal ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)): a cluster that
 hosts KubeVirt and kubernetesimal itself and manages its own etcd, control plane, and nodes.
 
