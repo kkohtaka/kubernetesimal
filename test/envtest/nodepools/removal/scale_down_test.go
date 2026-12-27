@@ -224,4 +224,60 @@ var _ = Describe("Scaling a node pool down", func() {
 		Consistently(nptest.MachineNames(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(Equal([]string{newer}))
 		Expect(nptest.BootSources(ctx, pool)).To(HaveKeyWithValue(newer, HaveField("ContainerDisk", nptest.OtherImage)))
 	})
+
+	It("[NP-092] removes an old node before the new node that was created last when every node is ready", func() {
+		pool, olds := nptest.ReadyPool(ctx, namespace, 2)
+		releases := map[string]func(){}
+		for _, old := range olds {
+			releases[old] = nptest.HoldMachine(ctx, namespace, old)
+		}
+
+		// The replacement creates a new node, and once it is ready, starts to remove an old one, which is held, and
+		// creates a second new node meanwhile.
+		nptest.ChangePool(ctx, pool, func(p *kubernetesimalv1alpha1.NodePool) {
+			p.Spec.BootImage = nptest.ContainerDisk(nptest.OtherImage)
+		})
+		newer := nptest.WaitForNewMachine(ctx, pool, 3, olds...)
+		releases[newer] = nptest.HoldMachine(ctx, namespace, newer)
+		time.Sleep(creationGap)
+		nptest.MarkReady(ctx, newer)
+		var removed, old string
+		Eventually(func(g Gomega) {
+			removed, old = "", ""
+			for _, name := range olds {
+				state, err := nptest.MachineState(ctx, namespace, name)()
+				g.Expect(err).NotTo(HaveOccurred())
+				if state == nptest.MachineDeleting {
+					removed = name
+				} else {
+					old = name
+				}
+			}
+			g.Expect(removed).NotTo(BeEmpty())
+			g.Expect(old).NotTo(BeEmpty())
+		}, nptest.Within, harness.Interval).Should(Succeed())
+		newest := nptest.WaitForNewMachine(ctx, pool, 4, olds[0], olds[1], newer)
+		releases[newest] = nptest.HoldMachine(ctx, namespace, newest)
+		nptest.MarkReady(ctx, newest)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(nptest.HaveCounts(3, 3))
+
+		// With one node desired, the pool may have two while an old node is left. Of the three nodes, all of them
+		// ready, the old one goes first, although both new ones were created after it, and then the new node that
+		// was created last.
+		nptest.Scale(ctx, pool, 1)
+		releases[removed]()
+		Eventually(nptest.MachineState(ctx, namespace, removed), nptest.Within, harness.Interval).
+			Should(Equal(nptest.MachineGone))
+		expectRemovedAlone(pool, old, newer, newest)
+		releases[old]()
+		Eventually(nptest.MachineState(ctx, namespace, old), nptest.Within, harness.Interval).
+			Should(Equal(nptest.MachineGone))
+		expectRemovedAlone(pool, newest, newer)
+		releases[newest]()
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+			nptest.HaveCounts(1, 1),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
+		))
+		Expect(nptest.MachineNames(ctx, pool)()).To(Equal([]string{newer}))
+	})
 })
