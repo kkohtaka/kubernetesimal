@@ -48,8 +48,8 @@ import (
 
 // These specs claim NP-130 to NP-134, objects with expected names that the operator does not own. Each spec creates
 // an object under a name that the operator is going to use, before the operator does, and without the owner
-// reference that the operator would set. The removal of a node in NP-134 is a change of spec.replicas; the deletion of
-// a node pool comes with issue #528.
+// reference that the operator would set. The removal of a node in NP-134 is a change of spec.replicas. The specs of
+// the package deletion check in addition that the deletion of a node pool removes the objects that the operator owns.
 
 // foreignLabel marks the objects that the specs create in the way of the operator.
 const foreignLabel = "test.kubernetesimal.kkohtaka.org/foreign"
