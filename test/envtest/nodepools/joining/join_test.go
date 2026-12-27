@@ -352,7 +352,8 @@ var _ = Describe("Joining a node", func() {
 			node, err := nptest.WorkerNode(ctx, namespace, names[0])()
 			return node.Status.BootstrapTokenID, err
 		}, harness.Timeout, harness.Interval).Should(BeEmpty())
-		Expect(nptest.PoolStatus(ctx, pool)()).To(nptest.HaveCounts(1, 1))
+		// The pool counts the ready node in a write of its own, after the one of the WorkerNode above.
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(nptest.HaveCounts(1, 1))
 	})
 
 	It("[NP-081] does not join a node that has passed its check while the control plane is not available, and joins "+
