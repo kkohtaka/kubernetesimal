@@ -137,9 +137,8 @@ All hold:
   virtual machine or in a cloud-init Secret` of `TestEtcdOneMember` and of `TestEtcdThreeMembers` in
   `test/e2e/etcd_test.go` searches every virtual machine and its cloud-init Secret for the key. An etcdadm member of a
   cluster created before the upgrade is the exception named above.
-- The subtest `[ETCD-174] ... comes back with its data, and the member list keeps its identifier` of
-  `TestEtcdOneMember` and of `TestEtcdThreeMembers` in `test/e2e/etcd_test.go` deletes the virtual machine of a
-  member, and reads a key that was written before from the member once it is back.
+- The subtests `[ETCD-174]` of `TestEtcdOneMember` and of `TestEtcdThreeMembers` in `test/e2e/etcd_test.go` delete
+  the virtual machine of a member, and read a key that was written before from the member once it is back.
 - `.golangci.yml` enables gosec without excluding any of its rules, and `make lint` reports no issue. The four
   `//nolint:gosec` comments are in test code and each gives its reason. No code turns off the verification of TLS
   certificates or of SSH host keys.
