@@ -410,7 +410,9 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
 - **NP-121**: The condition `Ready` of the `NodePool` object is `False` while one of the reasons of the table below
   applies, with the first reason of the table that applies, also when every node is ready. When none of them applies,
   which means that the control plane is available, that no node is being removed, and that the number of nodes and
-  the number of ready nodes are both equal to the desired number, `Ready` is `True` with the reason `NodesReady`.
+  the number of ready nodes are both equal to the desired number, `Ready` is `True` with the reason `NodesReady`. While the
+  `NodePool` object is being deleted, the desired number is zero, so that the reason is `ScalingDown` and not
+  `ScalingUp` once all of its nodes are being removed.
 
   | Reason | When |
   |---|---|
@@ -594,6 +596,10 @@ The [plan](plan.md#order-of-work) gives the order in which issues #523 to #529 i
 NP-031 and NP-050 were revised on 2026-12-27 for issue #527, when the owner decided that a node that is being
 removed is not counted in the limit of NP-031, so that up to two virtual machines more than the desired number may
 exist while an old node is drained, and that the reason of `BootImageUpToDate` when it is `True` is `NodesUpToDate`.
+
+NP-121 was revised on 2026-12-27 for issue #527, when the owner decided that the desired number of a `NodePool`
+object that is being deleted is zero, so that `Ready` does not say `ScalingUp` while all of its nodes are being
+removed.
 
 ## Open questions
 
