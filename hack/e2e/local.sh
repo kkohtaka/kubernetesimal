@@ -16,7 +16,8 @@
 #     of the file, and last. CI runs each shard on a cluster of its own, between first and last.
 #
 # A failed run removes the virtual machine, unless E2E_KEEP=1: then e2e-vm keeps it to be looked at, and prints how
-# to reach it and how to remove it.
+# to reach it and how to remove it. Before that, the run keeps the log of the operator and the objects it manages in a
+# directory of this machine, under E2E_LOGS_DIR, and prints where.
 #
 # Without e2e-vm, set E2E_LOCAL_KIND=1 to run in a kind cluster of the machine's own Docker instead, which stays
 # between runs:
@@ -37,6 +38,8 @@
 # Environment:
 #   E2E_VM          the path of e2e-vm (default: e2e-vm on PATH)
 #   E2E_KEEP        1 to keep the virtual machine of a failed run
+#   E2E_LOGS_DIR    where a failed run keeps the log of the operator and the objects, in a directory of its own
+#                   (default: ~/.cache/kubernetesimal/e2e-logs)
 #   E2E_BOOT_IMAGE  the boot image of the etcd virtual machines: empty for the reference image, or fedora for the
 #                   second image, which the tests boot from as a containerDisk (see test/e2e/etcd_test.go)
 #   E2E_LOCAL_KIND  1 to use a kind cluster of the machine's own Docker instead of e2e-vm
@@ -116,6 +119,7 @@ step() {
   echo "=== ${name}"
   if ! "$@"; then
     summary+=("FAIL  ${name} ($((SECONDS - began))s)")
+    keep_logs
     report
     if [ -n "${E2E_VM_RUN:-}" ]; then
       if [ "${E2E_KEEP:-}" != 1 ]; then
@@ -127,6 +131,28 @@ step() {
     exit 1
   fi
   summary+=("PASS  ${name} ($((SECONDS - began))s)")
+}
+# keep_logs keeps what a failed run leaves to be looked at, since the virtual machine goes with the run: the log of the
+# operator, with the time of each line, including what a container logged before a restart, and the objects of the
+# operator and of KubeVirt, the Pods, and the events. It keeps no Secret, and leaves out any line of the log that looks
+# like a private key or a kubeconfig, which the operator must never log anyway.
+keep_logs() {
+  local dir pod
+  dir="${E2E_LOGS_DIR:-${HOME}/.cache/kubernetesimal/e2e-logs}/$(date -u +%Y%m%dT%H%M%SZ)-${E2E_VM_RUN:-${CLUSTER_NAME}}"
+  mkdir -p "${dir}" || return 0
+  for pod in $(kubectl -n kubernetesimal get pods -l control-plane=controller-manager \
+    -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
+    {
+      kubectl -n kubernetesimal logs "${pod}" --all-containers --timestamps --previous 2>/dev/null || true
+      kubectl -n kubernetesimal logs "${pod}" --all-containers --timestamps --tail=-1 2>&1 || true
+    } | grep -v -e 'PRIVATE KEY' -e 'client-key-data' -e 'client-certificate-data' \
+      >"${dir}/operator-${pod}.log" || true
+  done
+  kubectl get etcd,etcdnodedeployment,etcdnodeset,etcdnode,controlplane -A -o yaml >"${dir}/objects.yaml" 2>&1 || true
+  kubectl get vm,vmi -A -o yaml >"${dir}/virtual-machines.yaml" 2>&1 || true
+  kubectl get pods -A -o wide >"${dir}/pods.txt" 2>&1 || true
+  kubectl get events -A --sort-by=.lastTimestamp >"${dir}/events.txt" 2>&1 || true
+  echo "The log of the operator and the objects of the failed run are kept in ${dir}." >&2
 }
 report() {
   echo
