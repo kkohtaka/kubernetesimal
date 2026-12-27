@@ -23,7 +23,8 @@ virtual machines, and the etcd cluster that runs in them.
 
 - **The kinds `EtcdNodeDeployment`, `EtcdNodeSet`, and `EtcdNode`.** They are how the operator is built, not an
   interface for users. Nothing here promises how they behave, and they may change or disappear. Users create `Etcd`
-  objects only.
+  objects only. The one exception is the condition `Ready` of an `EtcdNode` (ETCD-115), which a user reads to find
+  out why a member is not ready.
 - **Installing the operator.** See the [installation specification](../install/spec.md).
 - **Everything under [Known limitations](#known-limitations).** Those are weaknesses that this specification
   deliberately leaves as they are. Some of them are the subject of later milestones or of the issues they link.
@@ -330,6 +331,16 @@ write fails, and when both parts write at the same time.
 - **ETCD-114**: `status.initialization.becameReady` is set to `true` when the condition `Ready` is `True` for the first
   time. Before that, it is absent. Once set, it is never cleared or set to `false`, also when `Ready` becomes `False`
   again and while the `Etcd` object is being deleted.
+- **ETCD-115**: Each member has an `EtcdNode` object, and while the member is not ready, the condition `Ready` of that
+  object is `False` with the reason `HealthCheckFailed` and a message that says why, whichever check found it: for
+  example that the connection to the member was refused, that the member did not answer in time, that `/health`
+  answered that the member has no leader, that the member is a learner, that a certificate was not accepted, or that
+  the member has not been set up in its current virtual machine. While the cause stays the same, the message stays
+  the same from one check to the next: it holds no port of the operator's end of a connection, no time, and nothing
+  else that differs between two checks that fail for the same cause. The message holds no private key, bootstrap
+  token, or kubeconfig. While the member is ready, the condition is `True` with the reason `HealthCheckSucceeded`.
+  `lastTransitionTime` changes only when the `status` of the condition changes, as ETCD-112 says for the conditions
+  of the `Etcd` kind.
 
 ### Changing the size
 
@@ -866,6 +877,10 @@ Secrets, and the certificates reach the virtual machines over SSH.
 ## Differences from the current behavior
 
 None. The code meets every requirement above, and each of them is claimed by a test that passes.
+
+ETCD-115 was added on 2026-12-28 for issue #627, when the owner decided that the condition `Ready` of a member that
+is not ready carries the reason in its message, together with the code that meets it. Until then, a failed health
+check left the message empty, and the reason was only in the log of the operator.
 
 ETCD-061 was revised on 2026-12-27 for issue #609, when the owner decided that the election of a new leader that
 follows the removal of the old leader may leave a remaining member not ready, as long as it is healthy again two
