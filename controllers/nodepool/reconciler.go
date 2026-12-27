@@ -217,7 +217,9 @@ func (r *Reconciler) doReconcile(
 	case keyPairConflict != "" || !claimFound:
 		replicas, hold = min(desired, intconv.ClampToInt32(counts.active)), true
 	}
-	if err := r.reconcileDeployment(ctx, pool, replicas, hold); err != nil {
+	// While the control plane is not available, the WorkerNodeDeployment is also paused: a rollout could otherwise
+	// add a node to the number of nodes that exist, which this controller would then count and set again.
+	if err := r.reconcileDeployment(ctx, pool, replicas, hold, cpState != ControlPlaneAvailable); err != nil {
 		return status, err
 	}
 
@@ -321,12 +323,12 @@ func (r *Reconciler) countNodes(ctx context.Context, pool *kubernetesimalv1alpha
 }
 
 // reconcileDeployment writes the WorkerNodeDeployment of a node pool, which has the name of the pool. While hold is
-// set, a WorkerNodeDeployment that exists keeps its template.
+// set, a WorkerNodeDeployment that exists keeps its template. While paused is set, it creates and removes no node.
 func (r *Reconciler) reconcileDeployment(
 	ctx context.Context,
 	pool *kubernetesimalv1alpha1.NodePool,
 	replicas int32,
-	hold bool,
+	hold, paused bool,
 ) error {
 	template := kubernetesimalv1alpha1.WorkerNodeTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{PoolLabel: pool.Name}},
@@ -348,6 +350,7 @@ func (r *Reconciler) reconcileDeployment(
 		k8s_object.WithOwner(pool, r.Scheme),
 		k8s_workernodedeployment.WithReplicas(replicas),
 		k8s_workernodedeployment.WithRevisionHistoryLimit(revisionHistoryLimit),
+		k8s_workernodedeployment.WithPaused(paused),
 	}
 	var existing kubernetesimalv1alpha1.WorkerNodeDeployment
 	err := r.Get(ctx, client.ObjectKeyFromObject(pool), &existing)

@@ -77,6 +77,18 @@ func WithRevisionHistoryLimit(limit int32) k8s_object.ObjectOption {
 	}
 }
 
+// WithPaused sets spec.paused of a WorkerNodeDeployment.
+func WithPaused(paused bool) k8s_object.ObjectOption {
+	return func(o runtime.Object) error {
+		deployment, ok := o.(*kubernetesimalv1alpha1.WorkerNodeDeployment)
+		if !ok {
+			return errors.New("not an instance of WorkerNodeDeployment")
+		}
+		deployment.Spec.Paused = paused
+		return nil
+	}
+}
+
 // Reconcile creates a WorkerNodeDeployment, or updates the one that exists with the options. One that exists is
 // changed only when owner controls it; otherwise it returns a NotOwnedError.
 func Reconcile(

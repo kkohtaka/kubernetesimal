@@ -96,7 +96,17 @@ func reconcileWorkerNodeSets(
 	if err != nil {
 		return nil, err
 	}
-	if err := stepRollout(ctx, c, *deployment.Spec.Replicas, newSet, oldSets, counts); err != nil {
+	if deployment.Spec.Paused {
+		// No WorkerNode object is created or removed. A WorkerNodeSet that would create one is lowered to the ones
+		// that it has.
+		for _, set := range allSets {
+			if count := counts[set.UID]; int(*set.Spec.Replicas) > count.active {
+				if err := scaleWorkerNodeSet(ctx, c, set, intconv.ClampToInt32(count.active)); err != nil {
+					return nil, err
+				}
+			}
+		}
+	} else if err := stepRollout(ctx, c, *deployment.Spec.Replicas, newSet, oldSets, counts); err != nil {
 		return nil, err
 	}
 

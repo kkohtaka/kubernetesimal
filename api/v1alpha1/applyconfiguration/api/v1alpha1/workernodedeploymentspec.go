@@ -38,6 +38,10 @@ type WorkerNodeDeploymentSpecApplyConfiguration struct {
 	// RevisionHistoryLimit is the number of old WorkerNodeSets without WorkerNode objects that are kept. Unset keeps
 	// all of them.
 	RevisionHistoryLimit *int32 `json:"revisionHistoryLimit,omitempty"`
+	// Paused stops the rollout: while it is set, no WorkerNode object is created or removed, and the replicas of each
+	// WorkerNodeSet are lowered to the WorkerNode objects that it has. The NodePool controller sets it while the
+	// control plane is not available (NP-070).
+	Paused *bool `json:"paused,omitempty"`
 }
 
 // WorkerNodeDeploymentSpecApplyConfiguration constructs a declarative configuration of the WorkerNodeDeploymentSpec type for use with
@@ -67,5 +71,13 @@ func (b *WorkerNodeDeploymentSpecApplyConfiguration) WithTemplate(value *WorkerN
 // If called multiple times, the RevisionHistoryLimit field is set to the value of the last call.
 func (b *WorkerNodeDeploymentSpecApplyConfiguration) WithRevisionHistoryLimit(value int32) *WorkerNodeDeploymentSpecApplyConfiguration {
 	b.RevisionHistoryLimit = &value
+	return b
+}
+
+// WithPaused sets the Paused field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Paused field is set to the value of the last call.
+func (b *WorkerNodeDeploymentSpecApplyConfiguration) WithPaused(value bool) *WorkerNodeDeploymentSpecApplyConfiguration {
+	b.Paused = &value
 	return b
 }
