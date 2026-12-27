@@ -26,6 +26,7 @@ package deletion
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -172,8 +173,8 @@ var _ = Describe("Deleting a node pool", func() {
 		Expect(leftovers(ctx, pool)()).To(BeEmpty())
 	})
 
-	It("[NP-111] deletes the virtual machines without a drain while the control plane is not available, and leaves "+
-		"the Node objects and the bootstrap tokens", func() {
+	It("[NP-111] deletes the virtual machines without a drain while the control plane is not available, its API "+
+		"server and its virtual machines do not answer, and leaves the Node objects and the bootstrap tokens", func() {
 		nptest.AvailableControlPlane(ctx, namespace)
 		pool := nptest.NewPool(ctx, namespace, 2, nptest.ContainerDisk(nptest.NodeImage))
 		names := nptest.WaitForMachines(ctx, pool, 2)
@@ -186,6 +187,9 @@ var _ = Describe("Deleting a node pool", func() {
 
 		nptest.MakeUnavailable(ctx, namespace)
 		writes := len(nptest.WritesFor(namespace))
+		// Neither the API server of the workload cluster nor the virtual machines answer any longer.
+		harness.WorkloadClusters.Fail(errors.New("the API server does not answer"))
+		harness.Machines.Hang(func(harness.CommandCall) bool { return true })
 		deletePool(ctx, pool)
 
 		Eventually(poolExists(ctx, pool), nptest.Within, harness.Interval).Should(BeFalse())
