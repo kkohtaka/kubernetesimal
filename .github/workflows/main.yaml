@@ -182,7 +182,7 @@ jobs:
       fail-fast: false
       matrix:
         # The shards of hack/e2e/shards. The job "Run end-to-end tests" fails when one of them is missing here.
-        shard: [etcd-one, etcd-three, controlplane]
+        shard: [etcd-one, etcd-three, controlplane, controlplane-rotation]
 
     env:
       SHARD: ${{ matrix.shard }}
