@@ -257,9 +257,8 @@ func countReady(p clientPod, etcd string, members []listedMember, clientSecret s
 		script.WriteString(curlCommand(fmt.Sprintf("HEALTH %d", i), health, clientSecret))
 		// curlCommand leaves the answer in response. The member is asked again in the background, so that the
 		// other members are asked meanwhile, and the script waits for it at its end.
-		fmt.Fprintf(&script, "case \"${response}\" in *'%s'*) (sleep %d; %s) & ;; esac\n", readiness.NoLeader,
-			int(leaderAgainDelay/time.Second), strings.TrimSuffix(curlCommand(fmt.Sprintf("AGAIN %d", i), health,
-				clientSecret), "\n"))
+		script.WriteString(readiness.AskAgainIfLeaderless(leaderAgainDelay,
+			strings.TrimSuffix(curlCommand(fmt.Sprintf("AGAIN %d", i), health, clientSecret), "\n")))
 		script.WriteString(curlPostCommand(fmt.Sprintf("STATUS %d", i),
 			memberTarget(etcd, m.Name, hosts[i], "/v3/maintenance/status"), clientSecret, "{}"))
 	}
@@ -288,7 +287,7 @@ func countReady(p clientPod, etcd string, members []listedMember, clientSecret s
 			continue
 		}
 		ok, response, _ := findResponse(out, fmt.Sprintf("HEALTH %d", i))
-		healthy, reason := healthOf(ok, response)
+		healthy, reason := readiness.ParseHealth(ok, response)
 		if healthy {
 			r.ready++
 			r.healthy[i] = true
@@ -300,7 +299,7 @@ func countReady(p clientPod, etcd string, members []listedMember, clientSecret s
 			if !found {
 				again = "nothing"
 			}
-			r.recovered[i], _ = healthOf(ok, again)
+			r.recovered[i], _ = readiness.ParseHealth(ok, again)
 			answer += fmt.Sprintf(", answered %q when it was asked again %s later", again, leaderAgainDelay)
 		}
 		leader, term := "unknown", "unknown"
@@ -323,19 +322,6 @@ func countReady(p clientPod, etcd string, members []listedMember, clientSecret s
 			leader, term))
 	}
 	return r, nil
-}
-
-// healthOf reports whether a response to a health check says that the member is healthy, and the reason it gives if it
-// does not. ok is whether the request succeeded.
-func healthOf(ok bool, response string) (bool, string) {
-	var health struct {
-		Health string `json:"health"`
-		Reason string `json:"reason"`
-	}
-	if !ok || json.Unmarshal([]byte(response), &health) != nil {
-		return false, ""
-	}
-	return health.Health == "true", health.Reason
 }
 
 // change says what the members of a cluster are being changed to.
@@ -652,9 +638,6 @@ func (f *changeFollower) checkReadiness(o observation, members []listedMember, l
 		return
 	}
 	dip += "; " + again
-	for i := range earlier {
-		earlier[i].Leaderless, earlier[i].Recovered = r.leaderless[i], r.recovered[i]
-	}
 	if readiness.LeaderChange(replicas, earlier, later, formerLeader) {
 		f.record.leaderChanges++
 		f.t.Logf("not recorded, because it was the election of a new leader after the removal of the leader %s, "+
@@ -769,7 +752,13 @@ func (f *changeFollower) outOfDate(members []listedMember, r memberReadiness) (
 ) {
 	earlier := make([]readiness.Member, len(members))
 	for i, m := range members {
-		earlier[i] = readiness.Member{ID: m.ID, Started: clientHost(m) != "", Ready: r.healthy[i]}
+		earlier[i] = readiness.Member{
+			ID:         m.ID,
+			Started:    clientHost(m) != "",
+			Ready:      r.healthy[i],
+			Leaderless: r.leaderless[i],
+			Recovered:  r.recovered[i],
+		}
 	}
 	listAsked := time.Now()
 	listed, err := readMemberList(f.pod, f.name, f.clientSecret)

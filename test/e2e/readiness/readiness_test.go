@@ -25,8 +25,11 @@ SOFTWARE.
 package readiness
 
 import (
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // The members of the cluster in the failure of issue #432: two members that stay, the member that is being removed,
@@ -238,6 +241,90 @@ func TestLeaderChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := LeaderChange(3, tc.earlier, tc.later, tc.formerLeader); got != tc.want {
 				t.Errorf("LeaderChange() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ok          bool
+		response    string
+		wantHealthy bool
+		wantReason  string
+	}{
+		{name: "healthy", ok: true, response: `{"health":"true","reason":""}`, wantHealthy: true},
+		{
+			name: "no leader, as in issue #609", ok: true, response: `{"health":"false","reason":"RAFT NO LEADER"}`,
+			wantReason: NoLeader,
+		},
+		{
+			name: "another reason, as in issue #367", ok: true,
+			response:   `{"health":"false","reason":"RANGE ERROR:etcdserver: leader changed"}`,
+			wantReason: "RANGE ERROR:etcdserver: leader changed",
+		},
+		{name: "a failed request", response: "curl: (7) Failed to connect"},
+		{name: "a failed request whose output looks like an answer", response: `{"health":"true"}`},
+		{name: "not an answer of the health check", ok: true, response: "curl: (56) OpenSSL SSL_read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			healthy, reason := ParseHealth(tc.ok, tc.response)
+			if healthy != tc.wantHealthy || reason != tc.wantReason {
+				t.Errorf("ParseHealth() = %v, %q, want %v, %q", healthy, reason, tc.wantHealthy, tc.wantReason)
+			}
+		})
+	}
+}
+
+// TestAskAgainIfLeaderless runs the line of AskAgainIfLeaderless with sh, after a line that sets response as the
+// requests of the end-to-end tests do, and before another line and the wait at the end of their script.
+func TestAskAgainIfLeaderless(t *testing.T) {
+	const delay = 1500 * time.Millisecond
+	if line := AskAgainIfLeaderless(delay, "echo AGAIN"); !strings.Contains(line, "sleep 1;") {
+		t.Errorf("AskAgainIfLeaderless() = %q, want the delay rounded down to sleep 1", line)
+	}
+	for _, tc := range []struct {
+		name     string
+		response string
+		want     string
+	}{
+		{
+			name:     "no leader: asked again in the background, after the delay",
+			response: `{"health":"false","reason":"RAFT NO LEADER"}`,
+			want:     "NEXT\nAGAIN\n",
+		},
+		{name: "healthy: not asked again", response: `{"health":"true","reason":""}`, want: "NEXT\n"},
+		{
+			name:     "another reason: not asked again",
+			response: `{"health":"false","reason":"RANGE ERROR:etcdserver: leader changed"}`,
+			want:     "NEXT\n",
+		},
+		{
+			name:     "a failed request that names the reason elsewhere: not asked again",
+			response: "curl: (56) RAFT NO LEADER",
+			want:     "NEXT\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "response=$(printf '%s' '" + tc.response + "')\n" + AskAgainIfLeaderless(delay, "echo AGAIN") +
+				"echo NEXT\nwait\n"
+			start := time.Now()
+			// sh reads the script from its standard input.
+			sh := exec.Command("sh")
+			sh.Stdin = strings.NewReader(script)
+			out, err := sh.CombinedOutput()
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("the script failed: %v\n%s\n%s", err, script, out)
+			}
+			if string(out) != tc.want {
+				t.Errorf("the script printed %q, want %q\n%s", out, tc.want, script)
+			}
+			if asked := strings.Contains(tc.want, "AGAIN"); asked && elapsed < time.Second {
+				t.Errorf("the member was asked again after %v, before the delay of one second", elapsed)
+			} else if !asked && elapsed >= time.Second {
+				t.Errorf("the script took %v without asking again", elapsed)
 			}
 		})
 	}

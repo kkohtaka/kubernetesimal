@@ -34,8 +34,37 @@ SOFTWARE.
 // elect a new leader after the operator removed the old one.
 package readiness
 
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
 // NoLeader is the reason with which the health check of etcd answers while the member knows no leader.
 const NoLeader = "RAFT NO LEADER"
+
+// ParseHealth reports whether a response to the health check of etcd says that the member is healthy, and the reason
+// that it gives if it does not. ok is whether the request succeeded. A response that is not an answer of the health
+// check is not healthy, with no reason.
+func ParseHealth(ok bool, response string) (healthy bool, reason string) {
+	var health struct {
+		Health string `json:"health"`
+		Reason string `json:"reason"`
+	}
+	if !ok || json.Unmarshal([]byte(response), &health) != nil {
+		return false, ""
+	}
+	return health.Health == "true", health.Reason
+}
+
+// AskAgainIfLeaderless returns a line of shell that runs the command again, in the background, delay after the line
+// runs, if the shell variable response holds an answer of the health check with NoLeader. delay is rounded down to
+// whole seconds, which is what sleep takes everywhere. The script that runs the line has to wait for the command at
+// its end.
+func AskAgainIfLeaderless(delay time.Duration, again string) string {
+	return fmt.Sprintf("case \"${response}\" in *'\"reason\":\"%s\"'*) (sleep %d; %s) & ;; esac\n", NoLeader,
+		int(delay/time.Second), again)
+}
 
 // Member is one member of a member list, with what it answered when it was asked whether it is ready.
 type Member struct {
