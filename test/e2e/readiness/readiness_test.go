@@ -144,3 +144,101 @@ func TestOutOfDate(t *testing.T) {
 		})
 	}
 }
+
+// The members of the cluster in the failure of issue #609, by the IDs that they have there: the member that won the
+// election, which answered that it has no leader, another remaining member, the old leader that is being removed,
+// and the new member, which had started and was ready.
+var (
+	winnerLeaderless = Member{ID: "rkhrt", Started: true, Leaderless: true}
+	// winnerRecovered is the member that won, after it answered that it is healthy when it was asked again.
+	winnerRecovered = Member{ID: "rkhrt", Started: true, Leaderless: true, Recovered: true}
+	stays           = Member{ID: "v9xgd", Started: true, Ready: true}
+	// oldLeaderGone is the old leader, which no longer answered.
+	oldLeaderGone = Member{ID: "9w6rr", Started: true}
+	newMember     = Member{ID: "7zps5", Started: true, Ready: true}
+	// The member list that was read again, after the old leader left it.
+	afterRemoval = []Member{{ID: "rkhrt", Started: true}, {ID: "v9xgd", Started: true}, {ID: "7zps5", Started: true}}
+)
+
+func TestLeaderChange(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		earlier, later []Member
+		formerLeader   string
+		want           bool
+	}{
+		{
+			name: "the failure of issue #609: a remaining member had no leader while the old leader was removed, and " +
+				"was healthy when it was asked again",
+			earlier:      []Member{winnerRecovered, stays, oldLeaderGone, newMember},
+			later:        afterRemoval,
+			formerLeader: "9w6rr",
+			want:         true,
+		},
+		{
+			name:         "the member that had no leader was not healthy when it was asked again",
+			earlier:      []Member{winnerLeaderless, stays, oldLeaderGone, newMember},
+			later:        afterRemoval,
+			formerLeader: "9w6rr",
+		},
+		{
+			name: "a remaining member answered another error, as after the leader left in issue #367",
+			earlier: []Member{
+				winnerRecovered, {ID: "v9xgd", Started: true}, oldLeaderGone, newMember,
+			},
+			later:        afterRemoval,
+			formerLeader: "9w6rr",
+		},
+		{
+			name:         "too few members are ready besides those that had no leader",
+			earlier:      []Member{winnerRecovered, stays, oldLeaderGone, {ID: "7zps5"}},
+			later:        []Member{{ID: "rkhrt", Started: true}, {ID: "v9xgd", Started: true}, {ID: "7zps5"}},
+			formerLeader: "9w6rr",
+		},
+		{
+			name:    "the old leader, which no longer answers, is still in the member list",
+			earlier: []Member{winnerRecovered, stays, oldLeaderGone, newMember},
+			later: []Member{
+				{ID: "rkhrt", Started: true}, {ID: "v9xgd", Started: true}, {ID: "9w6rr", Started: true},
+				{ID: "7zps5", Started: true},
+			},
+			formerLeader: "9w6rr",
+		},
+		{
+			name:         "the leader that the members named before is still in the member list",
+			earlier:      []Member{winnerRecovered, stays, oldLeaderGone, newMember},
+			later:        afterRemoval,
+			formerLeader: "v9xgd",
+		},
+		{
+			name:    "no leader was named before",
+			earlier: []Member{winnerRecovered, stays, oldLeaderGone, newMember},
+			later:   afterRemoval,
+		},
+		{
+			name: "the old leader itself had no leader while it handed the leadership over, and has left the " +
+				"member list since",
+			earlier:      []Member{winnerRecovered, stays, {ID: "9w6rr", Started: true, Leaderless: true}, newMember},
+			later:        afterRemoval,
+			formerLeader: "9w6rr",
+			want:         true,
+		},
+		{
+			name:         "no member answered that it has no leader",
+			earlier:      []Member{{ID: "rkhrt", Started: true}, stays, oldLeaderGone, newMember},
+			later:        afterRemoval,
+			formerLeader: "9w6rr",
+		},
+		{
+			name:         "the member list cannot be read again",
+			earlier:      []Member{winnerRecovered, stays, oldLeaderGone, newMember},
+			formerLeader: "9w6rr",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := LeaderChange(3, tc.earlier, tc.later, tc.formerLeader); got != tc.want {
+				t.Errorf("LeaderChange() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
