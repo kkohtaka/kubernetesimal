@@ -437,3 +437,40 @@ func SetUp(ctx context.Context) string {
 	})
 	return harness.NewNamespace(ctx)
 }
+
+// HoldFinalizer is a finalizer of the tests that keeps an object that is being deleted, as KubeVirt keeps a
+// VirtualMachineInstance until its virtual machine has stopped.
+const HoldFinalizer = "test.kubernetesimal.kkohtaka.org/hold"
+
+// BootSources returns the boot images of the VirtualMachineInstances of the nodes of a NodePool object, by name, and
+// an error unless each of them boots from exactly one image, as harness.BootSourceOf says. The virtual machines of the
+// etcd members of the namespace are left out.
+func BootSources(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) (map[string]harness.BootSource, error) {
+	found, err := Machines(ctx, pool)()
+	if err != nil {
+		return nil, err
+	}
+	sources := map[string]harness.BootSource{}
+	for name, vmi := range found {
+		source, err := harness.BootSourceOf(vmi)
+		if err != nil {
+			return nil, fmt.Errorf("virtual machine %q: %w", name, err)
+		}
+		sources[name] = source
+	}
+	return sources, nil
+}
+
+// WritesFor returns the requests that write which the operator made for the workload cluster of the control plane of
+// a namespace.
+func WritesFor(namespace string) []harness.WorkloadCall {
+	var writes []harness.WorkloadCall
+	for _, call := range harness.WorkloadClusters.CallsFor(namespace, ControlPlaneName) {
+		switch call.Request {
+		case "Create", "Update", "Patch", "Apply", "Delete", "DeleteAllOf",
+			"SubResourceCreate", "SubResourceUpdate", "SubResourcePatch", "SubResourceApply":
+			writes = append(writes, call)
+		}
+	}
+	return writes
+}

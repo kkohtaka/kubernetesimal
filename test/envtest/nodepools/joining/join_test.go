@@ -373,7 +373,7 @@ var _ = Describe("Joining a node", func() {
 		}, nptest.Within, harness.Interval).Should(HaveField("Status", metav1.ConditionTrue))
 		nodeCreates := func() int {
 			n := 0
-			for _, write := range writesFor(namespace) {
+			for _, write := range nptest.WritesFor(namespace) {
 				if write.Caller == harness.WorkerNodeCaller && write.Request == "Create" {
 					n++
 				}
@@ -428,8 +428,9 @@ var _ = Describe("Joining a node", func() {
 		))
 	})
 
-	It("[NP-089] writes into the workload cluster only the bootstrap tokens of its nodes, under a field manager of "+
-		"its own", func() {
+	It("[NP-089] writes into the workload cluster only the bootstrap tokens of its nodes, the cordon and the "+
+		"deletion of the Node of a node that it removes, and the evictions of the Pods on it, under a field manager "+
+		"of its own", func() {
 		pool, names, recorded := joiningPool(2, fakeimage.Good(harness.ControlPlaneVersion), true)
 		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(nptest.HaveCounts(2, 2))
 		for _, name := range names {
@@ -439,26 +440,76 @@ var _ = Describe("Joining a node", func() {
 			}, nptest.Within, harness.Interval).Should(BeEmpty())
 		}
 
+		// A scale-down drains one of the nodes and removes it. Each node has a Pod, and is held while its virtual
+		// machine is being deleted, so that the Node of the removed one can be read after its drain.
+		nptest.WorkloadNamespace(ctx, namespace)
+		releases := map[string]func(){}
+		for _, name := range names {
+			nptest.PodOn(ctx, namespace, "pod-"+name, name, nptest.ReplicaSetPod)
+			releases[name] = nptest.HoldMachine(ctx, namespace, name)
+		}
+		nptest.Scale(ctx, pool, 1)
+		var removed, kept string
+		Eventually(func(g Gomega) {
+			removed, kept = "", ""
+			for _, name := range names {
+				node, err := nptest.NodeObject(ctx, name)()
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(node).NotTo(BeNil())
+				if node.Spec.Unschedulable {
+					removed = name
+				} else {
+					kept = name
+				}
+			}
+			g.Expect(removed).NotTo(BeEmpty(), "no Node is marked unschedulable")
+			g.Expect(kept).NotTo(BeEmpty(), "every Node is marked unschedulable")
+		}, nptest.Within, harness.Interval).Should(Succeed())
+		Eventually(nptest.PodState(ctx, namespace, "pod-"+removed), nptest.Within, harness.Interval).Should(nptest.BeEvicted())
+		nptest.RemovePod(ctx, namespace, "pod-"+removed)
+		Eventually(nptest.MachineState(ctx, namespace, removed), nptest.Within, harness.Interval).Should(Equal(nptest.MachineDeleting))
+		// The cordon was written under the field manager of the nodes.
+		cordoned, err := nptest.NodeObject(ctx, removed)()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cordoned).NotTo(BeNil())
+		Expect(cordoned.ManagedFields).To(ContainElement(SatisfyAll(
+			HaveField("Manager", nodeFieldManager),
+			HaveField("FieldsV1.Raw", WithTransform(func(raw []byte) string { return string(raw) },
+				ContainSubstring(`"f:unschedulable"`))),
+		)))
+		releases[removed]()
+		Eventually(nptest.NodeObject(ctx, removed), nptest.Within, harness.Interval).Should(BeNil())
+		Eventually(nptest.WorkerNodeExists(ctx, namespace, removed), nptest.Within, harness.Interval).Should(BeFalse())
+
 		// Every write of the controller of the nodes, of any kind and under any field manager, is the creation or the
-		// deletion of a bootstrap token Secret of a node of the pool. The other writes into this workload cluster are
-		// those of reconciling the ControlPlane object.
+		// deletion of a bootstrap token Secret of a node of the pool, the cordon or the deletion of the Node of the
+		// removed node, or the eviction of the Pod on it. The other writes into this workload cluster are those of
+		// reconciling the ControlPlane object.
 		var tokens []string
 		for _, name := range names {
 			for _, run := range recorded.of(name) {
 				tokens = append(tokens, harness.WorkloadObjectName("Secret", "kube-system", tokenSecretName(run.tokenID())))
 			}
 		}
-		var nodeWrites []harness.WorkloadCall
-		for _, write := range writesFor(namespace) {
-			if write.Caller == harness.WorkerNodeCaller {
-				nodeWrites = append(nodeWrites, write)
+		removedNode := harness.WorkloadObjectName("Node", "", removed)
+		nodeWrites := nptest.NodeWritesFor(namespace)
+		Expect(nodeWrites).NotTo(BeEmpty())
+		var drainWrites []string
+		for _, write := range nodeWrites {
+			switch {
+			case write.Request == "Create" && slices.Contains(tokens, write.Object):
+			case write.Request == "Delete" && slices.Contains(tokens, write.Object):
+			case write.Request == "Patch" && write.Object == removedNode,
+				write.Request == "Delete" && write.Object == removedNode,
+				write.Request == "SubResourceCreate" && write.Object == nptest.EvictionOf(namespace, "pod-"+removed):
+				drainWrites = append(drainWrites, write.Request)
+			default:
+				Fail(fmt.Sprintf("the node controller wrote %s with %s", write.Object, write.Request))
 			}
 		}
-		Expect(nodeWrites).NotTo(BeEmpty())
-		for _, write := range nodeWrites {
-			Expect(write.Request).To(BeElementOf("Create", "Delete"), "the node controller wrote %s", write.Object)
-			Expect(tokens).To(ContainElement(write.Object), "the node controller wrote %s", write.Object)
-		}
+		Expect(drainWrites).To(ContainElements("Patch", "SubResourceCreate", "Delete"))
+		Expect(nptest.NodeObject(ctx, kept)()).To(nptest.BeSchedulable())
+		Expect(nptest.PodState(ctx, namespace, "pod-"+kept)()).To(nptest.BeUntouched())
 
 		// The tokens were written under a field manager of their own, not the one of reconciling a ControlPlane.
 		for _, name := range names {
@@ -470,11 +521,13 @@ var _ = Describe("Joining a node", func() {
 			}
 			Expect(managers).To(ConsistOf(nodeFieldManager))
 		}
-		// No other object of the workload cluster carries the field manager of the nodes, and no bootstrap token
-		// carries the one of reconciling a ControlPlane.
+		// No other object of the workload cluster carries the field manager of the nodes than bootstrap tokens and
+		// Nodes of node pools, which the specs of this suite name "pool-<namespace>", and no bootstrap token carries
+		// the one of reconciling a ControlPlane. Other specs share the workload cluster, and may leave a Node that
+		// was drained when they ended.
 		managed := managedBy(ctx)
 		for _, object := range managed[nodeFieldManager] {
-			Expect(object).To(HavePrefix("Secret kube-system/bootstrap-token-"),
+			Expect(object).To(Or(HavePrefix("Secret kube-system/bootstrap-token-"), HavePrefix("Node pool-")),
 				"the field manager %s wrote %s", nodeFieldManager, object)
 		}
 		for _, object := range managed[controlPlaneFieldManager] {

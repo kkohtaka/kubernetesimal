@@ -228,7 +228,7 @@ func TestNode(t *testing.T) {
 		assert.Equal(t, node.Spec.Taints, got.Spec.Taints)
 	})
 
-	t.Run("evicts every Pod on the Node through the Eviction API, except DaemonSet and static Pods", func(t *testing.T) {
+	t.Run("[NP-040] evicts every Pod on the Node through the Eviction API, except DaemonSet and static Pods", func(t *testing.T) {
 		replicaSet := newPod("apps", "web-1", nodeName, ownedBy("apps/v1", "ReplicaSet", true))
 		job := newPod("batch", "job-1", nodeName, ownedBy("batch/v1", "Job", true))
 		bare := newPod("default", "bare", nodeName)
@@ -334,6 +334,36 @@ func TestNode(t *testing.T) {
 			assert.Equal(t, []types.NamespacedName{key(blocked)}, result.Left)
 		})
 	}
+
+	t.Run("as not ready, on a ready Node, does not wait for the evicted Pods to terminate", func(t *testing.T) {
+		stopping := newPod("apps", "web-1", nodeName, terminating)
+		deleting := newPod("apps", "web-2", nodeName, terminating, func(p *corev1.Pod) {
+			p.DeletionTimestamp = ptr.To(metav1.Now())
+		})
+		w := newWorkload(t, newNode(corev1.ConditionTrue), stopping, deleting)
+
+		result, err := drain.Node(ctx, w, nodeName, fieldOwner, drain.AsNotReady())
+
+		require.NoError(t, err)
+		assert.True(t, result.Done())
+		assert.Empty(t, result.Left)
+		assert.Equal(t, []types.NamespacedName{key(stopping)}, w.evicted)
+		assert.True(t, w.exists(t, key(stopping)), "the Pod is still terminating")
+		assert.True(t, w.node(t).Spec.Unschedulable)
+	})
+
+	t.Run("as not ready, on a ready Node, waits for a refused eviction", func(t *testing.T) {
+		blocked := newPod("apps", "web-1", nodeName)
+		w := newWorkload(t, newNode(corev1.ConditionTrue), blocked)
+		w.evictionErrors[key(blocked)] = tooManyRequests("Cannot evict pod as it would violate the pod's disruption budget.")
+
+		result, err := drain.Node(ctx, w, nodeName, fieldOwner, drain.AsNotReady())
+
+		require.NoError(t, err)
+		assert.False(t, result.Done())
+		assert.Equal(t, []types.NamespacedName{key(blocked)}, result.Left)
+		assert.Len(t, result.Refused, 1)
+	})
 
 	t.Run("reports a refused eviction, keeps the Pod, and evicts the others", func(t *testing.T) {
 		blocked := newPod("apps", "db-0", nodeName, ownedBy("apps/v1", "StatefulSet", true))
