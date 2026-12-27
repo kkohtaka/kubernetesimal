@@ -296,7 +296,9 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
   | `NewNodeNotReady` | A new node exists that is not ready, and none of the reasons above applies. The message names the node. |
   | `Replacing` | None of the reasons above applies. |
 
-  When several of the first four reasons apply, the first one in the table is reported.
+  When several of the first four reasons apply, the first one in the table is reported. While the `NodePool` object
+  is being deleted, the desired number is zero, as NP-121 says, so that the condition follows the nodes that are left
+  while they are removed.
 - **NP-051**: The condition `BootImageUpToDate` changes within one minute after what it reports changes.
 
 ### Waiting for the control plane
@@ -600,6 +602,10 @@ exist while an old node is drained, and that the reason of `BootImageUpToDate` w
 NP-121 was revised on 2026-12-27 for issue #527, when the owner decided that the desired number of a `NodePool`
 object that is being deleted is zero, so that `Ready` does not say `ScalingUp` while all of its nodes are being
 removed.
+
+NP-050 was revised on 2026-12-28 after the hand check of pull request #630, when the owner decided that the desired
+number of a `NodePool` object that is being deleted is zero for `BootImageUpToDate` too, as for `Ready`, so that the
+condition does not keep the value it had before the deletion while the nodes are removed.
 
 ## Open questions
 
