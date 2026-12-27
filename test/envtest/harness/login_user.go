@@ -51,7 +51,8 @@ const (
 // before the login user created. It removes the annotation of the login user from the user data Secret of each
 // member, which is the only thing that tells the operator apart, and writes the cloud-config in the form that v0.1.0
 // gave it: no users, so that cloud-init creates the default user of the image, which gets the public key of the
-// cluster and the password, if there is one. It returns the Secrets as it left them. The operator should not be running.
+// cluster and the password, if there is one. Since no earlier version wrote status.installedCertificateSerial, it
+// removes that field from each EtcdNode. It returns the Secrets as it left them. The operator should not be running.
 func MakeEarlierMembers(ctx context.Context, namespace string) []corev1.Secret {
 	var nodes kubernetesimalv1alpha1.EtcdNodeList
 	gomega.ExpectWithOffset(1, K8sClient.List(ctx, &nodes, client.InNamespace(namespace))).To(gomega.Succeed())
@@ -69,6 +70,10 @@ func MakeEarlierMembers(ctx context.Context, namespace string) []corev1.Secret {
 		secret.Data["userdata"] = earlierCloudConfig(secret.Data["userdata"])
 		gomega.ExpectWithOffset(1, K8sClient.Update(ctx, &secret)).To(gomega.Succeed())
 		earlier = append(earlier, *secret.DeepCopy())
+
+		gomega.ExpectWithOffset(1, K8sClient.Status().Patch(ctx, &nodes.Items[i], client.RawPatch(
+			types.MergePatchType, []byte(`{"status":{"installedCertificateSerial":null}}`),
+		))).To(gomega.Succeed())
 	}
 	gomega.ExpectWithOffset(1, earlier).NotTo(gomega.BeEmpty(), "the namespace %s has no members", namespace)
 	return earlier

@@ -613,6 +613,46 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 		}
 	})
 
+	It("[ETCD-193] installs the certificates of an etcdadm member again when installing them the first time fails",
+		func() {
+			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
+			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+			members := m.Members()
+			authority := authorityOf(ctx, e)
+			due := members[0]
+			for _, member := range members {
+				// etcdadm issued the certificates for one year. Those of one member have 30 days left, and are due.
+				notAfter := time.Now().Add(300 * day)
+				if member == due {
+					notAfter = time.Now().Add(30 * day)
+				}
+				harness.EtcdCluster.Present(net.JoinHostPort(peerServiceAddressOf(ctx, namespace, member), "2379"),
+					authority.IssueValid(notAfter.Add(-defaultValidity), notAfter,
+						fmt.Sprintf("%s.%s.svc", member, namespace)))
+			}
+			m.Set(func(m *harness.MemberModel) { m.FailRotations[due] = 1 })
+			upgradeFromEtcdadm(ctx, namespace, m)
+
+			By("waiting for the first installation, which fails")
+			failed, rotation := waitForRotation(m, due, nil, memberRotationWithin+10*time.Second)
+			Expect(m.RotationsOf(due)[0].At).To(Equal(failed.At), "the first installation was not the one that failed")
+			installed := filesOf(rotation)
+			secret, err := memberTLS(ctx, namespace, due)()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sameCertificates(secret.Data, installed)).To(BeTrue(), "the Secret does not hold what was installed")
+
+			By("waiting for the same certificates to be installed again")
+			Eventually(func() int {
+				count := 0
+				for _, call := range m.RotationsOf(due) {
+					if sameCertificates(filesOf(rotationOf(call)), installed) {
+						count++
+					}
+				}
+				return count
+			}, memberRotationWithin, harness.Interval).Should(BeNumerically(">=", 2))
+		})
+
 	It("[ETCD-197] issues the certificates of a member again before it sets the member up, when they are due",
 		func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace)
