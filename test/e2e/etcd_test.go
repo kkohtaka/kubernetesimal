@@ -1452,7 +1452,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 		verifyNoClaims(t)
 	})
 	usage.stop(t, "replacing, removing, and deleting the members")
-	// TestNoRefusedRequests reads the log of the operator for refused requests after this test.
+	// TestEtcdNoRefusedRequests reads the log of the operator for refused requests after this test.
 }
 
 // stopMember pauses the virtual machine of the member node of the Etcd object name, and waits until the operator
