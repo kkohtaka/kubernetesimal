@@ -13,10 +13,10 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | Milestone | Goal | Status |
 |---|---|---|
 | [M0](#m0-revive-the-foundation) | The project builds, CI is green, and the guardrails for AI-assisted development exist. | Done |
-| [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | In progress: ETCD-120 to ETCD-125 of the etcd specification are not implemented |
-| [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | In progress; the rest gates the end-to-end tests of node pools and the conformance runs of M4 |
+| [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | Done |
+| [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Done |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
-| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | In progress: experiments, decision records, and specifications; the end-to-end tests of node pools and the conformance runs wait for M2 |
+| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | In progress |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Not started |
 | [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
@@ -54,21 +54,23 @@ Done:
 
 **Goal:** The existing behavior is fixed by specifications and tests, so that it can be changed safely.
 
-The controllers have no tests today, and the code predates the specification workflow. This milestone writes down
-what the code does before anything changes it.
+The controllers had no tests, and the code predated the specification workflow. This milestone wrote down what the
+code did before anything changed it.
 
-1. Write the specification of the etcd layer as it behaves today: creating a cluster, scaling, rolling updates,
-   deletion, and the PKI. Where the current behavior is a defect, specify the intended behavior and note the
-   difference. Experiments with the operator on a stock cluster, recorded in
-   [ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md), found three such defects already: the Service of an
-   `Etcd` object points at addresses that Kubernetes does not route, the install manifests cannot be deployed, and
-   the way virtual machines are attached to the network only works with some network plugins.
-2. Write envtest tests for every reconciler, each claiming the requirements it verifies.
-3. Write end-to-end tests for what envtest cannot show: a virtual machine boots and etcd forms a cluster. They run
-   on GitHub-hosted runners, on kind with KubeVirt, as ADR 0003 decides.
-4. Fix the defects that the specification exposed, such as the webhook that validates
-   `imagePersistentVolumeClaimRef` on update but not on create.
-5. Clear the lint backlog, now that tests protect the code, and make `make lint` judge all code.
+Done:
+
+- The [specification of etcd clusters](specs/etcd/spec.md), written from the behavior of the code: creating a
+  cluster, scaling, rolling updates, deletion, and the PKI. Where the behavior was a defect, it specifies the intended
+  behavior, and the code was changed to meet it. Among those defects were the Service of an `Etcd` object, which
+  pointed at addresses that Kubernetes does not route, and the webhook that validated `imagePersistentVolumeClaimRef`
+  on update but not on create. The install manifests became deployable, and virtual machines keep KubeVirt's bridge
+  binding, whose requirement on the network plugin the specification names as a precondition. The experiments that
+  found these defects are recorded in [ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md).
+- envtest tests for every reconciler, in `test/envtest` and next to the controllers, each claiming the requirements it
+  verifies.
+- End-to-end tests for what envtest cannot show: virtual machines boot and etcd forms a cluster. They run on
+  GitHub-hosted runners, on kind with KubeVirt, as ADR 0003 decides, for every pull request.
+- The lint backlog cleared: `make lint` judges all code, not only what changed.
 
 **Exit criteria:**
 
@@ -77,31 +79,50 @@ what the code does before anything changes it.
 - `make lint` judges all code and reports nothing.
 - The remaining work of M0 is done.
 
+All hold:
+
+- [`docs/specs/etcd/spec.md`](specs/etcd/spec.md) has the status `implemented` and an empty table of differences,
+  and `make spec-check`, which the job "Run tests" of the workflow `main` runs, finds every requirement claimed by a
+  test.
+- The job "Run end-to-end tests" of the workflow `main` runs for every pull request. In it, the subtest
+  `[ETCD-020][ETCD-027] the three members form a single cluster` of `TestEtcdThreeMembers` in
+  `test/e2e/etcd_test.go` checks that the three members form one cluster.
+- `make lint` runs golangci-lint on `./...`, without a limit to new code, and the job "Run linters" of the workflow
+  `main` fails on any issue.
+- M0 is done.
+
 ## M2. Harden the etcd layer
 
 **Goal:** The etcd layer is a foundation a control plane can trust.
 
-- Replace etcdadm, which is no longer maintained and is downloaded into each virtual machine at run time.
-- Redesign the PKI so that the CA private key does not leave the management cluster.
-- Verify TLS certificates and SSH host keys. Both checks are disabled today.
-- Rotate certificates before they expire.
-- Keep etcd data on persistent disks, so that a member survives its virtual machine.
-- Report status with the standard `metav1.Condition` type.
-- Stop relying on the default user `fedora` of the image: the operator creates its own login user through
-  cloud-init, which starts with a revision of the etcd specification. The end-to-end tests and the sample then move
-  to the reference image, Ubuntu 26.04 LTS pinned by digest, and a scheduled job runs the etcd end-to-end tests
-  against a second distribution. See [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md).
+M3 started on the etcd layer as it was, before this work was done: the control plane depends only on the contract
+of the `Etcd` kind, its condition `Ready`, its cluster Service, and its certificate authority. The rest of this
+milestone, replacing etcdadm, the CA private key out of the virtual machines, rotation, and persistent disks, was
+done before the end-to-end tests of node pools and the conformance runs of M4. These are decision D1 of the
+[plan of the control plane](specs/controlplane/plan.md#decisions) and decision D4 of the breakdown of M4
+([#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
 
-M3 started on the etcd layer as it is, before this work was done: the control plane depends only on the contract
-of the `Etcd` kind, its condition `Ready`, its cluster Service, and its certificate authority. The work of this
-milestone that is not built yet, such as replacing etcdadm, the CA private key out of the virtual machines, rotation,
-and persistent disks, moves to before M4. This is decision D1 of the
-[plan of the control plane](specs/controlplane/plan.md#decisions).
+Done:
 
-That work gates what runs on etcd for long: the end-to-end tests of node pools and the conformance runs of M4.
-Experiments, decision records, and specifications of M4 start before it. Rotation is the one part that M4 does not
-need technically; it stays before M4, and is the first to move if time is short. This is decision D4 of the
-breakdown of M4 ([#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
+- etcdadm replaced: the operator configures etcd, issues the certificates of members, and changes the membership
+  itself, and a member gets etcd from its image or downloads it against a pinned checksum, as
+  [ADR 0010](adr/0010-what-replaces-etcdadm.md) decides (ETCD-130 to ETCD-163). Members that etcdadm set up are kept
+  when the operator is upgraded.
+- The PKI redesigned so that the CA private key stays in the management cluster (ETCD-137). Only an etcdadm member of
+  a cluster that was created before the upgrade still holds it, until a change of the cluster replaces the member
+  (the note under ETCD-163).
+- TLS certificates and SSH host keys verified: the operator accepts only members whose certificates its authority
+  signed (ETCD-016 to ETCD-019), and only the host keys it generated for them (ETCD-090 to ETCD-094).
+- The client certificates and the certificates of members rotate before they expire, without a restart of etcd
+  (ETCD-190 to ETCD-198, and CP-024 for the API server). The certificate authority does not rotate yet; that is M6.
+- etcd data on persistent disks with `spec.dataDisk`: a member whose virtual machine is gone comes back with its data
+  (ETCD-170 to ETCD-181).
+- Status with the standard `metav1.Condition` type (ETCD-112).
+- The operator creates its own login user through cloud-init instead of relying on the default user `fedora` of the
+  image (ETCD-120 to ETCD-125). The end-to-end tests and the sample use the reference image, Ubuntu 26.04 LTS pinned
+  by digest, as a containerDisk of `spec.bootImage` (ETCD-007 to ETCD-009), and the scheduled workflow
+  `e2e-second-image` runs the etcd end-to-end tests against Fedora 45 every week. See
+  [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md).
 
 **Exit criteria:**
 
@@ -109,6 +130,23 @@ breakdown of M4 ([#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
 - Recreating a virtual machine does not lose its member's data.
 - The linters report no security findings.
 - Certificates rotate without downtime in an end-to-end test.
+
+All hold:
+
+- The subtest `[ETCD-137] neither the private key of the authority nor that of the client certificate is in a
+  virtual machine or in a cloud-init Secret` of `TestEtcdOneMember` and of `TestEtcdThreeMembers` in
+  `test/e2e/etcd_test.go` searches every virtual machine and its cloud-init Secret for the key. An etcdadm member of a
+  cluster created before the upgrade is the exception named above.
+- The subtest `[ETCD-174] ... comes back with its data, and the member list keeps its identifier` of
+  `TestEtcdOneMember` and of `TestEtcdThreeMembers` in `test/e2e/etcd_test.go` deletes the virtual machine of a
+  member, and reads a key that was written before from the member once it is back.
+- `.golangci.yml` enables gosec without excluding any of its rules, and `make lint` reports no issue. The four
+  `//nolint:gosec` comments are in test code and each gives its reason. No code turns off the verification of TLS
+  certificates or of SSH host keys.
+- The subtest `[CP-024] [ETCD-193] [ETCD-194] [ETCD-195] [ETCD-196]` of `TestControlPlane` in
+  `test/e2e/controlplane_test.go` runs the operator with a short validity, and checks that the certificates of the
+  members and of the API server are replaced without a restart of etcd or of the API server and without a failed
+  request.
 
 ## M3. Control plane
 
