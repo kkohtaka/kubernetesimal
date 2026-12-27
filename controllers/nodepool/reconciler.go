@@ -127,6 +127,8 @@ type nodeCounts struct {
 	// drainBlocked names the first WorkerNode object being deleted, in the order of their names, whose last eviction
 	// of a Pod was refused, and drainBlockage is the message of its condition Draining.
 	drainBlocked, drainBlockage string
+	// bootImage is what the condition BootImageUpToDate counts.
+	bootImage bootImageCounts
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -222,6 +224,7 @@ func (r *Reconciler) doReconcile(
 	status.Replicas = intconv.ClampToInt32(counts.active)
 	status.ReadyReplicas = intconv.ClampToInt32(counts.ready)
 	setReady(status, pool, cp, cpState, counts)
+	setBootImageUpToDate(status, pool, claimFound, counts)
 	conflict := keyPairConflict
 	if conflict == "" {
 		conflict = counts.conflict
@@ -296,6 +299,7 @@ func (r *Reconciler) countNodes(ctx context.Context, pool *kubernetesimalv1alpha
 		if counts.conflict == "" {
 			counts.conflict = node.Status.NameConflict()
 		}
+		counts.bootImage.add(pool, node)
 		switch {
 		case !node.DeletionTimestamp.IsZero():
 			counts.deleting++
@@ -491,6 +495,7 @@ func (r *Reconciler) applyStatus(
 			WithReadyReplicas(s.ReadyReplicas).
 			WithConditions(conditions.ApplyConfigurations(s.Conditions,
 				kubernetesimalv1alpha1.NodePoolConditionTypeReady,
+				kubernetesimalv1alpha1.NodePoolConditionTypeBootImageUpToDate,
 				kubernetesimalv1alpha1.NodePoolConditionTypeNameConflict)...)
 	}
 	want := owned(status)
