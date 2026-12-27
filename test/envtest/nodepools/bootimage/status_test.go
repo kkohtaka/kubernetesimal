@@ -125,7 +125,7 @@ var _ = Describe("The condition BootImageUpToDate of a node pool", func() {
 		expectBootImage(pool, kubernetesimalv1alpha1.NodePoolReasonNodesUpToDate, Not(BeNil()))
 	})
 
-	It("[NP-050] reports ImageCheckFailed naming the node and each check that failed", func() {
+	It("[NP-050] [NP-051] reports ImageCheckFailed naming the node and each check that failed", func() {
 		pool, _ := nptest.ReadyPool(ctx, namespace, 1)
 		failingCheck(pool, nptest.OtherImage, 0)
 
@@ -154,7 +154,7 @@ var _ = Describe("The condition BootImageUpToDate of a node pool", func() {
 		expectBootImage(pool, kubernetesimalv1alpha1.NodePoolReasonNewNodeNotReady, ContainSubstring(added))
 	})
 
-	It("[NP-050] reports DrainBlocked naming the node and the Pods while the drain of an old node is blocked", func() {
+	It("[NP-050] [NP-051] reports DrainBlocked naming the node and the Pods while the drain of an old node is blocked", func() {
 		pool, olds := nptest.ReadyPool(ctx, namespace, 1)
 		old := olds[0]
 		nptest.WorkloadNamespace(ctx, namespace)
@@ -229,7 +229,7 @@ var _ = Describe("The condition BootImageUpToDate of a node pool", func() {
 		return pool, draining, olds
 	}
 
-	It("[NP-050] reports ImageCheckFailed before DrainBlocked", func() {
+	It("[NP-050] [NP-051] reports ImageCheckFailed before DrainBlocked", func() {
 		pool, draining, _ := blockedReplacement(func(p *kubernetesimalv1alpha1.NodePool) {
 			failingCheck(p, nptest.OtherImage, 1)
 		})
