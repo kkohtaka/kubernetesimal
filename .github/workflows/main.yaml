@@ -9,13 +9,96 @@ on:
     # Labeling re-runs the checks, so that the skip-changelog label takes effect.
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
+# A newer run for the same pull request cancels the older one, whose results nobody waits for any more. Each push to
+# main has a group of its own, so that it is never cancelled, nor held back behind another run. See ADR 0015.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    name: Run tests
+  # The tests run in shards side by side, and the job "Run tests" gathers them. hack/testshard deals the packages to
+  # the shards, so that every package runs in exactly one, and a new package needs no edit here.
+  test-shard:
+    name: Run tests (shard ${{ matrix.shard }})
+
+    runs-on: ubuntu-24.04
+
+    strategy:
+      # Every shard runs to its end, so that one run shows every failing test.
+      fail-fast: false
+      matrix:
+        # From 1 to SHARDS below. The job "Run tests" fails when a shard is missing, because its packages ran nowhere.
+        shard: [1, 2, 3, 4]
+
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: 4
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The full history, as in the job "Run tests", for tests that look at it.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # What 'make test' does before the tests, it does once, in the job "Check generated files".
+      - run: make test-shard SHARD="${SHARD}" SHARDS="${SHARDS}"
+      - name: Keep the packages and the coverage of the shard for the job "Run tests"
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: |
+            coverage/shard-${{ matrix.shard }}.packages
+            coverage/shard-${{ matrix.shard }}.out
+          if-no-files-found: error
+          retention-days: 7
+
+  generated:
+    name: Check generated files
 
     runs-on: ubuntu-24.04
 
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # What 'make test' does before the tests.
+      - run: make manifests generate fmt vet
+      - name: Check that generated files are up to date
+        run: git diff --exit-code
+
+  test:
+    name: Run tests
+
+    needs:
+      - test-shard
+      - generated
+
+    # GitHub skips a job when a job that it needs fails, and a skipped required check counts as passed. So this job
+    # always runs, and its first step fails it unless every job that it needs succeeded.
+    if: ${{ always() }}
+
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      # The check of change files reads the labels of the pull request.
+      pull-requests: read
+
+    steps:
+      - name: Check that the shards and the check of generated files succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          # Failed, cancelled, and skipped jobs all fail this job.
+          unsuccessful=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"${NEEDS}")
+          if [ -n "${unsuccessful}" ]; then
+            echo "::error::Jobs that the tests need did not succeed. Their own logs show why."
+            echo "${unsuccessful}"
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           # The full history is needed to find the merge base with the main branch.
@@ -23,9 +106,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: make test
-      - name: Check that generated files are up to date
-        run: git diff --exit-code
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-shard-*
+          path: coverage
+          merge-multiple: true
+      - name: Check that the shards ran every package once, and merge their coverage
+        run: make test-merge
       - name: Check that requirements are traceable to tests
         run: |
           set -o pipefail
@@ -38,10 +125,21 @@ jobs:
         run: |
           set -o pipefail
           make --no-print-directory -s api-check | tee -a "$GITHUB_STEP_SUMMARY"
-      # A person exempts a pull request that changes nothing for users by labeling it.
+      # A person exempts a pull request that changes nothing for users by labeling it. The labels are read now, not
+      # from the event that started the run: a newer run cancels an older one, and the event of the run that is left
+      # may not be the one that brought the label.
       - name: Check that a change to what users get comes with a change file
-        if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
-        run: make --no-print-directory -s change-check
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PULL_REQUEST}" --jq '.labels[].name')
+          if grep -qx skip-changelog <<<"${labels}"; then
+            echo "The pull request has the label skip-changelog, so it needs no change file."
+            exit 0
+          fi
+          make --no-print-directory -s change-check
 
   lint:
     name: Run linters
@@ -70,12 +168,26 @@ jobs:
           go-version-file: go.mod
       - run: make vuln-check
 
-  e2e:
-    name: Run end-to-end tests
+  # The end-to-end tests run in the shards of hack/e2e/shards, each on a cluster of its own, and the job "Run
+  # end-to-end tests" gathers them. Every shard installs the operator first and checks what it did last.
+  e2e-shard:
+    name: Run end-to-end tests (${{ matrix.shard }})
 
     runs-on: ubuntu-24.04
 
     timeout-minutes: 90
+
+    strategy:
+      # Every shard runs to its end, so that one run shows every failing test.
+      fail-fast: false
+      matrix:
+        # The shards of hack/e2e/shards. The job "Run end-to-end tests" fails when one of them is missing here.
+        shard: [etcd-one, etcd-three, controlplane]
+
+    env:
+      SHARD: ${{ matrix.shard }}
+      # hack/e2e/group.sh appends the output of the tests to it, for the job "Run end-to-end tests".
+      E2E_LOG: e2e-logs/${{ matrix.shard }}.log
 
     steps:
       - uses: actions/checkout@v7
@@ -92,14 +204,14 @@ jobs:
       - name: Create a cluster with KubeVirt
         run: hack/e2e/cluster.sh
       - name: Install the operator
-        run: make e2e E2E_RUN='^TestInstall$'
-      - name: Run the tests of etcd clusters
-        run: make e2e E2E_RUN='^TestEtcd'
-      - name: Run the tests of control planes
-        run: make e2e E2E_RUN='^TestControlPlane$'
+        run: |
+          mkdir -p "$(dirname "${E2E_LOG}")"
+          hack/e2e/group.sh first
+      - name: Run the tests of the shard
+        run: hack/e2e/group.sh "${SHARD}"
       # These tests read what the operator did during the whole run, so they come after everything else.
       - name: Check what the operator did
-        run: make e2e E2E_RUN='^(TestMetricsAreNotExposed|TestNoTraces)$'
+        run: hack/e2e/group.sh last
       - name: Collect diagnostics
         if: ${{ failure() }}
         run: |
@@ -144,6 +256,48 @@ jobs:
             kubectl -n "${pod%%/*}" logs "${pod#*/}" -c guest-console-log --tail=150 2>&1 || true
           done
           echo "::endgroup::"
+      - name: Keep the log of the tests for the job "Run end-to-end tests"
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-log-${{ matrix.shard }}
+          path: e2e-logs/${{ matrix.shard }}.log
+          if-no-files-found: error
+          retention-days: 7
+
+  e2e:
+    name: Run end-to-end tests
+
+    needs:
+      - e2e-shard
+
+    # Always, for the same reason as the job "Run tests".
+    if: ${{ always() }}
+
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check that the shards succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          # Failed, cancelled, and skipped jobs all fail this job.
+          unsuccessful=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"${NEEDS}")
+          if [ -n "${unsuccessful}" ]; then
+            echo "::error::Shards of the end-to-end tests did not succeed. Their own logs show why."
+            echo "${unsuccessful}"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-log-*
+          path: e2e-logs
+          merge-multiple: true
+      - name: Check that every shard ran its end-to-end tests, and every test ran
+        run: go run ./hack/testshard check-e2e -ran e2e-logs
 
   build:
     name: Build a Docker image
