@@ -64,6 +64,8 @@ These change in one pull request, because none of them builds without the others
       image for it ([ADR 0014](adr/0014-building-and-publishing-the-node-image.md)). The line of the old minor version
       stays while the operator supports it.
 - [ ] The defaults and examples in `hack/nodeimage/`.
+- [ ] `hack/e2e/node-image/Dockerfile`: the node image that the workflow `node-image` published for the new version,
+      with its digest, once it is published. The end-to-end test of node pools boots its nodes from it.
 - [ ] `config/samples/`: the version of the ControlPlane sample, and the etcd version of the Etcd sample if the new
       Kubernetes needs a newer etcd.
 - [ ] Every other place that names the tested version. Search the repository for the old minor version. A
