@@ -1,0 +1,18 @@
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: NodePool
+metadata:
+  name: nodepool-sample
+  namespace: kubernetesimal-test
+spec:
+  # The ControlPlane object of config/samples/kubernetesimal_v1alpha1_controlplane.yaml, in the same namespace, whose
+  # workload cluster the nodes join. It cannot be changed after the object is created.
+  controlPlaneRef:
+    name: controlplane-sample
+  # The number of nodes. Zero is allowed.
+  replicas: 2
+  # The image that the virtual machines of the nodes boot from: the node image that this repository publishes, by
+  # digest. Its kubelet and kubeadm have to report the spec.version of the control plane exactly. Changing it
+  # replaces the nodes one at a time, a new node before each old one is drained and removed.
+  bootImage:
+    containerDisk:
+      image: ghcr.io/kkohtaka/kubernetesimal/node-image:v1.37.0-20261227@sha256:d16d4ab825ef604cb42b0d7e7a1af926ce7ac779ff7715958169eaa6284d1a69
