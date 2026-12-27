@@ -12,13 +12,15 @@
 # What it runs, in the order of .github/workflows/main.yaml:
 #   lint      make lint
 #   test      make test, then git diff --exit-code (generated files are up to date), spec-check, cover-check,
-#             api-check, and change-check
+#             api-check, and change-check. CI splits this into the jobs "Run tests (shard N)", which test the
+#             packages in shards, "Check generated files", and "Run tests", which gathers them; here 'make test'
+#             tests every package at once, and its tests check how the shards are dealt.
 #   vulnerabilities  make vuln-check
 #   build     docker build, when a Docker daemon is reachable
 #
 # What it does not run:
-#   e2e       The end-to-end tests need a kind cluster with KubeVirt and take up to an hour. See
-#             'make e2e-local'.
+#   e2e       The end-to-end tests, in their shards, and the job "Run end-to-end tests" that gathers them. They
+#             need a kind cluster with KubeVirt and take up to an hour. See 'make e2e-local'.
 #   claude-review    The review runs in CI only, with a token that is not available here.
 #
 # CI checks the merge of the branch into main with Go of the version in go.mod. This script uses the same Go version,

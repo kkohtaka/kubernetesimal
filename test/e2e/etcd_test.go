@@ -1452,15 +1452,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 		verifyNoClaims(t)
 	})
 	usage.stop(t, "replacing, removing, and deleting the members")
-
-	// The operator has created, resized, and deleted clusters by now, here and in TestEtcdOneMember, and its log
-	// covers all of it since it was installed.
-	t.Run("[INST-010] while it creates, resizes, and deletes an etcd cluster, the API server refuses none of the "+
-		"operator's requests for lack of permission", func(t *testing.T) {
-		for _, line := range refusedRequests(operatorLog(t)) {
-			t.Errorf("the API server refused a request of the operator: %s", line)
-		}
-	})
+	// TestNoRefusedRequests reads the log of the operator for refused requests after this test.
 }
 
 // stopMember pauses the virtual machine of the member node of the Etcd object name, and waits until the operator
