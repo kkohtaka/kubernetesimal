@@ -609,6 +609,7 @@ func collectControlPlaneDiagnostics(t *testing.T) {
 }
 
 // controlPlaneClients are the clients of the control plane of TestControlPlane, and what they share.
+// TestControlPlaneCertificateRotation sets only admin.
 type controlPlaneClients struct {
 	// admin is the client of CP-053, with nothing but the administrator's kubeconfig: see startAdminClient.
 	admin clientPod
@@ -632,15 +633,11 @@ type controlPlaneClients struct {
 	agent standInAgent
 }
 
-// TestControlPlane creates an etcd cluster of three members and a control plane of two replicas on it, and verifies
-// from Pods of the management cluster what the API server, the controller manager, and the scheduler do.
-func TestControlPlane(t *testing.T) {
-	// The operator runs with the shortest validity of the certificates of the etcd layer from before the Etcd object
-	// is created, so that CP-024 sees the etcd client certificate of the API server replaced and expire, and ETCD-193
-	// to ETCD-196 the certificates of the members. It goes back to the default after the objects are deleted, since
-	// this cleanup is registered first.
-	useShortValidity(t)
-
+// setUpControlPlane creates the Etcd object controlPlaneEtcd of three members and the ControlPlane object of the test
+// with two replicas on it, deletes both when the test ends, and returns when the control plane became available, by
+// its condition Available. A cleanup that a test registers before it runs after the objects are deleted.
+func setUpControlPlane(t *testing.T) time.Time {
+	t.Helper()
 	t.Cleanup(func() {
 		// The control plane goes first, so that its API server does not lose the etcd cluster while it runs.
 		if out, err := output(kubectl("-n", etcdNamespace, "delete", "controlplane", controlPlaneName,
@@ -667,6 +664,14 @@ func TestControlPlane(t *testing.T) {
 	waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
 	status := waitUntilAvailable(t, controlPlaneAvailableTimeout)
 	_, _, availableSince := status.available()
+	return availableSince
+}
+
+// TestControlPlane creates an etcd cluster of three members and a control plane of two replicas on it, and verifies
+// from Pods of the management cluster what the API server, the controller manager, and the scheduler do. The
+// replacement of the certificates is verified by TestControlPlaneCertificateRotation, on a control plane of its own.
+func TestControlPlane(t *testing.T) {
+	availableSince := setUpControlPlane(t)
 
 	c := controlPlaneClients{admin: startAdminClient(t), availableSince: availableSince}
 	c.clusterCA = secretCertificate(t, controlPlaneName+"-ca")
@@ -680,15 +685,6 @@ func TestControlPlane(t *testing.T) {
 	c.other = startClientPod(t, controlPlaneName+"-ca", c.proxySecret, c.foreignSecret,
 		caSecretOf(controlPlaneEtcd), "api-client-"+controlPlaneEtcd)
 	c.otherCA = fmt.Sprintf("--cacert /secrets/%s-ca/tls.crt ", controlPlaneName)
-
-	// First, so that the replicas of the API server run undisturbed from their start until the certificate that they
-	// were started with has expired.
-	t.Run("[CP-024] [ETCD-193] [ETCD-194] [ETCD-195] [ETCD-196] the etcd client certificate of the API server and "+
-		"the certificates of the etcd members are replaced within one minute after they become due, without a "+
-		"restart of the API server or of etcd or a failed request, and the API server and every member work after "+
-		"the replaced certificates have expired and etcd was restarted in every member", func(t *testing.T) {
-		verifyEtcdClientRotation(t, c)
-	})
 
 	t.Run("[CP-053] a client in a Pod with nothing but the administrator's kubeconfig lists the namespaces, and may "+
 		"create, change, and delete any object", func(t *testing.T) {

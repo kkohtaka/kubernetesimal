@@ -142,10 +142,10 @@ All hold:
 - `.golangci.yml` enables gosec without excluding any of its rules, and `make lint` reports no issue. The four
   `//nolint:gosec` comments are in test code and each gives its reason. No code turns off the verification of TLS
   certificates or of SSH host keys.
-- The subtest `[CP-024] [ETCD-193] [ETCD-194] [ETCD-195] [ETCD-196]` of `TestControlPlane` in
-  `test/e2e/controlplane_test.go` runs the operator with a short validity, and checks that the certificates of the
-  members and of the API server are replaced without a restart of etcd or of the API server and without a failed
-  request.
+- The subtest `[CP-024] [ETCD-193] [ETCD-194] [ETCD-195] [ETCD-196]` of `TestControlPlaneCertificateRotation` in
+  `test/e2e/controlplane_rotation_test.go` runs the operator with a short validity, and checks that the certificates
+  of the members and of the API server are replaced without a restart of etcd or of the API server and without a
+  failed request.
 
 ## M3. Control plane
 
