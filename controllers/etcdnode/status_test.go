@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -424,6 +425,90 @@ func TestProberSaysWhyAMemberIsNotReady(t *testing.T) {
 		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
 		if message, _ := readyMessage(t, prober, node, spec, status); !strings.Contains(message, "private key") {
 			t.Errorf("the message is %q, want one that says that the private key is missing", message)
+		}
+	})
+}
+
+// probeObjects returns what probing the member of probedNode reads, with the client private key of key.
+func probeObjects(t *testing.T, key []byte) []client.Object {
+	t.Helper()
+	certificate, _ := testCertificate(t)
+	peer := testService("peer", "10.0.0.2")
+	peer.Spec.Ports = []corev1.ServicePort{{Name: "etcd", Port: 2379}}
+	return []client.Object{
+		testSecret("ca", "tls.crt", string(certificate)),
+		testSecret("client-cert", "tls.crt", string(certificate)),
+		testSecret("client-key", "tls.key", string(key)),
+		peer,
+	}
+}
+
+func TestProberSaysWhyAMemberIsNotReadyWithoutWhatChanges(t *testing.T) {
+	t.Run("[ETCD-115] an error of the API server while the Service is read is not copied", func(t *testing.T) {
+		node, spec, status, _ := probedNode(t)
+		_, key := testCertificate(t)
+		c := removalClient(t, probeObjects(t, key), "", "peer", false)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		message, _ := readyMessage(t, prober, node, spec, status)
+		if !strings.Contains(message, "Service peer") || strings.Contains(message, errFailing.Error()) {
+			t.Errorf("the message is %q, want one that names the Service peer without the error of the API server",
+				message)
+		}
+	})
+
+	t.Run("[ETCD-115] an error of the API server while a Secret is read is not copied", func(t *testing.T) {
+		node, spec, status, _ := probedNode(t)
+		_, key := testCertificate(t)
+		c := removalClient(t, probeObjects(t, key), "", "client-key", false)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		message, _ := readyMessage(t, prober, node, spec, status)
+		if !strings.Contains(message, "private key") || strings.Contains(message, errFailing.Error()) {
+			t.Errorf("the message is %q, want one that names the private key without the error of the API server",
+				message)
+		}
+	})
+
+	t.Run("[ETCD-115] a private key that does not fit the client certificate is not in the message", func(t *testing.T) {
+		node, spec, status, _ := probedNode(t)
+		_, otherKey := testCertificate(t)
+		c := removalClient(t, probeObjects(t, otherKey), "", "", false)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		message, _ := readyMessage(t, prober, node, spec, status)
+		if strings.Contains(message, "PRIVATE KEY") || strings.Contains(message, "BEGIN") ||
+			strings.Contains(message, string(otherKey)) {
+			t.Errorf("the message %q holds a private key", message)
+		}
+	})
+
+	t.Run("[ETCD-115] lastTransitionTime changes only when the status of the condition changes", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		cluster := &healthCluster{why: "the connection to the member was refused"}
+		prober := &Prober{Client: c, EtcdClient: cluster}
+		_, refused := readyMessage(t, prober, node, spec, status)
+		earlier := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
+		meta.FindStatusCondition(refused.Conditions, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady).
+			LastTransitionTime = earlier
+
+		cluster.why = "the member did not answer in time"
+		message, silent := readyMessage(t, prober, node, spec, refused)
+		condition := meta.FindStatusCondition(silent.Conditions, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady)
+		if message != cluster.why {
+			t.Errorf("the message is %q, want %q", message, cluster.why)
+		}
+		if !condition.LastTransitionTime.Equal(&earlier) {
+			t.Errorf("lastTransitionTime changed from %v to %v with the cause alone", earlier, condition.LastTransitionTime)
+		}
+
+		cluster.healthy = true
+		ready, err := prober.doReconcile(context.Background(), node, spec, silent.DeepCopy())
+		checkError(t, err, "", false)
+		condition = expectCondition(t, ready, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionTrue,
+			kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckSucceeded)
+		if condition.LastTransitionTime.Equal(&earlier) {
+			t.Error("lastTransitionTime did not change when the condition became True")
+		}
+		if condition.Message != "" {
+			t.Errorf("the message of a ready member is %q, want none", condition.Message)
 		}
 	})
 }
