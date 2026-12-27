@@ -566,14 +566,21 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
 
 			// The operator cannot record that the next member is set up, once.
-			// Only the new member writes that it is set up while it is not ready.
+			// The members that are already there write that they are set up too, as the first member does when it
+			// writes its status once its finalizer is gone, and that write can come after the wait above. Only a
+			// member that is not set up yet can be the one whose write fails.
+			known := map[string]bool{}
+			for _, member := range m.CalledMembers() {
+				known[member] = true
+			}
+			isNew := func(name string) bool { return !known[name] }
 			provisionedNotReady := func(conditions []metav1.Condition) bool {
 				provisioned := harness.SettingCondition(
 					kubernetesimalv1alpha1.EtcdNodeConditionTypeProvisioned, metav1.ConditionTrue)
 				ready := harness.SettingCondition(kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionTrue)
 				return provisioned(conditions) && !ready(conditions)
 			}
-			failed := harness.Writes.FailStatusOnce(namespace, "EtcdNode", provisionedNotReady)
+			failed := harness.Writes.FailStatusOnce(namespace, "EtcdNode", isNew, provisionedNotReady)
 			harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 			Eventually(failed, harness.Timeout).Should(BeClosed())
