@@ -777,30 +777,33 @@ type FakeWriteFailures struct {
 type statusFailure struct {
 	namespace string
 	kind      string
+	name      func(string) bool
 	match     func([]metav1.Condition) bool
 	failed    chan struct{}
 }
 
-// FailStatusOnce makes the next write of the status of an object of a kind in a namespace that sets the conditions that
-// match accepts fail, once. The channel that it returns is closed when the write has failed.
+// FailStatusOnce makes the next write of the status of an object of a kind in a namespace fail, once, when name accepts
+// the name of the object and match accepts the conditions that the write sets. The channel that it returns is closed
+// when the write has failed.
 func (w *FakeWriteFailures) FailStatusOnce(
 	namespace, kind string,
+	name func(string) bool,
 	match func([]metav1.Condition) bool,
 ) <-chan struct{} {
-	failure := &statusFailure{namespace: namespace, kind: kind, match: match, failed: make(chan struct{})}
+	failure := &statusFailure{namespace: namespace, kind: kind, name: name, match: match, failed: make(chan struct{})}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failures = append(w.failures, failure)
 	return failure.failed
 }
 
-// takeFailure says whether a write of the given conditions fails, and takes the failure that makes it fail off the
-// list.
-func (w *FakeWriteFailures) takeFailure(namespace, kind string, conditions []metav1.Condition) bool {
+// takeFailure says whether a write of the given conditions to the named object fails, and takes the failure that makes
+// it fail off the list.
+func (w *FakeWriteFailures) takeFailure(namespace, kind, name string, conditions []metav1.Condition) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for i, failure := range w.failures {
-		if failure.namespace == namespace && failure.kind == kind && failure.match(conditions) {
+		if failure.namespace == namespace && failure.kind == kind && failure.name(name) && failure.match(conditions) {
 			w.failures = append(w.failures[:i:i], w.failures[i+1:]...)
 			close(failure.failed)
 			return true
@@ -942,7 +945,7 @@ func (w *FakeWriteFailures) checkStatus(subResource, namespace, kind string) err
 // writeStatus writes a status through write, unless it fails as checkStatus says, or a test holds it back.
 func (w *FakeWriteFailures) writeStatus(
 	ctx context.Context,
-	subResource, namespace, kind string,
+	subResource, namespace, kind, name string,
 	body func() ([]byte, error),
 	written func() any,
 	write func() error,
@@ -958,7 +961,7 @@ func (w *FakeWriteFailures) writeStatus(
 		return err
 	}
 	conditions := writtenConditions(data)
-	if w.takeFailure(namespace, kind, conditions) {
+	if w.takeFailure(namespace, kind, name, conditions) {
 		return apierrors.NewInternalError(fmt.Errorf("the test makes this write of the status of a %s fail", kind))
 	}
 	hold := w.takeHold(namespace, kind, conditions)
@@ -1010,7 +1013,7 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			obj runtime.ApplyConfiguration,
 			opts ...client.ApplyOption,
 		) error {
-			namespace, kind, err := applyTarget(obj)
+			namespace, _, kind, err := applyTarget(obj)
 			if err != nil {
 				return err
 			}
@@ -1026,7 +1029,7 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			obj client.Object,
 			opts ...client.SubResourceUpdateOption,
 		) error {
-			return w.writeStatus(ctx, subResource, obj.GetNamespace(), kindOf(obj),
+			return w.writeStatus(ctx, subResource, obj.GetNamespace(), kindOf(obj), obj.GetName(),
 				func() ([]byte, error) { return json.Marshal(obj) },
 				func() any { return obj },
 				func() error { return c.SubResource(subResource).Update(ctx, obj, opts...) })
@@ -1039,7 +1042,7 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			patch client.Patch,
 			opts ...client.SubResourcePatchOption,
 		) error {
-			return w.writeStatus(ctx, subResource, obj.GetNamespace(), kindOf(obj),
+			return w.writeStatus(ctx, subResource, obj.GetNamespace(), kindOf(obj), obj.GetName(),
 				func() ([]byte, error) { return patch.Data(obj) },
 				func() any { return obj },
 				func() error { return c.SubResource(subResource).Patch(ctx, obj, patch, opts...) })
@@ -1051,11 +1054,11 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			obj runtime.ApplyConfiguration,
 			opts ...client.SubResourceApplyOption,
 		) error {
-			namespace, kind, err := applyTarget(obj)
+			namespace, name, kind, err := applyTarget(obj)
 			if err != nil {
 				return err
 			}
-			return w.writeStatus(ctx, subResource, namespace, kind,
+			return w.writeStatus(ctx, subResource, namespace, kind, name,
 				func() ([]byte, error) { return json.Marshal(obj) },
 				func() any { return obj },
 				func() error { return c.SubResource(subResource).Apply(ctx, obj, opts...) })

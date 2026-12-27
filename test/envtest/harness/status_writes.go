@@ -157,20 +157,21 @@ func writtenConditions(body []byte) []metav1.Condition {
 	return written.Status.Conditions
 }
 
-// applyTarget returns the namespace and the kind of the object of an apply configuration.
-func applyTarget(obj runtime.ApplyConfiguration) (namespace, kind string, err error) {
+// applyTarget returns the namespace, the name, and the kind of the object of an apply configuration.
+func applyTarget(obj runtime.ApplyConfiguration) (namespace, name, kind string, err error) {
 	body, err := json.Marshal(obj)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	var target struct {
 		Kind     string `json:"kind"`
 		Metadata struct {
 			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(body, &target); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	return target.Metadata.Namespace, target.Kind, nil
+	return target.Metadata.Namespace, target.Metadata.Name, target.Kind, nil
 }
