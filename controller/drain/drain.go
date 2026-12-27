@@ -113,7 +113,7 @@ func Node(ctx context.Context, c client.Client, name string, fieldOwner string, 
 	if err := cordon(ctx, c, &node, fieldOwner); err != nil {
 		return Result{}, err
 	}
-	ready := isReady(&node)
+	ready := isReady(&node) && !o.notReady
 
 	var pods corev1.PodList
 	if err := c.List(ctx, &pods, client.MatchingFields{podNodeNameField: name}); err != nil {

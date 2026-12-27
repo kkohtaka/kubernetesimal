@@ -26,7 +26,8 @@ SOFTWARE.
 // It creates the SSH host key, the cloud-init data, and the virtual machine of a node, checks the image of the node in
 // its virtual machine over SSH, joins the node to the workload cluster with kubeadm join and a bootstrap token, and
 // reports whether the node is ready: whether it passed the check and the Node object of the node in the workload
-// cluster is ready.
+// cluster is ready. It reports a node whose virtual machine is lost, so that the node is replaced, and when a node is
+// removed, it drains the Node of the node before it deletes the virtual machine, and then deletes the Node.
 package workernode
 
 import (
@@ -154,7 +155,7 @@ func (r *Reconciler) doReconcile(
 		if !finalizer.HasFinalizer(node) {
 			return status, nil
 		}
-		if err := finalizeObjects(ctx, r.APIReader, r.Client, node); err != nil {
+		if err := r.finalize(ctx, node, status); err != nil {
 			return status, err
 		}
 		if err := finalizer.UnsetFinalizer(ctx, r.Client, node); err != nil && !apierrors.IsNotFound(err) {
@@ -170,6 +171,14 @@ func (r *Reconciler) doReconcile(
 			return status, fmt.Errorf("unable to set finalizer: %w", err)
 		}
 		return status, errors.NewRequeueError("finalizer was set").WithDelay(time.Second)
+	}
+
+	lost, err := r.lostMachine(ctx, node, status)
+	if err != nil {
+		return status, err
+	}
+	if lost != "" {
+		return status, r.reconcileLost(ctx, node, status, lost)
 	}
 
 	if err := r.reconcileObjects(ctx, node, status); err != nil {
@@ -320,7 +329,8 @@ func (r *Reconciler) applyStatus(
 			kubernetesimalv1alpha1.WorkerNodeConditionTypeReady,
 			kubernetesimalv1alpha1.WorkerNodeConditionTypeImageChecked,
 			kubernetesimalv1alpha1.WorkerNodeConditionTypeJoined,
-			kubernetesimalv1alpha1.WorkerNodeConditionTypeNameConflict)...)
+			kubernetesimalv1alpha1.WorkerNodeConditionTypeNameConflict,
+			kubernetesimalv1alpha1.WorkerNodeConditionTypeDraining)...)
 		configuration.UserDataRef = s.UserDataRef
 		if s.BootstrapTokenID != "" {
 			configuration.BootstrapTokenID = &s.BootstrapTokenID

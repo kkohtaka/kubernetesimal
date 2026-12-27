@@ -167,11 +167,11 @@ func reconcileVirtualMachineInstance(
 	return vmi.Name, nil
 }
 
-// finalizeObjects deletes the VirtualMachineInstance of a node, and returns a RequeueError until it is gone, and then
-// the Secrets of the node. An object of an expected name that the node does not control
-// is left as it is (NP-134). The objects are read with reader, from the API server rather than the cache, so that a
-// virtual machine that the reconcile before created is not left behind.
-func finalizeObjects(
+// finalizeMachine deletes the VirtualMachineInstance of a node, and returns a RequeueError until it is gone. A
+// VirtualMachineInstance of the expected name that the node does not control is left as it is (NP-134). It is read
+// with reader, from the API server rather than the cache, so that a virtual machine that the reconcile before created
+// is not left behind.
+func finalizeMachine(
 	ctx context.Context,
 	reader client.Reader,
 	c client.Client,
@@ -185,6 +185,17 @@ func finalizeObjects(
 	if !vmiGone {
 		return errors.NewRequeueError("waiting for the VirtualMachineInstance to be deleted").WithDelay(5 * time.Second)
 	}
+	return nil
+}
+
+// finalizeSecrets deletes the Secrets of a node. A Secret of an expected name that the node does not control is left
+// as it is (NP-134).
+func finalizeSecrets(
+	ctx context.Context,
+	reader client.Reader,
+	c client.Client,
+	node *kubernetesimalv1alpha1.WorkerNode,
+) error {
 	for _, name := range []string{userDataName(node), hostKeyName(node)} {
 		if _, err := deleteIfControlled(ctx, reader, c, node, name, &corev1.Secret{}); err != nil {
 			return err
