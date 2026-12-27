@@ -367,10 +367,12 @@ func writeFileInPod(t *testing.T, admin clientPod, path string, content []byte) 
 }
 
 // waitForAutomaticApproval waits until a request is approved by the controller manager and holds a certificate, and
-// returns the certificate.
-func waitForAutomaticApproval(t *testing.T, c controlPlaneClients, r *certificateRequest) *x509.Certificate {
+// returns the certificate. start is when the request was about to be created: the controller manager may approve and
+// sign it as soon as it exists, before this function is called.
+func waitForAutomaticApproval(
+	t *testing.T, c controlPlaneClients, r *certificateRequest, start time.Time,
+) *x509.Certificate {
 	t.Helper()
-	start := time.Now()
 	from := start.Truncate(time.Second)
 	for {
 		conditionType, reason := csrCondition(t, c.admin, r.name)
@@ -434,8 +436,9 @@ func verifyAutomaticApproval(t *testing.T, c controlPlaneClients) {
 
 	// The first client certificate of the node, with the token of the joining group.
 	first := kubeletClient("e2e-cp131-first")
+	start := time.Now()
 	createRequestWith(t, c.admin, first, fmt.Sprintf(`-H "Authorization: Bearer %s"`, joining))
-	certificate := waitForAutomaticApproval(t, c, first)
+	certificate := waitForAutomaticApproval(t, c, first, start)
 	if certificate.Subject.CommonName != node {
 		t.Fatalf("the certificate of the node is for %q, want %q", certificate.Subject.CommonName, node)
 	}
@@ -451,8 +454,9 @@ func verifyAutomaticApproval(t *testing.T, c controlPlaneClients) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
 	const asNode = "--cert /tmp/e2e-cp131-node.crt --key /tmp/e2e-cp131-node.key"
 	renewal := kubeletClient("e2e-cp131-renewal")
+	start = time.Now()
 	createRequestWith(t, c.admin, renewal, asNode)
-	waitForAutomaticApproval(t, c, renewal)
+	waitForAutomaticApproval(t, c, renewal, start)
 
 	// A node cannot even ask for the client certificate of another node: the API server refuses the request.
 	otherNode := kubeletClient("e2e-cp131-other-node")
