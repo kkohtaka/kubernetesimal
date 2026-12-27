@@ -125,6 +125,26 @@ var _ = Describe("The condition BootImageUpToDate of a node pool", func() {
 		expectBootImage(pool, kubernetesimalv1alpha1.NodePoolReasonNodesUpToDate, Not(BeNil()))
 	})
 
+	It("[NP-050] [NP-051] reports Replacing during a scale-down with a message that says how many nodes exist for "+
+		"how many desired", func() {
+		pool, names := nptest.ReadyPool(ctx, namespace, 3)
+		// The virtual machines stay while they stop, so that the first node that is removed stays for a while.
+		var releases []func()
+		for _, name := range names {
+			releases = append(releases, nptest.HoldMachine(ctx, namespace, name))
+		}
+
+		nptest.Scale(ctx, pool, 1)
+		expectBootImage(pool, kubernetesimalv1alpha1.NodePoolReasonReplacing,
+			Equal("3 nodes exist for 1 desired, and all of them boot from spec.bootImage and are ready"))
+
+		for _, release := range releases {
+			release()
+		}
+		expectBootImage(pool, kubernetesimalv1alpha1.NodePoolReasonNodesUpToDate,
+			Equal("the 1 node boots from spec.bootImage and is ready"))
+	})
+
 	It("[NP-050] [NP-051] reports ImageCheckFailed naming the node and each check that failed", func() {
 		pool, _ := nptest.ReadyPool(ctx, namespace, 1)
 		failingCheck(pool, nptest.OtherImage, 0)
