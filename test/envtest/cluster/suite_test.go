@@ -22,8 +22,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package cluster holds the envtest specs of the objects of an etcd cluster, its certificates, its deletion, and the
-// harness itself. See the package harness for the operator and the fakes that the specs run against.
+// Package cluster holds the envtest specs of the objects of an etcd cluster, how members join it, the upgrade from
+// etcdadm, and the harness itself. The specs of its certificates and of its deletion run in the packages certificates
+// and deletion, so that go test runs them in parallel with this one. See the package harness for the operator and the
+// fakes that the specs run against.
 package cluster
 
 import (

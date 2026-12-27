@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package cluster
+package certificates
 
 import (
 	"bytes"
@@ -68,15 +68,6 @@ var memberTLSKeys = map[string]string{
 	"/etc/etcd/pki/server.key": "server.key",
 	"/etc/etcd/pki/peer.crt":   "peer.crt",
 	"/etc/etcd/pki/peer.key":   "peer.key",
-}
-
-// memberTLS returns the Secret member-tls-<member> of a member, or an error while it does not exist.
-func memberTLS(ctx context.Context, namespace, member string) func() (*corev1.Secret, error) {
-	return func() (*corev1.Secret, error) {
-		var secret corev1.Secret
-		err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "member-tls-" + member}, &secret)
-		return &secret, err
-	}
 }
 
 // setupScripts returns the setup scripts that the operator ran on the machine at an address, in order.
@@ -252,7 +243,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 
 		By("holding back the address of the virtual machine")
 		Consistently(func() bool {
-			_, err := memberTLS(ctx, namespace, node.Name)()
+			_, err := harness.MemberTLS(ctx, namespace, node.Name)()
 			return apierrors.IsNotFound(err)
 		}, 3*time.Second, harness.Interval).Should(BeTrue(), "the Secret exists before the member has an address")
 
@@ -260,13 +251,13 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 		Expect(harness.KubeVirt.Release(ctx, namespace)).To(Succeed())
 		var secret *corev1.Secret
 		Eventually(func() (err error) {
-			secret, err = memberTLS(ctx, namespace, node.Name)()
+			secret, err = harness.MemberTLS(ctx, namespace, node.Name)()
 			return err
 		}, harness.Timeout, harness.Interval).Should(Succeed())
 		address := harness.AddressOf(virtualMachineOf(ctx, namespace, node.Name))
 		Expect(address).NotTo(BeEmpty())
 
-		authority := authorityOf(ctx, e)
+		authority := harness.AuthorityOf(ctx, e)
 		Expect(secret.Data["ca.crt"]).To(Equal(pem.EncodeToMemory(&pem.Block{
 			Type: "CERTIFICATE", Bytes: authority.Certificate.Raw,
 		})))
@@ -274,7 +265,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 		roots.AddCert(authority.Certificate)
 
 		By("verifying the serving certificate")
-		server := parseCertificate(secret.Data["server.crt"])
+		server := harness.ParseCertificate(secret.Data["server.crt"])
 		for _, name := range []string{
 			fmt.Sprintf("%s.%s.svc", e.Name, namespace),
 			fmt.Sprintf("%s.%s.svc", node.Name, namespace),
@@ -288,7 +279,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 		Expect(err).NotTo(HaveOccurred(), "the private key of the serving certificate")
 
 		By("verifying the peer certificate")
-		peer := parseCertificate(secret.Data["peer.crt"])
+		peer := harness.ParseCertificate(secret.Data["peer.crt"])
 		for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
 			for _, name := range []string{fmt.Sprintf("%s.%s.svc", node.Name, namespace), address} {
 				_, err := peer.Verify(x509.VerifyOptions{
@@ -316,7 +307,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			e, m := harness.NewEtcdWithModel(ctx, ns, harness.WithReplicas(3))
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 			for _, member := range m.Members() {
-				Eventually(func() error { _, err := memberTLS(ctx, ns, member)(); return err },
+				Eventually(func() error { _, err := harness.MemberTLS(ctx, ns, member)(); return err },
 					harness.Timeout, harness.Interval).Should(Succeed())
 			}
 			certificates := certificatesOf(ctx, ns)
@@ -362,11 +353,11 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 
 		var secret *corev1.Secret
 		Eventually(func() (err error) {
-			secret, err = memberTLS(ctx, namespace, node.Name)()
+			secret, err = harness.MemberTLS(ctx, namespace, node.Name)()
 			return err
 		}, harness.Timeout, harness.Interval).Should(Succeed())
 		Expect(secret.Data["ca.crt"]).To(Equal(caCert), "the member's certificates come from the old authority")
-		server, peer := parseCertificate(secret.Data["server.crt"]), parseCertificate(secret.Data["peer.crt"])
+		server, peer := harness.ParseCertificate(secret.Data["server.crt"]), harness.ParseCertificate(secret.Data["peer.crt"])
 		expectDistinctSerialNumbers(map[string]*x509.Certificate{"server.crt": server, "peer.crt": peer})
 		Expect(server.SerialNumber).NotTo(Equal(peer.SerialNumber))
 	})
@@ -377,10 +368,10 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace)
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 			member := m.Members()[0]
-			before, err := memberTLS(ctx, namespace, member)()
+			before, err := harness.MemberTLS(ctx, namespace, member)()
 			Expect(err).NotTo(HaveOccurred())
 			unchanged := func() (string, error) {
-				secret, err := memberTLS(ctx, namespace, member)()
+				secret, err := harness.MemberTLS(ctx, namespace, member)()
 				if err != nil {
 					return "", err
 				}
@@ -415,19 +406,19 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace)
 			m.Set(func(m *harness.MemberModel) { m.SetupFails = true })
 			node, serviceAddress := harness.WaitForNode(ctx, namespace)
-			Eventually(func() error { _, err := memberTLS(ctx, namespace, node.Name)(); return err },
+			Eventually(func() error { _, err := harness.MemberTLS(ctx, namespace, node.Name)(); return err },
 				harness.Timeout, harness.Interval).Should(Succeed())
 			waitForSetup(serviceAddress)
 
 			moved := "10.244.250.251"
 			moveVirtualMachine(ctx, namespace, node.Name, moved)
 			Eventually(func() ([]string, error) {
-				secret, err := memberTLS(ctx, namespace, node.Name)()
+				secret, err := harness.MemberTLS(ctx, namespace, node.Name)()
 				if err != nil {
 					return nil, err
 				}
 				var addresses []string
-				for _, ip := range parseCertificate(secret.Data["peer.crt"]).IPAddresses {
+				for _, ip := range harness.ParseCertificate(secret.Data["peer.crt"]).IPAddresses {
 					addresses = append(addresses, ip.String())
 				}
 				return addresses, nil
@@ -438,7 +429,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			config, script, err := harness.ParseSetup(waitForSetup(serviceAddress))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(config.InitialAdvertisePeerURLs).To(Equal("https://" + moved + ":2380"))
-			peer := parseCertificate(script.Files["/etc/etcd/pki/peer.crt"].Content)
+			peer := harness.ParseCertificate(script.Files["/etc/etcd/pki/peer.crt"].Content)
 			Expect(peer.IPAddresses).To(ConsistOf(WithTransform(net.IP.String, Equal(moved))))
 		})
 
@@ -446,7 +437,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace)
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 			member := m.Members()[0]
-			Eventually(func() error { _, err := memberTLS(ctx, namespace, member)(); return err },
+			Eventually(func() error { _, err := harness.MemberTLS(ctx, namespace, member)(); return err },
 				harness.Timeout, harness.Interval).Should(Succeed())
 
 			// A change of the version replaces the member.
@@ -458,7 +449,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 				return nil
 			})
 			Eventually(func() bool {
-				_, err := memberTLS(ctx, namespace, member)()
+				_, err := harness.MemberTLS(ctx, namespace, member)()
 				return apierrors.IsNotFound(err)
 			}, harness.Timeout, harness.Interval).Should(BeTrue(), "the Secret of the removed member is left")
 		})
@@ -498,7 +489,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			harness.NewEtcd(ctx, namespace)
 			node, serviceAddress := harness.WaitForNode(ctx, namespace)
 			script := waitForSetup(serviceAddress)
-			secret, err := memberTLS(ctx, namespace, node.Name)()
+			secret, err := harness.MemberTLS(ctx, namespace, node.Name)()
 			Expect(err).NotTo(HaveOccurred())
 			address := harness.AddressOf(virtualMachineOf(ctx, namespace, node.Name))
 
@@ -554,7 +545,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 			}
 			setups.Add(1)
 			name := harness.NameOfMachine(ctx, namespace, call.Address)
-			if _, err := memberTLS(ctx, namespace, name)(); err != nil {
+			if _, err := harness.MemberTLS(ctx, namespace, name)(); err != nil {
 				early.Add(1)
 			}
 			return nil
@@ -615,7 +606,7 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 
 		for _, member := range m.Members() {
-			secret, err := memberTLS(ctx, namespace, member)()
+			secret, err := harness.MemberTLS(ctx, namespace, member)()
 			Expect(err).NotTo(HaveOccurred())
 			found := false
 			for _, call := range m.CallsOf(member) {

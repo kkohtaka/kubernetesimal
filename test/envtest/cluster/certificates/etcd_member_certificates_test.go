@@ -22,11 +22,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package cluster
+package certificates
 
 import (
 	"context"
-	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -35,9 +34,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
@@ -59,21 +56,6 @@ import (
 //
 // The servers are the fake etcd client's: it makes a real TLS handshake with the configuration that the operator gave
 // it, and a server that presents the certificate that the test chooses.
-
-// authorityOf returns the certificate authority of the Secret ca-<name> of an Etcd object, with its private key.
-func authorityOf(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) *harness.CertificateAuthority {
-	var secret corev1.Secret
-	EventuallyWithOffset(1, func() error {
-		return harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: e.Namespace, Name: "ca-" + e.Name}, &secret)
-	}, harness.Timeout, harness.Interval).Should(Succeed())
-	keyPair, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	certificate, err := x509.ParseCertificate(keyPair.Certificate[0])
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	key, ok := keyPair.PrivateKey.(crypto.Signer)
-	ExpectWithOffset(1, ok).To(BeTrue())
-	return &harness.CertificateAuthority{Certificate: certificate, Key: key}
-}
 
 // newOtherAuthority creates a certificate authority that nothing trusts.
 func newOtherAuthority() *harness.CertificateAuthority {
@@ -166,9 +148,9 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 			// The first certificate is that of another member, which the first step below presents again.
 			e, node, memberAddress, member := readinessOfOneMember(
 				func(e *kubernetesimalv1alpha1.Etcd, _ string) tls.Certificate {
-					return authorityOf(ctx, e).Issue(svc(e.Name), svc(e.Name+"-other"))
+					return harness.AuthorityOf(ctx, e).Issue(svc(e.Name), svc(e.Name+"-other"))
 				})
-			authority := authorityOf(ctx, e)
+			authority := harness.AuthorityOf(ctx, e)
 
 			By("refusing the certificate of another member")
 			refusedTwice(harness.EtcdMethodHealth, memberAddress, authority.Issue(svc(e.Name), svc(e.Name+"-other")))
@@ -204,7 +186,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 			notReadyFor(node)
 
 			By("accepting the same names from the cluster's authority")
-			harness.EtcdCluster.Present(memberAddress, authorityOf(ctx, e).Issue(svc(e.Name), svc(member)))
+			harness.EtcdCluster.Present(memberAddress, harness.AuthorityOf(ctx, e).Issue(svc(e.Name), svc(member)))
 			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
 		})
@@ -220,7 +202,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 			m.Removals = 0
 			m.MachinesDeleted = nil
 		})
-		authority := authorityOf(ctx, e)
+		authority := harness.AuthorityOf(ctx, e)
 		cluster := harness.GetClusterAddress(ctx, e)
 		member := m.Members()[0]
 		trusted := harness.SystemAuthority.Issue(svc(e.Name))
@@ -269,7 +251,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		// the first member, which the operator is about to remove itself, and the requests about the leadership would
 		// not all be the ones that the spec makes the operator send.
 		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
-		authority := authorityOf(ctx, e)
+		authority := harness.AuthorityOf(ctx, e)
 
 		// removeLeader makes the leader present a certificate, deletes its EtcdNode, and waits until the member has
 		// left. It returns the name of the member, and the requests about the leadership that were made to it.
@@ -350,7 +332,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		"certificate of the cluster's authority with the cluster's name", func() {
 		e := harness.NewEtcd(ctx, namespace)
 		node, _ := harness.WaitForNode(ctx, namespace)
-		authority := authorityOf(ctx, e)
+		authority := harness.AuthorityOf(ctx, e)
 		cluster := harness.GetClusterAddress(ctx, e)
 		trusted := harness.SystemAuthority.Issue(svc(e.Name))
 		expectTrustedBySystem(trusted, svc(e.Name))
@@ -435,7 +417,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 	It("[ETCD-018] makes the members healthy only when each presents a certificate of the cluster's authority with "+
 		"its own name", func() {
 		e, member, url := membersHealthyOfOneMember()
-		authority := authorityOf(ctx, e)
+		authority := harness.AuthorityOf(ctx, e)
 		own := authority.Issue(svc(e.Name), svc(member))
 
 		By("accepting its own certificate from the cluster's authority")
@@ -463,6 +445,6 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 		unhealthyWith(e, member, url, trusted)
 
 		By("accepting the same names from the cluster's authority")
-		healthyWith(e, url, authorityOf(ctx, e).Issue(svc(e.Name), svc(member)))
+		healthyWith(e, url, harness.AuthorityOf(ctx, e).Issue(svc(e.Name), svc(member)))
 	})
 })

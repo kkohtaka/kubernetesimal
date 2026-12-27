@@ -131,7 +131,7 @@ func upgradeFromEtcdadm(ctx context.Context, namespace string, m *harness.Member
 // its Secret member-tls-<member>, the operator ran the setup script on its machine, and the member joined the
 // cluster as a learner that was promoted.
 func expectSetUpAsNewMember(ctx context.Context, namespace string, m *harness.MemberModel, member string) {
-	_, err := memberTLS(ctx, namespace, member)()
+	_, err := harness.MemberTLS(ctx, namespace, member)()
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "%s has no Secret member-tls", member)
 	config := setupOf(ctx, namespace, member)
 	ExpectWithOffset(1, config.Name).To(Equal(member))
@@ -168,13 +168,13 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 			left := len(m.LeftMembers())
 			// The etcdadm members present certificates that etcdadm issued for one year, with 300 days left, which are
 			// not due (ETCD-193).
-			authority := authorityOf(ctx, e)
+			authority := harness.AuthorityOf(ctx, e)
 			presented := map[string]string{}
 			for _, member := range members {
 				presented[member] = net.JoinHostPort(peerServiceAddressOf(ctx, namespace, member), "2379")
-				notAfter := time.Now().Add(300 * day)
+				notAfter := time.Now().Add(300 * harness.Day)
 				harness.EtcdCluster.Present(presented[member], authority.IssueValid(
-					notAfter.Add(-defaultValidity), notAfter, fmt.Sprintf("%s.%s.svc", member, namespace)))
+					notAfter.Add(-harness.DefaultValidity), notAfter, fmt.Sprintf("%s.%s.svc", member, namespace)))
 			}
 
 			counts := upgradeFromEtcdadm(ctx, namespace, m)
@@ -193,7 +193,7 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 					return fmt.Errorf("the objects changed from %v to %v", before, after)
 				}
 				for _, member := range members {
-					if _, err := memberTLS(ctx, namespace, member)(); !apierrors.IsNotFound(err) {
+					if _, err := harness.MemberTLS(ctx, namespace, member)(); !apierrors.IsNotFound(err) {
 						return fmt.Errorf("the operator made a Secret member-tls for %s: %w", member, err)
 					}
 				}
@@ -248,7 +248,7 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 			expectSetUpAsNewMember(ctx, namespace, m, pending)
 			for _, member := range setUp {
 				Expect(m.CallsOf(member)[counts[member]:]).To(BeEmpty(), "a command ran on %s", member)
-				_, err := memberTLS(ctx, namespace, member)()
+				_, err := harness.MemberTLS(ctx, namespace, member)()
 				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the etcdadm member %s got a Secret member-tls", member)
 			}
 		})
