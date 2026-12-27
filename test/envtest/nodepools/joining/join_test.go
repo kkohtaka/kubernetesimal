@@ -143,10 +143,15 @@ func getToken(ctx context.Context, id string) (*corev1.Secret, error) {
 	return &secret, err
 }
 
-// makeReadyNode creates the Node object of a name in the workload cluster, ready, as the kubelet of a node that has
-// joined does. It is called from the answers of the fake machines, so it returns an error rather than failing.
+// makeReadyNode creates the Node object of a name in the workload cluster, ready and with the label of its host name,
+// as the kubelet of a node that has joined does. The API server of envtest records no metadata.managedFields, even of
+// later writes, for a Node object that was created with nothing but a name. It is called from the answers of the fake
+// machines, so it returns an error rather than failing.
 func makeReadyNode(ctx context.Context, name string) error {
-	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name:   name,
+		Labels: map[string]string{corev1.LabelHostname: name},
+	}}
 	if err := nptest.Workload().Create(ctx, &node); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}

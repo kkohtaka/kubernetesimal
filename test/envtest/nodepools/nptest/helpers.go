@@ -266,14 +266,18 @@ func Workload() client.Client {
 }
 
 // MarkNode makes the Node object of a node in the workload cluster ready or not ready, and creates it first unless it
-// exists, as the kubelet of a node that has joined does.
+// exists, with the label of its host name, as the kubelet of a node that has joined does. The API server of envtest
+// records no metadata.managedFields, even of later writes, for a Node object that was created with nothing but a name.
 func MarkNode(ctx context.Context, name string, ready bool) {
 	status := corev1.ConditionFalse
 	if ready {
 		status = corev1.ConditionTrue
 	}
 	gomega.EventuallyWithOffset(1, func() error {
-		node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		node := corev1.Node{ObjectMeta: metav1.ObjectMeta{
+			Name:   name,
+			Labels: map[string]string{corev1.LabelHostname: name},
+		}}
 		if err := Workload().Get(ctx, client.ObjectKeyFromObject(&node), &node); apierrors.IsNotFound(err) {
 			if err := Workload().Create(ctx, &node); err != nil {
 				return err
