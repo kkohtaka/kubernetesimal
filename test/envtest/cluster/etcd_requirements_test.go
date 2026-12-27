@@ -55,17 +55,6 @@ import (
 // These tests claim requirements of docs/specs/etcd/spec.md that the operator is expected to meet already. They are
 // step 2 of the plan of that specification.
 
-// parseCertificate reads the only certificate of a PEM file.
-func parseCertificate(data []byte) *x509.Certificate {
-	block, rest := pem.Decode(data)
-	ExpectWithOffset(1, block).NotTo(BeNil(), "the data is not PEM")
-	ExpectWithOffset(1, block.Type).To(Equal("CERTIFICATE"))
-	ExpectWithOffset(1, rest).To(BeEmpty(), "the data holds more than one PEM block")
-	certificate, err := x509.ParseCertificate(block.Bytes)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return certificate
-}
-
 // answerForCluster makes the fake etcd answer for one member and for the cluster that it forms alone: the health
 // check through the cluster Service succeeds, and the member list has that one member, which answers.
 func answerForCluster(node *kubernetesimalv1alpha1.EtcdNode, memberAddress, clusterAddress string) {
@@ -187,7 +176,7 @@ var _ = Describe("An etcd cluster", func() {
 			secret := harness.GetSecret(ctx, namespace, "ca-"+e.Name)
 			Expect(secret.Type).To(Equal(corev1.SecretTypeTLS))
 
-			authority := parseCertificate(secret.Data[corev1.TLSCertKey])
+			authority := harness.ParseCertificate(secret.Data[corev1.TLSCertKey])
 			Expect(authority.IsCA).To(BeTrue())
 			Expect(authority.BasicConstraintsValid).To(BeTrue())
 			Expect(authority.Subject.String()).To(Equal(authority.Issuer.String()))
@@ -205,10 +194,10 @@ var _ = Describe("An etcd cluster", func() {
 
 			authorities := x509.NewCertPool()
 			authorities.AddCert(
-				parseCertificate(harness.GetSecret(ctx, namespace, "ca-"+e.Name).Data[corev1.TLSCertKey]),
+				harness.ParseCertificate(harness.GetSecret(ctx, namespace, "ca-"+e.Name).Data[corev1.TLSCertKey]),
 			)
 
-			_, err := parseCertificate(secret.Data[corev1.TLSCertKey]).Verify(x509.VerifyOptions{
+			_, err := harness.ParseCertificate(secret.Data[corev1.TLSCertKey]).Verify(x509.VerifyOptions{
 				Roots:     authorities,
 				KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 			})

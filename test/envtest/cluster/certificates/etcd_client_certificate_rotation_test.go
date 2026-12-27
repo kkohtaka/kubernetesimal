@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package cluster
+package certificates
 
 import (
 	"bytes"
@@ -47,10 +47,6 @@ import (
 // #505.
 
 const (
-	// day is 24 hours.
-	day = 24 * time.Hour
-	// defaultValidity is the validity of ETCD-190 without the flag.
-	defaultValidity = 365 * day
 	// backdate is how long before it is issued a certificate becomes valid (ETCD-190).
 	backdate = 5 * time.Minute
 	// rotationWithin is the time within which ETCD-192 says that a due certificate is replaced.
@@ -98,7 +94,7 @@ func expectIssuedWithin(certificate *x509.Certificate, before, after time.Time, 
 // expectClientCertificate checks that a Secret holds a client certificate of the authority, with its private key, as
 // ETCD-011 says.
 func expectClientCertificate(secret *corev1.Secret, authority *x509.Certificate) *x509.Certificate {
-	certificate := parseCertificate(secret.Data[corev1.TLSCertKey])
+	certificate := harness.ParseCertificate(secret.Data[corev1.TLSCertKey])
 	roots := x509.NewCertPool()
 	roots.AddCert(authority)
 	_, err := certificate.Verify(x509.VerifyOptions{
@@ -165,17 +161,17 @@ var _ = Describe("The client certificate of an etcd cluster", func() {
 		after := time.Now()
 
 		By("checking the client certificate of ETCD-011")
-		expectIssuedWithin(parseCertificate(clientSecret.Data[corev1.TLSCertKey]), before, after, validity)
+		expectIssuedWithin(harness.ParseCertificate(clientSecret.Data[corev1.TLSCertKey]), before, after, validity)
 
 		By("checking that the authority and the certificate of peer-<name> stay valid for ten years")
 		for _, name := range []string{"ca-" + e.Name, "peer-" + e.Name} {
-			certificate := parseCertificate(waitForTLSSecret(ctx, namespace, name).Data[corev1.TLSCertKey])
+			certificate := harness.ParseCertificate(waitForTLSSecret(ctx, namespace, name).Data[corev1.TLSCertKey])
 			Expect(certificate.NotAfter).To(Equal(certificate.NotBefore.AddDate(10, 0, 0)), name)
 		}
 	}
 
 	It("[ETCD-190] is valid from five minutes before it is issued until 365 days after, by default", func() {
-		expectValidity(defaultValidity)
+		expectValidity(harness.DefaultValidity)
 	})
 
 	It("[ETCD-190] is valid from five minutes before it is issued until the validity that the operator is given "+
@@ -191,7 +187,7 @@ var _ = Describe("The client certificate of an etcd cluster", func() {
 		e := harness.NewEtcd(ctx, namespace)
 		clusterAddress := harness.GetClusterAddress(ctx, e)
 		old := waitForTLSSecret(ctx, namespace, clientSecretOf(e))
-		authority := parseCertificate(waitForTLSSecret(ctx, namespace, "ca-"+e.Name).Data[corev1.TLSCertKey])
+		authority := harness.ParseCertificate(waitForTLSSecret(ctx, namespace, "ca-"+e.Name).Data[corev1.TLSCertKey])
 		oldCertificate := expectClientCertificate(old, authority)
 		Expect(oldCertificate.NotAfter.Sub(oldCertificate.NotBefore)).To(Equal(backdate+validity),
 			"the certificate is not valid for the validity that the operator is given")
@@ -259,7 +255,7 @@ var _ = Describe("The client certificate of an etcd cluster", func() {
 		func() {
 			e := harness.NewEtcd(ctx, namespace)
 			old := waitForTLSSecret(ctx, namespace, clientSecretOf(e))
-			oldCertificate := parseCertificate(old.Data[corev1.TLSCertKey])
+			oldCertificate := harness.ParseCertificate(old.Data[corev1.TLSCertKey])
 			Expect(oldCertificate.NotAfter.Sub(oldCertificate.NotBefore)).To(BeNumerically(">", time.Hour))
 
 			By("restarting the operator with a validity of one hour")
@@ -270,7 +266,7 @@ var _ = Describe("The client certificate of an etcd cluster", func() {
 				g.Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(old), &replaced)).To(Succeed())
 				g.Expect(replaced.Data[corev1.TLSCertKey]).NotTo(Equal(old.Data[corev1.TLSCertKey]))
 			}, rotationWithin, harness.Interval).Should(Succeed())
-			expectIssuedWithin(parseCertificate(replaced.Data[corev1.TLSCertKey]), restartedAt, time.Now(), time.Hour)
+			expectIssuedWithin(harness.ParseCertificate(replaced.Data[corev1.TLSCertKey]), restartedAt, time.Now(), time.Hour)
 			Expect(replaced.UID).To(Equal(old.UID), "the Secret was replaced instead of its contents")
 		})
 
@@ -279,7 +275,7 @@ var _ = Describe("The client certificate of an etcd cluster", func() {
 		restartWithValidity(validity)
 		e := harness.NewEtcd(ctx, namespace)
 		old := waitForTLSSecret(ctx, namespace, clientSecretOf(e))
-		oldCertificate := parseCertificate(old.Data[corev1.TLSCertKey])
+		oldCertificate := harness.ParseCertificate(old.Data[corev1.TLSCertKey])
 		Expect(oldCertificate.NotAfter.Sub(oldCertificate.NotBefore)).To(Equal(backdate+validity),
 			"the certificate is not valid for the validity that the operator is given, so it would not become due")
 
