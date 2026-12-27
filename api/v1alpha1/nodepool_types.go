@@ -94,6 +94,9 @@ const (
 	// NodePoolReasonJoinFailed is the reason of Ready while the last attempt to join a node that has not joined yet
 	// failed.
 	NodePoolReasonJoinFailed = "JoinFailed"
+	// NodePoolReasonDrainBlocked is the reason of Ready while the last eviction of a Pod on a node that is being
+	// drained was refused. Its message names the node and the Pods.
+	NodePoolReasonDrainBlocked = "DrainBlocked"
 	// NodePoolReasonNodeNotReady is the reason of Ready while a node exists that is not ready.
 	NodePoolReasonNodeNotReady = "NodeNotReady"
 	// NodePoolReasonScalingUp is the reason of Ready while the number of nodes is less than the desired number.
