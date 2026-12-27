@@ -37,12 +37,14 @@ import (
 )
 
 // The end-to-end test of CP-024 of docs/specs/controlplane/spec.md: the etcd client certificate of the API server is
-// replaced before it expires, without a restart of the API server.
+// replaced before it expires, without a restart of the API server. It runs in a test function of its own, because it
+// waits about eight minutes for the certificate to become due, be replaced, and expire, and CI runs it in a shard of
+// its own (hack/e2e/shards), beside the other tests of the control plane.
 
 const (
-	// rotationValidity is the value of --etcd-certificate-validity that TestControlPlane runs the operator with, the
-	// shortest that ETCD-191 accepts, so that a certificate becomes due and expires within the test (decision 59 of
-	// the etcd plan).
+	// rotationValidity is the value of --etcd-certificate-validity that TestControlPlaneCertificateRotation runs the
+	// operator with, the shortest that ETCD-191 accepts, so that a certificate becomes due and expires within the
+	// test (decision 59 of the etcd plan).
 	rotationValidity = 10 * time.Minute
 	// rotationBackdate is how long before it is issued a certificate becomes valid (ETCD-190).
 	rotationBackdate = 5 * time.Minute
@@ -267,6 +269,28 @@ func restartEtcdIn(t *testing.T, m machine) {
 		}
 		time.Sleep(5 * time.Second)
 	}
+}
+
+// TestControlPlaneCertificateRotation creates an etcd cluster of three members and a control plane of two replicas on
+// it, as TestControlPlane does, with the operator running with rotationValidity, and verifies that the certificates of
+// the etcd layer are replaced before they expire.
+func TestControlPlaneCertificateRotation(t *testing.T) {
+	// The operator runs with the shortest validity of the certificates of the etcd layer from before the Etcd object
+	// is created, so that CP-024 sees the etcd client certificate of the API server replaced and expire, and ETCD-193
+	// to ETCD-196 the certificates of the members. It goes back to the default after the objects are deleted, since
+	// this cleanup is registered first.
+	useShortValidity(t)
+	setUpControlPlane(t)
+	c := controlPlaneClients{admin: startAdminClient(t)}
+
+	// The replicas of the API server run undisturbed from their start until the certificate that they were started
+	// with has expired.
+	t.Run("[CP-024] [ETCD-193] [ETCD-194] [ETCD-195] [ETCD-196] the etcd client certificate of the API server and "+
+		"the certificates of the etcd members are replaced within one minute after they become due, without a "+
+		"restart of the API server or of etcd or a failed request, and the API server and every member work after "+
+		"the replaced certificates have expired and etcd was restarted in every member", func(t *testing.T) {
+		verifyEtcdClientRotation(t, c)
+	})
 }
 
 // verifyEtcdClientRotation verifies CP-024.

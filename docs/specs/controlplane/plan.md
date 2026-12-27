@@ -841,7 +841,8 @@ requeue after ten seconds, which bounds CP-182.
 ## How each requirement is tested
 
 "envtest" is a test that runs the reconciler against the API server of envtest with the seams above. "end-to-end" is
-`TestControlPlane` in `test/e2e`, on the kind cluster with KubeVirt of
+`TestControlPlane` in `test/e2e`, or for CP-024 `TestControlPlaneCertificateRotation`, which creates a control plane
+of its own so that CI runs its wait for the certificate in a shard of its own, on the kind cluster with KubeVirt of
 [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md), with an `Etcd` object of three members and the
 etcd version `3.7.5` (D12, [What a control plane costs on the runner](#what-a-control-plane-costs-on-the-runner)) and
 a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both are named, each has a claiming test.
