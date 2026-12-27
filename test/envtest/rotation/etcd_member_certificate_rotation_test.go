@@ -248,14 +248,14 @@ func (h *secretHistory) Stop() {
 	<-h.done
 }
 
-// etcdMembershipCalls returns how many requests to add, promote, or remove a member the operator has made.
-func etcdMembershipCalls() int {
+// etcdMembershipCalls returns how many requests to add, promote, or remove a member the operator has made to the
+// cluster at an address, which is where it makes them.
+func etcdMembershipCalls(cluster string) int {
 	count := 0
-	for _, method := range harness.EtcdCluster.Methods() {
-		switch method {
-		case harness.EtcdMethodAddLearner, harness.EtcdMethodPromote, harness.EtcdMethodMemberRemove:
-			count++
-		}
+	for _, method := range []string{
+		harness.EtcdMethodAddLearner, harness.EtcdMethodPromote, harness.EtcdMethodMemberRemove,
+	} {
+		count += len(harness.EtcdCluster.CallsTo(method, cluster))
 	}
 	return count
 }
@@ -328,7 +328,8 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 	expectMemberValidity := func(validity time.Duration) {
 		before := time.Now()
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
+		// The first member may be being replaced, and its Secret deleted, while the cluster has settled at one member.
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
 		after := time.Now()
 		member := m.Members()[0]
 		data := secretData(ctx, namespace, member)
@@ -352,7 +353,9 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 	It("[ETCD-193] [ETCD-194] replaces the certificates of every member within one minute after they become due, "+
 		"in its Secret and in its virtual machine, without changing the members", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
+		// The first member is replaced once after the cluster becomes ready (ETCD-065). That replacement is not the
+		// rotation's doing, and the spec checks that the rotation changes no member, so it waits until it is over.
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
 		members := m.Members()
 		Expect(members).To(HaveLen(3))
 		authority := authorityOf(ctx, e).Certificate
@@ -366,7 +369,8 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 		for _, member := range members {
 			setups[member] = len(m.SetupsOf(member))
 		}
-		membershipCalls := etcdMembershipCalls()
+		cluster := harness.GetClusterAddress(ctx, e)
+		membershipCalls := etcdMembershipCalls(cluster)
 		ready := sampleReady(ctx, e)
 		history := recordSecrets(ctx, namespace, members)
 		DeferCleanup(history.Stop)
@@ -416,7 +420,7 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 
 		By("checking that nothing else changed (ETCD-194)")
 		Expect(ready.Stop()).To(Equal(int32(3)), "a ready member stopped being ready")
-		Expect(etcdMembershipCalls()).To(Equal(membershipCalls), "a member was added, promoted, or removed")
+		Expect(etcdMembershipCalls(cluster)).To(Equal(membershipCalls), "a member was added, promoted, or removed")
 		for _, member := range members {
 			Expect(m.SetupsOf(member)).To(HaveLen(setups[member]), "%s was set up again", member)
 		}
@@ -430,7 +434,8 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 	It("[ETCD-193] installs the new certificates with a script that writes exactly the four files with their modes, "+
 		"and writes nothing when one of them is missing", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
+		// A first member that is being replaced gets no new certificates (ETCD-198).
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
 		member := m.Members()[0]
 		old := secretData(ctx, namespace, member)
 		restartWithValidity(time.Minute)
@@ -496,7 +501,8 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 
 	It("[ETCD-146] gives a member the private keys of its new certificates only on the standard input", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(2))
-		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
+		// A first member that is being replaced gets no new certificates (ETCD-198).
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
 		old := map[string]map[string][]byte{}
 		for _, member := range m.Members() {
 			old[member] = secretData(ctx, namespace, member)
@@ -527,7 +533,8 @@ var _ = Describe("Rotating the certificates of etcd members", func() {
 	It("[ETCD-193] keeps the new certificates in the Secret when installing them fails, and installs them again",
 		func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
+			// A first member that is being replaced gets no new certificates (ETCD-198).
+			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
 			member := m.Members()[1]
 			old := secretData(ctx, namespace, member)
 			m.Set(func(m *harness.MemberModel) { m.FailRotations[member] = 1 })
