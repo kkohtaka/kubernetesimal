@@ -41,18 +41,6 @@ type Prober struct {
 	tlsConfig          *tls.Config
 }
 
-func WithExpectedStatusCode(code int) func(*Prober) {
-	return func(p *Prober) {
-		p.expectedStatusCode = code
-	}
-}
-
-func WithInterval(interval time.Duration) func(*Prober) {
-	return func(p *Prober) {
-		p.interval = interval
-	}
-}
-
 func WithTimeout(timeout time.Duration) func(*Prober) {
 	return func(p *Prober) {
 		p.timeout = timeout
