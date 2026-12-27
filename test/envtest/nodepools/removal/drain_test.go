@@ -151,7 +151,7 @@ var _ = Describe("Draining a node", func() {
 		Expect(nptest.Evictions(namespace, namespace, "web")()).To(BeNumerically(">=", 1))
 	})
 
-	It("[NP-070] [NP-042] stops a drain while the control plane is not nptest.Available, and goes on once it is", func() {
+	It("[NP-070] [NP-042] stops a drain while the control plane is not available, and goes on once it is", func() {
 		pool, names := nptest.ReadyPool(ctx, namespace, 1)
 		node := names[0]
 		nptest.WorkloadNamespace(ctx, namespace)
@@ -169,7 +169,7 @@ var _ = Describe("Draining a node", func() {
 		nptest.UnblockEvictions(ctx, namespace, "guard")
 		Consistently(nptest.MachineState(ctx, namespace, node), nptest.NoProgressFor, harness.Interval).Should(Equal(nptest.MachineRunning))
 		Expect(nptest.PodState(ctx, namespace, "guarded")()).To(nptest.BeUntouched())
-		Expect(nptest.WritesFor(namespace)).To(HaveLen(writes), "the operator wrote into the nptest.Workload cluster")
+		Expect(nptest.WritesFor(namespace)).To(HaveLen(writes), "the operator wrote into the workload cluster")
 
 		nptest.MakeAvailable(ctx, namespace)
 		Eventually(nptest.PodState(ctx, namespace, "guarded"), nptest.Within, harness.Interval).Should(nptest.BeEvicted())
