@@ -36,6 +36,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 )
 
 // These specs claim NP-088, the SSH key pair of a node pool, and NP-090, creating nodes up to the desired number.
@@ -48,11 +49,11 @@ var _ = Describe("The SSH key pair of a node pool", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
 	It("[NP-088] is an Ed25519 key pair in a Secret of the type kubernetes.io/ssh-auth, which does not change", func() {
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
 
 		secret := harness.GetSecret(ctx, namespace, pool.Name+"-ssh-keypair")
 		Expect(secret.Type).To(Equal(corev1.SecretTypeSSHAuth))
@@ -75,13 +76,13 @@ var _ = Describe("The SSH key pair of a node pool", func() {
 			"ssh-publickey is not the public key of ssh-privatekey")
 
 		// Changes of the NodePool object, which the operator reconciles, leave the Secret as it is.
-		scale(ctx, pool, 2)
-		scale(ctx, pool, 1)
+		nptest.Scale(ctx, pool, 2)
+		nptest.Scale(ctx, pool, 1)
 		Consistently(func() (*corev1.Secret, error) {
 			var current corev1.Secret
 			err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: secret.Name}, &current)
 			return &current, err
-		}, noProgressFor, harness.Interval).Should(SatisfyAll(
+		}, nptest.NoProgressFor, harness.Interval).Should(SatisfyAll(
 			HaveField("ResourceVersion", secret.ResourceVersion),
 			HaveField("Data", Equal(secret.Data)),
 		))
@@ -96,41 +97,41 @@ var _ = Describe("Changing the size of a node pool", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
 	It("[NP-090] creates the missing nodes without waiting for them to become ready, and keeps the nodes that exist",
 		func() {
-			pool, names := readyPool(ctx, namespace, 1)
-			first, err := machineUIDs(ctx, pool)()
+			pool, names := nptest.ReadyPool(ctx, namespace, 1)
+			first, err := nptest.MachineUIDs(ctx, pool)()
 			Expect(err).NotTo(HaveOccurred())
 
-			scale(ctx, pool, 3)
+			nptest.Scale(ctx, pool, 3)
 			// Both new nodes exist before either of them is ready: the test makes neither of them ready.
-			Eventually(machineNames(ctx, pool), within, harness.Interval).Should(HaveLen(3))
-			Expect(machineUIDs(ctx, pool)()).To(HaveKeyWithValue(names[0], first[names[0]]))
-			Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(SatisfyAll(
-				haveCounts(3, 1),
-				haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(ContainSubstring(names[0]))),
+			Eventually(nptest.MachineNames(ctx, pool), nptest.Within, harness.Interval).Should(HaveLen(3))
+			Expect(nptest.MachineUIDs(ctx, pool)()).To(HaveKeyWithValue(names[0], first[names[0]]))
+			Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
+				nptest.HaveCounts(3, 1),
+				nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(ContainSubstring(names[0]))),
 			))
 		})
 
 	It("[NP-090] creates and removes no node when the NodePool object is updated without a change of spec.replicas",
 		func() {
-			pool, _ := readyPool(ctx, namespace, 2)
-			before, err := machineUIDs(ctx, pool)()
+			pool, _ := nptest.ReadyPool(ctx, namespace, 2)
+			before, err := nptest.MachineUIDs(ctx, pool)()
 			Expect(err).NotTo(HaveOccurred())
-			nodesBefore, err := workerNodes(ctx, namespace)()
+			nodesBefore, err := nptest.WorkerNodes(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred())
 
 			// The same manifest, applied again, and a change of the metadata only.
-			changePool(ctx, pool, func(p *kubernetesimalv1alpha1.NodePool) {
+			nptest.ChangePool(ctx, pool, func(p *kubernetesimalv1alpha1.NodePool) {
 				p.Spec = *pool.Spec.DeepCopy()
 			})
-			changePool(ctx, pool, func(p *kubernetesimalv1alpha1.NodePool) {
+			nptest.ChangePool(ctx, pool, func(p *kubernetesimalv1alpha1.NodePool) {
 				p.Labels = map[string]string{"test.kubernetesimal.kkohtaka.org/changed": "true"}
 			})
-			Consistently(machineUIDs(ctx, pool), noProgressFor, harness.Interval).Should(Equal(before))
-			Expect(workerNodes(ctx, namespace)()).To(Equal(nodesBefore))
+			Consistently(nptest.MachineUIDs(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(Equal(before))
+			Expect(nptest.WorkerNodes(ctx, namespace)()).To(Equal(nodesBefore))
 		})
 })

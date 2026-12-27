@@ -22,8 +22,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package nodepools holds the envtest specs of node pools, docs/specs/nodepool/spec.md. See the package harness for
-// the operator and the fakes that the specs run against.
+// Package nodepools holds the envtest specs of node pools, docs/specs/nodepool/spec.md: their boot image, their size,
+// and the check of the image of their nodes. The specs of their status and of joining their nodes are in the packages
+// status and joining, which go test runs in parallel with this one. See the package harness for the operator and the
+// fakes that the specs run against.
 package nodepools
 
 import (

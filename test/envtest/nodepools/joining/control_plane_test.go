@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-package nodepools
+package joining
 
 import (
 	"context"
@@ -34,6 +34,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
 )
 
 // These specs claim NP-070 to NP-072: what the operator does while the control plane of a node pool is not
@@ -47,69 +48,72 @@ var _ = Describe("Waiting for the control plane", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		namespace = setUp(ctx)
+		namespace = nptest.SetUp(ctx)
 	})
 
 	generation := func(pool *kubernetesimalv1alpha1.NodePool) func() (int64, error) {
 		return func() (int64, error) {
-			current, err := getPool(ctx, pool)()
+			current, err := nptest.GetPool(ctx, pool)()
 			return current.Generation, err
 		}
 	}
 
 	It("[NP-070] creates no node while the ControlPlane object does not exist, and continues within a minute after it "+
 		"becomes available", func() {
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
-		Consistently(machineNames(ctx, pool), noProgressFor, harness.Interval).Should(BeEmpty())
-		Expect(workerNodes(ctx, namespace)()).To(BeEmpty())
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
+		Consistently(nptest.MachineNames(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(BeEmpty())
+		Expect(nptest.WorkerNodes(ctx, namespace)()).To(BeEmpty())
 		before, err := generation(pool)()
 		Expect(err).NotTo(HaveOccurred())
 
-		availableControlPlane(ctx, namespace)
-		waitForMachines(ctx, pool, 1)
+		nptest.AvailableControlPlane(ctx, namespace)
+		nptest.WaitForMachines(ctx, pool, 1)
 		Expect(generation(pool)()).To(Equal(before), "the test changed the NodePool object")
 	})
 
 	It("[NP-070] creates no node while the condition Available of the control plane is False, and continues within a "+
 		"minute after it becomes True", func() {
-		servedControlPlane(ctx, namespace)
-		pool := newPool(ctx, namespace, 1, containerDisk(nodeImage))
-		Eventually(available(ctx, namespace), harness.Timeout, harness.Interval).Should(Equal(metav1.ConditionFalse))
-		Consistently(machineNames(ctx, pool), noProgressFor, harness.Interval).Should(BeEmpty())
-		Expect(workerNodes(ctx, namespace)()).To(BeEmpty())
+		nptest.ServedControlPlane(ctx, namespace)
+		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
+		Eventually(nptest.Available(ctx, namespace), harness.Timeout, harness.Interval).Should(Equal(metav1.ConditionFalse))
+		Consistently(nptest.MachineNames(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(BeEmpty())
+		Expect(nptest.WorkerNodes(ctx, namespace)()).To(BeEmpty())
 		before, err := generation(pool)()
 		Expect(err).NotTo(HaveOccurred())
 
-		makeAvailable(ctx, namespace)
-		waitForMachines(ctx, pool, 1)
+		nptest.MakeAvailable(ctx, namespace)
+		nptest.WaitForMachines(ctx, pool, 1)
 		Expect(generation(pool)()).To(Equal(before), "the test changed the NodePool object")
 	})
 
 	It("[NP-070] keeps the nodes that exist, creates and removes none, and writes nothing into the workload cluster "+
 		"while the control plane is not available", func() {
-		pool, names := readyPool(ctx, namespace, 2)
-		uids, err := machineUIDs(ctx, pool)()
+		pool, names := nptest.ReadyPool(ctx, namespace, 2)
+		uids, err := nptest.MachineUIDs(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
 
-		makeUnavailable(ctx, namespace)
-		Eventually(poolStatus(ctx, pool), within, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable, ContainSubstring(controlPlaneName)))
+		nptest.MakeUnavailable(ctx, namespace)
+		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable,
+				ContainSubstring(nptest.ControlPlaneName),
+			))
 		writes := len(writesFor(namespace))
 
 		// Fewer replicas would remove a node that has joined, and more would create one.
-		scale(ctx, pool, 1)
-		Consistently(machineUIDs(ctx, pool), noProgressFor, harness.Interval).Should(Equal(uids))
-		scale(ctx, pool, 3)
-		Consistently(machineUIDs(ctx, pool), noProgressFor, harness.Interval).Should(Equal(uids))
-		Expect(workerNodes(ctx, namespace)()).To(HaveLen(len(names)))
+		nptest.Scale(ctx, pool, 1)
+		Consistently(nptest.MachineUIDs(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(Equal(uids))
+		nptest.Scale(ctx, pool, 3)
+		Consistently(nptest.MachineUIDs(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(Equal(uids))
+		Expect(nptest.WorkerNodes(ctx, namespace)()).To(HaveLen(len(names)))
 		Expect(writesFor(namespace)).To(HaveLen(writes), "the operator wrote into the workload cluster")
 
 		// Once the control plane is available again, the pool goes on to the desired number without any other
 		// change of the NodePool object.
-		makeAvailable(ctx, namespace)
-		Eventually(machineNames(ctx, pool), within, harness.Interval).Should(HaveLen(3))
+		nptest.MakeAvailable(ctx, namespace)
+		Eventually(nptest.MachineNames(ctx, pool), nptest.Within, harness.Interval).Should(HaveLen(3))
 		for name, uid := range uids {
-			Expect(machineUIDs(ctx, pool)()).To(HaveKeyWithValue(name, uid))
+			Expect(nptest.MachineUIDs(ctx, pool)()).To(HaveKeyWithValue(name, uid))
 		}
 	})
 
@@ -118,66 +122,72 @@ var _ = Describe("Waiting for the control plane", func() {
 		// Two node pools of another namespace wait: one for a ControlPlane object that does not exist, and one for a
 		// control plane that is not available because its Etcd object does not exist.
 		waiting := harness.NewNamespace(ctx)
-		missing := newPool(ctx, waiting, 2, containerDisk(nodeImage))
+		missing := nptest.NewPool(ctx, waiting, 2, nptest.ContainerDisk(nptest.NodeImage))
 		other := harness.NewNamespace(ctx)
-		harness.NewControlPlane(ctx, other, controlPlaneName, "absent", harness.WorkloadServiceCIDR)
-		unavailable := newPool(ctx, other, 2, containerDisk(nodeImage))
-		Eventually(poolStatus(ctx, missing), within, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound, ContainSubstring(controlPlaneName)))
-		Eventually(poolStatus(ctx, unavailable), within, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable, ContainSubstring(controlPlaneName)))
+		harness.NewControlPlane(ctx, other, nptest.ControlPlaneName, "absent", harness.WorkloadServiceCIDR)
+		unavailable := nptest.NewPool(ctx, other, 2, nptest.ContainerDisk(nptest.NodeImage))
+		Eventually(nptest.PoolStatus(ctx, missing), nptest.Within, harness.Interval).Should(
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotFound,
+				ContainSubstring(nptest.ControlPlaneName),
+			))
+		Eventually(nptest.PoolStatus(ctx, unavailable), nptest.Within, harness.Interval).Should(
+			nptest.HaveReady(
+				kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable,
+				ContainSubstring(nptest.ControlPlaneName),
+			))
 
 		// A third node pool has its virtual machines, which accept a connection and never finish a command, so that
 		// the check of their image never ends. The Node objects of its nodes are ready, so that only the check holds
 		// them back.
 		silent := harness.NewNamespace(ctx)
-		availableControlPlane(ctx, silent)
-		stuck := newPool(ctx, silent, 2, containerDisk(nodeImage))
+		nptest.AvailableControlPlane(ctx, silent)
+		stuck := nptest.NewPool(ctx, silent, 2, nptest.ContainerDisk(nptest.NodeImage))
 		harness.Machines.Hang(func(call harness.CommandCall) bool {
-			addresses, err := nodeAddresses(ctx, stuck)
+			addresses, err := nptest.NodeAddresses(ctx, stuck)
 			if err != nil {
 				return false
 			}
 			_, ok := addresses[call.Address]
 			return ok
 		})
-		stuckNodes := waitForMachines(ctx, stuck, 2)
-		markReady(ctx, stuckNodes...)
+		stuckNodes := nptest.WaitForMachines(ctx, stuck, 2)
+		nptest.MarkReady(ctx, stuckNodes...)
 		for _, name := range stuckNodes {
-			Eventually(countCalls(ctx, stuck, name, isImageCheck), within, harness.Interval).Should(
+			Eventually(nptest.CountCalls(ctx, stuck, name, nptest.IsImageCheck), nptest.Within, harness.Interval).Should(
 				BeNumerically(">=", 1), "the operator did not try to check the virtual machine of %s", name)
 		}
-		Eventually(poolStatus(ctx, stuck), within, harness.Interval).Should(
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(BeEmpty())))
+		Eventually(nptest.PoolStatus(ctx, stuck), nptest.Within, harness.Interval).Should(
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodeNotReady, Not(BeEmpty())))
 
 		// The Etcd object and the control plane of this namespace become ready, and its node pool gets its nodes.
-		readyPool(ctx, namespace, 2)
-		Expect(machineNames(ctx, missing)()).To(BeEmpty())
-		Expect(machineNames(ctx, unavailable)()).To(BeEmpty())
-		Expect(poolStatus(ctx, stuck)()).To(haveCounts(2, 0))
+		nptest.ReadyPool(ctx, namespace, 2)
+		Expect(nptest.MachineNames(ctx, missing)()).To(BeEmpty())
+		Expect(nptest.MachineNames(ctx, unavailable)()).To(BeEmpty())
+		Expect(nptest.PoolStatus(ctx, stuck)()).To(nptest.HaveCounts(2, 0))
 		var etcds kubernetesimalv1alpha1.EtcdList
 		Expect(harness.K8sClient.List(ctx, &etcds, client.InNamespace(namespace))).To(Succeed())
 		Expect(etcds.Items).To(HaveLen(1))
 		Expect(harness.ReconciledStatus(ctx, &etcds.Items[0])()).To(harness.HaveReady(metav1.ConditionTrue))
-		Expect(available(ctx, namespace)()).To(Equal(metav1.ConditionTrue))
+		Expect(nptest.Available(ctx, namespace)()).To(Equal(metav1.ConditionTrue))
 	})
 
 	It("[NP-072] creates, removes, and replaces no node because of a restart of the operator", func() {
-		pool, _ := readyPool(ctx, namespace, 2)
-		machinesBefore, err := machineUIDs(ctx, pool)()
+		pool, _ := nptest.ReadyPool(ctx, namespace, 2)
+		machinesBefore, err := nptest.MachineUIDs(ctx, pool)()
 		Expect(err).NotTo(HaveOccurred())
-		nodesBefore, err := workerNodes(ctx, namespace)()
+		nodesBefore, err := nptest.WorkerNodes(ctx, namespace)()
 		Expect(err).NotTo(HaveOccurred())
 
 		harness.StopManager()
-		Consistently(machineUIDs(ctx, pool), noProgressFor/2, harness.Interval).Should(Equal(machinesBefore))
+		Consistently(nptest.MachineUIDs(ctx, pool), nptest.NoProgressFor/2, harness.Interval).Should(Equal(machinesBefore))
 		harness.StartManager()
 
-		Consistently(machineUIDs(ctx, pool), noProgressFor, harness.Interval).Should(Equal(machinesBefore))
-		Expect(workerNodes(ctx, namespace)()).To(Equal(nodesBefore))
-		Expect(poolStatus(ctx, pool)()).To(SatisfyAll(
-			haveCounts(2, 2),
-			haveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
+		Consistently(nptest.MachineUIDs(ctx, pool), nptest.NoProgressFor, harness.Interval).Should(Equal(machinesBefore))
+		Expect(nptest.WorkerNodes(ctx, namespace)()).To(Equal(nodesBefore))
+		Expect(nptest.PoolStatus(ctx, pool)()).To(SatisfyAll(
+			nptest.HaveCounts(2, 2),
+			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
 		))
 	})
 })
