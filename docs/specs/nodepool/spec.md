@@ -249,7 +249,8 @@ plane.
   finished, the node pool has the desired number of nodes again, all of them new.
 - **NP-031**: During the replacement the operator creates a new node and waits until it is ready before it starts to
   drain an old one. The node pool never has fewer ready nodes than the desired number because of the replacement,
-  and never more than the desired number plus one nodes.
+  and never more than the desired number plus one nodes. A node that is being removed is not counted among them, so
+  that while an old node is drained, up to two virtual machines more than the desired number may exist.
 - **NP-032**: When a new node does not become ready, whether because its image cannot be pulled, its
   PersistentVolumeClaim does not exist, it fails the check of NP-020, or its `Node` never becomes ready, the operator
   removes no old node. The old nodes keep running until `spec.bootImage` changes again.
@@ -283,9 +284,9 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
 
 ### Status of the boot image
 
-- **NP-050**: The condition `BootImageUpToDate` of the `NodePool` object is `True` when the node pool has the desired
-  number of nodes, and every node boots from `spec.bootImage` and is ready. Otherwise it is `False`, with one of these
-  reasons:
+- **NP-050**: The condition `BootImageUpToDate` of the `NodePool` object is `True`, with the reason `NodesUpToDate`,
+  when the node pool has the desired number of nodes, and every node boots from `spec.bootImage` and is ready.
+  Otherwise it is `False`, with one of these reasons:
 
   | Reason | When |
   |---|---|
@@ -589,6 +590,10 @@ on them staying this way.
 
 The `NodePool` kind and its internal kinds do not exist in the code. No requirement of this specification is met.
 The [plan](plan.md#order-of-work) gives the order in which issues #523 to #529 implement them.
+
+NP-031 and NP-050 were revised on 2026-12-27 for issue #527, when the owner decided that a node that is being
+removed is not counted in the limit of NP-031, so that up to two virtual machines more than the desired number may
+exist while an old node is drained, and that the reason of `BootImageUpToDate` when it is `True` is `NodesUpToDate`.
 
 ## Open questions
 
