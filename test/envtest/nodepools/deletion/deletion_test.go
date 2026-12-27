@@ -116,7 +116,7 @@ var _ = Describe("Deleting a node pool", func() {
 		}
 		// While the virtual machines are still stopping, the NodePool object stays.
 		Consistently(poolExists(ctx, pool), 3*time.Second, harness.Interval).Should(BeTrue())
-		for _, name := range names {
+		for _, name := range joined {
 			Expect(nptest.NodeObject(ctx, name)()).NotTo(BeNil(), "the Node %s was deleted before its virtual machine", name)
 		}
 
