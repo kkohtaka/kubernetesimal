@@ -33,13 +33,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controller/conditions"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -59,24 +59,12 @@ func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlP
 	if status.Initialization != nil && ptr.Deref(status.Initialization.ControlPlaneInitialized, false) {
 		owned.WithInitialization(ac.ControlPlaneInitializationStatus().WithControlPlaneInitialized(true))
 	}
-	for _, conditionType := range []string{
+	owned.WithConditions(conditions.ApplyConfigurations(status.Conditions,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeNameConflict,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeTunnelReady,
-	} {
-		condition := meta.FindStatusCondition(status.Conditions, conditionType)
-		if condition == nil {
-			continue
-		}
-		owned.WithConditions(metav1ac.Condition().
-			WithType(condition.Type).
-			WithStatus(condition.Status).
-			WithObservedGeneration(condition.ObservedGeneration).
-			WithLastTransitionTime(condition.LastTransitionTime).
-			WithReason(condition.Reason).
-			WithMessage(condition.Message))
-	}
+	)...)
 	return owned
 }
 
