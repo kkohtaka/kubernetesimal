@@ -1,7 +1,7 @@
 # Kubernetesimal
 
 A Kubernetes operator that builds Kubernetes clusters on top of Kubernetes, using KubeVirt virtual machines. Today it
-manages etcd clusters and control planes; worker node management is in progress.
+manages etcd clusters and control planes, and node pools of worker nodes are being built (see `docs/roadmap.md`).
 
 ## Language
 
@@ -33,22 +33,44 @@ KUBEBUILDER_ASSETS="$(bin/setup-envtest-release-0.25/setup-envtest use 1.37.x --
 
 ## Architecture
 
-Custom resources (`api/v1alpha1`, group `kubernetesimal.kkohtaka.org`) form the same hierarchy as
-Deployment / ReplicaSet / Pod:
+Custom resources (`api/v1alpha1`, group `kubernetesimal.kkohtaka.org`) form three layers. The internal kinds of the
+etcd and node pool layers form the same hierarchy as Deployment / ReplicaSet / Pod:
 
-`Etcd` → `EtcdNodeDeployment` → `EtcdNodeSet` → `EtcdNode`
+- etcd: `Etcd` → `EtcdNodeDeployment` → `EtcdNodeSet` → `EtcdNode` (`docs/specs/etcd`).
+- Control plane: `ControlPlane`, which names one `Etcd` (`docs/specs/controlplane`).
+- Node pools: `NodePool`, which names one `ControlPlane`, → `WorkerNodeDeployment` → `WorkerNodeSet` → `WorkerNode`
+  (`docs/specs/nodepool`).
 
-- `controllers/etcd`: owns the PKI (CA, client, and peer certificates), the SSH key pair, the Service, the
-  EndpointSlice, and one EtcdNodeDeployment. A separate prober checks etcd health.
-- `controllers/etcdnodedeployment`, `controllers/etcdnodeset`: rolling updates and replica management, ported from the
-  upstream Deployment and ReplicaSet controllers.
-- `controllers/etcdnode`: creates a KubeVirt VirtualMachineInstance, a cloud-init Secret, and a peer Service, then
-  provisions the etcd member over SSH with the scripts in `controllers/etcdnode/templates`.
-- `k8s/*`: helpers that create or update one kind of object each. `controller/*`: finalizers, expectations, and
-  requeue errors. `pki`, `ssh`, `net/http`, `observability/tracing`: supporting libraries.
+Each kind has one controller in `controllers/<kind>`. `main.go` starts the controllers of the etcd and control plane
+layers; it does not start the controllers of the node pool layer yet.
 
-Reconcilers take a copy of the spec and status, return the new status, and let the caller patch it. Return a
-`RequeueError` from `controller/errors` to requeue without logging an error.
+- `controllers/etcd` owns the PKI, the SSH key pair, the Service, and the EndpointSlice of an etcd cluster, and its
+  EtcdNodeDeployment. `controllers/etcdnode` provisions one member in a KubeVirt VirtualMachineInstance over SSH. Both
+  have a separate prober that checks the health of etcd.
+- `controllers/controlplane` runs the components of a control plane as Pods in the management cluster
+  (ADR 0006), and writes into the workload cluster: the objects a cluster needs to join nodes, and the add-ons.
+- `controllers/nodepool` owns the SSH key pair and the WorkerNodeDeployment of a pool. `controllers/workernode` runs one
+  node in a virtual machine, joins it to the workload cluster with kubeadm, and drains it before it is removed.
+- The EtcdNodeDeployment and EtcdNodeSet controllers are ported from the upstream Deployment and ReplicaSet
+  controllers, and the WorkerNodeDeployment and WorkerNodeSet controllers from them. A fix to one copy is to be checked
+  against the other.
+
+Dependencies point one way: `main.go` → `controllers/*` → `controller/*` (finalizers, expectations, requeue errors,
+conditions, drain), `k8s/*` (one helper per kind of object), the clients, and the libraries (`pki`, `ssh`, `net/http`,
+`etcdrelease`, `observability/tracing`, ...). A controller imports no other controller, except for an exported helper of
+the layer above (`controllers/nodepool` for `controllers/workernode`). What two controllers share lives in a package of
+its own (`controllers/membership`, `controllers/internal/guest`).
+
+Everything except the API server of the management cluster is reached through an interface with a fake in tests: etcd
+through `etcdclient`, the API server of a control plane through `apiserverclient`, the workload cluster through
+`workloadclient`, the addresses of the management cluster through `managementaddress`, and commands in virtual machines
+through a `CommandRunner` (`ssh`). A controller gets them as fields of its reconciler, set in `main.go`.
+
+Reconcilers take a copy of the spec and status, return the new status, and let the caller write it. The kinds with
+conditions write their status with server-side apply: each writer (a reconciler or a prober) has its own field
+manager, a `...FieldManager` constant in its package, and applies only the fields it owns (`controller/conditions`). The
+internal Deployment and Set kinds write their status with a merge patch. Return a `RequeueError` from
+`controller/errors` to requeue without logging an error.
 
 ## Workflow
 
