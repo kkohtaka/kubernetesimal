@@ -82,17 +82,20 @@ func getEtcdTLSConfig(
 			logger.V(4).Info("Skip probing an etcd since CA certificate isn't prepared yet.")
 			return nil, nil
 		}
-		return nil, fmt.Errorf("unable to get a CA certificate: %w", err)
+		return nil, &certificateError{cause: "the CA certificate of the cluster cannot be read",
+			err: fmt.Errorf("unable to get a CA certificate: %w", err)}
 	}
 
 	// The authorities that the operating system trusts do not sign the certificates of members.
 	rootCAs := x509.NewCertPool()
 	if ok := rootCAs.AppendCertsFromPEM(caCertificate); !ok {
-		return nil, fmt.Errorf("unable to load a client CA certificate from Secret")
+		return nil, &certificateError{cause: "the CA certificate of the cluster cannot be loaded",
+			err: fmt.Errorf("unable to load a client CA certificate from Secret")}
 	}
 
 	if status.ClientCertificateRef == nil {
-		return nil, fmt.Errorf("a client certificate for an etcd Service is not prepared yet")
+		return nil, &certificateError{cause: "the client certificate of the cluster is not prepared yet",
+			err: fmt.Errorf("a client certificate for an etcd Service is not prepared yet")}
 	}
 	clientCertificate, err := k8s_secret.GetValueFromSecretKeySelector(
 		ctx,
@@ -105,11 +108,13 @@ func getEtcdTLSConfig(
 			logger.Info("Skip probing an etcd since a client certificate isn't prepared yet.")
 			return nil, nil
 		}
-		return nil, fmt.Errorf("unable to get a client certificate: %w", err)
+		return nil, &certificateError{cause: "the client certificate of the cluster cannot be read",
+			err: fmt.Errorf("unable to get a client certificate: %w", err)}
 	}
 
 	if status.ClientPrivateKeyRef == nil {
-		return nil, fmt.Errorf("a client private key for an etcd Service is not prepared yet")
+		return nil, &certificateError{cause: "the client private key of the cluster is not prepared yet",
+			err: fmt.Errorf("a client private key for an etcd Service is not prepared yet")}
 	}
 	clientPrivateKey, err := k8s_secret.GetValueFromSecretKeySelector(
 		ctx,
@@ -122,12 +127,16 @@ func getEtcdTLSConfig(
 			logger.V(4).Info("Skip probing an etcd since a client private key isn't prepared yet.")
 			return nil, nil
 		}
-		return nil, fmt.Errorf("unable to get a client private key: %w", err)
+		return nil, &certificateError{cause: "the client private key of the cluster cannot be read",
+			err: fmt.Errorf("unable to get a client private key: %w", err)}
 	}
 
 	certificate, err := tls.X509KeyPair(clientCertificate, clientPrivateKey)
 	if err != nil {
-		return nil, fmt.Errorf("unable to load a client certificate: %w", err)
+		return nil, &certificateError{
+			cause: "the client certificate and the client private key of the cluster cannot be loaded as a pair",
+			err:   fmt.Errorf("unable to load a client certificate: %w", err),
+		}
 	}
 
 	return &tls.Config{
@@ -177,6 +186,8 @@ func probeEtcd(
 	// stays the same (ETCD-041, decision 75 of the plan).
 	probed, why, err := etcd.Health(ctx, address, tlsConfig)
 	if err != nil {
+		// The client fails only to make the request for /health from the address of the Service, and says so in
+		// words that hold that address alone, which stay the same from one check to the next.
 		return false, "", err
 	}
 	if probed {
@@ -199,29 +210,27 @@ func whyNoClusterAddress(err error, service string) string {
 	return fmt.Sprintf("the Service %s of the cluster has no port named etcd", service)
 }
 
-// whyNoClusterTLSConfig says why the TLS configuration for the health check of a cluster cannot be made, from the
-// fixed words with which getEtcdTLSConfig says which step failed, without the error of the API server, and without
-// anything that the Secrets hold (ETCD-041).
+// whyNoClusterTLSConfig says why the TLS configuration for the health check of a cluster cannot be made, in the fixed
+// words of the step of getEtcdTLSConfig that failed, without the error of the API server, and without anything that
+// the Secrets hold (ETCD-041).
 func whyNoClusterTLSConfig(err error) string {
-	text := err.Error()
-	var what string
-	switch {
-	case strings.Contains(text, "unable to load a client"):
-		return "the CA certificate, the client certificate, or its private key of the cluster cannot be loaded"
-	case strings.Contains(text, "client private key"):
-		what = "the client private key"
-	case strings.Contains(text, "client certificate"):
-		what = "the client certificate"
-	case strings.Contains(text, "CA certificate"):
-		what = "the CA certificate"
-	default:
-		return "the certificates of the cluster cannot be read"
+	var certificateErr *certificateError
+	if stderrors.As(err, &certificateErr) {
+		return certificateErr.cause
 	}
-	if strings.Contains(text, "not prepared yet") {
-		return what + " of the cluster is not prepared yet"
-	}
-	return what + " of the cluster cannot be read"
+	return "the certificates of the cluster cannot be read"
 }
+
+// certificateError is an error of getEtcdTLSConfig, with the step that failed in fixed words for the message of the
+// condition Ready (ETCD-041).
+type certificateError struct {
+	cause string
+	err   error
+}
+
+func (e *certificateError) Error() string { return e.err.Error() }
+
+func (e *certificateError) Unwrap() error { return e.err }
 
 // memberListTimeoutWhileNotReady is how long the member list of a cluster whose condition Ready is False is waited
 // for (ETCD-049).
