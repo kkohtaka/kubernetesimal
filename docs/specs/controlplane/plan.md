@@ -444,6 +444,54 @@ CP-013 does not name it.
     take to connect again. The controller manager and the scheduler do not change. Nothing else changes either: no
     Secret, no certificate, no key, and no token that was issued before.
 
+### Decided by the owner for issue #666
+
+Issue #666 measured why a call of the API server to an admission webhook of the workload cluster is refused for about
+a second after its Service was created. kube-proxy runs at most one sync of the rules of its node a second by default
+(`iptables.minSyncPeriod`), and CP-160 set no other value, so each node wrote the rules of a new Service at its own
+time, up to about 1.35 seconds after its kube-proxy had the Service and its ready endpoint. Until then a connection to
+the address of the Service from that node is refused, when the node has the REJECT rule of a Service without
+endpoints, or times out, when it has no rule yet. The API server dials an address of a Service through any agent
+(CP-175), so each call sees the rules of one node, and a readiness check that got through one node proves nothing of
+the other. In 8 smoke runs of the conformance tests with the logs of every dial, 124 of 282 dials of the API server to
+the addresses of Services failed, each while the node of its agent had not yet written the rules of the Service, and
+none after.
+
+77. **kube-proxy waits at least 100 milliseconds between two syncs** (CP-160, `iptables.minSyncPeriod` is `100ms`),
+    and the moment in which a new Service does not work through every node is a known limitation of the
+    specification. The owner chose this, option 2 of the three that issue #666 measured, between 2026-12-28 and
+    2026-12-29:
+    1. **`--enable-aggregator-routing=true` on the API server**, which dials the address of a ready endpoint instead
+       of the address of the Service. It removes the cause: in 8 smoke runs none of 1,492 dials to webhooks and the
+       aggregated API server failed, and in the small reproduction the first call reached the webhook 133 to 299 ms
+       after the Service was created. It was not taken, because a webhook or an APIService whose Service has the type
+       `ExternalName` then fails, and CP-175 and its end-to-end test reach them through such Services, which keep
+       working.
+    2. **A lower `minSyncPeriod`.** With `100ms` set by hand, the time from kube-proxy having the Service and its
+       endpoint to the rules had a median of 0.154 s, a 90th percentile of 0.324 s, and a maximum of 1.047 s, when a
+       sync took 339 and 604 ms on a node of 1 vCPU during the parallel tests. 24 of 184 dials failed, against 124 of
+       282 at the default. It narrows the window and does not close it, and each change of a Service then causes a
+       sync, up to ten a second, which costs CPU on the nodes.
+    3. **Another choice of agent** for the addresses of Services, such as one agent with the strategy `defaultRoute`,
+       which gives one path that a readiness check then proves, but stops every webhook when that node goes away. Not
+       measured.
+
+    Running a failed conformance test again, or leaving the webhook tests to the scheduled full run, changes what a
+    pull request proves and does not remove the cause in the cluster.
+78. **The value is not `0`.** kube-proxy replaces a `minSyncPeriod` of 0 with one second, its default, so `0s` would
+    not sync after every change but keep the window as it is. 100 ms is the value that issue #666 measured.
+79. **A running kube-proxy keeps the value it started with.** An update of the operator writes the new ConfigMap
+    `kube-proxy` within a minute (CP-190), and the kubelet updates the file in the Pods, but kube-proxy watches its
+    configuration file only for writes and renames, and the kubelet replaces the files of a ConfigMap volume by
+    swapping a symbolic link, so kube-proxy neither reads it again nor exits. The Pod template of the DaemonSet does
+    not change, so the DaemonSet does not roll either. Measured on one cluster upgraded from the operator before this
+    change: the file had `100ms`, `/configz` of kube-proxy on both nodes still said `1s`, and the reproduction of
+    issue #666 still took 1.3 to 2.1 seconds, until `kubectl -n kube-system rollout restart daemonset kube-proxy` in
+    the workload cluster, which the operator leaves as it is (CP-190). A new cluster, and a new or replaced node,
+    starts kube-proxy with the new value. The change file says so, with the command. The owner decided not to roll
+    kube-proxy by itself now, such as with a checksum of the configuration in the Pod template, because no release
+    contains the `ControlPlane` kind yet: issue #690 keeps the question for the upgrades of M6 (#543).
+
 ## Design
 
 ### The API (CP-001 to CP-008)
@@ -932,7 +980,7 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-154 | envtest | Writes the status fake so that `Available` is `False` and checks that nothing is written, then `True` and checks the bound. Deletes an object, changes a field for joining, adds a key and a label, and creates one object before the operator. |
 | CP-191 | envtest and end-to-end | Lists every object of every kind of the workload cluster and checks the managed fields of the field manager. #517 claims it with the objects for joining, and #518 and #519 extend the list of objects the test allows with the add-on objects they add. |
 | CP-156 | envtest | Deletes a `ControlPlane` object with a fake `WorkloadClients` that fails every call, and with the objects for joining in place, and checks that the deletion completes and the objects stay. |
-| CP-160, CP-161 | envtest | Reads the add-on objects in the API server of envtest and compares the fields that the requirements name: images and versions, the network of the node, tolerations, the mode and `clusterCIDR`, the server and the authority of the kubeconfig, the Service and its address and ports, the Corefile parsed into its zones and its `forward`, and the RBAC objects. What kube-proxy and CoreDNS do with them is CP-162. |
+| CP-160, CP-161 | envtest | Reads the add-on objects in the API server of envtest and compares the fields that the requirements name: images and versions, the network of the node, tolerations, the mode, `clusterCIDR`, and `iptables.minSyncPeriod`, the server and the authority of the kubeconfig, the Service and its address and ports, the Corefile parsed into its zones and its `forward`, and the RBAC objects. What kube-proxy and CoreDNS do with them is CP-162. |
 | CP-162 | end-to-end of node pools (#529) | With two nodes and flannel: a client Pod on one node reaches an agnhost Service, with TCP and UDP, served from both nodes, resolves the names of the requirement, an external name that the node resolves, and calls `https://kubernetes.default.svc` with its ServiceAccount. Until #529, the pull request of #518 does the same by hand on the local dev machine and says so. |
 | CP-163 | envtest | The fake `ManagementAddresses` returns an address inside `spec.serviceCIDR`, then inside `spec.podCIDR`: no add-on object is written, the objects for joining are, and the condition says which. An add-on object written before stays as it is. Then the address moves out, and the objects come within the bound. |
 | CP-170 | envtest | As CP-016 with the common name of CP-170, and the Secret is added to the tests of CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104, and to the check that it does not wait for the `Etcd` object. |

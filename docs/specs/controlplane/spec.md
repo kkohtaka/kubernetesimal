@@ -928,6 +928,9 @@ node pools came to claim it with real nodes (issue #529).
 CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012) found that the
 discovery document of the service account issuer named the address of a replica of the API server, which the
 certificate of CP-013 does not cover. The same pull request implemented it.
+CP-160 was revised, and a known limitation added, on 2026-12-28 for issue #666, when the owner decided that kube-proxy
+syncs the rules of its node at most every 100 milliseconds instead of every second, so that a new Service works
+through every node sooner (decision 77 of the [plan](plan.md#decisions)). The same pull request implemented it.
 CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
 replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
 CP-024. That row was removed on 2026-12-26, when the operator came to replace the certificate of CP-015
