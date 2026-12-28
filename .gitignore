@@ -23,3 +23,7 @@ testbin/*
 *.swp
 *.swo
 *~
+
+# Results of hack/conformance/run.sh, and the results that it withheld
+conformance-results/
+conformance-results.withheld/
