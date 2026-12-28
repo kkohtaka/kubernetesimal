@@ -124,7 +124,10 @@ func (r *Prober) doReconcile(
 	}
 
 	if probed, message, err := probeEtcd(ctx, r.Client, r.EtcdClient, obj, spec, status); err != nil {
-		status.WithReady(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
+		if message == "" {
+			message = err.Error()
+		}
+		status.WithReady(obj.GetGeneration(), false, message).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to probe an etcd: %w", err)
 	} else {
 		if probed {

@@ -28,6 +28,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	stderrors "errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -162,20 +163,64 @@ func probeEtcd(
 			logger.V(4).Info("Skip probing an etcd since an etcd Service isn't prepared yet.")
 			return false, "a Service is not prepared yet", nil
 		}
-		return false, "", fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
+		return false, whyNoClusterAddress(err, status.ServiceRef.Name),
+			fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
 	}
 
 	tlsConfig, err := getEtcdTLSConfig(ctx, c, obj, status, serviceServerName(obj, status.ServiceRef.Name))
 	if err != nil {
-		return false, "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
+		return false, whyNoClusterTLSConfig(err),
+			fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
 	}
 
-	// The condition Ready of an Etcd object keeps an empty message for a failed health check (decision 75 of the plan).
-	probed, _, err := etcd.Health(ctx, address, tlsConfig)
+	// The message of Ready names the cause of a failed health check, in words that stay the same while the cause
+	// stays the same (ETCD-041, decision 75 of the plan).
+	probed, why, err := etcd.Health(ctx, address, tlsConfig)
 	if err != nil {
 		return false, "", err
 	}
-	return probed, "", nil
+	if probed {
+		return true, "", nil
+	}
+	if tlsConfig == nil {
+		// Without a client certificate, the cluster does not accept the health check whatever its state.
+		return false, "the certificates of the cluster are not prepared yet", nil
+	}
+	return false, fmt.Sprintf("the health check through the Service %s failed: %s", status.ServiceRef.Name, why), nil
+}
+
+// whyNoClusterAddress says why the address of a cluster cannot be read from its Service, without the error of the API
+// server, whose text may change from one check to the next (ETCD-041).
+func whyNoClusterAddress(err error, service string) string {
+	var apiStatus apierrors.APIStatus
+	if stderrors.As(err, &apiStatus) {
+		return fmt.Sprintf("the Service %s of the cluster cannot be read", service)
+	}
+	return fmt.Sprintf("the Service %s of the cluster has no port named etcd", service)
+}
+
+// whyNoClusterTLSConfig says why the TLS configuration for the health check of a cluster cannot be made, from the
+// fixed words with which getEtcdTLSConfig says which step failed, without the error of the API server, and without
+// anything that the Secrets hold (ETCD-041).
+func whyNoClusterTLSConfig(err error) string {
+	text := err.Error()
+	var what string
+	switch {
+	case strings.Contains(text, "unable to load a client"):
+		return "the CA certificate, the client certificate, or its private key of the cluster cannot be loaded"
+	case strings.Contains(text, "client private key"):
+		what = "the client private key"
+	case strings.Contains(text, "client certificate"):
+		what = "the client certificate"
+	case strings.Contains(text, "CA certificate"):
+		what = "the CA certificate"
+	default:
+		return "the certificates of the cluster cannot be read"
+	}
+	if strings.Contains(text, "not prepared yet") {
+		return what + " of the cluster is not prepared yet"
+	}
+	return what + " of the cluster cannot be read"
 }
 
 // memberListTimeoutWhileNotReady is how long the member list of a cluster whose condition Ready is False is waited
