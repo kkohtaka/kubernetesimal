@@ -357,7 +357,7 @@ func (r *Reconciler) reconcileExternalResources(
 		status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to prepare the certificates of an etcd member: %w", err)
 	}
-	if err := provisionEtcdMember(ctx, r.Client, r.CommandRunner, r.EtcdClient, obj, spec, status, tls); err != nil {
+	if err := provisionEtcdMember(ctx, r.Client, r.APIReader, r.CommandRunner, r.EtcdClient, obj, spec, status, tls); err != nil {
 		status.WithProvisioned(obj.GetGeneration(), false, err.Error()).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to provision an etcd member: %w", err)
 	}

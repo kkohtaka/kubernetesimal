@@ -966,10 +966,6 @@ points, and the tests that claim the revised requirements verify the behavior be
   `spec.replicas` of N it creates N plus one virtual machines and deletes one, and the member list has N plus one
   entries for a while, which ETCD-028 forbids.
 - ETCD-029 is what the code is read to do, but no test claims it.
-- Whether a member starts a new cluster is decided by a field of its internal object alone, so a first member that is
-  set up while another member of the cluster is set up starts a second cluster, which ETCD-155 forbids. This takes
-  the internal object of a first member to be created or set up after another member is set up, which the operator
-  does only when the specification changes at the moment in which the cluster becomes ready for the first time.
 - ETCD-069 is about the upgrade to the version that implements this revision.
 
 Every other requirement is met by the code and claimed by a test that passes.

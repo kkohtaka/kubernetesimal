@@ -76,6 +76,7 @@ func newUnreachableError(err error) *errors.RequeueError {
 func provisionEtcdMember(
 	ctx context.Context,
 	c client.Client,
+	reader client.Reader,
 	runner CommandRunner,
 	etcd etcdclient.Interface,
 	obj client.Object,
@@ -115,7 +116,11 @@ func provisionEtcdMember(
 		TLS:                 tls,
 		DataDisk:            spec.DataDisk != nil,
 	}
-	if spec.AsFirstNode {
+	newCluster, err := startsNewCluster(ctx, reader, obj, spec)
+	if err != nil {
+		return err
+	}
+	if newCluster {
 		// The first member starts a new cluster of its own, and nothing is asked of etcd (ETCD-150).
 		setup.InitialClusterState = initialClusterStateNew
 		setup.InitialCluster = name + "=" + peerURL
@@ -135,7 +140,7 @@ func provisionEtcdMember(
 		return err
 	}
 
-	if spec.AsFirstNode {
+	if newCluster {
 		recordFirstMemberID(ctx, c, etcd, obj, spec, status, tls.address)
 	} else {
 		// The member is set up only once it is a voting member (ETCD-151).
@@ -144,6 +149,26 @@ func provisionEtcdMember(
 		}
 	}
 	return nil
+}
+
+// startsNewCluster reports whether the etcd of a member starts as a new cluster: only for a first member, and only
+// while no other EtcdNode of its cluster is recorded as set up, whether or not that one is being deleted (ETCD-155).
+// Otherwise the member joins the cluster as every other member does (ETCD-151). The EtcdNodes are read with a reader
+// of the API server, since a cache that is behind would allow what the check is there to forbid (decision 79).
+func startsNewCluster(
+	ctx context.Context,
+	reader client.Reader,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+) (bool, error) {
+	if !spec.AsFirstNode {
+		return false, nil
+	}
+	others, err := otherMembersExist(ctx, reader, obj)
+	if err != nil {
+		return false, err
+	}
+	return !others, nil
 }
 
 // waitForRunningMachine returns a RequeueError until the virtual machine of a member runs.
@@ -588,8 +613,10 @@ func finalizeEtcdMember(
 }
 
 // otherMembersExist reports whether another EtcdNode of the cluster of an EtcdNode has been provisioned, so that its
-// member has joined the cluster. An EtcdNode whose labels name no Etcd object is taken to have other members.
-func otherMembersExist(ctx context.Context, c client.Client, obj client.Object) (bool, error) {
+// member has joined the cluster, whether or not that one is being deleted. An EtcdNode whose labels name no Etcd
+// object is taken to have other members. It reads with the reader that it is given: the setup of a first member gives
+// it one of the API server (ETCD-155).
+func otherMembersExist(ctx context.Context, c client.Reader, obj client.Object) (bool, error) {
 	name, ok := membership.EtcdName(obj)
 	if !ok {
 		return true, nil
