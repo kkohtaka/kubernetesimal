@@ -22,8 +22,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package harness runs every controller of the operator against the API server of envtest, wired as main.go wires
-// them, for the envtest suites under test/envtest.
+// Package harness runs every controller of the operator against the API server of envtest, registered by the package
+// wiring as main.go registers them, for the envtest suites under test/envtest.
 //
 // envtest has no KubeVirt, no virtual machines, no etcd, and no API server of a control plane. Four fakes stand in
 // for them:
@@ -75,16 +75,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
-	"github.com/kkohtaka/kubernetesimal/controller/expectations"
-	"github.com/kkohtaka/kubernetesimal/controllers/controlplane"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcd"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodeset"
-	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
-	"github.com/kkohtaka/kubernetesimal/controllers/workernode"
-	"github.com/kkohtaka/kubernetesimal/controllers/workernodedeployment"
-	"github.com/kkohtaka/kubernetesimal/controllers/workernodeset"
+	"github.com/kkohtaka/kubernetesimal/controllers/wiring"
 	//+kubebuilder:scaffold:imports
 )
 
@@ -152,97 +143,21 @@ func startManager() {
 	gomega.ExpectWithOffset(1, KubeVirt.SetupWithManager(mgr)).To(gomega.Succeed())
 	gomega.ExpectWithOffset(1, GarbageCollector.SetupWithManager(mgr)).To(gomega.Succeed())
 
-	tracer := noop.NewTracerProvider().Tracer("test")
-
-	// The operator creates RSA keys of 4096 bits for every Etcd object, which takes seconds each. The suite creates
-	// so many Etcd objects that it uses keys of 2048 bits, which no test depends on.
-	gomega.ExpectWithOffset(1, (&etcd.Reconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Tracer:   tracer,
-		Recorder: mgr.GetEventRecorder("etcd-controller"),
-		KeySize:  2048,
-
-		CertificateValidity: certificateValidity,
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&etcd.Prober{
-		Client:     mgr.GetClient(),
-		Scheme:     mgr.GetScheme(),
-		Tracer:     tracer,
-		EtcdClient: EtcdCluster,
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&etcdnode.Reconciler{
-		Client:        mgr.GetClient(),
-		Scheme:        mgr.GetScheme(),
-		Tracer:        tracer,
-		CommandRunner: Machines,
-		EtcdClient:    EtcdCluster,
-		KeySize:       2048,
-
-		CertificateValidity: certificateValidity,
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&etcdnode.Prober{
-		Client:     mgr.GetClient(),
-		Scheme:     mgr.GetScheme(),
-		Tracer:     tracer,
-		EtcdClient: EtcdCluster,
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&etcdnodeset.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: tracer,
-		Expectations: expectations.NewUIDTrackingControllerExpectations(
-			expectations.NewControllerExpectations(),
-		),
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&etcdnodedeployment.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: tracer,
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-
-	// For the same reason, the control planes have keys of 2048 bits.
-	gomega.ExpectWithOffset(1, (&controlplane.Reconciler{
-		Client:          mgr.GetClient(),
-		Scheme:          mgr.GetScheme(),
-		Tracer:          tracer,
-		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
-		KeySize:         2048,
-		APIServerClient: APIServers,
-		WorkloadClients: WorkloadClusters,
-		Clock:           Clock,
-
-		ManagementAddresses: ManagementAddresses,
-		CertificateValidity: certificateValidity,
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-
-	// The controllers of node pools, as main.go starts them.
-	gomega.ExpectWithOffset(1, (&nodepool.Reconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Tracer:   tracer,
-		Recorder: mgr.GetEventRecorder("nodepool-controller"),
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&workernodedeployment.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: tracer,
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&workernodeset.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: tracer,
-		Expectations: expectations.NewUIDTrackingControllerExpectations(
-			expectations.NewControllerExpectations(),
-		),
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, (&workernode.Reconciler{
-		Client:          mgr.GetClient(),
-		Scheme:          mgr.GetScheme(),
-		Tracer:          tracer,
-		CommandRunner:   Machines,
-		WorkloadClients: WorkloadClusters.As(WorkerNodeCaller),
-	}).SetupWithManager(mgr)).To(gomega.Succeed())
+	// The operator creates RSA keys of 4096 bits for every Etcd and ControlPlane object, which takes seconds each. The
+	// suite creates so many of them that it uses keys of 2048 bits, which no test depends on.
+	role, kind, err := wiring.Register(mgr, wiring.Dependencies{
+		TracerProvider:              noop.NewTracerProvider(),
+		CommandRunner:               Machines,
+		EtcdClient:                  EtcdCluster,
+		APIServerClient:             APIServers,
+		ControlPlaneWorkloadClients: WorkloadClusters,
+		WorkerNodeWorkloadClients:   WorkloadClusters.As(WorkerNodeCaller),
+		ManagementAddresses:         ManagementAddresses,
+		Clock:                       Clock,
+		CertificateValidity:         certificateValidity,
+		KeySize:                     2048,
+	})
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(), "unable to create %s %s", role, kind)
 
 	ctx, cancel := context.WithCancel(suiteCtx)
 	done := make(chan struct{})

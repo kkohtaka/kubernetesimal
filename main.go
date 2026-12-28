@@ -37,7 +37,6 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
-	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -55,16 +54,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/apiserverclient"
-	"github.com/kkohtaka/kubernetesimal/controller/expectations"
-	"github.com/kkohtaka/kubernetesimal/controllers/controlplane"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcd"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment"
-	"github.com/kkohtaka/kubernetesimal/controllers/etcdnodeset"
-	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
-	"github.com/kkohtaka/kubernetesimal/controllers/workernode"
-	"github.com/kkohtaka/kubernetesimal/controllers/workernodedeployment"
-	"github.com/kkohtaka/kubernetesimal/controllers/workernodeset"
+	"github.com/kkohtaka/kubernetesimal/controllers/wiring"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/managementaddress"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -217,86 +207,18 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 
-	if err = (&etcd.Reconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Tracer:   provider.Tracer("etcd-controller"),
-		Recorder: mgr.GetEventRecorder("etcd-controller"),
-
-		CertificateValidity: s.etcdCertificateValidity,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Etcd")
-		return 1
-	}
-	if err = (&etcd.Prober{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("etcd-prober"),
-
-		EtcdClient: etcdclient.New(),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create prober", "prober", "Etcd")
-		return 1
-	}
-	if err = (&etcdnode.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("etcdnode-controller"),
-
-		CommandRunner: ssh.NewRunner(),
-		EtcdClient:    etcdclient.New(),
-
-		CertificateValidity: s.etcdCertificateValidity,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "EtcdNode")
-		return 1
-	}
-	if err = (&etcdnode.Prober{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("etcdnode-prober"),
-
-		EtcdClient: etcdclient.New(),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create prober", "prober", "EtcdNode")
-		return 1
-	}
-	if err = (&etcdnodeset.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("etcdnodeset-reconciler"),
-		Expectations: expectations.NewUIDTrackingControllerExpectations(
-			expectations.NewControllerExpectations(),
-		),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "EtcdNodeSet")
-		return 1
-	}
-	if err = (&etcdnodedeployment.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("etcdnodedeployment-reconciler"),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "EtcdNodeDeployment")
-		return 1
-	}
-	if err = (&controlplane.Reconciler{
-		Client:          mgr.GetClient(),
-		Scheme:          mgr.GetScheme(),
-		Tracer:          provider.Tracer("controlplane-controller"),
-		Recorder:        mgr.GetEventRecorder("controlplane-controller"),
-		APIServerClient: apiserverclient.New(),
-		WorkloadClients: workloadclient.New(),
-		Clock:           clock.RealClock{},
-		// No add-on is installed while a range of a control plane contains one of these (CP-163).
-		ManagementAddresses: managementaddress.New(),
-		CertificateValidity: s.etcdCertificateValidity,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "ControlPlane")
-		return 1
-	}
-	if name, err := setupNodePoolControllers(mgr, provider); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", name)
+	if role, kind, err := wiring.Register(mgr, wiring.Dependencies{
+		TracerProvider:              provider,
+		CommandRunner:               ssh.NewRunner(),
+		EtcdClient:                  etcdclient.New(),
+		APIServerClient:             apiserverclient.New(),
+		ControlPlaneWorkloadClients: workloadclient.New(),
+		WorkerNodeWorkloadClients:   workloadclient.New(),
+		ManagementAddresses:         managementaddress.New(),
+		Clock:                       clock.RealClock{},
+		CertificateValidity:         s.etcdCertificateValidity,
+	}); err != nil {
+		setupLog.Error(err, "unable to create "+role, role, kind)
 		return 1
 	}
 	//+kubebuilder:scaffold:builder
@@ -316,44 +238,4 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-// setupNodePoolControllers starts the controllers of node pools: NodePool and its internal kinds. It returns the kind
-// of the controller that could not be created, and the error.
-func setupNodePoolControllers(mgr ctrl.Manager, provider trace.TracerProvider) (string, error) {
-	if err := (&nodepool.Reconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Tracer:   provider.Tracer("nodepool-controller"),
-		Recorder: mgr.GetEventRecorder("nodepool-controller"),
-	}).SetupWithManager(mgr); err != nil {
-		return "NodePool", err
-	}
-	if err := (&workernodedeployment.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("workernodedeployment-reconciler"),
-	}).SetupWithManager(mgr); err != nil {
-		return "WorkerNodeDeployment", err
-	}
-	if err := (&workernodeset.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: provider.Tracer("workernodeset-reconciler"),
-		Expectations: expectations.NewUIDTrackingControllerExpectations(
-			expectations.NewControllerExpectations(),
-		),
-	}).SetupWithManager(mgr); err != nil {
-		return "WorkerNodeSet", err
-	}
-	if err := (&workernode.Reconciler{
-		Client:          mgr.GetClient(),
-		Scheme:          mgr.GetScheme(),
-		Tracer:          provider.Tracer("workernode-controller"),
-		CommandRunner:   ssh.NewRunner(),
-		WorkloadClients: workloadclient.New(),
-	}).SetupWithManager(mgr); err != nil {
-		return "WorkerNode", err
-	}
-	return "", nil
 }
