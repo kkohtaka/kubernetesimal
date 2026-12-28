@@ -1,0 +1,299 @@
+# Installing the operator
+
+This page says what the operator needs from the Kubernetes cluster it runs in, and how to install it, configure it,
+move it to a newer release, and uninstall it. The cluster the operator runs in is called the **management cluster**
+here. The clusters that the operator builds run in virtual machines and Pods of that cluster.
+
+> [!NOTE]
+> The latest release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has etcd clusters
+> (the kind `Etcd`) only. Control planes (`ControlPlane`) and node pools (`NodePool`) come with the next release.
+> The steps on this page are the same for v0.1.0 and the next release. Where v0.1.0 is different, the page says so.
+
+## What the operator needs
+
+The operator itself needs only Kubernetes and [KubeVirt](https://kubevirt.io). It does not need cert-manager, and
+all of its images can be pulled without credentials. The clusters that it builds need more from the management
+cluster.
+
+### Kubernetes and KubeVirt
+
+- **Kubernetes.** The operator is tested on Kubernetes `v1.37.0`.
+- **KubeVirt.** The operator is tested with KubeVirt `v1.10.0`. Install it before the operator, and check that it
+  is available:
+
+  ```sh
+  kubectl -n kubevirt wait kubevirt kubevirt --for=condition=Available --timeout=15m
+  ```
+
+- **Hardware virtualization.** The nodes of the management cluster run the virtual machines with KVM, so they need
+  `/dev/kvm`. When the nodes are virtual machines themselves, as in most clouds, they need nested virtualization.
+  KubeVirt can emulate a CPU instead, but that is too slow for the operator, and it is not tested.
+
+### The network plugin
+
+The operator attaches its virtual machines to the Pod network with the bridge binding of KubeVirt. The network
+plugin of the management cluster has to deliver traffic between Pods and such virtual machines. Not every plugin
+does:
+
+- **Calico** does. The operator is tested with Calico `v3.33.1`.
+- **kindnet**, the default plugin of kind, does not. The operator cannot reach its virtual machines on it.
+
+[ADR 0003](../adr/0003-end-to-end-tests-on-hosted-runners.md) explains why. Other plugins are not tested.
+
+### Resources
+
+- Every virtual machine requests 2 GiB of memory, and has the one virtual CPU that KubeVirt gives by default. An
+  etcd cluster of three members needs 6 GiB, and every node of a node pool needs 2 GiB more.
+- The operator requests 64 MiB of memory and is limited to 256 MiB. See
+  [Resources of the operator](#resources-of-the-operator) to change that.
+
+### Storage
+
+- The virtual machines boot from a disk image that you choose. You give it either as a containerDisk, a container
+  image that the nodes pull, or as a PersistentVolumeClaim that holds the image. The operator does not import images
+  into PersistentVolumeClaims: use a tool such as the
+  [Containerized Data Importer](https://github.com/kubevirt/containerized-data-importer) of KubeVirt for that.
+- Optionally, etcd members keep their data on a volume of their own instead of the boot disk (`spec.dataDisk` of an
+  `Etcd` object). That needs a storage class that provisions `ReadWriteOnce` volumes, or a default storage class.
+
+The boot image of etcd members has to meet the
+[requirements on an image](../specs/etcd/spec.md#requirements-on-an-image), and the node image of a node pool
+[the contract of a node image](../specs/nodepool/spec.md#the-contract-of-a-node-image).
+
+### Access to the internet
+
+- The nodes of the management cluster pull the operator image from `ghcr.io`, and the images of control planes from
+  `registry.k8s.io`.
+- The virtual machines of etcd members download etcd from `github.com`, unless their image already contains it.
+
+### Address ranges
+
+The Service range and the Pod range of a control plane must overlap neither each other nor the Services, the Pods,
+and the nodes of the management cluster. A workload cluster whose ranges overlap does not work.
+
+The specifications list every precondition in full:
+[etcd clusters](../specs/etcd/spec.md#what-an-etcd-cluster-needs-from-its-environment),
+[control planes](../specs/controlplane/spec.md#what-a-control-plane-needs-from-its-environment), and
+[node pools](../specs/nodepool/spec.md#what-a-node-pool-needs-from-its-environment).
+
+### On your machine
+
+`kubectl`, with a kubeconfig that may create cluster-wide objects in the management cluster:
+CustomResourceDefinitions, ClusterRoles, and ClusterRoleBindings. The commands on this page work on Linux and macOS.
+
+## Install the operator
+
+Every release publishes the manifests that install it as the file `install.yaml` of the release. Choose the release,
+apply its manifests, and wait until the operator is available. This usually takes less than a minute.
+
+```sh
+VERSION=v0.1.0
+kubectl apply -f "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml"
+kubectl -n kubernetesimal wait deployment kubernetesimal-controller-manager --for=condition=Available --timeout=5m
+```
+
+The manifests create:
+
+- the namespace `kubernetesimal`,
+- the CustomResourceDefinitions of the group `kubernetesimal.kkohtaka.org`,
+- the ServiceAccount, the Role, the ClusterRole, and their bindings that the operator runs with,
+- the Deployment `kubernetesimal-controller-manager`, with one replica of the image
+  `ghcr.io/kkohtaka/kubernetesimal/kubernetesimal` with the tag of the release.
+
+Applying the manifests again changes nothing.
+
+Check which kinds the cluster now has:
+
+```sh
+kubectl api-resources --api-group kubernetesimal.kkohtaka.org
+```
+
+The kinds that you create are `Etcd` and, from the next release, `ControlPlane` and `NodePool`. The operator creates
+the others itself.
+
+### v0.1.0 and boot images
+
+An `Etcd` object of v0.1.0 names its boot image only as a PersistentVolumeClaim, in
+`spec.imagePersistentVolumeClaimRef`. The field `spec.bootImage`, which also takes a containerDisk, comes with the
+next release.
+
+v0.1.0 also logs in to the virtual machines as the user `fedora`, so it needs an image that has that user, such as a
+Fedora cloud image. With an image that does not have it, such as the Ubuntu image that later versions are tested
+with, the members of the etcd cluster are never set up: the `EtcdNode` objects stay in the phase `Creating`, and
+their condition `Provisioned` says that SSH could not authenticate. From the next release on, the operator creates a
+user of its own in every virtual machine and works with images of other distributions.
+
+## Configure the operator
+
+The operator takes its settings from its command line only. The manifests start it with these flags:
+
+```text
+--leader-elect
+--metrics-bind-address=127.0.0.1:8080
+```
+
+These are all the flags, with the values that apply when a flag is not given:
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--leader-elect` | `false`, `true` in the manifests | Takes the Lease `b197ccb6.kkohtaka.org` in the namespace `kubernetesimal` before working. |
+| `--metrics-bind-address` | `:8080`, `127.0.0.1:8080` in the manifests | Where the metrics endpoint listens. The manifests keep it inside the Pod. |
+| `--health-probe-bind-address` | `:8081` | Where the endpoints `/healthz` and `/readyz` listen. The probes of the Deployment use port 8081. |
+| `--otel-collector-address` | empty | Sends traces over HTTP, without TLS, to the OpenTelemetry collector at this `host:port`. |
+| `--otel-collector-grpc-address` | empty | Sends traces over gRPC, without TLS, to the OpenTelemetry collector at this `host:port`. |
+| `--etcd-certificate-validity` | `8760h0m0s` (365 days) | How long the certificates of etcd clusters are valid. They are replaced once less than a third is left. At least `10m`. Not in v0.1.0. |
+| `--zap-devel` | `true` | Logs as text at the level `debug`. With `false`, logs as JSON at the level `info`. |
+| `--zap-encoder` | the one of `--zap-devel` | `json` or `console`. |
+| `--zap-log-level` | the one of `--zap-devel` | `debug`, `info`, `error`, `panic`, or a number greater than 0: higher numbers log more. |
+| `--zap-stacktrace-level` | the one of `--zap-devel` | From which level a log entry has a stack trace: `info`, `error`, or `panic`. |
+| `--zap-time-encoding` | `epoch` | `epoch`, `millis`, `nano`, `iso8601`, `rfc3339`, or `rfc3339nano`. |
+| `--kubeconfig` | empty | The credentials for the API server. In a Pod, the operator uses those of its ServiceAccount. |
+
+The operator stops at once when it is given a flag that it does not know.
+
+As installed, the operator sends no traces. Its metrics are not exposed: another Pod cannot read them.
+
+### Change a flag
+
+Make the change in a [kustomization](https://kubectl.docs.kubernetes.io/references/kustomize/) on top of the
+manifests of the release, so that it is kept when you apply them again. A change made with `kubectl edit` or
+`kubectl patch` is undone the next time you apply the manifests of a release.
+
+For example, to log as JSON and to send traces to a collector:
+
+```sh
+mkdir kubernetesimal
+cat > kubernetesimal/kustomization.yaml <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- https://github.com/kkohtaka/kubernetesimal/releases/download/v0.1.0/install.yaml
+patches:
+- target:
+    kind: Deployment
+    name: kubernetesimal-controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --zap-devel=false
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --otel-collector-grpc-address=otel-collector.monitoring.svc:4317
+EOF
+kubectl apply -k kubernetesimal
+kubectl -n kubernetesimal rollout status deployment kubernetesimal-controller-manager --timeout=5m
+```
+
+Replace `otel-collector.monitoring.svc:4317` with the address of your collector. From then on, use
+`kubectl apply -k kubernetesimal` instead of applying `install.yaml` directly, and change the version in
+`kustomization.yaml` to move to a newer release.
+
+### Resources of the operator
+
+The limits of the operator come from a measurement with etcd clusters of up to three members. The operator keeps
+every Secret and Service of the management cluster in memory, so raise the memory limit when the cluster holds many
+of them. Add a patch like this one to the list `patches` of the kustomization above:
+
+```yaml
+- target:
+    kind: Deployment
+    name: kubernetesimal-controller-manager
+  patch: |-
+    - op: replace
+      path: /spec/template/spec/containers/0/resources/limits/memory
+      value: 512Mi
+```
+
+Run one replica of the operator only. More than one is not supported.
+
+## Move to a newer release
+
+1. Read the release notes of every release between yours and the new one, on the
+   [releases page](https://github.com/kkohtaka/kubernetesimal/releases), and the
+   [backward-incompatible API changes](../api-breaking-changes.md). They say what you have to do before or after
+   the move.
+2. Apply the manifests of the new release, and wait until the operator is available:
+
+   ```sh
+   VERSION=v0.2.0   # the new release
+   kubectl apply -f "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml"
+   kubectl -n kubernetesimal rollout status deployment kubernetesimal-controller-manager --timeout=5m
+   ```
+
+   With a kustomization, change the version in its `resources` and run `kubectl apply -k kubernetesimal` instead.
+
+`kubectl apply` does not delete what a newer release no longer contains. The release notes say when something is
+left behind and can be deleted by hand.
+
+### What is not guaranteed yet
+
+The project is before version 1.0, and the API is `v1alpha1`. Keep this in mind before you move a cluster whose
+etcd clusters, control planes, or node pools you need:
+
+- **Moving the operator with existing objects is not guaranteed in general.** That the clusters keep running,
+  without being created again and without a pause of their API servers, while the operator moves to a newer release,
+  is planned for a later milestone ([#543](https://github.com/kkohtaka/kubernetesimal/issues/543)). No end-to-end
+  test of the project installs one release and then moves to the next yet.
+- **From v0.1.0 to the next release**, the [specification of etcd clusters](../specs/etcd/spec.md#the-login-user)
+  requires that the members of an etcd cluster that v0.1.0 created are kept: none is replaced, removed, or created
+  again because of the move (ETCD-123 and ETCD-160). They keep relying on the user `fedora` of their image until they
+  are replaced, for example by a change of `spec.version`.
+- **A release can change the API incompatibly.** While the version is below 1.0.0, a new minor version may require
+  that you change or create objects again. Its release notes and the
+  [backward-incompatible API changes](../api-breaking-changes.md) say so.
+- **Going back to an older release is not tested.** An older operator does not know the fields and the objects that a
+  newer one wrote.
+
+Try the move in a cluster that you can lose first.
+
+## Uninstall the operator
+
+Uninstall in this order: first the objects, while the operator still runs, then the operator. The operator has to
+run to delete the virtual machines, Secrets, and volumes of an object.
+
+> [!WARNING]
+> Deleting an `Etcd` object deletes its etcd cluster and its data, and deleting a `ControlPlane` object stops the
+> workload cluster of that control plane. Nothing of them can be brought back.
+
+1. Delete every object of the kinds that you created, in all namespaces, and wait until they are gone:
+
+   ```sh
+   kubectl delete nodepools,controlplanes,etcds --all --all-namespaces --wait --timeout=30m
+   ```
+
+   The command also works with v0.1.0, which has no node pools and no control planes. If your kubectl stops because
+   the server does not have the resource type `nodepools`, delete the etcd clusters alone:
+
+   ```sh
+   kubectl delete etcds --all --all-namespaces --wait --timeout=30m
+   ```
+
+2. Delete the manifests of the release that you installed:
+
+   ```sh
+   VERSION=v0.1.0   # the installed release
+   kubectl delete -f "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml"
+   ```
+
+   With a kustomization, run `kubectl delete -k kubernetesimal` instead.
+
+This deletes the namespace `kubernetesimal`, the CustomResourceDefinitions, and the cluster-wide roles. What you
+created yourself stays: the namespaces of your objects, the Secrets with login passwords, and the
+PersistentVolumeClaims of boot images.
+
+### If you deleted the manifests first
+
+When the manifests are deleted while objects still exist, the operator is gone before it has deleted them. The
+command of step 2 does not finish, and the objects stay in the phase `Deleting`, with their virtual machines still
+running. To finish:
+
+1. Stop the command, and apply the manifests of the same release again. The operator starts, and deletes the objects
+   that are being deleted.
+2. Wait until no such object is left. The command below then reports `No resources found`, or that the server does
+   not have the resource type. With the next release, check `nodepools` and `controlplanes` in the same way.
+
+   ```sh
+   kubectl get etcds --all-namespaces
+   ```
+
+3. Delete the manifests again, as in step 2 above.
