@@ -99,7 +99,7 @@ func bootingFrom(
 	replicas int,
 	source harness.BootSource,
 ) func() error {
-	settled := harness.SettledWithoutFirstMember(ctx, m, e, replicas, "3.5.1")
+	settled := harness.SettledAt(ctx, m, e, replicas, "3.5.1")
 	return func() error {
 		if err := settled(); err != nil {
 			return err

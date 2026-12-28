@@ -158,15 +158,9 @@ var _ = Describe("The leader of an etcd cluster whose members change", func() {
 
 	It("[ETCD-053] removes a member that does not answer without waiting for it to hand over the leadership", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(2))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 		leader := m.LeaderNow()
-		// The operator replaces the first member of a new cluster once, which is a known limitation. The record
-		// starts after that.
-		m.Set(func(m *harness.MemberModel) {
-			m.RefuseLeaderMove = true
-			m.Left = nil
-			m.Removals = 0
-		})
+		m.Set(func(m *harness.MemberModel) { m.RefuseLeaderMove = true })
 		harness.Machines.Answer(func(call harness.CommandCall) error {
 			if m.NameAt(call.Address) == leader {
 				return harness.Unreachable(call)

@@ -149,7 +149,7 @@ var _ = Describe("The login user", func() {
 
 	It("[ETCD-121] is the user that the operator logs in as to set up a member", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(2))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 
 		var all []harness.CommandCall
 		for _, name := range m.CalledMembers() {
@@ -162,7 +162,7 @@ var _ = Describe("The login user", func() {
 	Describe("after an upgrade from a version that did not create it", func() {
 		It("[ETCD-123] keeps the earlier members, without replacing, removing, or creating any of them again", func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 			members := m.Members()
 			before, err := identities(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred())
@@ -199,7 +199,7 @@ var _ = Describe("The login user", func() {
 						Key:                  "password",
 					}
 				})
-			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
+			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 			setUp := m.Members()
 
 			By("adding a member whose virtual machine does not run yet")
@@ -257,7 +257,7 @@ var _ = Describe("The login user", func() {
 
 		It("[ETCD-125] adds a member with the login user when spec.replicas is increased", func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 			earlier := m.Members()
 			_, upgraded := upgrade(ctx, namespace, m)
 
@@ -281,7 +281,7 @@ var _ = Describe("The login user", func() {
 		It("[ETCD-125] replaces the earlier members with members with the login user when spec.version changes",
 			func() {
 				e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-				m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+				m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 				earlier := m.Members()
 				upgrade(ctx, namespace, m)
 

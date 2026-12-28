@@ -326,12 +326,12 @@ var _ = Describe("An etcd cluster", func() {
 			}
 			Expect(harness.K8sClient.Create(ctx, &image)).To(Succeed())
 
-			e := harness.NewEtcd(ctx, namespace)
+			e := harness.NewEtcd(ctx, namespace, harness.WithReplicas(2))
 			node, address := harness.WaitForNode(ctx, namespace)
 			memberAddress := fmt.Sprintf("%s:2379", address)
 
-			// A cluster that has been ready gets a second member, see the known limitations of the specification.
-			// The virtual machines of both then exist at the same time.
+			// The cluster gets its second member once it has been ready. The virtual machines of both then exist at
+			// the same time.
 			harness.AnswerForMember(memberAddress)
 			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))

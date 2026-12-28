@@ -637,14 +637,17 @@ type controlPlaneClients struct {
 
 // setUpControlPlane creates the Etcd object controlPlaneEtcd of three members and the ControlPlane object of the test
 // with two replicas on it, deletes both when the test ends, and returns when the control plane became available, by
-// its condition Available. A cleanup that a test registers before it runs after the objects are deleted.
-func setUpControlPlane(t *testing.T) time.Time {
+// its condition Available, with the members of the etcd cluster and a record of every virtual machine of etcd members
+// that was seen until they settled. A cleanup that a test registers before it runs after the objects are deleted.
+func setUpControlPlane(t *testing.T) (time.Time, []machine, *machineRecord) {
 	t.Helper()
+	record := recordMachines(t)
 	startControlPlane(t, controlPlaneEtcdReplicas)
-	waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
+	members := waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
+	created := record()
 	status := waitUntilAvailable(t, controlPlaneAvailableTimeout)
 	_, _, availableSince := status.available()
-	return availableSince
+	return availableSince, members, created
 }
 
 // startControlPlane creates the Etcd object controlPlaneEtcd of etcdReplicas members and the ControlPlane object of
@@ -681,7 +684,12 @@ func startControlPlane(t *testing.T, etcdReplicas int) {
 // from Pods of the management cluster what the API server, the controller manager, and the scheduler do. The
 // replacement of the certificates is verified by TestControlPlaneCertificateRotation, on a control plane of its own.
 func TestControlPlane(t *testing.T) {
-	availableSince := setUpControlPlane(t)
+	availableSince, etcdMembers, etcdMachines := setUpControlPlane(t)
+
+	t.Run("[ETCD-028] creating the etcd cluster of three members of the control plane creates three virtual machines, "+
+		"which stay", func(t *testing.T) {
+		verifyOnlyMembers(t, etcdMachines, etcdMembers)
+	})
 
 	c := controlPlaneClients{admin: startAdminClient(t), availableSince: availableSince}
 	c.clusterCA = secretCertificate(t, controlPlaneName+"-ca")

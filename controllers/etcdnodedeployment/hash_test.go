@@ -37,7 +37,8 @@ import (
 // TestComputeHashIsStable pins the hashes that name EtcdNodeSets. A change to them would make every
 // EtcdNodeDeployment roll out new EtcdNodeSets after an upgrade of the operator. It claims ETCD-068 and ETCD-181: the
 // values were pinned before EtcdNodeSpec had the fields ContainerDiskImage and DataDisk, and stay as they were while
-// those fields are empty.
+// those fields are empty. It claims ETCD-069 too: the template with asFirstNode: false, which an earlier version wrote
+// once the first member of a cluster had been replaced, keeps its hash when the mark moves out of the template.
 func TestComputeHashIsStable(t *testing.T) {
 	template := &kubernetesimalv1alpha1.EtcdNodeTemplateSpec{}
 	template.Labels = map[string]string{"app": "etcd"}
@@ -53,7 +54,7 @@ func TestComputeHashIsStable(t *testing.T) {
 		{name: "three collisions", collisionCount: ptr.To[int32](3), want: "7cdc76474c"},
 		{name: "negative collision count", collisionCount: ptr.To[int32](-1), want: "6f95448f4d"},
 	} {
-		t.Run("[ETCD-068] [ETCD-181] "+tc.name, func(t *testing.T) {
+		t.Run("[ETCD-068] [ETCD-069] [ETCD-181] "+tc.name, func(t *testing.T) {
 			if got := computeHash(template, tc.collisionCount); got != tc.want {
 				t.Errorf("computeHash() = %q, want %q", got, tc.want)
 			}

@@ -50,8 +50,7 @@ const (
 	// minute on a hosted runner.
 	changeTimeout = 15 * time.Minute
 	// changeSettleTime is how long a cluster has to stay as it is after a change before the tests look at it. It is
-	// shorter than settleTime, because the replacement of the first member that settleTime waits for happens only
-	// once, when the cluster becomes ready for the first time.
+	// shorter than settleTime, which shows once, after a cluster is created, that no change starts by itself.
 	changeSettleTime = 15 * time.Second
 )
 

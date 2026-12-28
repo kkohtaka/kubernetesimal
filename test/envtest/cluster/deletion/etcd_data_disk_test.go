@@ -206,7 +206,7 @@ var _ = Describe("The data disks of etcd members", func() {
 		created := &creations{}
 		harness.Writes.AfterCreate(created.record(namespace))
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithDataDisk("4Gi", "fast"))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 
 		expectDataDisks(ctx, m, "4Gi", "fast")
 		for _, member := range m.Members() {
@@ -224,7 +224,7 @@ var _ = Describe("The data disks of etcd members", func() {
 	It("[ETCD-172] creates the claims without a storage class when spec.dataDisk names none, so that the default "+
 		"storage class applies", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithDataDisk("1Gi", ""))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 
 		expectDataDisks(ctx, m, "1Gi", "")
 	})
@@ -232,7 +232,7 @@ var _ = Describe("The data disks of etcd members", func() {
 	It("[ETCD-172] creates no claim without spec.dataDisk, and the virtual machines have the boot disk and the "+
 		"cloud-init data only", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 
 		Expect(harness.Claims(ctx, namespace)).To(BeEmpty())
 		vmis, err := harness.VirtualMachines(ctx, namespace)
@@ -258,7 +258,7 @@ var _ = Describe("The data disks of etcd members", func() {
 
 	It("[ETCD-179] deletes the claim of each member that is removed, after its virtual machine is gone", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithDataDisk("4Gi", ""))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		before := m.Members()
 		Expect(before).To(HaveLen(3))
 
@@ -310,7 +310,7 @@ var _ = Describe("The data disks of etcd members", func() {
 	It("[ETCD-180] deletes the claims of all members when the Etcd object is deleted, and the Etcd object goes only "+
 		"after them", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithDataDisk("4Gi", ""))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		claims, err := harness.Claims(ctx, namespace)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(claims).To(HaveLen(3))
@@ -357,7 +357,7 @@ var _ = Describe("The data disks of etcd members", func() {
 	It("[ETCD-180] deletes the claims of all members when the Etcd object is deleted while the virtual machines do "+
 		"not answer", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithDataDisk("4Gi", ""))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		Expect(harness.Claims(ctx, namespace)).To(HaveLen(3))
 
 		harness.Machines.Answer(func(harness.CommandCall) error {

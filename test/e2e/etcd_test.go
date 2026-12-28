@@ -45,6 +45,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,9 +67,9 @@ const (
 	// memberReadyTimeout is how long a cluster of one member may take to become ready. The experiments of ADR 0003
 	// measured less than a minute on a hosted runner.
 	memberReadyTimeout = 15 * time.Minute
-	// settleTime is how long a cluster has to stay as it is before the tests look at it. The first member of a
-	// cluster is replaced once, right after the cluster becomes ready for the first time: see the known limitations
-	// of the specification.
+	// settleTime is how long a cluster has to stay as it is before the tests look at it. It shows that no change of the
+	// members starts once the cluster has its members: the operator used to replace the first member of every cluster
+	// right after the cluster had become ready for the first time, which it no longer does (ETCD-028).
 	settleTime = 90 * time.Second
 	// deletionTimeout is how long deleting a cluster may take.
 	deletionTimeout = 10 * time.Minute
@@ -135,6 +136,16 @@ func machines(t *testing.T) []machine {
 // machinesWith lists the virtual machines in etcdNamespace that a label selector selects.
 func machinesWith(t *testing.T, selector string) []machine {
 	t.Helper()
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstances", "-l", selector, "-o", "json"))
+	result, err := parseMachines(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+// parseMachines reads the virtual machines of a list of VirtualMachineInstances in JSON.
+func parseMachines(raw string) ([]machine, error) {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -150,9 +161,8 @@ func machinesWith(t *testing.T, selector string) []machine {
 			} `json:"status"`
 		} `json:"items"`
 	}
-	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstances", "-l", selector, "-o", "json"))
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	var result []machine
 	for _, item := range list.Items {
@@ -167,7 +177,99 @@ func machinesWith(t *testing.T, selector string) []machine {
 		}
 		result = append(result, m)
 	}
+	return result, nil
+}
+
+// machineRecord holds every virtual machine of etcd members that a test saw, by UID.
+type machineRecord struct {
+	mu   sync.Mutex
+	seen map[string]machine
+}
+
+func newMachineRecord() *machineRecord {
+	return &machineRecord{seen: map[string]machine{}}
+}
+
+func (r *machineRecord) add(machines []machine) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range machines {
+		if _, ok := r.seen[m.UID]; !ok {
+			r.seen[m.UID] = m
+		}
+	}
+}
+
+// machines returns the virtual machines of the record, by name.
+func (r *machineRecord) machines() []machine {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var result []machine
+	for _, m := range r.seen {
+		result = append(result, m)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
+}
+
+// recordMachines records the virtual machines of etcd members every five seconds, from now until the function that
+// it returns is called, and returns the record.
+func recordMachines(t *testing.T) func() *machineRecord {
+	t.Helper()
+	record := newMachineRecord()
+	record.add(machines(t))
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Second):
+			}
+			raw, err := output(kubectl("-n", etcdNamespace, "get", "virtualmachineinstances", "-l",
+				etcdMachineSelector, "-o", "json"))
+			if err != nil {
+				continue
+			}
+			if current, err := parseMachines(raw); err == nil {
+				record.add(current)
+			}
+		}
+	}()
+	var once sync.Once
+	finish := func() *machineRecord {
+		once.Do(func() {
+			close(stop)
+			<-done
+			record.add(machines(t))
+		})
+		return record
+	}
+	t.Cleanup(func() { finish() })
+	return finish
+}
+
+// verifyOnlyMembers reports every virtual machine of a record that is not one of the members of a cluster: creating a
+// cluster, or adding members to it, creates no virtual machine of a member that does not stay (ETCD-028).
+func verifyOnlyMembers(t *testing.T, record *machineRecord, members []machine) {
+	t.Helper()
+	kept := map[string]bool{}
+	var names []string
+	for _, m := range members {
+		kept[m.UID] = true
+		names = append(names, m.Name)
+	}
+	seen := record.machines()
+	for _, m := range seen {
+		if !kept[m.UID] {
+			t.Errorf("the virtual machine %s (UID %s) was created and is not one of the members %v", m.Name, m.UID,
+				names)
+		}
+	}
+	if len(seen) != len(members) {
+		t.Errorf("%d virtual machines were seen for the %d members %v", len(seen), len(members), names)
+	}
 }
 
 // etcdNode is an EtcdNode object, which stands for one member.
@@ -376,10 +478,26 @@ func waitUntilSettled(t *testing.T, name string, replicas int) []machine {
 	return waitUntilSettledFor(t, name, replicas, settleTime)
 }
 
+// waitUntilSettledRecording is waitUntilSettled that also returns a record of every virtual machine of etcd members
+// that it saw while it waited.
+func waitUntilSettledRecording(t *testing.T, name string, replicas int) ([]machine, *machineRecord) {
+	t.Helper()
+	record := newMachineRecord()
+	return settleRecording(t, name, replicas, settleTime, record), record
+}
+
 // waitUntilSettledFor is waitUntilSettled that waits for the time settle instead of settleTime.
 func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Duration) []machine {
 	t.Helper()
-	deadline := time.Now().Add(memberReadyTimeout + settle)
+	return settleRecording(t, name, replicas, settle, nil)
+}
+
+// settleRecording is waitUntilSettledFor that adds every virtual machine that it sees to a record, unless the record
+// is nil.
+func settleRecording(t *testing.T, name string, replicas int, settle time.Duration, record *machineRecord) []machine {
+	t.Helper()
+	start := time.Now()
+	deadline := start.Add(memberReadyTimeout + settle)
 	var (
 		since    time.Time
 		previous string
@@ -388,6 +506,9 @@ func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Du
 	for {
 		status := readEtcdStatus(t, name)
 		current := machines(t)
+		if record != nil {
+			record.add(current)
+		}
 		var names []string
 		settled := status.Phase == "Running" && status.ReadyReplicas == replicas &&
 			status.condition("Ready") == "True" && status.condition("MembersHealthy") == "True" &&
@@ -407,7 +528,7 @@ func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Du
 		case since.IsZero() || state != previous:
 			since = time.Now()
 		case time.Since(since) >= settle:
-			t.Logf("the Etcd object %s has settled: %s", name, state)
+			t.Logf("the Etcd object %s has settled after %s: %s", name, time.Since(start).Round(time.Second), state)
 			return current
 		}
 		previous = state
@@ -1104,7 +1225,11 @@ func TestEtcdOneMember(t *testing.T) {
 	clientSecret := "api-client-" + name
 
 	createEtcd(t, name, 1)
-	members := waitUntilSettled(t, name, 1)
+	members, created := waitUntilSettledRecording(t, name, 1)
+
+	t.Run("[ETCD-028] creating a cluster of one member creates one virtual machine, which stays", func(t *testing.T) {
+		verifyOnlyMembers(t, created, members)
+	})
 
 	t.Run("[ETCD-015] a member accepts the client certificate, and refuses a connection without a certificate or "+
 		"with one of another authority", func(t *testing.T) {
@@ -1230,8 +1355,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 	// Without the Secret of spec.loginPasswordSecretKeySelector, which TestEtcdOneMember gives its cluster, so that
 	// the tests see both cases of ETCD-023.
 	createEtcdWithoutPassword(t, name, 1)
-	// Settling first lets the operator replace the first member before the scaling starts: see settleTime.
-	before := waitUntilSettled(t, name, 1)
+	before, created := waitUntilSettledRecording(t, name, 1)
 	var existing []string
 	for _, n := range etcdNodes(t, name) {
 		existing = append(existing, n.Name)
@@ -1241,10 +1365,12 @@ func TestEtcdThreeMembers(t *testing.T) {
 	}
 
 	order := watchMemberOrder(t, name)
+	scaling := recordMachines(t)
 	mustOutput(t, kubectl("-n", etcdNamespace, "patch", "etcd", name, "--type=merge",
 		"-p", `{"spec": {"replicas": 3}}`))
 	problems := watchScaleUp(t, name, 3, existing, order)
 	members := waitUntilSettled(t, name, 3)
+	scaled := scaling()
 	logResourceUsage(t)
 	usage.stop(t, "creating a cluster of three members")
 	operatorAfter := readOperatorContainer(t)
@@ -1275,6 +1401,12 @@ func TestEtcdThreeMembers(t *testing.T) {
 		if !kept {
 			t.Errorf("the virtual machine %s of the existing member is gone: the members are %v", before[0].Name, members)
 		}
+	})
+
+	t.Run("[ETCD-028] creating a cluster of one member creates one virtual machine, and increasing the replicas to "+
+		"three creates the two virtual machines of the members that are added, all of which stay", func(t *testing.T) {
+		verifyOnlyMembers(t, created, before)
+		verifyOnlyMembers(t, scaled, members)
 	})
 
 	t.Run("[ETCD-020][ETCD-027] the three members form a single cluster, and boot from the containerDisk of "+

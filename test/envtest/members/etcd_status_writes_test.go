@@ -50,8 +50,7 @@ import (
 const statusWritesSettle = 5 * time.Second
 
 // readyMemberWithFailingStatus creates an Etcd object of one member whose cluster never answers as a whole, so that
-// the cluster is never ready and the operator does not start to replace its first member. It then makes the writes
-// of the status of one kind fail, and makes the member ready. It returns the Etcd object once the member's own status
+// the cluster is never ready. It then makes the writes of the status of one kind fail, and makes the member ready. It returns the Etcd object once the member's own status
 // shows that it is ready.
 func readyMemberWithFailingStatus(ctx context.Context, namespace, kind string) *kubernetesimalv1alpha1.Etcd {
 	e := harness.NewEtcd(ctx, namespace)
