@@ -416,6 +416,11 @@ func (r *Reconciler) updateStatus(
 	return applyStatus(ctx, r.Client, en, status, ReconcilerFieldManager, reconcilerStatus)
 }
 
+// controllerOptions returns the options of the controller of EtcdNode objects.
+func (r *Reconciler) controllerOptions() controller.Options {
+	return controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles(r.MaxConcurrentReconciles)}
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
@@ -423,7 +428,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("etcdnode-reconciler").
-		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles(r.MaxConcurrentReconciles)}).
+		WithOptions(r.controllerOptions()).
 		For(
 			&kubernetesimalv1alpha1.EtcdNode{},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
