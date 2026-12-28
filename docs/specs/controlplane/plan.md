@@ -414,6 +414,36 @@ an election of a new leader of the etcd cluster that the replacement did not cau
 server. The end-to-end client of CP-024 creates a Namespace every three seconds and waits ten seconds for each answer,
 so its failed requests must lie within twelve seconds. The test decides it with the same function as for ETCD-195.
 
+### Decided while drafting the revision of issue #640
+
+CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012, issue #533) found that
+the test `ServiceAccountIssuerDiscovery should support OIDC discovery of service account issuer` fails: without
+`--service-account-jwks-uri`, kube-apiserver builds the `jwks_uri` of the discovery document from its advertised
+address, which is the address of its Pod ([The components](#the-components), ADR 0006), and the certificate of
+CP-013 does not name it.
+
+74. **The `jwks_uri` is `https://kubernetes.default.svc.cluster.local/openid/v1/jwks`** (CP-036): the issuer of
+    decision 25 with the path that kube-apiserver serves the keys at. Issue #509 showed that the conformance test
+    passes with it. It names the Service `kubernetes` on port 443, which every Pod of the workload cluster reaches
+    (CP-162), which kube-proxy forwards to a replica on port 6443, and which CP-013 names already, so no certificate
+    changes. The other candidates were the endpoint `https://<name>-apiserver.<namespace>.svc:6443`, which a Pod of
+    the workload cluster cannot resolve because CoreDNS answers for `cluster.local` itself (Known limitations of the
+    specification), and the address of the Service `kubernetes`, which is a name of CP-013 too, but changes with
+    `spec.serviceCIDR` and is not what other clusters publish.
+75. **A client outside the workload cluster is not served by the URL, and that is a known limitation, not a
+    requirement.** The issuer of CP-033 has the same name and the same limitation since M3. Making tokens verifiable
+    from outside needs an issuer and a `jwks_uri` that are reachable from there, which would change the issuer of
+    every existing cluster, invalidate the tokens that were issued, and need a certificate for an external name. The
+    specification leaves that out, as it leaves out the external reach of the API server (CP-050).
+76. **The flag is one more argument of the API server,** so an update of the operator to a version with it changes
+    the Pod template of the Deployment `<name>-apiserver` of every existing control plane once, and the management
+    cluster replaces its Pods by the rolling update that every change of the components causes (Known limitations of
+    the specification). The Deployment surges by one and keeps every replica until its replacement is ready
+    (`maxSurge` 1, `maxUnavailable` 0), so the number of ready replicas never drops below `spec.replicas`, and the
+    connections to a replica that stops are closed, which with one replica interrupts its clients for as long as they
+    take to connect again. The controller manager and the scheduler do not change. Nothing else changes either: no
+    Secret, no certificate, no key, and no token that was issued before.
+
 ## Design
 
 ### The API (CP-001 to CP-008)
@@ -544,6 +574,7 @@ replicas, owned by the `ControlPlane` object. Their names are not part of the sp
 | `--tls-cert-file`, `--tls-private-key-file` | `<name>-apiserver-tls` | CP-031 |
 | `--client-ca-file` | `tls.crt` of `<name>-ca` | CP-032, CP-034 |
 | `--service-account-key-file`, `--service-account-signing-key-file`, `--service-account-issuer` | `<name>-sa`, and the issuer of decision 25 | CP-033 |
+| `--service-account-jwks-uri` | `https://kubernetes.default.svc.cluster.local/openid/v1/jwks`, by decision 74 | CP-036 |
 | `--requestheader-client-ca-file`, `--requestheader-allowed-names`, `--proxy-client-cert-file`, `--proxy-client-key-file` | `tls.crt` of `<name>-proxy`, `front-proxy-client`, `<name>-front-proxy-client` | CP-034 |
 | `--service-cluster-ip-range` | `spec.serviceCIDR` | CP-035 |
 | `--authorization-mode` | `Node,RBAC` | CP-032 |
@@ -872,6 +903,7 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-031 | envtest and end-to-end | envtest checks that the API server is given the Secret of CP-013. End to end connects from a Pod with only the cluster authority. |
 | CP-032 to CP-034 | end-to-end | Requests with `curl` and `kubectl` from a Pod of the management cluster. The certificate of another authority is made in the test. |
 | CP-035 | envtest and end-to-end | envtest checks the argument. End to end reads the Service `kubernetes`. |
+| CP-036 | envtest, end-to-end, and end-to-end of node pools | envtest checks the arguments of the issuer and of the URL, that the URL names no address and nothing of the Pod, and verifies the certificate of CP-013 for its host. End to end, a client with the token of a ServiceAccount and only the cluster authority reads the discovery document and the keys from each replica under the name of the URL, compares the keys with `<name>-sa`, and so checks the certificate each replica presents for that name. With nodes, a Pod with the `ca.crt` and the token of its ServiceAccount does the same through the Service `kubernetes`, at the `jwks_uri` that the document names. The conformance test of OIDC discovery is in the smoke list of `hack/conformance`. |
 | CP-040 to CP-042 | end-to-end | Reads the ConfigMap, the ServiceAccount, a Pod that the test creates, and the Leases. envtest tests of the Deployments exist without a claim. |
 | CP-050, CP-051, CP-055 | envtest | Reads the Service and the endpoint, then changes and removes the endpoint, and deletes the Service. |
 | CP-052 | envtest | The kubeconfig is loaded with client-go, and its certificate is verified and its validity read. |

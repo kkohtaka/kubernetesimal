@@ -296,6 +296,23 @@ five minutes before, until ten years later.
 - **CP-035**: The API server gives Services of the workload cluster addresses from `spec.serviceCIDR`. The Service
   `kubernetes` of the namespace `default` has the first address after the network address, the one that the
   certificate of CP-013 names.
+- **CP-036**: The discovery document of the service account issuer of CP-033, which the API server serves at
+  `/.well-known/openid-configuration`, has the `issuer` `https://kubernetes.default.svc.cluster.local` and the
+  `jwks_uri` `https://kubernetes.default.svc.cluster.local/openid/v1/jwks`, on every replica of the API server. A Pod
+  of the workload cluster that trusts only the `ca.crt` of its ServiceAccount, and authenticates with the token of its
+  ServiceAccount, reads the discovery document, and at that `jwks_uri` reads the keys, which are the public key of
+  CP-012. The certificate that the API server presents there is the one of CP-013, which names
+  `kubernetes.default.svc.cluster.local`.
+
+Note: the `jwks_uri` of CP-036 names the Service `kubernetes` of the workload cluster, the same for every replica,
+rather than the address of a replica, which the API server would name without it: that address is the one of a Pod
+of the management cluster (ADR 0006), changes with every Pod, and is named by no certificate. The name has the
+cluster domain `cluster.local`, which cannot be set (see Scope), as the issuer of CP-033 and the names of CP-013 do.
+It means the workload cluster only inside the workload cluster, where CoreDNS answers for `cluster.local` (CP-161).
+A client outside the workload cluster cannot use it: on the network of the management cluster the same name is the
+Service `kubernetes` of the management cluster, which presents another certificate and serves other keys, and
+elsewhere it does not resolve. Such a client reads the same keys from the API server at the endpoint of CP-051, as
+`/openid/v1/jwks`. See Known limitations.
 
 ### The controller manager and the scheduler
 
@@ -878,6 +895,10 @@ should rely on them staying this way.
 - `spec.version` is not checked against the versions that exist or that the etcd cluster supports. A control plane
   with a version that cannot run never becomes available, and says so only with the reason `APIServerNotReady`.
 - IPv6 and dual-stack networks of Services and of Pods are not supported.
+- The issuer of service account tokens (CP-033) and the `jwks_uri` of its discovery document (CP-036) are names
+  inside the workload cluster. A relying party outside it, such as an identity provider of a cloud that trusts the
+  tokens of the workload cluster, can neither resolve them nor fetch the keys there, so it cannot verify the tokens by
+  OpenID Connect discovery. It can be given the keys from `/openid/v1/jwks` at the endpoint by hand.
 
 ## Differences from the current behavior
 
@@ -898,6 +919,9 @@ decided that the election of a new leader of the etcd cluster that the replaceme
 fail requests to the API server, within the limits that the requirement states.
 The row of CP-162 was removed, and the specification became `implemented`, on 2026-12-28, when the end-to-end test of
 node pools came to claim it with real nodes (issue #529).
+CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012) found that the
+discovery document of the service account issuer named the address of a replica of the API server, which the
+certificate of CP-013 does not cover. The same pull request implemented it.
 CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
 replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
 CP-024. That row was removed on 2026-12-26, when the operator came to replace the certificate of CP-015
