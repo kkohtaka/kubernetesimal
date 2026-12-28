@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # etcd clusters
@@ -111,6 +111,8 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
   containerDisk, or a source of the other kind. Which of the two fields names a PersistentVolumeClaim is not part of
   the boot image.
 - The **name of a member** is the name under which it appears in the member list of the cluster.
+- The **first member** of a cluster is the member that the operator creates while the cluster has not become ready
+  for the first time, to start the cluster, as ETCD-150 says. It stays the first member for as long as it exists.
 - The **host key** of an SSH server is the key with which it proves its identity to a client during the key
   exchange, before the client authenticates.
 - The **objects with expected names** of a cluster are the objects that the operator creates under a name that is
@@ -244,6 +246,18 @@ objects are in the namespace of that object.
 - **ETCD-026**: When the Secret that `spec.loginPasswordSecretKeySelector` names does not exist yet, or exists but
   does not have the key that it names, no members are created. Within one minute after the Secret or the key is
   created, the operator continues, without any change to the `Etcd` object.
+- **ETCD-028**: Creating a cluster replaces no member. From the creation of an `Etcd` object whose specification does
+  not change until its cluster has `spec.replicas` ready members for the first time, the operator creates exactly
+  `spec.replicas` virtual machines of members and deletes none, unless one of them is lost, and the member list of
+  the cluster never has more than `spec.replicas` entries. The first member is one of those members, and it is not replaced or removed
+  afterwards either, except by what replaces or removes any member: a change of ETCD-060, a decrease of
+  `spec.replicas` (ETCD-051), and the deletion of the `Etcd` object (ETCD-070). A change of the specification before
+  the cluster has become ready for the first time replaces it as ETCD-064 says. When its virtual machine is lost,
+  the virtual machine is created again and the member is not replaced, as ETCD-029, ETCD-174, and ETCD-178 say.
+- **ETCD-029**: When the virtual machine of the first member is created again before the first member has started,
+  the operator sets the first member up in the new virtual machine as ETCD-150 says, and the cluster becomes ready
+  and gets its `spec.replicas` members as ETCD-028 says. No member is added to replace the first member because of
+  it. Once the first member has started, ETCD-174, ETCD-177, and ETCD-178 hold for it as for every member.
 
 ### Reaching the cluster
 
@@ -373,8 +387,10 @@ write fails, and when both parts write at the same time.
   `spec.replicas` members that are all built from the latest specification.
 - **ETCD-064**: When the specification changes before the cluster has become ready for the first time, the cluster is
   built from the latest specification.
-- **ETCD-065**: When the operator replaces the first member after the cluster has become ready for the first time, it
-  follows the order of ETCD-061: it adds the new member and waits until it is ready before it removes the first member.
+- **ETCD-065**: When a change of ETCD-060 replaces the first member after the cluster has become ready for the
+  first time, also in a cluster whose only member is the first member, the operator follows the order of ETCD-061: it
+  adds the new member and waits until it is ready before it removes the first member. Nothing but such a change
+  makes the operator replace the first member, see ETCD-028.
 - **ETCD-066**: Once the cluster has become ready for the first time, the operator does not remove a member while no
   other member of the cluster is ready, whether it replaces members or `spec.replicas` has been decreased. A member
   that is not ready is removed before its replacement is added only when a ready member remains. Deleting the `Etcd`
@@ -387,6 +403,13 @@ write fails, and when both parts write at the same time.
 - **ETCD-068**: When the operator is upgraded from a version that did not have `spec.bootImage`, the members of the
   clusters that exist are kept. No member is replaced or removed, and no virtual machine is created again, because of
   the upgrade.
+- **ETCD-069**: When the operator is upgraded from a version that replaced the first member of every cluster right
+  after the cluster had become ready for the first time, the members of every cluster in which that replacement is
+  over are kept: no member is replaced or removed, and no virtual machine is created again, because of the upgrade.
+  A cluster that is being created during the upgrade, which is one that has not become ready for the first time or
+  one whose first member the earlier version had not finished replacing, ends up with `spec.replicas` ready members
+  that are built from its specification. Its first member may be replaced once because of the upgrade, in the order
+  of ETCD-065 once the cluster has become ready for the first time, and ETCD-155 holds throughout.
 
 The exception of ETCD-061 exists because the leader of the cluster is an old member, so a replacement of every
 member has to change the leader at least once, and etcd has no leader for a moment whenever its leader changes, even
@@ -565,11 +588,14 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
 
 ### Adding and removing members
 
-- **ETCD-150**: A member that the operator creates before the cluster has become ready for the first time starts as a
-  new cluster of one member, whose configuration names only that member. The operator makes no change to the
-  membership of a cluster for it. By ETCD-025 and ETCD-064 there is one such member at a time.
-- **ETCD-151**: Every member that the operator creates after the cluster has become ready for the first time is added to the member list through the cluster Service before its etcd starts,
-  as a learner with the peer URL of ETCD-140. Its etcd then starts with the members that etcd returned for the
+- **ETCD-150**: A member that the operator creates before the cluster has become ready for the first time, the first
+  member, starts as a new cluster of one member, whose configuration names only that member, unless ETCD-155 says
+  otherwise. The operator makes no change to the membership of a cluster for it. By ETCD-025 and ETCD-064 there is
+  one such member at a time. The first member keeps its place in the cluster when the other members are added, as
+  ETCD-028 says.
+- **ETCD-151**: Every member that the operator creates after the cluster has become ready for the first time, and a
+  first member that ETCD-155 keeps from starting a new cluster, is added to the member list through the cluster
+  Service before its etcd starts, as a learner with the peer URL of ETCD-140. Its etcd then starts with the members that etcd returned for the
   addition, and joins the existing cluster. The operator promotes the learner to a voting member once etcd accepts the
   promotion. Until then, the member is not ready.
 - **ETCD-152**: When etcd refuses to add, promote, or remove a member because a member has started too recently,
@@ -581,6 +607,12 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   virtual machine is deleted, as ETCD-052 says.
 - **ETCD-154**: When a member is removed, or its `Etcd` object is deleted, the operator runs no command in its virtual
   machine. A member leaves the member list only through the cluster, as ETCD-052 and ETCD-053 say.
+- **ETCD-155**: The operator starts the etcd of a member as a new cluster only for a first member, and only while no
+  other member of the cluster is set up. A first member whose set-up starts while another member of the cluster is set
+  up joins the cluster of that member as ETCD-151 says, and reports its cluster identifier. A member that has started is
+  never started as a new cluster again, whether its virtual machine is created again (ETCD-174, ETCD-177, ETCD-178),
+  the operator restarts, or the operator is upgraded (ETCD-069). So the members of an `Etcd` object whose cluster has
+  become ready for the first time never form a second cluster.
 
 ### Upgrading from a version that set up members with etcdadm
 
@@ -858,6 +890,13 @@ spec:
     storageClassName: standard   # optional: the default storage class when unset
 ```
 
+ETCD-028, ETCD-029, ETCD-069, and ETCD-155 change no field of the `Etcd` kind. The internal kinds
+`EtcdNodeDeploymentSpec` and `EtcdNodeSetSpec` each get the optional field `asFirstNode` (boolean, absent means
+false), next to `replicas` and outside the template, which says whether the member that is created is the first
+member. The field `asFirstNode` of `EtcdNodeSpec` stays, and the operator no longer sets it in the template of an
+`EtcdNodeDeployment` or an `EtcdNodeSet`, as the plan describes. Neither is incompatible in the sense of
+`make api-check`: two added optional fields, and no field is removed or gets a new rule.
+
 ETCD-190 to ETCD-198 change no field of the `Etcd` kind. The validity is a flag of the operator,
 `--etcd-certificate-validity`, not a field, and the install manifests do not set it, so the default of 365 days
 applies. The [configuration specification](../configuration/spec.md) lists it in CONF-003. The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateSerial`, as the plan
@@ -893,9 +932,35 @@ a VirtualMachineInstance in the phase `Failed` or `Succeeded` (ETCD-174) uses th
 ETCD-190 to ETCD-198 need no new permission: the `Etcd` and the `EtcdNode` controllers already create and update
 Secrets, and the certificates reach the virtual machines over SSH.
 
+ETCD-028, ETCD-029, ETCD-069, and ETCD-155 need no new permission: the `EtcdNode` controller already lists the
+`EtcdNode` objects, and the controllers already update the internal kinds that get a field.
+
 ## Differences from the current behavior
 
-None. The code meets every requirement above, and each of them is claimed by a test that passes.
+Until the revision of 2026-12-28 for issue #671 is implemented, the code differs from this specification in these
+points, and the tests that claim the revised requirements verify the behavior before the revision:
+
+- The first member of every cluster is replaced once, right after the cluster has become ready for the first time:
+  the operator adds a member, waits until it is ready, and removes the first member, in the order of ETCD-065. For
+  `spec.replicas` of N it creates N plus one virtual machines and deletes one, and the member list has N plus one
+  entries for a while, which ETCD-028 forbids.
+- ETCD-029 is what the code is read to do, but no test claims it.
+- Whether a member starts a new cluster is decided by a field of its internal object alone, so a first member that is
+  set up while another member of the cluster is set up starts a second cluster, which ETCD-155 forbids. This takes
+  the internal object of a first member to be created or set up after another member is set up, which the operator
+  does only when the specification changes at the moment in which the cluster becomes ready for the first time.
+- ETCD-069 is about the upgrade to the version that implements this revision.
+
+Every other requirement is met by the code and claimed by a test that passes.
+
+ETCD-028, ETCD-029, ETCD-069, and ETCD-155 and the term "first member" were added, ETCD-065, ETCD-150, and ETCD-151
+were revised, and the known limitation that the first member is replaced once was removed on 2026-12-28 for issue
+#671, when the owner decided that creating a cluster no longer replaces its first member, that the internal kinds
+may get an optional field for it, and that no field of the `Etcd` kind changes. Until then the template of the
+internal kinds said whether a member is the first one, so the template changed when the cluster became ready for the
+first time, and the change replaced the first member: a whole set-up and a removal on every creation of a cluster,
+and a change of the leader while the control plane on it started. The decisions that were taken while drafting are
+decisions 77 to 84 of the [plan](plan.md#decisions).
 
 ETCD-115 was added on 2026-12-28 for issue #627, when the owner decided that the condition `Ready` of a member that
 is not ready carries the reason in its message, together with the code that meets it. Until then, a failed health
@@ -1034,8 +1099,6 @@ on them staying this way.
   [#599](https://github.com/kkohtaka/kubernetesimal/issues/599).
 - The size of a data disk is never expanded. A change of `spec.dataDisk.size` replaces the members (ETCD-060). The
   quota of etcd stays at its default, whatever the size.
-- The first member is replaced once, right after the cluster becomes ready for the first time. ETCD-065 gives the
-  order of that replacement.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
   members do not have.
 - Nothing prevents changing `spec.version` to a lower version, which etcd does not support.
@@ -1057,6 +1120,6 @@ on them staying this way.
 
 None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
 overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, for issue #502, decisions 42
-to 56, and for issue #504, decisions 57 to 74. The owner decided that `Etcd` gets `spec.bootImage` next to
+to 56, for issue #504, decisions 57 to 74, and for issue #671, decisions 77 to 84. The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20). The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
 default user of the image is not created, on 2026-12-19 for issue #473 (decisions 18 and 19).
