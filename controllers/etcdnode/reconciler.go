@@ -36,6 +36,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -43,6 +44,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
@@ -416,9 +418,22 @@ func (r *Reconciler) updateStatus(
 	return applyStatus(ctx, r.Client, en, status, ReconcilerFieldManager, reconcilerStatus)
 }
 
+// minRetryDelay and maxRetryDelay bound the delay before the controller reconciles an EtcdNode again after a
+// reconciliation that failed. The delay doubles with each failure in a row, as with the default rate limiter of
+// controller-runtime, whose cap of 1000 seconds is lowered so that a setup that failed is tried again within five
+// minutes (ETCD-147).
+const (
+	minRetryDelay = 5 * time.Millisecond
+	maxRetryDelay = 5 * time.Minute
+)
+
 // controllerOptions returns the options of the controller of EtcdNode objects.
 func (r *Reconciler) controllerOptions() controller.Options {
-	return controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles(r.MaxConcurrentReconciles)}
+	return controller.Options{
+		MaxConcurrentReconciles: maxConcurrentReconciles(r.MaxConcurrentReconciles),
+		RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](
+			minRetryDelay, maxRetryDelay),
+	}
 }
 
 // SetupWithManager sets up the controller with the Manager.
