@@ -364,9 +364,14 @@ var _ = Describe("Replacing the nodes of a node pool when its boot image changes
 			uids, err := nptest.MachineUIDs(ctx, pool)()
 			return uids[first], err
 		}
-		uid, err := firstUID()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(uid).NotTo(BeEmpty())
+		// The operator creates the virtual machine of a WorkerNode after the WorkerNode, so the test waits for it
+		// rather than reading it once.
+		var uid types.UID
+		Eventually(func() (types.UID, error) {
+			var err error
+			uid, err = firstUID()
+			return uid, err
+		}, nptest.Within, harness.Interval).ShouldNot(BeEmpty(), "the new node %s has no virtual machine", first)
 
 		// A restart while the new node is not ready yet keeps it, and creates no other node.
 		harness.RestartManager()
