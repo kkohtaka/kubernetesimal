@@ -33,7 +33,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -59,6 +58,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/conditions"
 	controllererrors "github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
+	"github.com/kkohtaka/kubernetesimal/controller/lastreport"
 	"github.com/kkohtaka/kubernetesimal/intconv"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
@@ -97,16 +97,8 @@ type Reconciler struct {
 	// Recorder records the events of NodePool objects. Nil records none.
 	Recorder events.EventRecorder
 
-	// reported holds, for each NodePool object, the conflict that the last event was recorded for. The status says
-	// the same, but the reconciler may read a status from its cache that is older than the one that it wrote last.
-	reportedMu sync.Mutex
-	reported   map[types.NamespacedName]reportedConflict
-}
-
-// reportedConflict is the conflict that the last event of a NodePool object was recorded for.
-type reportedConflict struct {
-	uid      types.UID
-	conflict string
+	// nameConflicts holds, for each NodePool object, the conflict that the last event was recorded for.
+	nameConflicts lastreport.Record
 }
 
 // nodeCounts is what the controller counts of the WorkerNode objects of a node pool.
@@ -152,7 +144,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var pool kubernetesimalv1alpha1.NodePool
 	if err := r.Get(ctx, req.NamespacedName, &pool); err != nil {
 		if apierrors.IsNotFound(err) {
-			r.forgetNameConflict(req.NamespacedName)
+			r.nameConflicts.Forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -480,30 +472,9 @@ func (r *Reconciler) recordNameConflict(
 	pool *kubernetesimalv1alpha1.NodePool,
 	status *kubernetesimalv1alpha1.NodePoolStatus,
 ) {
-	conflict := nameConflictOf(status)
-	key := client.ObjectKeyFromObject(pool)
-
-	r.reportedMu.Lock()
-	defer r.reportedMu.Unlock()
-	if r.reported == nil {
-		r.reported = map[types.NamespacedName]reportedConflict{}
-	}
-	last := r.reported[key]
-	r.reported[key] = reportedConflict{uid: pool.UID, conflict: conflict}
-	if r.Recorder == nil || conflict == "" || conflict == nameConflictOf(&pool.Status) {
-		return
-	}
-	if last.uid == pool.UID && last.conflict == conflict {
-		return
-	}
-	r.Recorder.Eventf(pool, nil, corev1.EventTypeWarning, "NameConflict", "Reconcile", "%s", conflict)
-}
-
-// forgetNameConflict forgets the conflict that was reported for a NodePool object that is gone.
-func (r *Reconciler) forgetNameConflict(key types.NamespacedName) {
-	r.reportedMu.Lock()
-	defer r.reportedMu.Unlock()
-	delete(r.reported, key)
+	r.nameConflicts.Warn(
+		r.Recorder, pool, "NameConflict", "Reconcile", nameConflictOf(&pool.Status), nameConflictOf(status),
+	)
 }
 
 // applyStatus applies the status of a NodePool object, unless it is as the object that was read already has it. A

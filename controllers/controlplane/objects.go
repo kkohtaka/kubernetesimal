@@ -166,12 +166,6 @@ func nameConflictOf(status *kubernetesimalv1alpha1.ControlPlaneStatus) string {
 	return condition.Message
 }
 
-// reportedConflict is the conflict that the last event of a ControlPlane object was recorded for.
-type reportedConflict struct {
-	uid      types.UID
-	conflict string
-}
-
 // recordNameConflict records an event for a ControlPlane object when the condition NameConflict of its new status
 // becomes True, or comes to name another object (CP-103). The event is not recorded again for a conflict that the
 // status that was read already names, as after a restart, or that the last event was recorded for.
@@ -179,30 +173,7 @@ func (r *Reconciler) recordNameConflict(
 	cp *kubernetesimalv1alpha1.ControlPlane,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
 ) {
-	conflict := nameConflictOf(status)
-	key := client.ObjectKeyFromObject(cp)
-
-	r.reportedMu.Lock()
-	defer r.reportedMu.Unlock()
-	if r.reported == nil {
-		r.reported = map[types.NamespacedName]reportedConflict{}
-	}
-	last := r.reported[key]
-	r.reported[key] = reportedConflict{uid: cp.UID, conflict: conflict}
-	if r.Recorder == nil || conflict == "" || conflict == nameConflictOf(&cp.Status) {
-		return
-	}
-	if last.uid == cp.UID && last.conflict == conflict {
-		return
-	}
-	r.Recorder.Eventf(cp, nil, corev1.EventTypeWarning, "NameConflict", "Reconcile", "%s", conflict)
-}
-
-// forgetNameConflict forgets the conflict that was reported for a ControlPlane object that is gone.
-func (r *Reconciler) forgetNameConflict(key types.NamespacedName) {
-	r.reportedMu.Lock()
-	defer r.reportedMu.Unlock()
-	delete(r.reported, key)
+	r.nameConflicts.Warn(r.Recorder, cp, "NameConflict", "Reconcile", nameConflictOf(&cp.Status), nameConflictOf(status))
 }
 
 // finalize deletes the objects with expected names of a control plane in the steps of CP-091, and returns a
