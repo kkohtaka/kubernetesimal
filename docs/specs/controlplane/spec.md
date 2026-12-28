@@ -594,11 +594,9 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
 - **CP-160**: The workload cluster has the DaemonSet `kube-proxy`, which runs kube-proxy of the image and the version
   of [the table of the add-ons](#what-a-control-plane-needs-from-its-environment) on every node, on the network of the
   node. kube-proxy runs in the mode `iptables`, with `clusterCIDR` set to `spec.podCIDR`, and reads its configuration
-  from the ConfigMap `kube-proxy`. kube-proxy waits at least 100 milliseconds between two updates of the rules of its
-  node (`iptables.minSyncPeriod` is `100ms`), not the second that it waits by default. It reaches the API server at
-  the endpoint, accepts only a server whose certificate the cluster authority signed, and authenticates with a token
-  of the ServiceAccount `kube-proxy`. The ClusterRoleBinding `kubeadm:node-proxier` gives that ServiceAccount the
-  ClusterRole `system:node-proxier`.
+  from the ConfigMap `kube-proxy`. It reaches the API server at the endpoint, accepts only a server whose certificate
+  the cluster authority signed, and authenticates with a token of the ServiceAccount `kube-proxy`. The
+  ClusterRoleBinding `kubeadm:node-proxier` gives that ServiceAccount the ClusterRole `system:node-proxier`.
 - **CP-161**: The workload cluster has the Deployment `coredns` with two replicas, which runs CoreDNS of the image and
   the version of the table of the add-ons with the ServiceAccount `coredns`, and the Service `kube-dns` of the type
   `ClusterIP` with the DNS address and the ports `dns` (53, UDP), `dns-tcp` (53, TCP), and `metrics` (9153, TCP), which
@@ -883,9 +881,9 @@ should rely on them staying this way.
 - The agents depend on the name servers of the nodes, on the network of the management cluster, and on the API server.
   They do not depend on kube-proxy, cluster DNS, or a network plugin of the workload cluster.
 - A new Service works on a node only once kube-proxy of that node has written its rules, and each node does that at
-  its own time, so a Pod of the workload cluster can fail to reach a new Service for a moment. With the value of
-  CP-160 the rules were usually there after about 0.2 seconds, and after about 1 second at worst on a loaded node
-  (issue #666). The calls of the API server to webhooks and aggregated API servers do not wait for them (CP-176).
+  its own time, so a Pod of the workload cluster can fail to reach a new Service for a moment. With the default of
+  kube-proxy, which waits a second between two updates, the rules were usually there after about 1 second, and after
+  about 1.4 seconds at worst (issue #666). The calls of the API server to webhooks and aggregated API servers do not wait for them (CP-176).
 
 **Function**
 
@@ -954,8 +952,10 @@ through every node sooner (decision 77 of the [plan](plan.md#decisions)). The sa
 CP-175 was revised, CP-176 added, and the known limitations about Services revised, on 2026-12-28 for issue #666,
 when the owner decided that the API server connects to a ready endpoint of the Service of a webhook or an aggregated
 API server instead of the address of the Service, so that these calls no longer depend on kube-proxy of a node, and
-that Services of the type `ExternalName` no longer work for them (decision 80 of the [plan](plan.md#decisions)). The
-same pull request implemented it.
+that Services of the type `ExternalName` no longer work for them (decision 80 of the [plan](plan.md#decisions)). On
+the same day CP-160 was revised again, when the owner decided that kube-proxy goes back to its default of one second
+between two syncs, since the calls of the API server no longer wait for it (decision 83 of the plan). The same pull
+request implemented both.
 
 ## Open questions
 
