@@ -125,7 +125,9 @@ func (r *Prober) doReconcile(
 	}
 
 	if !status.IsProvisioned() {
+		// A member that was never set up is not ready either, and says so (ETCD-115). Its health is not checked.
 		logger.V(4).Info("EtcdNode is not provisioned yet")
+		status.WithReady(obj.GetGeneration(), false, "the etcd member has not been set up yet").DeepCopyInto(status)
 		return status, nil
 	}
 
