@@ -50,11 +50,13 @@ does:
 ### Storage
 
 - The virtual machines boot from a disk image that you choose. You give it either as a containerDisk, a container
-  image that the nodes pull, or as a PersistentVolumeClaim that holds the image. The operator does not import images
+  image that the nodes pull, or as a PersistentVolumeClaim that holds the image. v0.1.0 takes only a
+  PersistentVolumeClaim, see [v0.1.0 and boot images](#v010-and-boot-images). The operator does not import images
   into PersistentVolumeClaims: use a tool such as the
   [Containerized Data Importer](https://github.com/kubevirt/containerized-data-importer) of KubeVirt for that.
 - Optionally, etcd members keep their data on a volume of their own instead of the boot disk (`spec.dataDisk` of an
   `Etcd` object). That needs a storage class that provisions `ReadWriteOnce` volumes, or a default storage class.
+  Not in v0.1.0.
 
 The boot image of etcd members has to meet the
 [requirements on an image](../specs/etcd/spec.md#requirements-on-an-image), and the node image of a node pool
