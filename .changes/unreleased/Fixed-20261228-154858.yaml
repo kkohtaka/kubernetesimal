@@ -1,0 +1,3 @@
+kind: Fixed
+body: A first etcd member that is set up while another member of its cluster is already set up, as can happen when the specification of an Etcd object changes at the moment its cluster becomes ready for the first time, now joins that cluster instead of starting a second one.
+time: 2026-12-28T15:48:58.928648102Z
