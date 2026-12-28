@@ -717,6 +717,26 @@ func scaleDeployment(t *testing.T, namespace, name, selector string, replicas in
 	waitForPods(t, namespace, name, selector, 0)
 }
 
+// stopOperator scales the Deployment of the operator to zero replicas, and waits until it has no Pods. That removes
+// the Pod of the operator and loses its log, so the log is kept first, up to the moment when the Pod is gone: see
+// keepOperatorLog.
+func stopOperator(t *testing.T) {
+	t.Helper()
+	stop := keepOperatorLog(t, "before-the-operator-stops")
+	// The Pod is gone once the scaling is over, so its log has ended or ends within moments. When the scaling fails,
+	// the Pod may stay, and its log is kept until now.
+	stopped := false
+	defer func() {
+		if stopped {
+			stop(30*time.Second, true)
+		} else {
+			stop(0, false)
+		}
+	}()
+	scaleDeployment(t, operatorNamespace, operatorDeployment, operatorSelector, 0)
+	stopped = true
+}
+
 // verifyAgentsNeedServer verifies the part of CP-173 that says when the Pod of an agent is ready: the agent on each
 // node answers /readyz with 200 while it is connected to at least one konnectivity server. The operator is stopped,
 // and the Deployment of the API server, whose Pods run the konnectivity servers, is scaled down: with one replica, the
@@ -752,7 +772,7 @@ func verifyAgentsNeedServer(t *testing.T, s *nodePoolSuite) {
 	t.Cleanup(restore)
 
 	t.Log("the operator stops, and the API server has one replica")
-	scaleDeployment(t, operatorNamespace, operatorDeployment, operatorSelector, 0)
+	stopOperator(t)
 	scaleDeployment(t, etcdNamespace, apiServer, apiServerSelector, 1)
 	waitForPods(t, etcdNamespace, apiServer, apiServerSelector, 1)
 	verifyAgentsStayReady(t, nodes, oneServerFor)
