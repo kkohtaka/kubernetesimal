@@ -45,6 +45,9 @@ import (
 // (ADR 0011, ADR 0018). These tests keep the workflows of the repository to the rules that the runner relies on:
 //
 //   - No workflow names a self-hosted runner, so that no job of another workflow waits for any self-hosted runner.
+//     So that the check can see every label, an expression in a runs-on may only read an entry of the matrix of the
+//     job, whose values are written out in the workflow, or, in the workflow conformance, the input runner-label.
+//     A job that calls a reusable workflow of another repository has no runs-on here, and is not checked.
 //   - Only the workflow conformance has a runs-on that comes from an input, the label that the timer passes.
 //   - The workflow conformance, when it exists, has workflow_dispatch as its only trigger, the one input
 //     runner-label, a required string, and a job with the ID conformance: what the timer dispatches and expects.
@@ -64,8 +67,10 @@ var (
 	// inputsExpression matches an expression that reads an input: inputs.<name>, inputs['<name>'], or
 	// github.event.inputs.<name>.
 	inputsExpression = regexp.MustCompile(`\$\{\{.*\binputs\b`)
-	// matrixExpression matches an expression that reads the matrix of the job.
-	matrixExpression = regexp.MustCompile(`\$\{\{.*\bmatrix\b`)
+	// matrixRead matches a runs-on that is nothing but a read of an entry of the matrix of the job.
+	matrixRead = regexp.MustCompile(`^\$\{\{\s*matrix\.[A-Za-z0-9_-]+\s*\}\}$`)
+	// inputRead is the runs-on of the job conformance: nothing but a read of the input runner-label.
+	inputRead = regexp.MustCompile(`^\$\{\{\s*inputs\.runner-label\s*\}\}$`)
 )
 
 type workflowFile struct {
@@ -153,23 +158,7 @@ func checkWorkflows(dir string) ([]string, error) {
 			job := workflow.Jobs[id]
 			labels := scalars(&job.RunsOn)
 			for _, label := range labels {
-				if strings.EqualFold(strings.TrimSpace(label), "self-hosted") {
-					problems = append(problems, fmt.Sprintf("%s: the job %s names a self-hosted runner", name, id))
-				}
-				if matrixExpression.MatchString(label) {
-					for _, value := range scalars(&job.Strategy.Matrix) {
-						if strings.Contains(strings.ToLower(value), "self-hosted") {
-							problems = append(problems, fmt.Sprintf(
-								"%s: the job %s names a self-hosted runner in its matrix", name, id))
-							break
-						}
-					}
-				}
-				if inputsExpression.MatchString(label) && name != conformanceWorkflow {
-					problems = append(problems, fmt.Sprintf(
-						"%s: the job %s has a runs-on that comes from an input, which only %s may have",
-						name, id, conformanceWorkflow))
-				}
+				problems = append(problems, checkLabel(name, id, strings.TrimSpace(label), &job)...)
 			}
 		}
 		if name == conformanceWorkflow {
@@ -177,6 +166,34 @@ func checkWorkflows(dir string) ([]string, error) {
 		}
 	}
 	return problems, nil
+}
+
+// checkLabel returns the problems of one label of the runs-on of the job id of the workflow in the file name.
+func checkLabel(name, id, label string, job *workflowJob) []string {
+	switch {
+	case strings.EqualFold(label, "self-hosted"):
+		return []string{fmt.Sprintf("%s: the job %s names a self-hosted runner", name, id)}
+	case !strings.Contains(label, "${{"):
+		return nil
+	case inputsExpression.MatchString(label) && name != conformanceWorkflow:
+		return []string{fmt.Sprintf("%s: the job %s has a runs-on that comes from an input, which only %s may have",
+			name, id, conformanceWorkflow)}
+	case inputRead.MatchString(label) && name == conformanceWorkflow:
+		return nil
+	case matrixRead.MatchString(label):
+		for _, value := range scalars(&job.Strategy.Matrix) {
+			if strings.Contains(value, "${{") {
+				return []string{fmt.Sprintf("%s: the job %s takes its runner from a matrix that an expression makes",
+					name, id)}
+			}
+			if strings.Contains(strings.ToLower(value), "self-hosted") {
+				return []string{fmt.Sprintf("%s: the job %s names a self-hosted runner in its matrix", name, id)}
+			}
+		}
+		return nil
+	}
+	return []string{fmt.Sprintf("%s: the job %s has a runs-on with an expression %q that the check cannot follow",
+		name, id, label)}
 }
 
 // checkConformanceWorkflow returns the problems of the workflow that the timer dispatches.
@@ -310,6 +327,41 @@ func TestCheckWorkflowsReportsEveryBrokenRule(t *testing.T) {
 			wants: []string{"other.yaml: the job build names a self-hosted runner in its matrix"},
 		},
 		{
+			name: "another workflow names a self-hosted runner in an entry that the matrix includes",
+			file: "other.yaml",
+			data: other("  build:\n    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n" +
+				"        include:\n          - os: self-hosted\n    runs-on: ${{ matrix.os }}\n    steps: [{run: 'true'}]\n"),
+			wants: []string{"other.yaml: the job build names a self-hosted runner in its matrix"},
+		},
+		{
+			name: "another workflow takes its runner from a matrix that an expression makes",
+			file: "other.yaml",
+			data: other("  build:\n    strategy:\n      matrix: ${{ fromJSON(vars.MATRIX) }}\n" +
+				"    runs-on: ${{ matrix.os }}\n    steps: [{run: 'true'}]\n"),
+			wants: []string{"other.yaml: the job build takes its runner from a matrix that an expression makes"},
+		},
+		{
+			name: "another workflow takes its runner from a variable",
+			file: "other.yaml",
+			data: other("  build:\n    runs-on: ${{ vars.RUNNER }}\n    steps: [{run: 'true'}]\n"),
+			wants: []string{`other.yaml: the job build has a runs-on with an expression "${{ vars.RUNNER }}" that the ` +
+				"check cannot follow"},
+		},
+		{
+			name: "another workflow builds its runner with fromJSON",
+			file: "other.yaml",
+			data: other("  build:\n    runs-on:\n      group: ${{ fromJSON('\"runners\"') }}\n    steps: [{run: 'true'}]\n"),
+			wants: []string{`other.yaml: the job build has a runs-on with an expression "${{ fromJSON('\"runners\"') }}" ` +
+				"that the check cannot follow"},
+		},
+		{
+			name: "the workflow conformance takes its runner from more than the input",
+			file: conformanceWorkflow,
+			data: replaced("runs-on: ${{ inputs.runner-label }}", "runs-on: ${{ inputs.runner-label || 'self-hosted' }}"),
+			wants: []string{`conformance.yaml: the job conformance has a runs-on with an expression ` +
+				`"${{ inputs.runner-label || 'self-hosted' }}" that the check cannot follow`},
+		},
+		{
 			name:  "the workflow conformance adds self-hosted to the label",
 			file:  conformanceWorkflow,
 			data:  replaced("runs-on: ${{ inputs.runner-label }}", "runs-on: [self-hosted, '${{ inputs.runner-label }}']"),
@@ -374,7 +426,11 @@ func TestCheckWorkflowsReportsEveryBrokenRule(t *testing.T) {
 			file: conformanceWorkflow,
 			data: strings.ReplaceAll(replaced("      runner-label:\n", "      label:\n"), "inputs.runner-label",
 				"inputs.label"),
-			wants: []string{"conformance.yaml: the inputs of workflow_dispatch are [label], not runner-label alone"},
+			wants: []string{
+				`conformance.yaml: the job conformance has a runs-on with an expression "${{ inputs.label }}" that the ` +
+					"check cannot follow",
+				"conformance.yaml: the inputs of workflow_dispatch are [label], not runner-label alone",
+			},
 		},
 		{
 			name:  "the input of the workflow conformance is not required",
