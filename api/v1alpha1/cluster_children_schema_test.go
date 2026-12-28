@@ -319,7 +319,7 @@ func clusterUpdateCases() []clusterUpdateCase {
 			map[string]any{}, false},
 		{"changes the data disk to less than 1Gi", []any{"etcd", "dataDisk", "size"}, "512Mi", false},
 		{"adds a pool whose NodePool object would have a name of 41 characters", []any{"nodePools"},
-			nodePools("workers", strings.Repeat("p", 20)), false},
+			nodePools("workers", strings.Repeat("p", 40-len("cluster-")+1)), false},
 		{"adds a pool with a name that ends with a hyphen", []any{"nodePools"}, nodePools("workers", "more-"), false},
 	}
 }
