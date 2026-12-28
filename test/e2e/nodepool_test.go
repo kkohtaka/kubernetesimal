@@ -971,9 +971,12 @@ func verifyTokensDeleted(t *testing.T, s *nodePoolSuite) {
 	}
 }
 
-// acceptedLoginsScript prints the user of every login that the SSH server of a virtual machine accepted since it
-// booted.
-const acceptedLoginsScript = `sudo -n journalctl --no-pager -o cat | sed -n 's/^Accepted [^ ]* for \([^ ]*\) from .*/ACCEPTED=\1/p'
+// loginRecordsScript prints the user of every login that the SSH server of a node accepted since it booted, and
+// every user that cloud-init added while it booted. The build of the node image cleans the logs of cloud-init (ADR
+// 0014), so /var/log/cloud-init.log holds the boot of the node alone.
+const loginRecordsScript = `sudo -n journalctl --no-pager -o cat | sed -n 's/^Accepted [^ ]* for \([^ ]*\) from .*/ACCEPTED=\1/p'
+if sudo -n test -s /var/log/cloud-init.log; then echo "CLOUD_INIT_LOG=yes"; fi
+sudo -n sed -n 's/.*Adding user \([^ ]*\).*/ADDED=\1/p' /var/log/cloud-init.log | sort -u
 `
 
 // permissionDenied finds the methods that an SSH server offers in what the client prints when it gives up.
@@ -982,7 +985,8 @@ var permissionDenied = regexp.MustCompile(`Permission denied \(([^)]*)\)`)
 // verifyNodeLogin verifies NP-086 and NP-087 on the nodes of the node pool nodePoolName. As the login user, with the
 // key of <name>-ssh-keypair, a command runs, sudo runs any command as root without a password, and that key is the
 // only authorized key; as root, as the default user of the image, and as every other user with a shell, the key logs
-// in nowhere. The SSH server offers no password authentication. Every login that the SSH servers accepted since they
+// in nowhere. cloud-init added the login user and no other user while the node booted; the default user of the
+// image may exist, since the build of the image made it. The SSH server offers no password authentication. Every login that the SSH servers accepted since they
 // booted, those of the operator included, was as the login user. Each node presents the Ed25519 host key of its
 // Secret <node>-ssh-host-keypair, which no other node and no etcd member presents, and which was created before the
 // virtual machine.
@@ -1047,14 +1051,23 @@ func verifyNodeLogin(t *testing.T, s *nodePoolSuite) {
 		}
 	}
 
-	sessions := runOverSSHWith(t, secrets, nodes, []string{loginUser}, acceptedLoginsScript)
+	sessions := runOverSSHWith(t, secrets, nodes, []string{loginUser}, loginRecordsScript)
 	for _, n := range nodes {
 		session := sessions[n.Name][loginUser]
-		var accepted []string
+		var accepted, added []string
 		for _, line := range strings.Split(session.output, "\n") {
 			if user, ok := strings.CutPrefix(line, "ACCEPTED="); ok {
 				accepted = append(accepted, user)
 			}
+			if user, ok := strings.CutPrefix(line, "ADDED="); ok {
+				added = append(added, user)
+			}
+		}
+		if logged, _ := session.valueOf("CLOUD_INIT_LOG"); logged != "yes" {
+			t.Errorf("the node %s has no log of cloud-init, so the users that it added cannot be read:\n%s",
+				n.Name, session.output)
+		} else if !slices.Equal(added, []string{loginUser}) {
+			t.Errorf("cloud-init added the users %v on the node %s, want only %s", added, n.Name, loginUser)
 		}
 		if session.exit != "0" || len(accepted) == 0 {
 			t.Errorf("the logins that the SSH server of the node %s accepted cannot be read (exit %s):\n%s",
