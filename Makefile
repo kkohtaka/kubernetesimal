@@ -105,6 +105,19 @@ change-check: ## Check that a change to what users get comes with a change file.
 spec-check: ## Check that the requirements in docs/specs are traceable to tests.
 	go run ./hack/speccheck
 
+# KUBERNETES_API_VERSION is the Kubernetes version of the k8s.io packages in go.mod, such as v1.37. The API reference
+# links to the documentation of that version.
+KUBERNETES_API_VERSION = $(shell go list -m -f '{{.Version}}' k8s.io/api | sed -n -E 's/^v0\.([0-9]+)\..*/v1.\1/p')
+
+# api-reference writes the API reference for users from the CRDs, with crdoc and the template in hack/api-reference.
+# No check in CI compares it with the types: run it after a change of api/ and commit the result.
+.PHONY: api-reference
+api-reference: manifests crdoc ## Generate the API reference docs/user/api-reference.md from the CRDs.
+	@test -n '$(KUBERNETES_API_VERSION)' || { echo 'Cannot read the version of k8s.io/api from go.mod' >&2; exit 1; }
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	sed 's/@KUBERNETES_VERSION@/$(KUBERNETES_API_VERSION)/g' hack/api-reference/markdown.tmpl > "$$tmp/markdown.tmpl"; \
+	$(CRDOC) --resources config/crd/bases --template "$$tmp/markdown.tmpl" --output docs/user/api-reference.md
+
 # ci-local is an optional helper that runs what the "main" workflow runs on a pull request, except the end-to-end
 # tests.
 .PHONY: ci-local
@@ -283,6 +296,7 @@ ENVTEST_VERSION ?= release-0.25
 GOLANGCI_LINT_VERSION ?= v2.15.0
 GOVULNCHECK_VERSION ?= v1.10.0
 CHANGIE_VERSION ?= v1.26.0
+CRDOC_VERSION ?= v0.6.4
 # GO_VERSION is the Go version of go.mod. golangci-lint refuses code for a newer Go than the one it was built with.
 GO_VERSION := $(shell go list -m -f '{{.GoVersion}}')
 
@@ -295,6 +309,7 @@ CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen-$(CONTROLLER_TOOLS_VERSION)/control
 ENVTEST ?= $(LOCALBIN)/setup-envtest-$(ENVTEST_VERSION)/setup-envtest
 GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)-go$(GO_VERSION)/golangci-lint
 CHANGIE ?= $(LOCALBIN)/changie-$(CHANGIE_VERSION)/changie
+CRDOC ?= $(LOCALBIN)/crdoc-$(CRDOC_VERSION)/crdoc
 
 # install-tool runs the command $(2) with the variable dir set to a new, empty directory in bin/, and moves the file
 # that the command leaves there, named as $(1), to $(1). The rename is atomic, so that a worktree never runs a binary
@@ -336,3 +351,8 @@ $(GOLANGCI_LINT): | $(LOCALBIN)
 changie: $(CHANGIE) ## Download changie locally if necessary.
 $(CHANGIE): | $(LOCALBIN)
 	$(call install-tool,$@,GOBIN="$$dir" GOTOOLCHAIN=auto go install github.com/miniscruff/changie@$(CHANGIE_VERSION))
+
+.PHONY: crdoc
+crdoc: $(CRDOC) ## Download crdoc locally if necessary.
+$(CRDOC): | $(LOCALBIN)
+	$(call install-tool,$@,GOBIN="$$dir" GOTOOLCHAIN=go$(GO_VERSION) go install fybrik.io/crdoc@$(CRDOC_VERSION))

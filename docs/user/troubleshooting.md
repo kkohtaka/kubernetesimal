@@ -454,6 +454,7 @@ the conditions of your objects, the warnings of the namespace, and the lines of 
 object. Remove anything private first: names of your hosts and addresses, and never paste a kubeconfig or the
 contents of a Secret.
 
-The specifications say exactly what the operator does and list its known limitations:
+The [API reference](api-reference.md) lists every field of the kinds, with its default and its rules. The
+specifications say exactly what the operator does and list its known limitations:
 [etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md), and
 [node pools](../specs/nodepool/spec.md).
