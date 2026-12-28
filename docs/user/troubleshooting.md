@@ -53,6 +53,9 @@ shows the conditions too, together with the events of the object.
 | | `BootImageUpToDate` | Every node boots from `spec.bootImage` and is ready. |
 | | `NameConflict` | As for `Etcd`. |
 
+The API reference describes the conditions of each kind and all their reasons: [`Etcd`](api-reference.md#etcdstatus),
+[`ControlPlane`](api-reference.md#controlplanestatus), and [`NodePool`](api-reference.md#nodepoolstatus).
+
 An `Etcd` object also has `status.phase`: `Creating`, `Running`, `Deleting`, or `Error`. `kubectl get` shows the
 phase of an `Etcd` object, the condition `Available` of a `ControlPlane` object, and `BootImageUpToDate` and the number
 of ready nodes of a `NodePool` object.
@@ -94,6 +97,9 @@ interface of the operator and may change in a later release, so only read them; 
   ```sh
   kubectl -n "$NS" get pods -l "app.kubernetes.io/instance=$CP"
   ```
+
+The API reference describes the conditions of [`EtcdNode`](api-reference.md#etcdnodestatus) and
+[`WorkerNode`](api-reference.md#workernodestatus) objects too.
 
 ### Events
 
@@ -199,10 +205,11 @@ management cluster have; you cannot set a pull Secret.
    add-ons.
 3. Fix the cause. When it was the network or the registry, the image is pulled again by itself, and the virtual
    machine or the Pod starts without any change to your object. When the image name itself is wrong:
-   - for an `Etcd` or a `NodePool` object, set `spec.bootImage` to a correct image. The operator then replaces the
+   - for an `Etcd` or a `NodePool` object, set `spec.bootImage` ([`Etcd`](api-reference.md#etcdspecbootimage),
+     [`NodePool`](api-reference.md#nodepoolspecbootimage)) to a correct image. The operator then replaces the
      members or the nodes that boot from the wrong one;
-   - for a `ControlPlane` object, `spec.version` cannot be changed. Delete the object and create it again with a
-     version that exists.
+   - for a `ControlPlane` object, [`spec.version`](api-reference.md#controlplanespec) cannot be changed. Delete the
+     object and create it again with a version that exists.
 
 ### An etcd member is not set up: `ProvisioningFailed`
 
@@ -271,9 +278,9 @@ version.
 A node that fails the check does not join, and is kept so that you can look into its virtual machine. The operator
 creates no other node from the same image, and during a replacement it removes no old node.
 
-**What to do.** Set `spec.bootImage` of the `NodePool` object to an image that meets
-[the contract of a node image](../specs/nodepool/spec.md#the-contract-of-a-node-image) for the version of the
-control plane, such as an image of `ghcr.io/kkohtaka/kubernetesimal/node-image` whose tag begins with that version.
+**What to do.** Set [`spec.bootImage`](api-reference.md#nodepoolspecbootimage) of the `NodePool` object to an image
+that meets [the contract of a node image](../specs/nodepool/spec.md#the-contract-of-a-node-image) for the version of
+the control plane, such as an image of `ghcr.io/kkohtaka/kubernetesimal/node-image` whose tag begins with that version.
 The operator then removes the node that failed and creates new ones. The check is not run again on a node that has
 failed it, so changing something inside its virtual machine does not help.
 
@@ -409,8 +416,9 @@ use what it holds, such as keys that it did not create.
 
 ### Address ranges overlap
 
-The Service range (`spec.serviceCIDR`) and the Pod range (`spec.podCIDR`) of a control plane must overlap neither
-each other nor the Services, the Pods, and the nodes of the management cluster.
+The Service range (`spec.serviceCIDR`) and the Pod range (`spec.podCIDR`) of a control plane
+([API reference](api-reference.md#controlplanespec)) must overlap neither each other nor the Services, the Pods, and
+the nodes of the management cluster.
 
 **What you see.**
 
@@ -447,6 +455,148 @@ the nodes.
 and create them again with ranges that overlap none of those. The objects of the workload cluster stay in etcd when
 the control plane is deleted, and they hold addresses of the old ranges, so create a new `Etcd` object for the new
 control plane too.
+
+## Known limitations
+
+The operator does not handle some situations by itself yet. The specifications list all of them; the sections below
+are those where you can do something.
+
+### A member without a data disk does not come back
+
+**What you see.** An etcd member stays not ready after its virtual machine was deleted or failed. The condition
+`Ready` of its `EtcdNode` is `False` with the reason `HealthCheckFailed` and the message
+`the etcd member has not been set up in its current virtual machine`, or, while its virtual machine does not exist,
+`the virtual machine of the etcd member is gone`. `MembersHealthy` of the `Etcd` object is `False`.
+
+**Why.** Without [`spec.dataDisk`](api-reference.md#etcdspecdatadisk), the data of a member is on the boot disk of
+its virtual machine, and goes with it. The operator creates a deleted virtual machine again, but does not set the
+member up in it, and leaves a failed one as it is. It does not replace the member either. The boot disk also has
+little room for data: on the reference image, less than 200 MB.
+
+**What to do.** Set `spec.dataDisk` on the `Etcd` object. The operator then replaces every member, one at a time,
+with a new member that has a disk of its own. A member with a data disk whose virtual machine is deleted or fails
+comes back with its data. Set `spec.dataDisk` when you create an `Etcd` object whose data you want to keep.
+
+### A node whose kubelet stopped is not replaced
+
+**What you see.** A node stays `NotReady` in the workload cluster while its virtual machine runs. `Ready` of the
+`NodePool` object is `False` with the reason `NodeNotReady` and names the node, and the `WorkerNode` has `Ready`
+`False` with the message `the Node is not ready`.
+
+**Why.** The operator replaces a node only when its virtual machine is lost, not when its `Node` object is not
+ready.
+
+**What to do.** If you cannot repair the node, delete its VirtualMachineInstance. It has the name of the
+`WorkerNode`. Within a minute, the operator starts to remove the node: it drains the node, removes it, and creates a
+new one in its place from the current `spec.bootImage`. It does not start the deleted virtual machine again:
+
+```sh
+kubectl -n "$NS" delete virtualmachineinstance <node>
+```
+
+### `kubectl logs` and `exec` fail: `TunnelReady`
+
+**What you see.** In the workload cluster, `kubectl logs`, `exec`, and `port-forward` fail, and so do calls to
+webhooks and to aggregated API servers. A webhook with the `failurePolicy` `Fail` rejects what it matches.
+`TunnelReady` of the `ControlPlane` object is `False` with the reason `AgentsNotReady`, and the message names the
+nodes without a ready agent, for example:
+
+```text
+1 of 2 nodes have no ready Pod of the DaemonSet konnectivity-agent: nodepool-sample-6b7c9d8f5-x2k4q: it has no Pod of the DaemonSet konnectivity-agent
+```
+
+With the reason `NoNodes`, the workload cluster has no node yet.
+
+**Why.** The API server reaches the nodes only through a tunnel, which the agent `konnectivity-agent` on each node
+opens. While no agent is connected, nothing of the workload cluster that the API server has to call can be reached.
+The agents need the name servers of the nodes, the network of the management cluster, and the API server. They do
+not need a network plugin.
+
+**What to do.** Look at the Pods of the agent and their events. `wk logs` itself needs the tunnel, so use
+`describe`:
+
+```sh
+wk -n kube-system get pods -l k8s-app=konnectivity-agent -o wide
+wk -n kube-system describe pods -l k8s-app=konnectivity-agent
+```
+
+When an agent waits for its image, see [An image cannot be pulled](#an-image-cannot-be-pulled).
+
+### A webhook fails just after its Service is created
+
+**What you see.** A call to a new webhook or a new aggregated API server of the workload cluster fails for a moment
+after its Service was created, sometimes after a first call got through.
+
+**Why.** Each node writes the rules for a new Service at its own time, and the API server reaches a Service through a
+node that can differ from call to call. The rules are usually there within a second.
+
+**What to do.** Try again. Tools that install webhooks usually do.
+
+### A node gets no Pod range: `CIDRNotAvailable`
+
+**What you see.** A new node of the workload cluster gets no Pod range, and the controller manager of the workload
+cluster records an event with the reason `CIDRNotAvailable` for it:
+
+```sh
+wk get events --all-namespaces --field-selector reason=CIDRNotAvailable
+```
+
+A network plugin that uses the ranges of the nodes, such as flannel, then does not work on that node.
+
+**Why.** Each node gets a range with the prefix length 24 from [`spec.podCIDR`](api-reference.md#controlplanespec)
+of the control plane. A `spec.podCIDR` with the prefix length `n` has room for 2^(24−n) nodes at a time: 4 for a /22,
+256 for a /16.
+
+**What to do.** Keep the number of nodes, of all node pools together, within that room. `spec.podCIDR` cannot be
+changed: for more nodes, create the control plane again with a larger range, as
+[Address ranges overlap](#address-ranges-overlap) says.
+
+### Changes to CoreDNS and kube-proxy are undone
+
+**What you see.** A change that you made to the ConfigMap `coredns` or `kube-proxy` in the namespace `kube-system` of
+the workload cluster, or to another object of these add-ons or of the tunnel, is gone after a minute.
+
+**Why.** The operator writes the fields of the add-ons that it manages again within a minute after they change. Their
+configuration cannot be set.
+
+**What to do.** Do not change these objects. Pods of the workload cluster cannot resolve the names of the management
+cluster, because CoreDNS answers for `cluster.local` itself; reach the management cluster by address instead.
+
+### A node pool names a control plane that does not exist: `ControlPlaneNotFound`
+
+**What you see.** `Ready` of the `NodePool` object is `False` with the reason `ControlPlaneNotFound` and the message
+`the ControlPlane controlplane-sample does not exist`, and the pool has no node. With the reason
+`ControlPlaneNotAvailable`, the control plane exists and is not available yet.
+
+**Why.** Nothing checks the name in `spec.controlPlaneRef` of a `NodePool` object when you create it. The operator
+creates no node until the control plane is available.
+
+**What to do.** Create the `ControlPlane` object, or fix the name. `spec.controlPlaneRef` cannot be changed, so to fix
+the name, delete the `NodePool` object and create it again. Nothing stops you from deleting a `ControlPlane` object
+whose node pools still have nodes either: delete the node pools first.
+
+### A boot image changed in its PersistentVolumeClaim
+
+**What you see.** Some members or nodes run another image than the others.
+
+**Why.** When the contents of the PersistentVolumeClaim of a boot image are overwritten in place, the operator does
+not notice. For a node pool, the same holds when the claim is deleted and created again under the same name. It
+replaces nothing, and members and nodes that are created afterwards boot the new contents.
+
+**What to do.** Put a new image into a new claim with a new name, and set `spec.bootImage` to it. The operator then
+replaces the members or the nodes.
+
+### Objects that you should not delete
+
+- **The Secrets of an etcd cluster or a control plane.** When you delete one that holds a key or a certificate, such
+  as `ca-<etcd>` or `<controlplane>-ca`, the operator creates it again with new keys, which the members, the nodes,
+  and the clients do not have, and the operator does not repair that.
+- **The `Etcd` object of a control plane.** Nothing stops you from deleting it, or from making it smaller, while a
+  control plane uses it. The control plane is only as available as its etcd cluster.
+
+When you delete a `ControlPlane` object, the objects of its workload cluster stay in its etcd cluster. A new
+`ControlPlane` object that names the same `Etcd` object serves them again, with new keys that they do not match. To
+start a workload cluster empty, create a new `Etcd` object for it.
 
 ## If this page does not help
 
