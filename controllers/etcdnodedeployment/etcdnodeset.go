@@ -208,7 +208,7 @@ func stepRollout(
 	}
 	replicas := int(*spec.Replicas)
 	for _, set := range oldSets {
-		if count := counts[set.UID]; count.ready < count.active && mayRemoveFrom(spec, newSet, count, ready) {
+		if count := counts[set.UID]; count.ready < count.active && mayRemoveFrom(spec, count, ready) {
 			return scaleEtcdNodeSet(ctx, c, set, intconv.ClampToInt32(count.active-1))
 		}
 	}
@@ -216,8 +216,8 @@ func stepRollout(
 	newCount := counts[newSet.UID]
 	oldTotal := total - newCount.active
 
-	if newCount.active > replicas && mayRemoveFrom(spec, newSet, newCount, ready) {
-		return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active-1))
+	if newCount.active > replicas && mayRemoveFrom(spec, newCount, ready) {
+		return scaleNewEtcdNodeSet(ctx, c, spec, newSet, intconv.ClampToInt32(newCount.active-1))
 	}
 	if oldTotal > 0 && ready > replicas {
 		for _, set := range oldSets {
@@ -231,9 +231,9 @@ func stepRollout(
 		limit++
 	}
 	if newCount.active < replicas && ready == total && total < limit {
-		return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active+1))
+		return scaleNewEtcdNodeSet(ctx, c, spec, newSet, intconv.ClampToInt32(newCount.active+1))
 	}
-	return scaleEtcdNodeSet(ctx, c, newSet, intconv.ClampToInt32(newCount.active))
+	return scaleNewEtcdNodeSet(ctx, c, spec, newSet, intconv.ClampToInt32(newCount.active))
 }
 
 // mayRemoveFrom reports whether an EtcdNode may be removed from an EtcdNodeSet with the given counts, while the
@@ -241,16 +241,15 @@ func stepRollout(
 // remains. An EtcdNodeSet removes an EtcdNode that is not ready before one that is, so a set with an EtcdNode that is
 // not ready needs one ready EtcdNode in the cluster, and a set whose EtcdNodes are all ready needs two.
 //
-// Two cases are exempt. A new EtcdNodeSet that builds the first node means that the cluster has not been ready yet,
-// and its first member is replaced even when it never becomes ready. Zero replicas mean that the cluster is being
-// deleted, which does not depend on its members.
+// Two cases are exempt. A deployment that builds the first member means that the cluster has not been ready yet, and
+// its first member is replaced even when it never becomes ready (ETCD-064). Zero replicas mean that the cluster is
+// being deleted, which does not depend on its members.
 func mayRemoveFrom(
 	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
-	newSet *kubernetesimalv1alpha1.EtcdNodeSet,
 	count *etcdNodeCounts,
 	ready int,
 ) bool {
-	if *spec.Replicas == 0 || newSet.Spec.Template.Spec.AsFirstNode {
+	if *spec.Replicas == 0 || spec.AsFirstNode {
 		return true
 	}
 	if count.ready < count.active {
@@ -453,6 +452,7 @@ func getNewEtcdNodeSet(
 		k8s_object.WithOwner(deployment, c.Scheme()),
 		// The rollout adds its EtcdNodes one at a time.
 		k8s_etcdnodeset.WithReplicas(0),
+		k8s_etcdnodeset.WithAsFirstNode(spec.AsFirstNode),
 		k8s_etcdnodeset.WithTemplate(newSetTemplate),
 	)
 	if err != nil {
@@ -736,14 +736,39 @@ func getReadyReplicaCountForEtcdNodeSets(replicaSets []*kubernetesimalv1alpha1.E
 	return totalReadyReplicas
 }
 
-// scaleEtcdNodeSet sets the replicas of an EtcdNodeSet.
+// scaleEtcdNodeSet sets the replicas of an old EtcdNodeSet. Nothing else of an old set is written.
 func scaleEtcdNodeSet(
 	ctx context.Context,
 	c client.Client,
 	set *kubernetesimalv1alpha1.EtcdNodeSet,
 	newReplicas int32,
 ) error {
-	if *(set.Spec.Replicas) == newReplicas {
+	return updateEtcdNodeSet(ctx, c, set, newReplicas, set.Spec.AsFirstNode)
+}
+
+// scaleNewEtcdNodeSet sets the replicas of the new EtcdNodeSet of a deployment, and gives it the mark of the first
+// member of the deployment in the same update, or alone when only the mark differs. The EtcdNodeSet controller thus
+// sees one replica with the mark or the replicas of the deployment without it, never a mix (ETCD-028).
+func scaleNewEtcdNodeSet(
+	ctx context.Context,
+	c client.Client,
+	spec *kubernetesimalv1alpha1.EtcdNodeDeploymentSpec,
+	set *kubernetesimalv1alpha1.EtcdNodeSet,
+	newReplicas int32,
+) error {
+	return updateEtcdNodeSet(ctx, c, set, newReplicas, spec.AsFirstNode)
+}
+
+// updateEtcdNodeSet sets the replicas of an EtcdNodeSet and whether the EtcdNode that it creates is the first member,
+// in one update, when either differs.
+func updateEtcdNodeSet(
+	ctx context.Context,
+	c client.Client,
+	set *kubernetesimalv1alpha1.EtcdNodeSet,
+	newReplicas int32,
+	asFirstNode bool,
+) error {
+	if *(set.Spec.Replicas) == newReplicas && set.Spec.AsFirstNode == asFirstNode {
 		return nil
 	}
 	if _, _, err := k8s_etcdnodeset.Reconcile(
@@ -752,6 +777,7 @@ func scaleEtcdNodeSet(
 		set.Name,
 		set.Namespace,
 		k8s_etcdnodeset.WithReplicas(newReplicas),
+		k8s_etcdnodeset.WithAsFirstNode(asFirstNode),
 		k8s_etcdnodeset.WithTemplate(set.Spec.Template),
 	); err != nil {
 		return fmt.Errorf("unable to scale EtcdNodeSet: %w", err)

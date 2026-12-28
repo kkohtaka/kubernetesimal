@@ -91,12 +91,14 @@ func reconcileEtcdNodeDeployment(
 		},
 	}
 
-	replicas := spec.ReplicasOrDefault()
+	// Create a single-node cluster before it becomes ready once, with its first member, and grow it to spec.replicas
+	// afterwards. Whether the member is the first one is said outside the template, so that the template, and with it
+	// the EtcdNodeSet and its first member, stays the same when the cluster becomes ready (ETCD-028). A change of the
+	// spec before then is applied like any other, and the first member is replaced by one that is built from the
+	// changed spec (ETCD-064).
+	replicas, asFirstNode := spec.ReplicasOrDefault(), false
 	if !status.HasBecomeReady() {
-		// Create a single-node cluster before it becomes ready once. A change of the spec before then is applied like
-		// any other, and the first member is replaced by one that is built from the changed spec.
-		template.Spec.AsFirstNode = true
-		replicas = 1
+		replicas, asFirstNode = 1, true
 	}
 
 	if _, deployment, err := k8s_etcdnodedeployment.Reconcile(
@@ -107,6 +109,7 @@ func reconcileEtcdNodeDeployment(
 		e.GetNamespace(),
 		k8s_object.WithOwner(e, scheme),
 		k8s_etcdnodedeployment.WithReplicas(replicas),
+		k8s_etcdnodedeployment.WithAsFirstNode(asFirstNode),
 		k8s_etcdnodedeployment.WithTemplate(&template),
 		k8s_etcdnodedeployment.WithRevisionHistoryLimit(ptr.To(etcdNodeSetHistoryLimit)),
 	); err != nil {

@@ -66,6 +66,12 @@ spec:
               EtcdNodeDeploymentSpec is the number and the template of the EtcdNode objects of an Etcd object, as the operator
               sets them.
             properties:
+              asFirstNode:
+                description: |-
+                  AsFirstNode is whether the EtcdNode that is created is the first member of a cluster, which starts the cluster.
+                  It is outside the template, so that the template, and with it the EtcdNodeSet, stays the same when it changes.
+                  Absent means false.
+                type: boolean
               replicas:
                 default: 1
                 description: Replicas is the number of members.

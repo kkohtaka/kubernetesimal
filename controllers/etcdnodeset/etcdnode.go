@@ -137,7 +137,8 @@ func createEtcdNode(
 		k8s_etcdnode.WithSSHPrivateKeyRef(templateSpec.SSHPrivateKeyRef),
 		k8s_etcdnode.WithSSHPublicKeyRef(templateSpec.SSHPublicKeyRef),
 		k8s_etcdnode.WithServiceRef(templateSpec.ServiceRef),
-		k8s_etcdnode.AsFirstNode(templateSpec.AsFirstNode),
+		// A set of an earlier version said in its template that its EtcdNode is the first member (ETCD-069).
+		k8s_etcdnode.AsFirstNode(spec.AsFirstNode || templateSpec.AsFirstNode),
 	)
 	if err != nil {
 		// The creation will not be observed, so the expectation is lowered here.
