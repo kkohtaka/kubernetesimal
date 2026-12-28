@@ -230,10 +230,9 @@ func checkConformanceWorkflow(name string, workflow *workflowFile) []string {
 	return problems
 }
 
-// copyWorkflows copies the workflows of the repository but conformance into a new directory and returns it, with
-// the workflow conformance of testdata in it when withDraft is set. testdata has the workflow of the pull request
-// that adds it, which a GitHub App cannot push.
-func copyWorkflows(t *testing.T, withDraft bool) string {
+// copyWorkflows copies the workflows of the repository into a new directory and returns it, without the workflow
+// conformance unless withConformance is set.
+func copyWorkflows(t *testing.T, withConformance bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	// Roots, so that the names that the directories list cannot reach outside of them.
@@ -246,17 +245,12 @@ func copyWorkflows(t *testing.T, withDraft bool) string {
 	entries, err := fs.ReadDir(from.FS(), ".")
 	require.NoError(t, err)
 	for _, entry := range entries {
-		if entry.Name() == conformanceWorkflow {
+		if entry.Name() == conformanceWorkflow && !withConformance {
 			continue
 		}
 		data, err := from.ReadFile(entry.Name())
 		require.NoError(t, err)
 		require.NoError(t, to.WriteFile(entry.Name(), data, 0o600))
-	}
-	if withDraft {
-		data, err := os.ReadFile(filepath.Join("testdata", "workflows", conformanceWorkflow))
-		require.NoError(t, err)
-		require.NoError(t, to.WriteFile(conformanceWorkflow, data, 0o600))
 	}
 	return dir
 }
@@ -268,9 +262,9 @@ func TestTheWorkflowsOfThisRepositoryKeepToTheRulesOfTheConformanceRunner(t *tes
 }
 
 func TestTheWorkflowsKeepToTheRulesWithAndWithoutTheConformanceWorkflow(t *testing.T) {
-	for _, withDraft := range []bool{false, true} {
-		t.Run(fmt.Sprintf("with the workflow conformance: %v", withDraft), func(t *testing.T) {
-			problems, err := checkWorkflows(copyWorkflows(t, withDraft))
+	for _, withConformance := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with the workflow conformance: %v", withConformance), func(t *testing.T) {
+			problems, err := checkWorkflows(copyWorkflows(t, withConformance))
 			require.NoError(t, err)
 			assert.Empty(t, problems)
 		})
@@ -278,12 +272,13 @@ func TestTheWorkflowsKeepToTheRulesWithAndWithoutTheConformanceWorkflow(t *testi
 }
 
 func TestCheckWorkflowsReportsEveryBrokenRule(t *testing.T) {
-	draft, err := os.ReadFile(filepath.Join("testdata", "workflows", conformanceWorkflow))
+	// The broken variants of the workflow conformance are made from the workflow itself.
+	conformance, err := os.ReadFile(filepath.Join("..", "..", workflowsDir, conformanceWorkflow))
 	require.NoError(t, err)
-	// replaced returns the draft with old replaced by new, and fails when the draft does not contain old.
+	// replaced returns the workflow conformance with old replaced by new, and fails when it does not contain old.
 	replaced := func(old, new string) string {
-		require.Contains(t, string(draft), old)
-		return strings.Replace(string(draft), old, new, 1)
+		require.Contains(t, string(conformance), old)
+		return strings.Replace(string(conformance), old, new, 1)
 	}
 	// other is a workflow that is not the workflow conformance, with the given job.
 	other := func(job string) string {
@@ -452,7 +447,7 @@ func TestCheckWorkflowsReportsEveryBrokenRule(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := copyWorkflows(t, false)
+			dir := copyWorkflows(t, true)
 			writeFile(t, filepath.Join(dir, tc.file), tc.data)
 			problems, err := checkWorkflows(dir)
 			require.NoError(t, err)
