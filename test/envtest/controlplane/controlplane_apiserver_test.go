@@ -26,7 +26,10 @@ package controlplane
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
+	"net"
+	"net/url"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -43,7 +46,8 @@ import (
 )
 
 // These tests claim the requirements of docs/specs/controlplane/spec.md about the API server of a control plane and
-// how it is reached, as far as envtest can show them: CP-021, CP-030, CP-031, CP-035, CP-050, CP-051, and CP-055.
+// how it is reached, as far as envtest can show them: CP-021, CP-030, CP-031, CP-035, CP-036, CP-050,
+// CP-051, and CP-055.
 //
 // envtest runs no Pods, so the tests read what the operator gives the API server to run: the Pod template of the
 // Deployment <name>-apiserver, which the plan names as the seam of the management cluster. An argument that names a
@@ -151,6 +155,29 @@ var _ = Describe("The API server of a control plane", func() {
 
 		It("[CP-035] gives the API server spec.serviceCIDR as the range of the addresses of Services", func() {
 			Expect(flags).To(HaveKeyWithValue("service-cluster-ip-range", serviceCIDR))
+		})
+
+		It("[CP-036] gives the API server the issuer of CP-033 and a JWKS URL under a name that the certificate of "+
+			"CP-013 covers, the same for every replica", func() {
+			const issuer = "https://kubernetes.default.svc.cluster.local"
+			Expect(flags).To(HaveKeyWithValue("service-account-issuer", issuer))
+			Expect(flags).To(HaveKeyWithValue("service-account-jwks-uri", issuer+"/openid/v1/jwks"))
+
+			By("checking that the URL names neither the address of a Pod nor anything that differs between replicas")
+			jwks, err := url.Parse(flags["service-account-jwks-uri"])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(jwks.Scheme).To(Equal("https"))
+			Expect(jwks.Port()).To(BeEmpty(), "the Service kubernetes serves the API server on 443")
+			Expect(net.ParseIP(jwks.Hostname())).To(BeNil(), "the URL names an address")
+			Expect(jwks.String()).NotTo(ContainSubstring("$("), "the URL depends on the environment of the Pod")
+
+			By("verifying the certificate of CP-013, which the API server presents, for the host of the URL")
+			Expect(flags).To(HaveKey("tls-cert-file"))
+			Expect(cptest.FileSource(template, container, flags["tls-cert-file"])).
+				To(Equal(cptest.ProjectedKey{Secret: "first-apiserver-tls", Key: corev1.TLSCertKey}))
+			serving, _ := cptest.KeyPairOf(harness.WaitForSecret(ctx, namespace, "first-apiserver-tls"))
+			authority, _ := cptest.KeyPairOf(harness.WaitForSecret(ctx, namespace, "first-ca"))
+			Expect(cptest.Verify(serving, authority, x509.ExtKeyUsageServerAuth, jwks.Hostname())).To(Succeed())
 		})
 	})
 

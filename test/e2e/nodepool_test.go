@@ -653,6 +653,11 @@ func TestNodePool(t *testing.T) {
 			verifyServiceNetwork(t, s)
 		})
 
+	t.Run("[CP-036] a Pod reads the discovery document of the service account issuer, and the public key of "+
+		"<name>-sa at its JWKS URL, with only the ca.crt and the token of its ServiceAccount", func(t *testing.T) {
+		verifyIssuerDiscoveryFromPod(t, s)
+	})
+
 	t.Run("[CP-175] every replica of the API server reaches the kubelets, Pods, a Service, a webhook, and an "+
 		"aggregated API server on the nodes through the agents of the nodes", func(t *testing.T) {
 		verifyTunnelToNodes(t, s)
@@ -1349,6 +1354,51 @@ echo "API $(curl -sS --max-time 10 --cacert /var/run/secrets/kubernetes.io/servi
 		if user, _ := reviewedUserOf(api); user != "system:serviceaccount:"+namespace+":default" {
 			t.Errorf("%s was taken by https://kubernetes.default.svc for %q: %s", where, user, api)
 		}
+	}
+}
+
+// verifyIssuerDiscoveryFromPod verifies CP-036 from a Pod on a node, as the conformance test of OIDC discovery does:
+// with the ca.crt and the token of its ServiceAccount, it reads the discovery document under the name of the issuer,
+// and then the keys at the jwks_uri that the document names. The Service kubernetes picks the replica.
+func verifyIssuerDiscoveryFromPod(t *testing.T, s *nodePoolSuite) {
+	t.Helper()
+	const namespace, pod = "e2e-cp036", "client"
+	runWorkload(t, s.admin, "kubectl create namespace "+namespace)
+	t.Cleanup(func() {
+		_, _ = s.admin.run("kubectl delete namespace " + namespace + " --ignore-not-found --wait=false")
+	})
+	waitForWorkloadObject(t, s.admin, controlPlaneWithin+10*time.Second, "-n", namespace, "serviceaccount default")
+	applyWorkloadObject(t, s.admin, map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": pod, "namespace": namespace},
+		"spec": map[string]any{
+			"terminationGracePeriodSeconds": 0,
+			"containers": []map[string]any{
+				{"name": "shell", "image": etcdClientImage, "command": []string{"sleep", "3600"}},
+			},
+		},
+	})
+	runWorkload(t, s.admin, "kubectl -n "+namespace+" wait pod/"+pod+" --for=condition=Ready --timeout=5m")
+
+	const credentials = `--cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt ` +
+		`-H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" `
+	out := execInWorkloadPod(t, s.admin, namespace, pod, "shell",
+		httpCommand("DISCOVERY", credentials, serviceAccountIssuer+issuerDiscoveryPath))
+	code, body := httpResponseOf(t, out, "DISCOVERY")
+	if code != "200" {
+		t.Fatalf("the Pod was answered %s %s for %s%s, want 200", code, body, serviceAccountIssuer,
+			issuerDiscoveryPath)
+	}
+	jwksURI := jwksURIOf(t, "the API server that the Pod reached", body)
+	if jwksURI != serviceAccountJWKSURI {
+		return
+	}
+	out = execInWorkloadPod(t, s.admin, namespace, pod, "shell", httpCommand("JWKS", credentials, jwksURI))
+	if code, body := httpResponseOf(t, out, "JWKS"); code != "200" {
+		t.Errorf("the Pod was answered %s %s for %s, want 200", code, body, jwksURI)
+	} else {
+		expectOnlyKey(t, "the API server that the Pod reached", body,
+			readSecretData(t, controlPlaneName+"-sa", "tls.crt"))
 	}
 }
 

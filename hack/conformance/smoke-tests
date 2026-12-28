@@ -55,10 +55,8 @@
 [sig-auth] ServiceAccounts should create a serviceAccountToken and ensure a successful TokenReview [Conformance]
 [sig-auth] ServiceAccounts should run through the lifecycle of a ServiceAccount [Conformance]
 [sig-auth] ServiceAccounts should update a ServiceAccount [Conformance]
-# The JWKS URL of the discovery document of the service account issuer. It fails until the API server names a JWKS URL
-# that its serving certificate covers: https://github.com/kkohtaka/kubernetesimal/issues/640. The pull request that
-# fixes that issue adds this test to the list.
-# [sig-auth] ServiceAccounts ServiceAccountIssuerDiscovery should support OIDC discovery of service account issuer [Conformance]
+# The JWKS URL of the discovery document of the service account issuer, which the serving certificate covers (CP-036).
+[sig-auth] ServiceAccounts ServiceAccountIssuerDiscovery should support OIDC discovery of service account issuer [Conformance]
 # Authorization: the closest to RBAC that the roadmap names.
 [sig-auth] SubjectReview should support SubjectReview API operations [Conformance]
 # The signers of the controller manager.

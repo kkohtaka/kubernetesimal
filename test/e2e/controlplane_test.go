@@ -30,6 +30,7 @@ SOFTWARE.
 package e2e
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -38,6 +39,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"net/netip"
 	"regexp"
@@ -723,6 +725,12 @@ func TestControlPlane(t *testing.T) {
 		verifyServiceAccountTokens(t, c)
 	})
 
+	t.Run("[CP-036] every replica of the API server serves the discovery document of the service account issuer "+
+		"with a JWKS URL that the certificate of <name>-apiserver-tls covers, and the public key of <name>-sa there",
+		func(t *testing.T) {
+			verifyIssuerDiscovery(t, c)
+		})
+
 	t.Run("[CP-034] the API server authenticates a front proxy with the front proxy authority and other clients "+
 		"with the cluster authority, and publishes both in extension-apiserver-authentication", func(t *testing.T) {
 		verifyFrontProxy(t, c)
@@ -1046,6 +1054,116 @@ echo "TOKEN ${TOKEN}"
 		}
 		if user, _ := reviewedUser(t, body); user != subject {
 			t.Errorf("the replica %s takes the token for %q, want %q", p.Name, user, subject)
+		}
+	}
+}
+
+const (
+	// serviceAccountIssuer is the issuer of the tokens of ServiceAccounts of the workload cluster (CP-033).
+	serviceAccountIssuer = "https://kubernetes.default.svc.cluster.local"
+	// serviceAccountJWKSURI is the jwks_uri of the discovery document of the issuer (CP-036).
+	serviceAccountJWKSURI = serviceAccountIssuer + "/openid/v1/jwks"
+	// issuerDiscoveryPath is the path of the discovery document of the issuer.
+	issuerDiscoveryPath = "/.well-known/openid-configuration"
+)
+
+// jwksURIOf reads the discovery document of the service account issuer, and reports where it differs from CP-036.
+// It returns the jwks_uri of the document.
+func jwksURIOf(t *testing.T, where, body string) string {
+	t.Helper()
+	var document struct {
+		Issuer  string `json:"issuer"`
+		JWKSURI string `json:"jwks_uri"`
+	}
+	if err := json.Unmarshal([]byte(body), &document); err != nil {
+		t.Errorf("%s answered with a discovery document that cannot be read: %v\n%s", where, err, body)
+		return ""
+	}
+	if document.Issuer != serviceAccountIssuer {
+		t.Errorf("%s names the issuer %q in the discovery document, want %s", where, document.Issuer,
+			serviceAccountIssuer)
+	}
+	if document.JWKSURI != serviceAccountJWKSURI {
+		t.Errorf("%s names the jwks_uri %q in the discovery document, want %s", where, document.JWKSURI,
+			serviceAccountJWKSURI)
+	}
+	return document.JWKSURI
+}
+
+// expectOnlyKey checks that a JSON Web Key Set holds the RSA public key in PEM of the Secret <name>-sa, and no other
+// key.
+func expectOnlyKey(t *testing.T, where, body string, publicKeyPEM []byte) {
+	t.Helper()
+	block, _ := pem.Decode(publicKeyPEM)
+	if block == nil {
+		t.Fatal("the public key of the Secret <name>-sa is not in PEM")
+	}
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		t.Fatalf("the public key of the Secret <name>-sa cannot be parsed: %v", err)
+	}
+	want, ok := parsed.(*rsa.PublicKey)
+	if !ok {
+		t.Fatalf("the public key of the Secret <name>-sa is a %T, not an RSA key", parsed)
+	}
+	var set struct {
+		Keys []struct {
+			Type     string `json:"kty"`
+			Modulus  string `json:"n"`
+			Exponent string `json:"e"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal([]byte(body), &set); err != nil {
+		t.Errorf("%s answered with keys that cannot be read: %v\n%s", where, err, body)
+		return
+	}
+	if len(set.Keys) != 1 {
+		t.Errorf("%s answered with %d keys, want only the public key of <name>-sa: %s", where, len(set.Keys), body)
+		return
+	}
+	key := set.Keys[0]
+	modulus, errN := base64.RawURLEncoding.DecodeString(key.Modulus)
+	exponent, errE := base64.RawURLEncoding.DecodeString(key.Exponent)
+	if key.Type != "RSA" || errN != nil || errE != nil ||
+		!bytes.Equal(modulus, want.N.Bytes()) ||
+		!bytes.Equal(exponent, big.NewInt(int64(want.E)).Bytes()) {
+		t.Errorf("%s answered with a key that is not the public key of <name>-sa: %s", where, body)
+	}
+}
+
+// verifyIssuerDiscovery verifies CP-036 through every replica: with the token of a ServiceAccount and only the
+// cluster authority, the client reads the discovery document under the name of the issuer, and the keys at its
+// jwks_uri, each connected to one replica, so that curl verifies the certificate that the replica presents for the
+// host of the URL.
+func verifyIssuerDiscovery(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	pods := readyAPIServers(t)
+	var script strings.Builder
+	script.WriteString(`set -e
+kubectl create namespace e2e-cp036 >/dev/null
+kubectl -n e2e-cp036 create serviceaccount checker >/dev/null
+TOKEN=$(kubectl -n e2e-cp036 create token checker)
+`)
+	host := strings.TrimPrefix(serviceAccountIssuer, "https://")
+	for i, p := range pods {
+		options := fmt.Sprintf(`--cacert /tmp/ca.crt -H "Authorization: Bearer ${TOKEN}" --connect-to %s:443:%s:6443 `,
+			host, p.Address)
+		script.WriteString(httpCommand(fmt.Sprintf("DISCOVERY-%d", i), options, serviceAccountIssuer+issuerDiscoveryPath))
+		script.WriteString(httpCommand(fmt.Sprintf("JWKS-%d", i), options, serviceAccountJWKSURI))
+	}
+	out := c.admin.mustRun(t, script.String())
+	publicKey := readSecretData(t, controlPlaneName+"-sa", "tls.crt")
+	for i, p := range pods {
+		where := "the replica " + p.Name
+		if code, body := httpResponseOf(t, out, fmt.Sprintf("DISCOVERY-%d", i)); code != "200" {
+			t.Errorf("%s answers the discovery document with %s %s, want 200", where, code, body)
+		} else {
+			jwksURIOf(t, where, body)
+		}
+		if code, body := httpResponseOf(t, out, fmt.Sprintf("JWKS-%d", i)); code != "200" {
+			t.Errorf("%s answers %s with %s %s, want 200", where, serviceAccountJWKSURI, code, body)
+		} else {
+			expectOnlyKey(t, where, body, publicKey)
 		}
 	}
 }
