@@ -21,6 +21,9 @@ controlplane-rotation TestControlPlaneCertificateRotation
 # Boots two nodes of 2 GiB next to one etcd member and a control plane, and changes and deletes their node pool, so it
 # has a cluster of its own (D13 of #495).
 nodepool TestNodePool
+# Builds a cluster of one etcd member, a control plane, two nodes, and flannel, and runs the conformance tests against
+# it with hack/conformance/run.sh: the smoke subset by default, or the full suite with E2E_CONFORMANCE=full (#530).
+conformance TestConformance
 
 # These read what the operator did during the whole run, so they come after everything else.
 last TestMetricsAreNotExposed TestNoTraces TestEtcdNoRefusedRequests

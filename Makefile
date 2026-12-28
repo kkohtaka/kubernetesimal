@@ -195,9 +195,26 @@ E2E_RUN ?=
 E2E_BOOT_IMAGE ?=
 export E2E_BOOT_IMAGE
 
+# E2E_TIMEOUT is the time limit of 'go test' for the end-to-end tests. The full conformance suite needs more.
+E2E_TIMEOUT ?= 60m
+
 .PHONY: e2e
 e2e: ## Run the end-to-end tests. They install the operator into the cluster of the current kubeconfig: see hack/e2e/cluster.sh.
-	go test -tags e2e -count=1 -timeout 60m -v ./test/e2e/... $(if $(E2E_RUN),-run '$(E2E_RUN)')
+	go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v ./test/e2e/... $(if $(E2E_RUN),-run '$(E2E_RUN)')
+
+# CONFORMANCE selects what the conformance tests run: smoke, the subset of hack/conformance/smoke-tests that CI runs,
+# or full, every conformance test one at a time, which takes about two and a half hours. The full suite gets a time
+# limit of 240m, unless E2E_TIMEOUT is given. See hack/conformance/run.sh for the other settings (E2E_CONFORMANCE_*).
+CONFORMANCE ?= smoke
+CONFORMANCE_TIMEOUT = $(if $(and $(filter full,$(CONFORMANCE)),$(filter file,$(origin E2E_TIMEOUT))),240m,$(E2E_TIMEOUT))
+
+.PHONY: conformance
+conformance: ## Run the conformance tests on a cluster that the operator builds, in the cluster of the current kubeconfig, with the operator installed. Usage: make conformance CONFORMANCE=smoke|full
+	E2E_CONFORMANCE=$(CONFORMANCE) E2E_TIMEOUT=$(CONFORMANCE_TIMEOUT) hack/e2e/group.sh conformance
+
+.PHONY: conformance-local
+conformance-local: ## Optional: run the conformance tests from nothing, in a throwaway VM made with e2e-vm, as 'make e2e-local' does. Usage: make conformance-local CONFORMANCE=smoke|full
+	@E2E_GROUPS="first conformance last" E2E_CONFORMANCE=$(CONFORMANCE) E2E_TIMEOUT=$(CONFORMANCE_TIMEOUT) hack/e2e/local.sh
 
 ##@ Release
 
