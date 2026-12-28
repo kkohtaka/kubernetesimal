@@ -55,11 +55,12 @@ const (
 // kubeconfig, until the file <file>.stop exists, and appends one line to <file> for each thing it learns, after the
 // time of the Pod in seconds:
 //
-//   - LIST and the list of the tokens, once at the start, and again only after the API server said that the resource
-//     version is too old, which GAP precedes;
+//   - LIST and the list of the tokens, once at the start, and again only after a GAP;
 //   - EVENT and an event of a watch from the resource version of the list or of the last event, so that no token
 //     created or deleted in between is missed, also when a request of the watch ends and another one starts;
-//   - FAILED and why a list failed, such as before the API server answers.
+//   - FAILED and why a list or a request of the watch failed, such as while the API server does not answer;
+//   - GAP and why, when the API server says that the resource version is too old, in an event of the type ERROR or
+//     in the status of the request.
 //
 // Bookmarks keep the resource version recent while no token changes.
 const tokenWatchScript = `f=%[1]s
@@ -77,20 +78,31 @@ while [ ! -e "${f}.stop" ]; do
       continue
     fi
   fi
+  # Each request writes its events to the file at once, and also to a file of its own, so that what it ended with
+  # is told apart from what earlier requests wrote.
+  : >"${f}.request"
   kubectl get --raw "${path}&watch=1&allowWatchBookmarks=true&timeoutSeconds=%[2]d&resourceVersion=${rv}" \
-    2>>"${f}.err" | while IFS= read -r line; do echo "$(date +%%s) EVENT ${line}"; done >>"${f}"
-  last=$(grep ' EVENT ' "${f}" | tail -n 1)
-  case "${last}" in
-  *'"type":"ERROR"'*)
-    echo "$(date +%%s) GAP" >>"${f}"
+    2>"${f}.err" | while IFS= read -r line; do
+    line="$(date +%%s) EVENT ${line}"
+    echo "${line}" >>"${f}"
+    echo "${line}" >>"${f}.request"
+  done
+  # The API server says that the resource version is too old either with an event of the type ERROR, or with the
+  # status of the request, which kubectl prints. Either way the watch lists again, and may have missed tokens.
+  if grep -q '"type":"ERROR"' "${f}.request" ||
+    grep -q -e '(Expired)' -e '(Gone)' -e 'too old resource version' "${f}.err"; then
+    echo "$(date +%%s) GAP $(tr '\n' ' ' <"${f}.err")" >>"${f}"
     rv=
-    ;;
-  *)
-    next=$(printf '%%s' "${last}" | sed -n 's/.*"resourceVersion":"\([0-9]*\)".*/\1/p')
-    if [ -n "${next}" ]; then rv=${next}; fi
-    sleep 1
-    ;;
-  esac
+    continue
+  fi
+  # Another failure, such as while the API server does not answer, is recorded, and the watch asks again from the same
+  # resource version.
+  if [ -s "${f}.err" ]; then
+    echo "$(date +%%s) FAILED $(tr '\n' ' ' <"${f}.err")" >>"${f}"
+  fi
+  next=$(tail -n 1 "${f}.request" | sed -n 's/.*"resourceVersion":"\([0-9]*\)".*/\1/p')
+  if [ -n "${next}" ]; then rv=${next}; fi
+  sleep 1
 done
 `
 
