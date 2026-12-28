@@ -1,0 +1,7 @@
+# Every line below breaks a rule of check-list.
+[sig-node] Pods should be submitted and removed [Conformance] [NodeConformance]
+[sig-node] Pods should be submitted and removed [Conformance] [NodeConformance]
+[sig-node] Pods should be submitted and removed
+[sig-apps] Daemon set [Serial] should run and stop simple daemon [Conformance]
+[sig-node] Something [Slow] [Conformance]
+[sig-node] Something else [Disruptive] [Conformance]

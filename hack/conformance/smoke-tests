@@ -1,0 +1,80 @@
+# The smoke subset of the conformance tests, which hack/conformance/run.sh runs with E2E_CONFORMANCE=smoke: one test a
+# line, named exactly as the codename in test/conformance/testdata/conformance.yaml of the Kubernetes version under
+# test. A line that starts with # is a comment, and an empty line is ignored. Every test is [Conformance] and none is
+# [Serial], [Slow], or [Disruptive], because the subset runs with --parallel 4; 'go run ./hack/conformance check-list'
+# checks that, and 'make test' runs it.
+#
+# The starting point is ADR 0012: each thing that is special about a cluster of kubernetesimal is exercised at least
+# once. The list was checked against conformance.yaml of v1.37.0. After a run, the tests that ran must be exactly the
+# tests of this list, so a test that is renamed in a new version fails the run instead of being dropped quietly. When
+# the minor version of Kubernetes changes, check the list against the new conformance.yaml.
+
+# kubelet, the container runtime, and the path from the API server to kubelets through the tunnel.
+[sig-node] Pods should be submitted and removed [Conformance] [NodeConformance]
+# A node reports an address on the Pod network of the management cluster.
+[sig-node] Pods should get a host IP [Conformance] [NodeConformance]
+# The information of Services reaches Pods.
+[sig-node] Pods should contain environment variables for services [Conformance] [NodeConformance]
+# exec and logs from the API server through the tunnel to kubelet.
+[sig-node] Pods should support remote command execution over websockets [Conformance] [NodeConformance]
+[sig-node] Pods should support retrieving logs from the container over websockets [Conformance] [NodeConformance]
+[sig-node] Kubelet when scheduling a busybox command in a pod should print the output to logs [Conformance] [NodeConformance]
+
+# kube-proxy.
+[sig-network] Services should serve a basic endpoint from pods [Conformance]
+[sig-network] Services should serve multiport endpoints from pods [Conformance]
+# A NodePort on the bridged virtual machines.
+[sig-network] Services should be able to create a functioning NodePort service [Conformance]
+[sig-network] Services should have session affinity work for service with type clusterIP [LinuxOnly] [Conformance]
+# The Service kubernetes of the workload cluster reaches the API server, which advertises Pod addresses (ADR 0006), so
+# that both replicas are listed.
+[sig-network] API Server should provide secure master service [Conformance]
+[sig-network] API Server should have Endpoints and EndpointSlices pointing to API Server [Conformance]
+# The proxy to Pods and Services through the tunnel.
+[sig-network] Proxy version v1 should proxy through a service and a pod [Conformance]
+
+# CoreDNS, and its upstream: the resolver of the nodes, which is the DNS of the management cluster.
+[sig-network] DNS should provide DNS for the cluster [Conformance]
+[sig-network] DNS should provide DNS for services [Conformance]
+[sig-network] DNS should provide DNS for pods for Hostname [Conformance]
+[sig-network] DNS should provide DNS for ExternalName services [Conformance]
+
+# The network plugin across two nodes, over TCP and UDP (VXLAN and the MTU), and from a node to a Pod.
+[sig-network] Networking Granular Checks: Pods should function for intra-pod communication: http [Conformance] [NodeConformance]
+[sig-network] Networking Granular Checks: Pods should function for intra-pod communication: udp [Conformance] [NodeConformance]
+[sig-network] Networking Granular Checks: Pods should function for node-pod communication: http [LinuxOnly] [Conformance] [NodeConformance]
+[sig-network] Networking Granular Checks: Pods should function for node-pod communication: udp [LinuxOnly] [Conformance] [NodeConformance]
+
+# TokenRequest and projected volumes.
+[sig-auth] ServiceAccounts should mount an API token into pods [Conformance]
+[sig-auth] ServiceAccounts should mount projected service account token [Conformance]
+[sig-auth] ServiceAccounts should allow opting out of API token automount [Conformance]
+# --root-ca-file of the controller manager.
+[sig-auth] ServiceAccounts should guarantee kube-root-ca.crt exist in any namespace [Conformance]
+# Issuing and reviewing tokens, and the API of ServiceAccounts.
+[sig-auth] ServiceAccounts should create a serviceAccountToken and ensure a successful TokenReview [Conformance]
+[sig-auth] ServiceAccounts should run through the lifecycle of a ServiceAccount [Conformance]
+[sig-auth] ServiceAccounts should update a ServiceAccount [Conformance]
+# The JWKS URL of the discovery document of the service account issuer. It fails until the API server names a JWKS URL
+# that its serving certificate covers: https://github.com/kkohtaka/kubernetesimal/issues/640. The pull request that
+# fixes that issue adds this test to the list.
+# [sig-auth] ServiceAccounts ServiceAccountIssuerDiscovery should support OIDC discovery of service account issuer [Conformance]
+# Authorization: the closest to RBAC that the roadmap names.
+[sig-auth] SubjectReview should support SubjectReview API operations [Conformance]
+# The signers of the controller manager.
+[sig-auth] Certificates API [Privileged:ClusterAdmin] should support CSR API operations [Conformance]
+
+# Webhooks and aggregated APIs, reached from the API server through the tunnel, and the front proxy certificate.
+[sig-api-machinery] AdmissionWebhook [Privileged:ClusterAdmin] should be able to deny pod and configmap creation [Conformance]
+[sig-api-machinery] AdmissionWebhook [Privileged:ClusterAdmin] should be able to deny attaching pod [Conformance]
+[sig-api-machinery] AdmissionWebhook [Privileged:ClusterAdmin] should mutate pod and apply defaults after mutation [Conformance]
+[sig-api-machinery] Aggregator Should be able to support the 1.17 Sample API Server using the current Aggregator [LinuxOnly] [Conformance]
+
+# logs, as kubectl sees them.
+[sig-cli] Kubectl logs logs should be able to retrieve and filter logs [Conformance]
+# The controller manager.
+[sig-apps] Deployment deployment should support rollover [Conformance]
+# Volumes on the nodes.
+[sig-storage] EmptyDir volumes should support (root,0644,tmpfs) [LinuxOnly] [Conformance] [NodeConformance]
+# The shape of the cluster: a node pool of at least two nodes.
+[sig-architecture] Conformance Tests should have at least two untainted nodes [Conformance]
