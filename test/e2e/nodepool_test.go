@@ -596,6 +596,32 @@ func waitForJoinedNodes(t *testing.T, admin clientPod, pool string, n int, timeo
 	}
 }
 
+// waitForJoinedStatus waits until every WorkerNode object of a NodePool object that is not being deleted has the
+// condition Joined True, and returns them. The kubelet of a node registers its Node object while the operator still
+// runs kubeadm join, and the operator writes the conditions of the node, ImageChecked among them, only after that,
+// within the minute that NP-123 allows.
+func waitForJoinedStatus(t *testing.T, pool string, timeout time.Duration) []workerNode {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		nodes := workerNodes(t, pool)
+		joined := true
+		for _, n := range nodes {
+			if n.Metadata.DeletionTimestamp == "" && conditionOf(n.Status.Conditions, "Joined").Status != "True" {
+				joined = false
+			}
+		}
+		if joined {
+			return nodes
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("within %v after their Node objects were created, the WorkerNode objects of %s do not all have "+
+				"the condition Joined True:\n%s", timeout, pool, describeWorkerNodes(nodes))
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
 // verifyNodesJoin verifies NP-010 and NP-081 on the nodes of the node pool nodePoolName. Each virtual machine boots
 // from the containerDisk of exactly the reference of the node image, and the container of that disk in the Pod of the
 // virtual machine runs the image of its digest. Each node joins: the workload cluster has a Node object of its name,
@@ -604,7 +630,8 @@ func waitForJoinedNodes(t *testing.T, admin clientPod, pool string, n int, timeo
 // after the control plane became available.
 func verifyNodesJoin(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
-	nodes := waitForJoinedNodes(t, s.admin, nodePoolName, nodePoolReplicas, nodeJoinTimeout)
+	waitForJoinedNodes(t, s.admin, nodePoolName, nodePoolReplicas, nodeJoinTimeout)
+	nodes := waitForJoinedStatus(t, nodePoolName, nodePoolWithin)
 
 	image := nodeImage(t)
 	machines := poolMachines(t, nodePoolName)
