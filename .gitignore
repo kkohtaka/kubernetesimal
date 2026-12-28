@@ -27,3 +27,6 @@ testbin/*
 # Results of hack/conformance/run.sh, and the results that it withheld
 conformance-results/
 conformance-results.withheld/
+
+# The logs of the Pods of the operator that the end-to-end tests replaced, see test/e2e/operator_log_test.go
+e2e-operator-logs/
