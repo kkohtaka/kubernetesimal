@@ -369,6 +369,11 @@ var _ = Describe("The tunnel of a control plane", func() {
 				}
 			})
 
+		It("[CP-176] runs the API server so that it connects to an endpoint of the Service of a webhook or an "+
+			"aggregated API server, not to the address of the Service", func() {
+			Expect(flagsOf(apiServerContainer(apiServer))).To(HaveKeyWithValue("enable-aggregator-routing", "true"))
+		})
+
 		It("[CP-172] lets the konnectivity server accept only tokens of the ServiceAccount konnectivity-agent of "+
 			"kube-system with the audience system:konnectivity-server, which it checks with the identity of CP-170",
 			func() {

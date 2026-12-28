@@ -825,8 +825,9 @@ func TestControlPlane(t *testing.T) {
 		verifyServerCount(t, c)
 	})
 
-	t.Run("[CP-171] [CP-175] every replica of the API server reaches a kubelet, a Pod, a Service, a webhook, and an "+
-		"aggregated API server of the workload cluster through the tunnel, and none of them without an agent",
+	t.Run("[CP-171] [CP-175] [CP-176] every replica of the API server reaches a kubelet, a Pod, a Service, a webhook, "+
+		"and an aggregated API server of the workload cluster through the tunnel, the last two at the endpoint of "+
+		"their Service and not while it is not ready, and none of them without an agent",
 		func(t *testing.T) {
 			verifyTunnel(t, c)
 		})
