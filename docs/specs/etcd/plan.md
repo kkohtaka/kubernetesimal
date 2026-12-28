@@ -544,6 +544,17 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
     `approved` with this revision, as with every revision that comes before its code, because the requirements are
     not met yet; the second pull request of the implementation sets it back to `implemented`.
 
+85. **A setup that failed is tried again within five minutes, with no lower bound (ETCD-147).** Decided by the owner
+    on 2026-12-28 for issue #667, option 1 there, with the bound of NP-085, and without a change of the API or the
+    status. NP-085 also asks for at least 30 seconds between two joins, because every join creates a bootstrap token
+    in the workload cluster and resets kubeadm first. A setup of etcd changes nothing that a second run does not keep
+    (ETCD-145), so ETCD-147 has no lower bound: one of 30 seconds would make a failure that clears at once, such as a
+    write of an object that conflicts with another one, wait 30 seconds where it now waits milliseconds, and it would
+    contradict ETCD-152, which tries a refused change again within ten seconds. A virtual machine that does not
+    answer yet, the ordinary case at the start of a member, is waited for with its own delay of five seconds either
+    way. The wait still grows after each failure in a row, from milliseconds, so a setup that keeps failing is not
+    tried again in a tight loop.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -955,6 +966,24 @@ The added `initialization` field and the optional `phase` are not incompatible.
 - The schemas of the internal kinds get minimums where a negative number makes a controller hang or panic today.
 - The errors that are swallowed in the two rollout controllers are returned.
 - Each controller that talks to virtual machines gets more than one worker.
+
+### Trying a failed setup again (ETCD-147)
+
+A setup that fails returns an error to controller-runtime, which queues the `EtcdNode` again after a delay that its
+rate limiter gives. The default limiter of controller-runtime v0.25 with its priority queue, which the operator uses,
+doubles the delay from 5 milliseconds with each failure in a row of one object, up to 1000 seconds, which is the wait
+of about 17 minutes of issue #667. The controller of `EtcdNode` objects gets a limiter of its own, the default one
+with the cap lowered to five minutes: the same exponential limiter for each object, from 5 milliseconds. The delay
+counts from the moment the reconciler returns, which is after the attempt ended and the status was written, so the
+next attempt comes at most five minutes after the end of the failed one. A pass that succeeds, or that waits with a
+`RequeueError`, resets the count of failures.
+
+The failures of a setup that the reconciler already waits for with a delay of its own keep it: a virtual machine that
+does not answer (five seconds), a refusal of etcd (ETCD-152, five seconds), and a data disk without the data that it
+should hold (ETCD-177, one minute). All are below five minutes. The limiter is the one of the controller, so it also
+lowers the cap for every other error that the reconciler of `EtcdNode` objects returns, such as one of the API server
+in a pass that is not a setup or one of a replacement of certificates. The controllers of the other kinds keep the
+default limiter: issue #667 asks only for the setup of an etcd member.
 
 ### The login user (ETCD-023, ETCD-120 to ETCD-125)
 
@@ -1730,6 +1759,7 @@ writing the status of the objects the operator creates.
 | ETCD-142, ETCD-143, ETCD-144 | unit test and end-to-end | A Go test runs `setup-member.sh` with `bash` under a temporary root, with `curl`, `systemctl`, and `restorecon` replaced by stubs that record their calls, and a small archive whose checksum the test pins: without a binary, the archive is fetched, checked, and installed; with an archive of another checksum, nothing is installed and the script fails; with a binary that reports the version, `curl` is not called; with one that reports another version, the archive is fetched. `curl` is called with no other URL. End to end, every member of the existing tests is set up from the download on the reference image (ETCD-021), and `command -v etcdadm` fails in it. |
 | ETCD-145 | envtest and unit test | A client interceptor fails the write of `Provisioned` once, so the member is set up twice: the fake etcd client records one addition, and the member list has one entry for it. The unit test of the script runs it twice against a running unit and records no restart. |
 | ETCD-146 | envtest | The commands that the fake command runner records contain no PEM block, and the private keys arrive only in the standard input. |
+| ETCD-147 | unit test | The rate limiter of the controller of `EtcdNode` objects is asked for the delay after each of 100 failures in a row of one member: none is more than five minutes, and the last ones are five minutes, so that the limiter does not stop trying either. The delays that the reconciler gives the failures of a setup that it waits for itself (an unreachable machine, a refusal of etcd, a data disk without data) are at most five minutes. Without the limiter of its own, the controller would use the default one, which the test also asks, and which gives 1000 seconds. |
 | ETCD-150, ETCD-151 | envtest and end-to-end | The fake etcd client records each call: no change of the membership for the first member; for the others a learner addition with the peer URL before the setup, the configuration with the returned members, and a promotion after it. A learner is not ready, and the next member is not added and no old member is removed until the promotion (ETCD-025, ETCD-061). End to end, the member lists of the existing tests of three members have no learner when the cluster is ready. |
 | ETCD-152 | envtest | The fake etcd client refuses the addition, the promotion, and the removal with `ErrUnhealthy`, and the promotion with `ErrMemberLearnerNotReady`, a few times each, and records the time of each call: no two attempts are more than ten seconds apart, the operator logs no error, and the change completes. |
 | ETCD-153 | envtest | The fake command runner fails the setup of the second member for good after its addition, and the test decreases `spec.replicas`: the entry without a name, found by its peer URL, is removed before the virtual machine is deleted. |
