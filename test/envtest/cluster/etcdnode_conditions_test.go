@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 
@@ -41,8 +42,9 @@ import (
 	"github.com/kkohtaka/kubernetesimal/ssh"
 )
 
-// These tests claim no requirement, because the kind EtcdNode is internal. They pin the form of its conditions that
-// decision 16 of the plan of the specification of etcd clusters gives them, as the running operator writes them.
+// These tests pin the form of the conditions of an EtcdNode that decision 16 of the plan of the specification of etcd
+// clusters gives them, as the running operator writes them. They claim no requirement, because the kind EtcdNode is
+// internal, except ETCD-115 for its condition Ready, which the specification covers.
 
 var _ = Describe("The conditions of an EtcdNode", func() {
 	var (
@@ -124,5 +126,32 @@ var _ = Describe("The conditions of an EtcdNode", func() {
 				kubernetesimalv1alpha1.EtcdNodeReasonProvisioningFailed),
 			HaveField("Phase", kubernetesimalv1alpha1.EtcdNodePhaseCreating),
 		))
+	})
+
+	It("[ETCD-115] report a member that was never set up as not ready, and say so, next to Provisioned", func() {
+		harness.Machines.Answer(func(harness.CommandCall) error {
+			return &ssh.ConnectError{Err: errors.New("could not dial: connection refused")}
+		})
+		harness.NewEtcd(ctx, namespace)
+		node, _ := harness.WaitForNode(ctx, namespace)
+		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(node), node)).To(Succeed())
+
+		neverSetUp := SatisfyAll(
+			haveCondition(node, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionFalse,
+				kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed),
+			HaveField("Conditions", ContainElement(SatisfyAll(
+				HaveField("Type", kubernetesimalv1alpha1.EtcdNodeConditionTypeReady),
+				HaveField("Message", ContainSubstring("not been set up")),
+			))),
+			haveCondition(node, kubernetesimalv1alpha1.EtcdNodeConditionTypeProvisioned, metav1.ConditionFalse,
+				kubernetesimalv1alpha1.EtcdNodeReasonProvisioningFailed),
+			WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).HasBecomeReady, BeFalse()),
+			HaveField("Phase", kubernetesimalv1alpha1.EtcdNodePhaseCreating),
+		)
+		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).Should(neverSetUp)
+		// Longer than the five seconds between two attempts of the set-up and between two probes, so that both writers
+		// write again meanwhile, and neither takes away what the other wrote.
+		Consistently(harness.NodeStatus(ctx, node), 6*time.Second, harness.Interval).
+			Should(neverSetUp)
 	})
 })

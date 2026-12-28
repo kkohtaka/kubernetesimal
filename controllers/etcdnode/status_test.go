@@ -40,6 +40,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
@@ -511,4 +512,105 @@ func TestProberSaysWhyAMemberIsNotReadyWithoutWhatChanges(t *testing.T) {
 			t.Errorf("the message of a ready member is %q, want none", condition.Message)
 		}
 	})
+}
+
+// neverSetUp returns the status of the member of probedNode before its first set-up, with the condition Provisioned
+// as the reconciler leaves it after a set-up that failed, when failed is true, and without it otherwise.
+func neverSetUp(status *kubernetesimalv1alpha1.EtcdNodeStatus, failed bool) *kubernetesimalv1alpha1.EtcdNodeStatus {
+	notSetUp := status.DeepCopy()
+	meta.RemoveStatusCondition(&notSetUp.Conditions, kubernetesimalv1alpha1.EtcdNodeConditionTypeProvisioned)
+	if failed {
+		notSetUp = notSetUp.WithProvisioned(testGeneration, false, "unable to set up the etcd member")
+	}
+	return notSetUp
+}
+
+func TestProberSaysWhyAMemberThatWasNeverSetUpIsNotReady(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		name := "whose set-up has not ended"
+		if failed {
+			name = "whose set-up failed"
+		}
+
+		t.Run("[ETCD-115] a member "+name+" is not ready, and the message says that it has not been set up",
+			func(t *testing.T) {
+				node, spec, status, c := probedNode(t)
+				cluster := &healthCluster{healthy: true}
+				prober := &Prober{Client: c, EtcdClient: cluster}
+				message, _ := readyMessage(t, prober, node, spec, neverSetUp(status, failed))
+				if !strings.Contains(message, "not been set up") {
+					t.Errorf("the message is %q, want one that says that the member has not been set up", message)
+				}
+				if cluster.checks != 0 {
+					t.Errorf("checked the health of a member that was never set up %d times, want none", cluster.checks)
+				}
+			})
+	}
+
+	t.Run("[ETCD-115] a second probe before the set-up changes nothing in the status", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		_, first := readyMessage(t, prober, node, spec, neverSetUp(status, true))
+		_, second := readyMessage(t, prober, node, spec, first)
+		if !apiequality.Semantic.DeepEqual(first, second) {
+			t.Errorf("the status changed from %+v to %+v", first, second)
+		}
+	})
+
+	t.Run("[ETCD-115] the condition becomes True once the member has been set up and is ready", func(t *testing.T) {
+		node, spec, status, c := probedNode(t)
+		prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+		_, notSetUp := readyMessage(t, prober, node, spec, neverSetUp(status, true))
+		setUp := notSetUp.WithProvisioned(testGeneration, true, "")
+		ready, err := prober.doReconcile(context.Background(), node, spec, setUp)
+		checkError(t, err, "", false)
+		condition := expectCondition(t, ready, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady,
+			metav1.ConditionTrue, kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckSucceeded)
+		if condition.Message != "" {
+			t.Errorf("the message of a ready member is %q, want none", condition.Message)
+		}
+	})
+}
+
+// TestProberWritesReadyOfAMemberThatWasNeverSetUpOnce shows that the prober does not write the status again while a
+// member that was never set up stays so. That the write keeps the fields of the reconciler is shown against an API
+// server in test/envtest, because the fake client does not merge the conditions by their type.
+func TestProberWritesReadyOfAMemberThatWasNeverSetUpOnce(t *testing.T) {
+	node, _, status, _ := probedNode(t)
+	c := removalClient(t, []client.Object{node.DeepCopy()}, "", "", false)
+	ctx := context.Background()
+	failed := neverSetUp(status, true)
+	if err := (&Reconciler{Client: c}).updateStatus(ctx, node, failed); err != nil {
+		t.Fatal(err)
+	}
+	prober := &Prober{Client: c, EtcdClient: &healthCluster{healthy: true}}
+	stored := func() *kubernetesimalv1alpha1.EtcdNode {
+		t.Helper()
+		var en kubernetesimalv1alpha1.EtcdNode
+		if err := c.Get(ctx, client.ObjectKeyFromObject(node), &en); err != nil {
+			t.Fatal(err)
+		}
+		return &en
+	}
+	probe := func() {
+		t.Helper()
+		if _, err := prober.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(node)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	probe()
+	first := stored()
+	ready := meta.FindStatusCondition(first.Status.Conditions, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady)
+	if ready == nil || ready.Status != metav1.ConditionFalse ||
+		ready.Reason != kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed {
+		t.Fatalf("the condition Ready is %+v, want False with the reason %s", ready,
+			kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
+	}
+
+	probe()
+	if second := stored(); second.ResourceVersion != first.ResourceVersion {
+		t.Errorf("a second probe wrote the status again, from the resource version %s to %s",
+			first.ResourceVersion, second.ResourceVersion)
+	}
 }
