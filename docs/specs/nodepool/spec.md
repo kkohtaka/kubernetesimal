@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # Node pools
@@ -592,8 +592,11 @@ on them staying this way.
 
 ## Differences from the current behavior
 
-The `NodePool` kind and its internal kinds do not exist in the code. No requirement of this specification is met.
-The [plan](plan.md#order-of-work) gives the order in which issues #523 to #529 implement them.
+None. The code meets every requirement above, and each of them is claimed by a test that passes.
+
+Issues #523 to #529 implemented the specification in the order of the [plan](plan.md#order-of-work). It became
+`implemented` on 2026-12-28, when the end-to-end test of node pools came to claim NP-012 and NP-014, the last
+requirements that no test claimed (issue #529).
 
 NP-031 and NP-050 were revised on 2026-12-27 for issue #527, when the owner decided that a node that is being
 removed is not counted in the limit of NP-031, so that up to two virtual machines more than the desired number may
