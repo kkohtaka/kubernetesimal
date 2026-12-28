@@ -1,0 +1,5 @@
+# Two tests, as in hack/conformance/smoke-tests.
+
+[sig-node] Pods should be submitted and removed [Conformance] [NodeConformance]
+# A comment.
+[sig-storage] EmptyDir volumes should support (root,0644,tmpfs) [LinuxOnly] [Conformance] [NodeConformance]

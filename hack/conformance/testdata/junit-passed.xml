@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+  <testsuites tests="4" disabled="1" errors="0" failures="0" time="12.3">
+      <testsuite name="Kubernetes e2e suite" package="/usr/local/bin" tests="4" disabled="0" skipped="1" errors="0" failures="0" time="12.3" timestamp="2026-12-28T00:00:00">
+          <properties>
+              <property name="SuiteSucceeded" value="true"></property>
+          </properties>
+          <testcase name="[SynchronizedBeforeSuite]" classname="Kubernetes e2e suite" status="passed" time="1.0"></testcase>
+          <testcase name="[It] [sig-node] Pods should be submitted and removed [Conformance] [NodeConformance]" classname="Kubernetes e2e suite" status="passed" time="5.0"></testcase>
+          <testcase name="[It] [sig-storage] EmptyDir volumes should support (root,0644,tmpfs) [LinuxOnly] [Conformance] [NodeConformance]" classname="Kubernetes e2e suite" status="passed" time="6.0"></testcase>
+          <testcase name="[It] [sig-apps] Daemon set [Serial] should run and stop simple daemon [Conformance]" classname="Kubernetes e2e suite" status="skipped" time="0">
+              <skipped message="skipped"></skipped>
+          </testcase>
+          <testcase name="[ReportAfterSuite] Kubernetes e2e suite report" classname="Kubernetes e2e suite" status="passed" time="0.3"></testcase>
+      </testsuite>
+  </testsuites>
