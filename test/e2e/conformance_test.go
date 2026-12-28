@@ -64,10 +64,14 @@ func conformanceDir() string {
 		dir = conformanceDefaultDir
 	}
 	dir = strings.TrimSuffix(dir, "/")
-	if filepath.IsAbs(dir) {
-		return dir
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(repositoryRoot, dir)
 	}
-	return filepath.Join(repositoryRoot, dir)
+	// Absolute, since the tests run in test/e2e and the commands that they start in the root of the repository.
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	return dir
 }
 
 // TestConformance creates an etcd cluster of one member and a control plane of two replicas on it, and once the
@@ -211,24 +215,7 @@ func collectConformanceDiagnostics(t *testing.T) {
 done`)
 	write("pod-logs.txt", out, err)
 
-	machines := poolMachines(t, conformancePoolName)
-	if len(machines) == 0 {
-		write("journals.txt", "no virtual machine of the node pool exists", nil)
-	} else {
-		secrets := sshSecrets{
-			keyPair:     conformancePoolName + "-ssh-keypair",
-			hostKeyPair: func(node string) string { return node + "-ssh-host-keypair" },
-		}
-		sessions := runOverSSHWith(t, secrets, machines, []string{loginUser}, fmt.Sprintf(
-			"for unit in kubelet containerd; do echo \"=== ${unit}\"; "+
-				"sudo -n journalctl --no-pager -o short-iso -u \"${unit}\" -n %d; done", conformanceJournalLines))
-		var b strings.Builder
-		for _, m := range machines {
-			s := sessions[m.Name][loginUser]
-			fmt.Fprintf(&b, "##### %s (exit %s)\n%s\n", m.Name, s.exit, s.output)
-		}
-		write("journals.txt", b.String(), nil)
-	}
+	write("journals.txt", nodeJournals(t), nil)
 
 	// The checks of run.sh ran before these files existed, so they run again.
 	args := []string{"run", "./hack/conformance", "withhold", "-dir", conformanceDir(), "-to",
@@ -240,4 +227,61 @@ done`)
 		t.Errorf("the diagnostics matched the checks for secrets: %v\n%s", err, out)
 	}
 	t.Logf("the diagnostics of the workload cluster and the nodes are in %s", dir)
+}
+
+// nodeJournals returns the end of the journals of kubelet and containerd of each node of the node pool, which it
+// reads over SSH as the login user from a client Pod in etcdNamespace. Unlike runOverSSHWith, it never writes what
+// the nodes print to the log of the test, and it reports a failure in what it returns instead of failing the test.
+func nodeJournals(t *testing.T) string {
+	t.Helper()
+	machines := poolMachines(t, conformancePoolName)
+	if len(machines) == 0 {
+		return "no virtual machine of the node pool exists\n"
+	}
+	keyPair := conformancePoolName + "-ssh-keypair"
+	secrets := []string{keyPair}
+	var setup strings.Builder
+	fmt.Fprintf(&setup, "install -m 0600 /secrets/%s/ssh-privatekey /tmp/id\n: >/tmp/known_hosts\n", keyPair)
+	for _, m := range machines {
+		hostKeyPair := m.Name + "-ssh-host-keypair"
+		secrets = append(secrets, hostKeyPair)
+		fmt.Fprintf(&setup, "printf '%%s %%s\\n' %s \"$(cat /secrets/%s/ssh-publickey)\" >>/tmp/known_hosts\n",
+			m.Address, hostKeyPair)
+	}
+
+	name := fmt.Sprintf("conformance-journals-%d", time.Now().UnixNano())
+	var volumes, mounts []string
+	for _, secret := range secrets {
+		volumes = append(volumes, fmt.Sprintf(`{"name": %q, "secret": {"secretName": %q}}`, secret, secret))
+		mounts = append(mounts, fmt.Sprintf(`{"name": %q, "mountPath": "/secrets/%s", "readOnly": true}`,
+			secret, secret))
+	}
+	pod := fmt.Sprintf(`{"apiVersion": "v1", "kind": "Pod",
+		"metadata": {"name": %q, "namespace": %q},
+		"spec": {"restartPolicy": "Never", "terminationGracePeriodSeconds": 0, "automountServiceAccountToken": false,
+			"containers": [{"name": "client", "image": %q, "command": ["sleep", "3600"], "volumeMounts": [%s]}],
+			"volumes": [%s]}}`,
+		name, etcdNamespace, sshClientImage, strings.Join(mounts, ","), strings.Join(volumes, ","))
+	apply := kubectl("apply", "-f", "-")
+	apply.Stdin = strings.NewReader(pod)
+	if out, err := output(apply); err != nil {
+		return fmt.Sprintf("the client Pod could not be created: %v\n%s", err, out)
+	}
+	defer func() { _, _ = output(kubectl("-n", etcdNamespace, "delete", "pod", name, "--wait=false")) }()
+	if out, err := output(kubectl("-n", etcdNamespace, "wait", "pod", name, "--for=condition=Ready",
+		"--timeout=5m")); err != nil {
+		return fmt.Sprintf("the client Pod did not start: %v\n%s", err, out)
+	}
+
+	script := fmt.Sprintf("for unit in kubelet containerd; do echo \"=== ${unit}\"; "+
+		"sudo -n journalctl --no-pager -o short-iso -u \"${unit}\" -n %d; done", conformanceJournalLines)
+	var b strings.Builder
+	for _, m := range machines {
+		client := setup.String() + fmt.Sprintf("ssh -i /tmp/id -o BatchMode=yes -o IdentitiesOnly=yes "+
+			"-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/known_hosts -o ConnectTimeout=30 %s@%s '%s' 2>&1",
+			loginUser, m.Address, script)
+		out, err := output(kubectl("-n", etcdNamespace, "exec", name, "--", "sh", "-c", client))
+		fmt.Fprintf(&b, "##### %s (%v)\n%s\n", m.Name, err, out)
+	}
+	return b.String()
 }
