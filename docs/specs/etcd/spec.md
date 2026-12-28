@@ -257,7 +257,13 @@ objects are in the namespace of that object.
 - **ETCD-029**: When the virtual machine of the first member is created again before the first member has started,
   the operator sets the first member up in the new virtual machine as ETCD-150 says, and the cluster becomes ready
   and gets its `spec.replicas` members as ETCD-028 says. No member is added to replace the first member because of
-  it. Once the first member has started, ETCD-174, ETCD-177, and ETCD-178 hold for it as for every member.
+  it. Once the first member has started, ETCD-174, ETCD-177, and ETCD-178 hold for it as for every member, with
+  one exception: a first member whose etcd has started, whose set-up failed before the operator could record that the
+  member was set up, as in ETCD-145, and whose virtual machine is created again before the cluster has become ready
+  for the first time. The operator sets such a member up in the new virtual machine as it sets up a first member
+  that has not started, so its etcd may be started as a new cluster of one member again, with or without a data
+  disk. No other member of the cluster is set up then, and the etcd of the earlier virtual machine is gone with that
+  machine, so there is still only one cluster.
 
 ### Reaching the cluster
 
@@ -611,8 +617,9 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   other member of the cluster is set up. A first member whose set-up starts while another member of the cluster is set
   up joins the cluster of that member as ETCD-151 says, and reports its cluster identifier. A member that has started is
   never started as a new cluster again, whether its virtual machine is created again (ETCD-174, ETCD-177, ETCD-178),
-  the operator restarts, or the operator is upgraded (ETCD-069). So the members of an `Etcd` object whose cluster has
-  become ready for the first time never form a second cluster.
+  the operator restarts, or the operator is upgraded (ETCD-069). The one exception is the first member in the case
+  of ETCD-029, which can only happen before the cluster has become ready for the first time. So the members of an
+  `Etcd` object whose cluster has become ready for the first time never form a second cluster.
 
 ### Upgrading from a version that set up members with etcdadm
 
@@ -672,9 +679,11 @@ machine is deleted or fails comes back with its data and keeps its place in the 
 - **ETCD-177**: Once a member has started, the operator never starts its etcd on a data directory that holds no data
   of etcd. When a member that comes back has a data disk without a file system, or whose file system holds no data
   of etcd, the operator creates no file system and does not start etcd, and the member is not ready. When the PersistentVolumeClaim `data-<member>` of a member that has started is gone, the operator does
-  not create it again, and creates no virtual machine for the member.
+  not create it again, and creates no virtual machine for the member. The one exception is the first member in the
+  case of ETCD-029.
 - **ETCD-178**: A member without a data disk whose virtual machine is created again after it has started is not set
-  up again: etcd is not started in its virtual machine, and the member is not ready.
+  up again: etcd is not started in its virtual machine, and the member is not ready. The one exception is the first
+  member in the case of ETCD-029.
 - **ETCD-179**: When a member that has a data disk is removed, the operator deletes its PersistentVolumeClaim after its
   virtual machine is gone, unless it does not own it (ETCD-104).
 - **ETCD-180**: When an `Etcd` object is deleted, the operator deletes the PersistentVolumeClaims of all its members
@@ -954,9 +963,10 @@ points, and the tests that claim the revised requirements verify the behavior be
 Every other requirement is met by the code and claimed by a test that passes.
 
 ETCD-028, ETCD-029, ETCD-069, and ETCD-155 and the term "first member" were added, ETCD-065, ETCD-150, and ETCD-151
-were revised, and the known limitation that the first member is replaced once was removed on 2026-12-28 for issue
-#671, when the owner decided that creating a cluster no longer replaces its first member, that the internal kinds
-may get an optional field for it, and that no field of the `Etcd` kind changes. Until then the template of the
+were revised, ETCD-177 and ETCD-178 got the exception of ETCD-029, and the known limitation that the first member
+is replaced once was removed on 2026-12-28 for issue #671, when the owner decided that creating a cluster no longer
+replaces its first member, that the internal kinds may get an optional field for it, and that no field of the `Etcd`
+kind changes. Until then the template of the
 internal kinds said whether a member is the first one, so the template changed when the cluster became ready for the
 first time, and the change replaced the first member: a whole set-up and a removal on every creation of a cluster,
 and a change of the leader while the control plane on it started. The decisions that were taken while drafting are

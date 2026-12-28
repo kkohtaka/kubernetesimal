@@ -515,12 +515,20 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
     writes, so the set is an old one and its member is replaced, as the earlier version would have done a moment
     later anyway. Keeping that member would need the comparison of decision 77 that was rejected, for a state that
     lasts minutes in the life of a cluster. A cluster in which the replacement is over is not touched.
-82. **What the operator knows about a member is what it recorded (ETCD-029).** The terms "set up" and "has started"
-    are about the virtual machine, and the operator acts on the condition `Provisioned` and on the member list, as
-    it does for ETCD-174 to ETCD-178. A set-up of the first member that started etcd and failed before the operator
-    recorded it is therefore tried again, and when the virtual machine was created again in between, etcd starts as
-    a new cluster of one once more. That is no second cluster: the earlier machine is gone, and by decision 79 no
-    other member is set up. With a data disk, etcd finds its data and ignores the configuration of a new cluster.
+82. **A first member whose set-up was not recorded may start a new cluster again, as an exception (ETCD-029).** The
+    terms "set up" and "has started" are about the virtual machine, and the operator acts on what it recorded: the
+    condition `Provisioned` and the member list, as it does for ETCD-174 to ETCD-178. A set-up of the first member
+    that started etcd and failed before the operator recorded it is tried again (ETCD-145), and the operator cannot
+    tell that member from one whose etcd never started. When its virtual machine was created again in between, etcd
+    therefore starts as a new cluster of one once more, which ETCD-155, ETCD-177, and ETCD-178 would forbid for a
+    member that has started. The review of the revision found that, and the exception is written into ETCD-029, to
+    which the three refer, rather than into the term "has started", which other requirements use. It is exactly this
+    case: a first member, etcd started, the set-up failed before the record, and the machine created again before
+    the cluster has become ready for the first time. It is no second cluster: the earlier machine is gone, and by
+    decision 79 no other member is set up. It cannot happen after the first readiness, because the cluster becomes
+    ready only through a member that is ready, and a member is ready only once its set-up is recorded, so the last
+    sentence of ETCD-155 holds without an exception. With a data disk, etcd finds its data and ignores the
+    configuration of a new cluster.
 83. **The time limits of the end-to-end tests stay as they are.** `waitUntilSettled` allows 15 minutes and the 90
     seconds for which the cluster has to stay as it is. A cluster of three members then takes three set-ups instead
     of four and a removal: about 9 to 13 minutes at the 3 to 4 minutes and 15 seconds per set-up that issue #671
@@ -1678,7 +1686,7 @@ writing the status of the objects the operator creates.
 | ETCD-060, ETCD-061, ETCD-063, ETCD-064 | envtest | Counts members and ready members throughout. |
 | ETCD-065, ETCD-066 | envtest | Makes members look not ready at the moment a removal would leave no ready member. Since the revision for issue #671, the replacement of the first member is started by a change of `spec.version` on a cluster of one member. |
 | ETCD-028 | envtest and end-to-end | envtest: for one and for three replicas, the member model allows at most `spec.replicas` members, and the test counts the VirtualMachineInstances that are created and deleted from the creation until the cluster has settled, checks that there is one `EtcdNodeSet` and that the first member is in the member list, and that all of that stays so for a while. End to end: the virtual machines that `waitUntilSettled` saw are the ones at the end, for one member, for three at once, and for three after an increase. |
-| ETCD-029 | envtest | The command runner fails the set-up of the first member, the test deletes its VirtualMachineInstance and lets the next set-up pass: the script that ran in the new machine has `initial-cluster-state: new`, the cluster becomes ready and gets three members, and no fourth `EtcdNode` is created. With and without a data disk. |
+| ETCD-029 | envtest | The command runner fails the set-up of the first member, the test deletes its VirtualMachineInstance and lets the next set-up pass: the script that ran in the new machine has `initial-cluster-state: new`, the cluster becomes ready and gets three members, and no fourth `EtcdNode` is created. With and without a data disk. The exception is a case of its own: the command runner lets the fake etcd of the first member start and then fails the set-up, so that it is not recorded, and the test deletes the VirtualMachineInstance before the cluster is ready. The script runs in the new machine with `initial-cluster-state: new`, the member model has one cluster throughout, and the cluster settles with three members. The same sequence after `Provisioned` is recorded runs no script without a data disk (ETCD-178), which the test of ETCD-155 has. |
 | ETCD-069 | unit test and envtest | `TestComputeHashIsStable` keeps its pinned values and claims ETCD-069 too. envtest, for each of the three states of the design, stops the manager as the test of ETCD-082 does, rewrites the `EtcdNodeDeployment`, the `EtcdNodeSets`, and the owner of the first `EtcdNode` to what the earlier version left (the template with `asFirstNode`, no field outside it), and starts the manager: in the first state no `EtcdNodeSet` and no VirtualMachineInstance is created or deleted; in the other two the cluster settles with `spec.replicas` members, at most one member was removed, and the member model reports no second cluster. |
 | ETCD-155 | envtest and unit test | envtest: an `EtcdNode` with `asFirstNode: true` that is created while a member of the cluster is set up gets a learner addition and a script with `initial-cluster-state: existing`; the VirtualMachineInstance of the first member of a settled cluster of three is deleted, with a data disk (it comes back, and its script expects data) and without (no script runs), and no script with `initial-cluster-state: new` runs in either case. The member model reports a second new cluster in every envtest (see the design). A unit test of the decision covers the cases of the list in the design, with a reader that is ahead of the cache. |
 | ETCD-060 to ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. Counts the members that answer a health check as ready throughout. A remaining member that answers that it has no leader is asked again two seconds after that answer, and counts as ready only if it is healthy then and the leader that the members named before has left the member list (the exception of ETCD-061). The `test/e2e/readiness` package decides this, with unit tests. |
