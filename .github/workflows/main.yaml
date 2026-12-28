@@ -182,7 +182,7 @@ jobs:
       fail-fast: false
       matrix:
         # The shards of hack/e2e/shards. The job "Run end-to-end tests" fails when one of them is missing here.
-        shard: [etcd-one, etcd-three, controlplane, controlplane-rotation]
+        shard: [etcd-one, etcd-three, controlplane, controlplane-rotation, nodepool]
 
     env:
       SHARD: ${{ matrix.shard }}
@@ -249,6 +249,7 @@ jobs:
           echo "::endgroup::"
           section "Objects of the operator"
           kubectl get etcd,etcdnodedeployment,etcdnodeset,etcdnode,controlplane -A -o yaml || true
+          kubectl get nodepool,workernodedeployment,workernodeset,workernode -A -o yaml || true
           echo "::endgroup::"
           section "Objects of the etcd tests"
           kubectl -n e2e-etcd get secret,service,endpointslice -o wide || true
