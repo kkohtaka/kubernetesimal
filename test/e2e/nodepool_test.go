@@ -553,8 +553,8 @@ func TestNodePool(t *testing.T) {
 		verifyClaimDeletion(t, s)
 	})
 
-	t.Run("[CP-173] the agents of the tunnel are not ready while no konnectivity server runs, and are ready again "+
-		"once the servers run", func(t *testing.T) {
+	t.Run("[CP-173] the agents of the tunnel stay ready while one konnectivity server runs, are not ready while none "+
+		"runs, and are ready again once the servers run", func(t *testing.T) {
 		verifyAgentsNeedServer(t, s)
 	})
 
