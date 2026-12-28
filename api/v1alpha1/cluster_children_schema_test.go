@@ -197,7 +197,7 @@ func clusterSpecWithout(paths ...[]any) map[string]any {
 // clusterSpecWithChanges returns a valid spec with each value of the list set at the path before it.
 func clusterSpecWithChanges(changes ...any) map[string]any {
 	spec := validClusterSpec()
-	for i := 0; i < len(changes); i += 2 {
+	for i := 0; i+1 < len(changes); i += 2 {
 		setPath(spec, changes[i+1], changes[i].([]any)...)
 	}
 	return spec
@@ -394,7 +394,7 @@ var _ = Describe("A Cluster object and the children that the table of CLUSTER-02
 
 // readGeneratedCRDSchema reads the schema of the only version of a CRD as make manifests generates it.
 func readGeneratedCRDSchema(file string) *apiextensionsv1.JSONSchemaProps {
-	data, err := os.ReadFile(filepath.Join("testdata", "config", "crd", "bases", file))
+	data, err := os.ReadFile(filepath.Clean(filepath.Join("testdata", "config", "crd", "bases", file)))
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	var crd apiextensionsv1.CustomResourceDefinition
 	ExpectWithOffset(1, yaml.Unmarshal(data, &crd)).To(Succeed())
