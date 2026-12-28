@@ -1,6 +1,6 @@
 # 0016. The `Cluster` kind contains the settings of its layers and owns what it creates
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-28
 
 ## Context
