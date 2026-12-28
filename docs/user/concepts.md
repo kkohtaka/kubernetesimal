@@ -188,7 +188,9 @@ the management cluster must carry KubeVirt's bridge binding (see
   the Services, and the kubelets of the workload cluster directly. A konnectivity agent on each node connects to the
   konnectivity servers next to the API server, and every connection of the API server into the workload cluster goes
   through it. `kubectl logs`, `kubectl exec`, `kubectl port-forward`, webhooks, and aggregated API servers of the
-  workload cluster need the tunnel.
+  workload cluster need the tunnel. The API server calls a webhook or an aggregated API server at the address of a
+  ready endpoint of its Service, usually a Pod, not at the address of the Service. So these calls do not wait for
+  kube-proxy, and a Service of the type `ExternalName` does not work for them.
 - **The operator reaches the virtual machines** over SSH, to set up etcd in a member and to check and join a node.
 
 ## What the operator installs in the workload cluster, and what you install
