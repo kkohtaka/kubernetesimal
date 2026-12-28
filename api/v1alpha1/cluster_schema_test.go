@@ -57,6 +57,14 @@ func newClusterObjectNamed(name string, spec map[string]any) *unstructured.Unstr
 	return object
 }
 
+// newClusterObjectInNewNamespace returns a Cluster object with the given name and spec in a namespace of its own, so
+// that a name that several tests use does not collide.
+func newClusterObjectInNewNamespace(name string, spec map[string]any) *unstructured.Unstructured {
+	object := newClusterObjectNamed(name, spec)
+	object.SetNamespace(newClusterNamespace())
+	return object
+}
+
 // newClusterObject returns a Cluster object with a short name of its own and the given spec.
 func newClusterObject(spec map[string]any) *unstructured.Unstructured {
 	clusterSequence++
@@ -264,7 +272,7 @@ var _ = Describe("A Cluster object, while the operator is not running", func() {
 				if len(name) > 38 {
 					delete(spec, "nodePools")
 				}
-				Expect(k8sClient.Create(ctx, newClusterObjectNamed(name, spec))).To(Succeed())
+				Expect(k8sClient.Create(ctx, newClusterObjectInNewNamespace(name, spec))).To(Succeed())
 			})
 		}
 	})
@@ -611,7 +619,7 @@ var _ = Describe("A Cluster object, while the operator is not running", func() {
 			Expect(err.Error()).NotTo(ContainSubstring("first"))
 
 			By("updating an object to it")
-			object := newClusterObjectNamed(cluster, clusterSpecWith(nodePools("first"), "nodePools"))
+			object := newClusterObjectInNewNamespace(cluster, clusterSpecWith(nodePools("first"), "nodePools"))
 			Expect(k8sClient.Create(ctx, object)).To(Succeed())
 			object.Object["spec"] = spec
 			err = k8sClient.Update(ctx, object)
@@ -637,7 +645,7 @@ var _ = Describe("A Cluster object, while the operator is not running", func() {
 		} {
 			It(fmt.Sprintf("[CLUSTER-009] [CLUSTER-012] is accepted with the pool %q of the cluster %q", names.pool,
 				names.cluster), func() {
-				Expect(k8sClient.Create(ctx, newClusterObjectNamed(names.cluster,
+				Expect(k8sClient.Create(ctx, newClusterObjectInNewNamespace(names.cluster,
 					clusterSpecWith(nodePools(names.pool), "nodePools")))).To(Succeed())
 			})
 		}
