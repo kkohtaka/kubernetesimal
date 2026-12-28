@@ -72,6 +72,10 @@ const (
 	etcdClientPort = 2379
 	// serviceAccountIssuer is the issuer of the tokens of the service accounts of the workload cluster.
 	serviceAccountIssuer = "https://kubernetes.default.svc.cluster.local"
+	// serviceAccountJWKSURI is where the discovery document of the issuer says that the keys are: under the name of
+	// the Service kubernetes, which every Pod of the workload cluster reaches and the serving certificate names,
+	// rather than the address of the Pod that the API server advertises, which no certificate names (CP-036).
+	serviceAccountJWKSURI = serviceAccountIssuer + "/openid/v1/jwks"
 	// nonRootID is the user and the group that the components run as.
 	nonRootID = 65534
 )
@@ -185,8 +189,9 @@ func ownerReference(obj client.Object) *metav1ac.OwnerReferenceApplyConfiguratio
 }
 
 // apiServerDeployment returns the Deployment that runs the API server of a control plane, whose etcd cluster has the
-// authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-050, CP-120, CP-142), with a
-// konnectivity server next to it, which it sends every connection into the workload cluster to (CP-171).
+// authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-036, CP-050, CP-120,
+// CP-142), with a konnectivity server next to it, which it sends every connection into the workload cluster to
+// (CP-171).
 func apiServerDeployment(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
@@ -219,6 +224,7 @@ func apiServerDeployment(
 		"--service-account-key-file=" + serviceAccount.file(corev1.TLSCertKey),
 		"--service-account-signing-key-file=" + serviceAccount.file(corev1.TLSPrivateKeyKey),
 		"--service-account-issuer=" + serviceAccountIssuer,
+		"--service-account-jwks-uri=" + serviceAccountJWKSURI,
 		"--requestheader-client-ca-file=" + proxyCA.file(corev1.TLSCertKey),
 		"--requestheader-allowed-names=" + frontProxyClientName,
 		"--requestheader-username-headers=X-Remote-User",
