@@ -506,23 +506,23 @@ func whyNoAddress(err error, service string) string {
 // hold (ETCD-115).
 func whyNoTLSConfig(err error, spec *kubernetesimalv1alpha1.EtcdNodeSpec) string {
 	text := err.Error()
-	var what, secret string
+	var what, holder string
 	switch {
 	case strings.Contains(text, "unable to load a client"):
 		return "the CA certificate, the client certificate, or its private key cannot be loaded for probing the member"
 	case strings.Contains(text, "client private key"):
-		what, secret = "the client private key", spec.ClientPrivateKeyRef.Name
+		what, holder = "the client private key", spec.ClientPrivateKeyRef.Name
 	case strings.Contains(text, "client certificate"):
-		what, secret = "the client certificate", spec.ClientCertificateRef.Name
+		what, holder = "the client certificate", spec.ClientCertificateRef.Name
 	case strings.Contains(text, "CA certificate"):
-		what, secret = "the CA certificate", spec.CACertificateRef.Name
+		what, holder = "the CA certificate", spec.CACertificateRef.Name
 	default:
 		return "the Secrets for probing the member cannot be read"
 	}
 	if apierrors.IsNotFound(err) {
-		return fmt.Sprintf("%s for probing the member cannot be read: the Secret %s does not exist", what, secret)
+		return fmt.Sprintf("%s for probing the member cannot be read: the Secret %s does not exist", what, holder)
 	}
-	return fmt.Sprintf("%s for probing the member cannot be read from the Secret %s", what, secret)
+	return fmt.Sprintf("%s for probing the member cannot be read from the Secret %s", what, holder)
 }
 
 // isAPIError reports whether an error is one of the API server.
