@@ -29,7 +29,6 @@ package controlplane
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -54,6 +53,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/apiserverclient"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
+	"github.com/kkohtaka/kubernetesimal/controller/lastreport"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/managementaddress"
@@ -71,10 +71,8 @@ type Reconciler struct {
 	// Recorder records the events of ControlPlane objects. Nil records none.
 	Recorder events.EventRecorder
 
-	// reported holds, for each ControlPlane object, the conflict that the last event was recorded for. The status says
-	// the same, but the reconciler may read a status from its cache that is older than the one that it wrote last.
-	reportedMu sync.Mutex
-	reported   map[types.NamespacedName]reportedConflict
+	// nameConflicts holds, for each ControlPlane object, the conflict that the last event was recorded for.
+	nameConflicts lastreport.Record
 
 	// KeySize is the size in bits of the RSA private keys that the reconciler creates. Zero means the default of
 	// the pki package, 4096. The tests use a smaller size, which takes far less time to create.
@@ -137,7 +135,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var cp kubernetesimalv1alpha1.ControlPlane
 	if err := r.Get(ctx, req.NamespacedName, &cp); err != nil {
 		if apierrors.IsNotFound(err) {
-			r.forgetNameConflict(req.NamespacedName)
+			r.nameConflicts.Forget(req.NamespacedName)
 			r.WorkloadClients.Forget(types.NamespacedName{
 				Namespace: req.Namespace, Name: req.Name + adminKubeconfigSuffix,
 			})
