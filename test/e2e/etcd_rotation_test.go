@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,7 +56,24 @@ const (
 	// etcdctlStopMargin is how long before the client certificate that it read expires the client of ETCD-195 stops,
 	// so that no request of it is made with an expired certificate.
 	etcdctlStopMargin = 10 * time.Second
+	// journalLines is how many lines of journalPattern logEtcdJournalIfNeeded logs at most for each member, the last
+	// ones, journalFrequentLines how many lines of journalFrequentPattern, the first ones, and journalLineLength how
+	// many characters of each line.
+	journalLines         = 40
+	journalFrequentLines = 20
+	journalLineLength    = 400
 )
+
+// journalPattern selects, for grep -iE, the lines of the journal of etcd that logEtcdJournalIfNeeded logs first: about
+// the leader (a lost leader, an election, an elected leader, heartbeats sent late), about a slow disk, and about TLS
+// between the members.
+const journalPattern = `lost leader|elected leader|became (leader|candidate|pre-candidate|follower)|new election|` +
+	`heartbeat|slow fdatasync|rejected connection|tls:|x509|bad certificate|handshake`
+
+// journalFrequentPattern selects the lines about slowness that etcd logs many of while a member stalls: a request or
+// an apply that took too long, and a peer that cannot be reached. logEtcdJournalIfNeeded logs the first of them, which
+// show when it began, apart from those of journalPattern so that they do not crowd them out.
+const journalFrequentPattern = `took too long|peer became inactive|lost TCP streaming`
 
 // memberChange is what the watcher saw of the replacement of the certificates of one member.
 type memberChange struct {
@@ -90,18 +108,24 @@ type memberRotation struct {
 	vmis map[string]string
 	// beforeKey is a key that the test wrote before the replacement, with the value beforeValue.
 	beforeKey, beforeValue string
+	// termsBefore are the raft terms that the members said that they were in before the replacement, or nil when
+	// they could not be asked.
+	termsBefore []string
 
 	// started is when the test started to follow the replacement.
 	started time.Time
 
 	mu sync.Mutex
 	// ended is when the test stopped following the replacement, or zero until then.
-	ended    time.Time
-	changes  map[string]*memberChange
-	lowest   int
-	watchErr []string
-	stop     chan struct{}
-	done     chan struct{}
+	ended time.Time
+	// termsAfter are the raft terms that the members said that they were in after the replacement, or nil until
+	// then or when they could not be asked.
+	termsAfter []string
+	changes    map[string]*memberChange
+	lowest     int
+	watchErr   []string
+	stop       chan struct{}
+	done       chan struct{}
 
 	client *etcdctlClient
 }
@@ -201,9 +225,10 @@ func startMemberRotation(t *testing.T, name string, replicas int) *memberRotatio
 	r.ids = memberIDs(t, r.pod, name, r.clientSecret)
 	r.vmis = virtualMachineUIDs(t)
 	t.Logf("before the replacement: units %v, members %v, virtual machines %v", r.units, r.ids, r.vmis)
-	r.logLeaders("before the replacement")
-	// Registered before the cleanups that stop the watcher and the client, so that it runs after them.
+	r.termsBefore = r.logLeaders("before the replacement")
+	// Registered before the cleanups that stop the watcher and the client, so that they run after them.
 	t.Cleanup(r.logOperatorIfFailed)
+	t.Cleanup(r.logEtcdJournalIfNeeded)
 
 	r.client = startEtcdctlClient(t, r.pod, name, r.clientSecret)
 	r.beforeKey = fmt.Sprintf("before-rotation-%d", time.Now().Unix())
@@ -337,20 +362,90 @@ func readyConditions(name string) string {
 }
 
 // logLeaders logs which member each member of the cluster takes to be the leader, and in which raft term, or why it
-// cannot. It does not fail the test, because it only adds to what the test logs.
-func (r *memberRotation) logLeaders(when string) {
+// cannot, and returns the raft terms that the members said, or nil when it cannot. It does not fail the test, because
+// it only adds to what the test logs.
+func (r *memberRotation) logLeaders(when string) []string {
 	members, err := readMemberList(r.pod, r.name, r.clientSecret)
 	if err != nil {
 		r.t.Logf("%s, the member list of %s cannot be read to ask for the leader: %v", when, r.name, err)
-		return
+		return nil
 	}
 	answers, err := countReady(r.pod, r.name, members, r.clientSecret)
 	if err != nil {
 		r.t.Logf("%s, the members of %s cannot be asked for the leader: %v", when, r.name, err)
-		return
+		return nil
 	}
 	r.t.Logf("%s, the members of %s were asked at %s: %s", when, r.name, timeOf(answers.asked),
 		strings.Join(answers.answers, ", "))
+	return answers.terms
+}
+
+// termChanged reports whether the raft terms that the members said after the replacement differ from those before
+// it, or cannot be compared because the members could not be asked or said no term.
+func termChanged(before, after []string) bool {
+	said := func(terms []string) string {
+		set := map[string]bool{}
+		for _, term := range terms {
+			if term != "" {
+				set[term] = true
+			}
+		}
+		keys := make([]string, 0, len(set))
+		for term := range set {
+			keys = append(keys, term)
+		}
+		sort.Strings(keys)
+		return strings.Join(keys, ",")
+	}
+	b, a := said(before), said(after)
+	return b == "" || a == "" || b != a
+}
+
+// journalScript is the script that logEtcdJournalIfNeeded runs in every member: it prints how many lines etcd.service
+// logged from since to until, how many of them journalPattern selects and the last journalLines of those, and how many
+// journalFrequentPattern selects and the first journalFrequentLines of those, each cut to journalLineLength
+// characters, without a line that looks like it holds a private key.
+func journalScript(since, until time.Time) string {
+	return fmt.Sprintf(`sudo -n journalctl -u etcd.service --since @%[1]d --until @%[2]d -o short-iso-precise \
+  --no-pager -q 2>&1 | grep -vE '%[3]s' >/tmp/etcd-journal
+echo "JOURNAL=${PIPESTATUS[0]}"
+echo "LINES=$(wc -l </tmp/etcd-journal)"
+grep -iE '%[4]s' /tmp/etcd-journal >/tmp/etcd-journal-selected
+echo "LEADER, DISK, AND TLS=$(wc -l </tmp/etcd-journal-selected), the last %[5]d:"
+tail -n %[5]d /tmp/etcd-journal-selected | cut -c1-%[7]d
+grep -iE '%[6]s' /tmp/etcd-journal | grep -viE '%[4]s' >/tmp/etcd-journal-selected
+echo "SLOW REQUESTS AND UNREACHABLE PEERS=$(wc -l </tmp/etcd-journal-selected), the first %[8]d:"
+head -n %[8]d /tmp/etcd-journal-selected | cut -c1-%[7]d
+rm -f /tmp/etcd-journal /tmp/etcd-journal-selected
+`, since.Unix(), until.Unix(), strings.Join(secretSigns, "|"), journalPattern, journalLines,
+		journalFrequentPattern, journalLineLength, journalFrequentLines)
+}
+
+// logEtcdJournalIfNeeded logs, when the test failed or when the raft term of the members changed while the test
+// followed the replacement, what etcd logged in every member in that time about the leader, about slowness, and
+// about TLS between the members, as journalScript selects it, so that a failed request of ETCD-195 can be told to come
+// from a stalled machine or from the replacement. It reads the journal over the SSH connection of unitStates. It
+// runs after the test has restarted etcd, but reads only the journal up to the end of the replacement.
+func (r *memberRotation) logEtcdJournalIfNeeded() {
+	r.mu.Lock()
+	until, after := r.ended, r.termsAfter
+	r.mu.Unlock()
+	if until.IsZero() {
+		until = time.Now()
+	}
+	changed := termChanged(r.termsBefore, after)
+	if !r.t.Failed() && !changed {
+		return
+	}
+	r.t.Logf("the test failed (%t) or the raft terms of the members changed from %v to %v (%t), so the journal "+
+		"of etcd.service of every member is read from %s to %s", r.t.Failed(), r.termsBefore, after, changed,
+		timeOf(r.started), timeOf(until))
+	sessions := runOverSSH(r.t, r.name, r.members, []string{loginUser}, journalScript(r.started, until))
+	for _, m := range r.members {
+		s := sessions[m.Name][loginUser]
+		r.t.Logf("the member %s (exit %s) logged about the leader, slowness, and TLS:\n%s", m.Name, s.exit,
+			s.output)
+	}
 }
 
 // aboutProbeOrCertificate reports whether a line of the log of the operator is about a probe that failed or about a
@@ -517,7 +612,10 @@ func (r *memberRotation) verifyAfterExpiry(t *testing.T) {
 	r.ended = time.Now()
 	lowest, watchErr := r.lowest, append([]string(nil), r.watchErr...)
 	r.mu.Unlock()
-	r.logLeaders("after the replacement")
+	terms := r.logLeaders("after the replacement")
+	r.mu.Lock()
+	r.termsAfter = terms
+	r.mu.Unlock()
 	if len(watchErr) > 0 {
 		t.Logf("the watcher of the members could not read everything: %v", watchErr)
 	}
