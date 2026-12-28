@@ -118,8 +118,8 @@ the management cluster must carry KubeVirt's bridge binding (see
 - **The API server reaches etcd** through the Service of the `Etcd` object, with a client certificate of its own.
 - **The nodes reach the API server** through the Service `<name>-apiserver` of the control plane. It is a `ClusterIP`
   Service: it is reachable from inside the management cluster only. The administrator's kubeconfig points at it, so
-  from outside the management cluster you need a way in, such as `kubectl port-forward`. Reaching the API server from
-  outside the management cluster is planned for a later milestone (M7 of the [roadmap](../roadmap.md)).
+  from outside the management cluster you need a way in, such as `kubectl port-forward`. The operator does not offer
+  a way to reach the API server from outside the management cluster yet.
 - **The API server reaches the workload cluster** through a tunnel, [konnectivity](https://kubernetes.io/docs/tasks/extend-kubernetes/setup-konnectivity/).
   The API server runs in the management cluster, not on a node of the workload cluster, so it cannot reach the Pods,
   the Services, and the kubelets of the workload cluster directly. A konnectivity agent on each node connects to the
