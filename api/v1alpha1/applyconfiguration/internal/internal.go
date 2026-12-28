@@ -64,6 +64,125 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: persistentVolumeClaim
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalPersistentVolumeClaimReference
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.Cluster
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterSpec
+    - name: status
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterStatus
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterControlPlaneSpec
+  map:
+    fields:
+    - name: replicas
+      type:
+        scalar: numeric
+      default: 1
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterEtcdSpec
+  map:
+    fields:
+    - name: bootImage
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.BootImage
+    - name: dataDisk
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.DataDisk
+    - name: loginPasswordSecretKeySelector
+      type:
+        namedType: io.k8s.api.core.v1.SecretKeySelector
+    - name: replicas
+      type:
+        scalar: numeric
+      default: 1
+    - name: version
+      type:
+        scalar: string
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterInitializationStatus
+  map:
+    fields:
+    - name: controlPlaneCreated
+      type:
+        scalar: boolean
+    - name: etcdCreated
+      type:
+        scalar: boolean
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterNetworkSpec
+  map:
+    fields:
+    - name: podCIDR
+      type:
+        scalar: string
+    - name: serviceCIDR
+      type:
+        scalar: string
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterNodePoolSpec
+  map:
+    fields:
+    - name: bootImage
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.BootImage
+    - name: name
+      type:
+        scalar: string
+    - name: replicas
+      type:
+        scalar: numeric
+      default: 1
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterSpec
+  map:
+    fields:
+    - name: controlPlane
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterControlPlaneSpec
+      default: {}
+    - name: etcd
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterEtcdSpec
+    - name: network
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterNetworkSpec
+    - name: nodePools
+      type:
+        list:
+          elementType:
+            namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterNodePoolSpec
+          elementRelationship: associative
+          keys:
+          - name
+    - name: version
+      type:
+        scalar: string
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterStatus
+  map:
+    fields:
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: controlPlaneEndpoint
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.APIEndpoint
+    - name: initialization
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterInitializationStatus
+    - name: version
+      type:
+        scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ContainerDiskSource
   map:
     fields:

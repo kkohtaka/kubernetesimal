@@ -1,0 +1,264 @@
+/*
+MIT License
+
+Copyright (c) 2026 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
+// its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
+type ClusterSpec struct {
+	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH. It cannot be changed.
+	//+kubebuilder:validation:Pattern=`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.version cannot be changed"
+	Version string `json:"version"`
+
+	// Network holds the ranges of addresses of the workload cluster.
+	Network ClusterNetworkSpec `json:"network"`
+
+	// Etcd holds the settings of the etcd cluster.
+	Etcd ClusterEtcdSpec `json:"etcd"`
+
+	// ControlPlane holds the settings of the control plane.
+	//+kubebuilder:default={}
+	//+optional
+	ControlPlane ClusterControlPlaneSpec `json:"controlPlane,omitempty"`
+
+	// NodePools holds the settings of the node pools, one entry per pool. The NodePool object of an entry is named
+	// <cluster>-<name>, which has at most 40 characters.
+	//+listType=map
+	//+listMapKey=name
+	//+kubebuilder:validation:MaxItems=32
+	//+optional
+	NodePools []ClusterNodePoolSpec `json:"nodePools,omitempty"`
+}
+
+// ClusterNetworkSpec holds the ranges of addresses of the workload cluster of a Cluster object.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.podCIDR) || !has(self.serviceCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))",message="spec.network.podCIDR overlaps spec.network.serviceCIDR",fieldPath=".podCIDR"
+type ClusterNetworkSpec struct {
+	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
+	// cluster get their addresses. It cannot be changed.
+	//+kubebuilder:validation:MaxLength=18
+	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self)",message="spec.network.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix"
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.serviceCIDR cannot be changed"
+	ServiceCIDR string `json:"serviceCIDR"`
+
+	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
+	// their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.
+	//+kubebuilder:validation:MaxLength=18
+	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self)",message="spec.network.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix"
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.podCIDR cannot be changed"
+	PodCIDR string `json:"podCIDR"`
+}
+
+// ClusterEtcdSpec holds the settings of the etcd cluster of a Cluster object, which become the spec of its Etcd
+// object.
+type ClusterEtcdSpec struct {
+	// Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
+	// accepts, and has no default. It can be changed.
+	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
+	//+kubebuilder:validation:Enum="3.5.0";"3.5.1";"3.5.2";"3.5.3";"3.5.4";"3.5.5";"3.5.6";"3.5.7";"3.5.8";"3.5.9";"3.5.10";"3.5.11";"3.5.12";"3.5.13";"3.5.14";"3.5.15";"3.5.16";"3.5.17";"3.5.18";"3.5.19";"3.5.20";"3.5.21";"3.5.22";"3.5.23";"3.5.24";"3.5.25";"3.5.26";"3.5.27";"3.5.28";"3.5.29";"3.5.30";"3.5.31";"3.5.32";"3.5.33";"3.5.34";"3.5.35";"3.5.36";"3.5.37";"3.6.0";"3.6.1";"3.6.2";"3.6.3";"3.6.4";"3.6.5";"3.6.6";"3.6.7";"3.6.8";"3.6.9";"3.6.10";"3.6.11";"3.6.12";"3.6.13";"3.6.14";"3.6.15";"3.6.16";"3.6.17";"3.6.18";"3.7.0";"3.7.1";"3.7.2";"3.7.3";"3.7.4";"3.7.5"
+	Version string `json:"version"`
+
+	// Replicas is the number of members of the etcd cluster.
+	//+kubebuilder:default=1
+	//+kubebuilder:validation:Minimum=1
+	//+optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// BootImage is the disk image that the virtual machines of the members boot from.
+	BootImage BootImage `json:"bootImage"`
+
+	// DataDisk asks for a disk of its own for the data of each member. Every change of it replaces the members.
+	//+optional
+	DataDisk *DataDisk `json:"dataDisk,omitempty"`
+
+	// LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
+	// virtual machines of the members.
+	//+optional
+	LoginPasswordSecretKeySelector *corev1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
+}
+
+// ClusterControlPlaneSpec holds the settings of the control plane of a Cluster object, which become part of the spec
+// of its ControlPlane object.
+type ClusterControlPlaneSpec struct {
+	// Replicas is the number of replicas of each component of the control plane.
+	//+kubebuilder:default=1
+	//+kubebuilder:validation:Minimum=1
+	//+optional
+	Replicas *int32 `json:"replicas,omitempty"`
+}
+
+// ClusterNodePoolSpec holds the settings of one node pool of a Cluster object, which become the spec of its NodePool
+// object.
+type ClusterNodePoolSpec struct {
+	// Name is the name of the pool. The NodePool object of the pool is named <cluster>-<name>.
+	//+kubebuilder:validation:MinLength=1
+	//+kubebuilder:validation:MaxLength=38
+	//+kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// Replicas is the number of nodes of the pool.
+	//+kubebuilder:default=1
+	//+kubebuilder:validation:Minimum=0
+	//+optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+	BootImage BootImage `json:"bootImage"`
+}
+
+// ClusterStatus defines the observed state of Cluster
+type ClusterStatus struct {
+	// ControlPlaneEndpoint is the endpoint of the API server, as the ControlPlane object of the cluster has it. It is
+	// absent until the ControlPlane object has its endpoint.
+	//+optional
+	ControlPlaneEndpoint *APIEndpoint `json:"controlPlaneEndpoint,omitempty"`
+
+	// Version is the version that the API server of the cluster last reported. It is absent until the API server has
+	// answered.
+	//+optional
+	Version *string `json:"version,omitempty"`
+
+	// Initialization records what has happened to the cluster at least once.
+	//+optional
+	Initialization *ClusterInitializationStatus `json:"initialization,omitempty"`
+
+	// Conditions is a list of statuses respected to certain conditions.
+	//+listType=map
+	//+listMapKey=type
+	//+optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// ClusterInitializationStatus records what has happened to a cluster at least once. A field of it, once set, is
+// never cleared.
+type ClusterInitializationStatus struct {
+	// EtcdCreated is true once the Etcd object of the cluster has existed. It is absent before then.
+	//+optional
+	EtcdCreated *bool `json:"etcdCreated,omitempty"`
+
+	// ControlPlaneCreated is true once the ControlPlane object of the cluster has existed. It is absent before then.
+	//+optional
+	ControlPlaneCreated *bool `json:"controlPlaneCreated,omitempty"`
+}
+
+// The types of the conditions of a cluster (CLUSTER-071, CLUSTER-072, CLUSTER-102).
+const (
+	// ClusterConditionTypeAvailable is True while the API server of the cluster answers.
+	ClusterConditionTypeAvailable = "Available"
+	// ClusterConditionTypeReady is True while the cluster is as the Cluster object describes it and can run
+	// workloads.
+	ClusterConditionTypeReady = "Ready"
+	// ClusterConditionTypeNameConflict is True while an object with an expected name exists and is not owned by the
+	// Cluster object.
+	ClusterConditionTypeNameConflict = "NameConflict"
+)
+
+// The reasons of the conditions of a cluster (CLUSTER-071, CLUSTER-072, CLUSTER-102).
+const (
+	// ClusterReasonDeleting is the reason of Available and Ready while the Cluster object is being deleted.
+	ClusterReasonDeleting = "Deleting"
+	// ClusterReasonEtcdLost is the reason of Available and Ready while the Etcd object is lost.
+	ClusterReasonEtcdLost = "EtcdLost"
+	// ClusterReasonControlPlaneLost is the reason of Available and Ready while the ControlPlane object is lost.
+	ClusterReasonControlPlaneLost = "ControlPlaneLost"
+	// ClusterReasonControlPlaneAvailable is the reason of Available when it is True.
+	ClusterReasonControlPlaneAvailable = "ControlPlaneAvailable"
+	// ClusterReasonControlPlaneNotAvailable is the reason of Available and Ready while the condition Available of the
+	// ControlPlane object is not true.
+	ClusterReasonControlPlaneNotAvailable = "ControlPlaneNotAvailable"
+	// ClusterReasonEtcdNotReady is the reason of Ready while the condition Ready of the Etcd object is not true and
+	// current.
+	ClusterReasonEtcdNotReady = "EtcdNotReady"
+	// ClusterReasonAddonsNotReady is the reason of Ready while the condition AddonsReady of the ControlPlane object is
+	// not true and current.
+	ClusterReasonAddonsNotReady = "AddonsNotReady"
+	// ClusterReasonTunnelNotReady is the reason of Ready while the condition TunnelReady of the ControlPlane object is
+	// not true and current.
+	ClusterReasonTunnelNotReady = "TunnelNotReady"
+	// ClusterReasonNodePoolNotReady is the reason of Ready while a declared node pool is missing or not ready.
+	ClusterReasonNodePoolNotReady = "NodePoolNotReady"
+	// ClusterReasonNodePoolBeingRemoved is the reason of Ready while a node pool that is no longer declared exists.
+	ClusterReasonNodePoolBeingRemoved = "NodePoolBeingRemoved"
+	// ClusterReasonNoNodes is the reason of Ready while the workload cluster has no node.
+	ClusterReasonNoNodes = "NoNodes"
+	// ClusterReasonClusterReady is the reason of Ready when it is True.
+	ClusterReasonClusterReady = "ClusterReady"
+	// ClusterReasonObjectNotOwned is the reason of NameConflict when it is True.
+	ClusterReasonObjectNotOwned = "ObjectNotOwned"
+	// ClusterReasonNoConflict is the reason of NameConflict when it is False.
+	ClusterReasonNoConflict = "NoConflict"
+)
+
+// The reasons of the events of a cluster (CLUSTER-063, CLUSTER-102).
+const (
+	// ClusterEventReasonEtcdLost is the reason of the event that is recorded when the Etcd object becomes lost.
+	ClusterEventReasonEtcdLost = "EtcdLost"
+	// ClusterEventReasonControlPlaneLost is the reason of the event that is recorded when the ControlPlane object
+	// becomes lost.
+	ClusterEventReasonControlPlaneLost = "ControlPlaneLost"
+	// ClusterEventReasonNameConflict is the reason of the event that is recorded when an object with an expected name
+	// is found that the Cluster object does not own.
+	ClusterEventReasonNameConflict = "NameConflict"
+)
+
+//+kubebuilder:object:root=true
+//+kubebuilder:subresource:status
+//+kubebuilder:ac:generate=true
+//+kubebuilder:validation:XValidation:rule="has(self.spec)",message="spec.version, spec.network, and spec.etcd must be set"
+//+kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 53",message="the name of a Cluster must be at most 53 characters long"
+//+kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="the name of a Cluster must consist of lower-case letters, digits, and hyphens only, begin with a letter, and end with a letter or a digit"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(self.spec.nodePools) || self.spec.nodePools.all(p, self.metadata.name.size() + p.name.size() < 40)",messageExpression="'the name of the NodePool object of the node pool %s, <cluster>-<pool>, would be longer than 40 characters'.format([self.spec.nodePools.filter(p, self.metadata.name.size() + p.name.size() >= 40)[0].name])",fieldPath=".spec.nodePools"
+//+kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
+//+kubebuilder:printcolumn:name="Available",type=string,JSONPath=`.status.conditions[?(@.type=="Available")].status`
+//+kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+//+kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+
+// Cluster is the Schema for the clusters API. It describes a whole Kubernetes cluster: its etcd cluster, its control
+// plane, and its node pools.
+type Cluster struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   ClusterSpec   `json:"spec,omitempty"`
+	Status ClusterStatus `json:"status,omitempty"`
+}
+
+//+kubebuilder:object:root=true
+
+// ClusterList contains a list of Cluster
+type ClusterList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Cluster `json:"items"`
+}
+
+func init() {
+	register(&Cluster{}, &ClusterList{})
+}

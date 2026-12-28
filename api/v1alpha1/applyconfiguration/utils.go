@@ -43,6 +43,22 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.APIEndpointApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("BootImage"):
 		return &apiv1alpha1.BootImageApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("Cluster"):
+		return &apiv1alpha1.ClusterApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ClusterControlPlaneSpec"):
+		return &apiv1alpha1.ClusterControlPlaneSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ClusterEtcdSpec"):
+		return &apiv1alpha1.ClusterEtcdSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ClusterInitializationStatus"):
+		return &apiv1alpha1.ClusterInitializationStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ClusterNetworkSpec"):
+		return &apiv1alpha1.ClusterNetworkSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ClusterNodePoolSpec"):
+		return &apiv1alpha1.ClusterNodePoolSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ClusterSpec"):
+		return &apiv1alpha1.ClusterSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ClusterStatus"):
+		return &apiv1alpha1.ClusterStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ContainerDiskSource"):
 		return &apiv1alpha1.ContainerDiskSourceApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlane"):
