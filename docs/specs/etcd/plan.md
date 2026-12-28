@@ -464,8 +464,10 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
     member does not accept, a closed connection, an unreachable member, or the answer of `/health`) and writes a fixed
     sentence for it. The full error stays in the log of the operator. A failure that fits none of the causes is
     written as a request that failed, without the error. The interval of the probes, their timeouts, the reasons, and
-    when a member counts as ready do not change. The condition `Ready` of the `Etcd` kind keeps its empty message for a
-    failed health check: the decision is about members.
+    when a member counts as ready do not change. On the same day, the owner decided that the condition `Ready` of the
+    `Etcd` kind names the cause too (ETCD-041). Its message is made the same way, after the name of the cluster
+    Service, and says that the certificates of the cluster are not prepared yet when the operator has no client
+    certificate to make the health check with.
 76. **An election that the replacement did not cause may fail requests of the client of ETCD-195, and of CP-024.**
     Decided by the owner on 2026-12-28 for issue #637, option 2 of the analysis there. etcd had no leader for about
     six seconds in a run of the end-to-end test, most likely because the runner stalled, and one request failed;
@@ -1526,7 +1528,7 @@ writing the status of the objects the operator creates.
 | ETCD-031 | end-to-end | Connects from a Pod. |
 | ETCD-034 | envtest | Two objects with one name in two namespaces. |
 | ETCD-035 | envtest | Makes a member ready and waits for its ready endpoint, then removes the IPv4 address from the status of the fake VirtualMachineInstance and checks that the endpoint goes, then puts the address back, and then a different one, and checks that the endpoint is listed with it within 30 seconds. Between the steps it checks that the `Etcd` object and the `EtcdNode` have not changed, so that only the watch of the VirtualMachineInstance can explain the update. Written first, the test fails before the change. |
-| ETCD-040 to ETCD-048 | envtest | The fake etcd client decides what the probes see. The time limits are checked with the real intervals. |
+| ETCD-040 to ETCD-048 | envtest | The fake etcd client decides what the probes see. The time limits are checked with the real intervals. The message of `Ready` (ETCD-041) is checked by the unit tests of the prober of the `Etcd` kind, on every path that makes it `False`, with a second check for the same cause that changes nothing. |
 | ETCD-049 | envtest | The fake etcd client records the deadline of each request for the member list, and the suite records the errors that the operator logs. |
 | ETCD-050 to ETCD-052 | envtest and end-to-end | envtest checks the order of calls. End-to-end checks the member list. |
 | ETCD-053 | envtest and end-to-end | End-to-end stops a virtual machine and scales down. |
