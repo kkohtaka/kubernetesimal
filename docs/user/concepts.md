@@ -1,0 +1,244 @@
+# Concepts
+
+Kubernetesimal is a Kubernetes operator that builds Kubernetes clusters on top of Kubernetes. It runs the parts of a
+new cluster as [KubeVirt](https://kubevirt.io) virtual machines and as Pods in the cluster where it is installed. This
+page explains the parts and how they fit together. It does not tell you how to install the operator or how to
+create a cluster step by step.
+
+> **Which version this page describes.** This page describes the operator as it is on the `main` branch. The latest
+> release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has only the `Etcd` kind.
+> `ControlPlane` and `NodePool` are not released yet; to try them, build the operator from a checkout as the
+> [README](../../README.md#try-a-control-plane) shows. Where v0.1.0 differs in a way that matters, this page says so.
+
+## Two clusters
+
+Two Kubernetes clusters take part, and this documentation keeps their names apart:
+
+- The **management cluster** is the cluster where you install the operator and KubeVirt. You create the objects of
+  the operator here, with your usual `kubectl` and kubeconfig. The virtual machines and the Pods of the new cluster
+  run here too.
+- The **workload cluster** is the new cluster that the operator builds. It has its own API server, its own nodes, and
+  its own kubeconfig. Your applications run here.
+
+The workload cluster does not run on separate hardware. Everything it is made of runs inside the management cluster:
+its etcd members and its nodes as virtual machines, and its API server, controller manager, and scheduler as Pods.
+
+## Three layers
+
+You describe a workload cluster with objects of three kinds in the management cluster. Each kind is one layer, and
+each layer builds on the one below it.
+
+```text
+NodePool  ──controlPlaneRef──▶  ControlPlane  ──etcdRef──▶  Etcd
+(worker nodes)                  (API server, controller       (the etcd cluster that
+                                 manager, scheduler)            stores the cluster state)
+```
+
+All three are in the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`. An object names the layer below it
+by name, and both must be in the same namespace.
+
+### etcd: the `Etcd` kind
+
+An `Etcd` object describes an etcd cluster: the etcd version, the number of members, and the image that the members
+boot from. The operator creates one virtual machine for each member, sets up etcd in it over SSH, and keeps the
+cluster at the size and version you asked for. When you change the version or the image, the operator replaces the
+members one at a time, adding a new member before it removes an old one, so the cluster keeps its data.
+
+The operator also creates what clients need to reach etcd: a certificate authority, a client certificate, and a
+Service with the name of the `Etcd` object. With `spec.dataDisk`, each member keeps its data on a
+PersistentVolumeClaim of its own, so that a member whose virtual machine is gone comes back with its data.
+
+An etcd cluster is useful on its own, and you can use one without a control plane.
+
+### The control plane: the `ControlPlane` kind
+
+A `ControlPlane` object describes the control plane of the workload cluster: the Kubernetes version, the number of
+replicas, the `Etcd` object that stores the state of the cluster, and the address ranges of the Services and the
+Pods of the workload cluster. The operator runs kube-apiserver, kube-controller-manager, and kube-scheduler as Pods in
+the management cluster, creates their certificates and keys, and publishes a kubeconfig for administrators in the
+Secret `<name>-kubeconfig`.
+
+The control plane waits until its etcd cluster is ready. The etcd version must be one that the Kubernetes version
+supports. The default version of an `Etcd` object, `3.5.1`, is too old for the Kubernetes version that the operator is
+tested with, `v1.37.0`, so set the etcd version yourself, for example to `3.7.5` as the sample does.
+
+Only one control plane can use an etcd cluster. If two `ControlPlane` objects name the same `Etcd` object, only the
+one that was created first gets an API server.
+
+### Node pools: the `NodePool` kind
+
+A `NodePool` object describes a group of worker nodes of the workload cluster: the `ControlPlane` object whose
+cluster they join, the number of nodes, and the image that they boot from. The operator creates one virtual machine
+for each node, checks the image, and joins the node to the workload cluster with `kubeadm join`. You do not run the
+join yourself.
+
+When you lower the number of nodes, or change the image, the operator drains a node before it removes it: it marks
+the node unschedulable and evicts its Pods, and it respects PodDisruptionBudgets. A change of the image replaces the
+nodes one at a time, a new node before each old one is drained.
+
+A workload cluster can have several node pools, or none. Each `NodePool` object is one group of nodes, independent of
+the others.
+
+### Kinds you do not create
+
+The operator also uses kinds of its own: `EtcdNodeDeployment`, `EtcdNodeSet`, and `EtcdNode` under an `Etcd` object,
+and `WorkerNodeDeployment`, `WorkerNodeSet`, and `WorkerNode` under a `NodePool` object. They work like Deployment,
+ReplicaSet, and Pod. They are how the operator is built, not part of its interface, and they may change. Do not
+create or change them. You may read them to find out what is happening, for example the condition `Ready` of an
+`EtcdNode` says why a member is not ready.
+
+## What runs where
+
+| Part of the workload cluster | Runs as | Where |
+|---|---|---|
+| etcd members | KubeVirt virtual machines, one for each member | Management cluster |
+| kube-apiserver | Pods, one for each replica, with a konnectivity server next to each one | Management cluster |
+| kube-controller-manager | Pods, one for each replica | Management cluster |
+| kube-scheduler | Pods, one for each replica | Management cluster |
+| Worker nodes (kubelet, containerd) | KubeVirt virtual machines, one for each node | Management cluster |
+| kube-proxy, CoreDNS, konnectivity agents | Pods that the operator writes into the workload cluster | On the worker nodes |
+| The network plugin | Whatever you install | On the worker nodes |
+| Your applications | Pods | On the worker nodes |
+
+The control plane runs as Pods because it needs no operating system of its own, starts in seconds, and keeps every
+signing key in Secrets of the management cluster. etcd stays in virtual machines. The reasons are in
+[ADR 0006](../adr/0006-control-plane-as-pods-in-the-management-cluster.md).
+
+When there are two or more replicas of a component, the management cluster places them on different nodes where it
+can, so that the control plane keeps serving when one replica is lost.
+
+Each virtual machine, of an etcd member or of a node, gets 2 GiB of memory and one CPU. The size cannot be set.
+
+## How the parts reach each other
+
+The virtual machines are attached to the Pod network of the management cluster. This is why the network plugin of
+the management cluster must carry KubeVirt's bridge binding (see
+[ADR 0003](../adr/0003-end-to-end-tests-on-hosted-runners.md)).
+
+- **The API server reaches etcd** through the Service of the `Etcd` object, with a client certificate of its own.
+- **The nodes reach the API server** through the Service `<name>-apiserver` of the control plane. It is a `ClusterIP`
+  Service: it is reachable from inside the management cluster only. The administrator's kubeconfig points at it, so
+  from outside the management cluster you need a way in, such as `kubectl port-forward`. Reaching the API server from
+  outside the management cluster is planned for a later milestone (M7 of the [roadmap](../roadmap.md)).
+- **The API server reaches the workload cluster** through a tunnel, [konnectivity](https://kubernetes.io/docs/tasks/extend-kubernetes/setup-konnectivity/).
+  The API server runs in the management cluster, not on a node of the workload cluster, so it cannot reach the Pods,
+  the Services, and the kubelets of the workload cluster directly. A konnectivity agent on each node connects to the
+  konnectivity servers next to the API server, and every connection of the API server into the workload cluster goes
+  through it. `kubectl logs`, `kubectl exec`, `kubectl port-forward`, webhooks, and aggregated API servers of the
+  workload cluster need the tunnel.
+- **The operator reaches the virtual machines** over SSH, to set up etcd in a member and to check and join a node.
+
+## What the operator installs in the workload cluster, and what you install
+
+Once the API server answers, the operator writes these into the workload cluster:
+
+- what `kubeadm join` needs, so that nodes can join;
+- kube-proxy, at the Kubernetes version of the control plane;
+- CoreDNS, as cluster DNS;
+- the konnectivity agents.
+
+Their versions and settings are fixed by the release of the operator. If you change or delete them, the operator
+writes them again within about a minute.
+
+**You install the network plugin.** The operator does not install one. Until a network plugin runs in the workload
+cluster, nodes join but do not become ready, CoreDNS is not ready, and Pods other than those on the network of the
+node do not run. The operator is tested with [flannel](https://github.com/flannel-io/flannel) `v0.29.0`, with the
+backend `vxlan` and its network set to the Pod range of the control plane (`spec.podCIDR`). flannel's backend
+`host-gw` does not work on the network of the virtual machines. Install the plugin with the administrator's
+kubeconfig, as you would on any cluster. The [README](../../README.md#try-a-control-plane) shows how.
+
+## Boot images
+
+The virtual machines boot from a disk image that you name in the object: `spec.bootImage` of an `Etcd` object and of
+a `NodePool` object. The operator does not build the image and does not install software into it, apart from etcd in
+an etcd member when the image does not contain it. It relies on the image to bring what it needs.
+
+### How you name an image
+
+An image is one of two kinds of source:
+
+- a **containerDisk**: a container image that holds the disk image, in the layout that KubeVirt expects, named by
+  digest (`...@sha256:...`). A reference by tag alone is rejected. The nodes of the management cluster pull it with
+  the credentials that they have; you cannot set a pull Secret.
+- a **PersistentVolumeClaim** in the namespace of the object, which holds the disk image. Each virtual machine boots
+  from a copy, so the operator never writes to the claim, and several virtual machines use it at the same time.
+
+Images do not change after they are published. To give the virtual machines a new image, name a new image: a new
+digest, or a new claim with a new name. The operator then replaces the members or the nodes one at a time. If you
+overwrite the contents of a claim in place, the operator does not notice, and new virtual machines boot the new
+contents next to old ones that run the old contents.
+
+> **v0.1.0:** an `Etcd` object of v0.1.0 has no `spec.bootImage`. It names a PersistentVolumeClaim with
+> `spec.imagePersistentVolumeClaimRef`, which the `main` branch still accepts as an alternative. v0.1.0 also creates no
+> login user of its own: it logs in as the default user `fedora` of the image, such as a Fedora Cloud image.
+
+### What every image needs
+
+The exact lists are in the specifications. In short, an image of either kind:
+
+- boots on `amd64` as a KubeVirt virtual machine with virtio disks, and runs systemd;
+- runs cloud-init with the NoCloud data source. The operator gives each virtual machine a cloud-config through it;
+- has an SSH server that supports Ed25519 host keys and accepts connections only after cloud-init has installed the
+  host keys that the operator generated;
+- has `sudo` and `bash`.
+
+The operator creates its own login user, `kubernetesimal`, through cloud-init, and logs in over SSH as that user
+only. The image must not already have a user with that name. The operator accepts a virtual machine only when its SSH
+server presents the host key that the operator generated for it.
+
+### Images of etcd members
+
+On top of the list above, an image of an etcd member needs a few standard tools, such as `base64`, `install`,
+`mktemp`, and `mv`. Unless the image already contains etcd of the version that the `Etcd` object asks for, the
+virtual machine downloads etcd from the releases of etcd on GitHub and checks it against a checksum that the operator
+knows, so it also needs `curl`, `tar`, and `sha256sum`, and access to GitHub. With `spec.dataDisk`, it needs the tools
+to format and mount an ext4 file system. It needs no container runtime.
+
+The reference image, which the samples and the tests of this project use, is Ubuntu 26.04 LTS from the containerDisk
+`quay.io/containerdisks/ubuntu:26.04` of the KubeVirt project, pinned by digest. A Fedora image is tested every week
+too. Any other image works if it meets the
+[requirements on an image](../specs/etcd/spec.md#requirements-on-an-image).
+
+### Images of nodes
+
+An image of a node is a complete Kubernetes node that has not joined a cluster yet. On top of the list above, it
+needs cgroup v2, swap off, the kernel modules and settings that Kubernetes networking needs, containerd, `crictl`, and
+a kubelet and kubeadm of exactly the Kubernetes version of the control plane, the same patch version included. A node
+downloads nothing to start and join.
+
+Before a node joins, the operator checks a part of this in the virtual machine: cgroup v2, that containerd answers,
+and the versions of the kubelet and kubeadm. A node that fails the check does not join and is kept so that you can
+look into it, and the condition `BootImageUpToDate` of the `NodePool` object names what failed. The check does not
+cover everything, so an image that passes it can still fail later.
+
+This repository builds a node image every week, signs it, and publishes it as a containerDisk to
+`ghcr.io/kkohtaka/kubernetesimal/node-image`, with a tag of the form `<Kubernetes version>-<build date>`. The
+[sample node pool](../../config/samples/kubernetesimal_v1alpha1_nodepool.yaml) names one by digest. You can build your
+own image if it meets the [contract of a node image](../specs/nodepool/spec.md#the-contract-of-a-node-image). The
+operator never moves a node pool to a newer image by itself: you change `spec.bootImage`.
+
+The decision on images is in [ADR 0009](../adr/0009-os-images-of-the-virtual-machines.md).
+
+## Creating and deleting the layers
+
+Today you create the three objects yourself: an `Etcd` object, a `ControlPlane` object that names it, and a
+`NodePool` object that names the control plane. You can create them at the same time. A control plane waits until
+its etcd cluster is ready, and a node pool creates no nodes until its control plane is available.
+
+Deleting works layer by layer too, and no layer deletes the one below it:
+
+- Deleting a `NodePool` object drains and removes its nodes. If the control plane is not available while the node
+  pool is being deleted, the operator deletes the virtual machines without draining them.
+- Deleting a `ControlPlane` object stops its components and deletes its Service and Secrets. It does not touch the
+  `Etcd` object, and the objects of the workload cluster stay in etcd. A new control plane on the same `Etcd` object
+  serves those objects again, but with new certificate authorities that nothing in them matches. To start from an
+  empty cluster, create a new `Etcd` object.
+- Deleting an `Etcd` object deletes its virtual machines, its Service, and its Secrets, and with them the data of the
+  cluster. Nothing stops you from deleting an `Etcd` object that a control plane still uses.
+
+## Read more
+
+- The specifications say exactly what the operator does, as requirements:
+  [etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md), and
+  [node pools](../specs/nodepool/spec.md). Each one also lists its known limitations.
+- The [roadmap](../roadmap.md) says what comes next.
