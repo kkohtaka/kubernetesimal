@@ -194,14 +194,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 	It("[ETCD-017] [ETCD-019] removes a member through the cluster Service only when the server there presents a "+
 		"certificate of the cluster's authority with the cluster's name", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
-		// The operator replaces the first member of a new cluster once, which is a known limitation. The record
-		// starts after that, so that it holds only what the test makes the operator do.
-		m.Set(func(m *harness.MemberModel) {
-			m.Left = nil
-			m.Removals = 0
-			m.MachinesDeleted = nil
-		})
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		authority := harness.AuthorityOf(ctx, e)
 		cluster := harness.GetClusterAddress(ctx, e)
 		member := m.Members()[0]
@@ -247,10 +240,7 @@ var _ = Describe("Verifying the certificates of etcd members", func() {
 	It("[ETCD-018] [ETCD-019] asks a leader that is removed about the leadership only when it presents a certificate "+
 		"of the cluster's authority with its own name", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		// The spec starts once the operator has replaced the first member (ETCD-065). Before that, the leader can be
-		// the first member, which the operator is about to remove itself, and the requests about the leadership would
-		// not all be the ones that the spec makes the operator send.
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		authority := harness.AuthorityOf(ctx, e)
 
 		// removeLeader makes the leader present a certificate, deletes its EtcdNode, and waits until the member has

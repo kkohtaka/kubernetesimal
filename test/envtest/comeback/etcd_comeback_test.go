@@ -169,7 +169,7 @@ func cameBack(
 }
 
 // buildCluster builds a cluster of replicas members, with a data disk each when withDisk is true, and returns it with
-// its model once every member is ready and the first member has been replaced.
+// its model once every member is ready.
 func buildCluster(
 	ctx context.Context,
 	namespace string,
@@ -181,8 +181,32 @@ func buildCluster(
 		changes = append(changes, harness.WithDataDisk(diskSize, ""))
 	}
 	e, m := harness.NewEtcdWithModel(ctx, namespace, changes...)
-	m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, int(replicas), version))
+	m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, int(replicas), version))
 	return e, m
+}
+
+// firstMemberOf returns the name of the first member of the cluster of a model: the member whose EtcdNode is marked as
+// the first one, which started the cluster.
+func firstMemberOf(ctx context.Context, m *harness.MemberModel) string {
+	var first []string
+	for _, node := range harness.ListEtcdNodes(ctx, m.Namespace) {
+		if node.Spec.AsFirstNode {
+			first = append(first, node.Name)
+		}
+	}
+	ExpectWithOffset(1, first).To(HaveLen(1), "the cluster has not exactly one first member")
+	ExpectWithOffset(1, m.MemberOf(first[0])).To(Succeed())
+	return first[0]
+}
+
+// noNewCluster expects that no setup script of a list starts etcd as a new cluster.
+func noNewCluster(calls []harness.CommandCall) {
+	for _, call := range calls {
+		config, _, err := harness.ParseSetup(call.Stdin)
+		ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		ExpectWithOffset(1, config.InitialClusterState).NotTo(Equal("new"),
+			"a setup script at %s starts etcd as a new cluster", call.At)
+	}
 }
 
 // notAnswering makes the member of a name not answer a status request at its client URL, as a member whose etcd does
@@ -612,5 +636,46 @@ var _ = Describe("Members whose virtual machines are created again", func() {
 			}
 			return vmi.Status.Phase, nil
 		}, quietFor, harness.Interval).Should(Equal(kubevirtv1.Failed))
+	})
+	It("[ETCD-155] sets the first member of a settled cluster with a data disk up again with its data, and starts no "+
+		"new cluster, when its virtual machine is created again", func() {
+		e, m := buildCluster(ctx, namespace, 3, true)
+		first := firstMemberOf(ctx, m)
+		ids, added, left := m.IDs(), m.Added(), m.LeftMembers()
+		before := len(setups(m, first))
+
+		By("deleting the virtual machine of the first member " + first)
+		old, _ := deleteMachine(ctx, m, first)
+		m.Drive(harness.AnyMember, cameBack(ctx, m, e, first, old, 3))
+
+		calls := setups(m, first)[before:]
+		Expect(calls).NotTo(BeEmpty(), "the first member was not set up again")
+		for _, call := range calls {
+			Expect(expectsData(call)).To(BeTrue(), "the setup of the first member that comes back does not expect data")
+		}
+		noNewCluster(calls)
+		Expect(m.IDs()).To(Equal(ids))
+		Expect(m.Added()).To(Equal(added))
+		Expect(m.LeftMembers()).To(Equal(left))
+		Expect(m.SecondClusters()).To(BeEmpty())
+		Expect(m.RecordedViolations()).To(BeEmpty())
+	})
+
+	It("[ETCD-155] runs no setup script for the first member of a settled cluster without a data disk, and starts no "+
+		"new cluster, when its virtual machine is created again", func() {
+		_, m := buildCluster(ctx, namespace, 3, false)
+		first := firstMemberOf(ctx, m)
+		before := len(setups(m, first))
+
+		By("deleting the virtual machine of the first member " + first)
+		notAnswering(first)
+		old, _ := deleteMachine(ctx, m, first)
+		Eventually(newMachine(ctx, namespace, first, old), harness.Timeout, harness.Interval).ShouldNot(BeNil())
+
+		Consistently(func() []harness.CommandCall { return setups(m, first)[before:] }, quietFor, harness.Interval).
+			Should(BeEmpty(), "the operator ran a setup script on the new machine of the first member")
+		Expect(m.SecondClusters()).To(BeEmpty())
+		Expect(m.MemberOf(first)).To(Succeed())
+		Expect(m.RecordedViolations()).To(BeEmpty())
 	})
 })

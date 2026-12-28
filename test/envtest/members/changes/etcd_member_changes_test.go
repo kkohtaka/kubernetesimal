@@ -287,12 +287,7 @@ var _ = Describe("An etcd cluster whose members change", func() {
 				// The cluster answers through its Service and lists every member that the operator runs, but no
 				// member is ready yet. Both conditions become True, and the operator then probes the cluster only
 				// every three minutes, so that nothing but the member can change the status in the next step.
-				//
-				// The cluster has been ready, so the operator starts to replace the first member with one built from
-				// the normal template. It does not remove the first member while no other member is ready, and adds
-				// the new one only once the first one is ready, so nothing changes until the first member becomes
-				// ready. The new member never answers as healthy, so the first member stays, and the status shows
-				// exactly one ready member, however far the replacement gets.
+				// The cluster has been ready, and has the one member of its specification, which the operator keeps.
 				members := &harness.FakeMembers{
 					ClusterAddress: harness.GetClusterAddress(ctx, e),
 					ClusterHealthy: true,
@@ -336,11 +331,8 @@ var _ = Describe("An etcd cluster whose members change", func() {
 			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()))
 
-			// The cluster answers through its Service once, with no member ready, so that it has been ready. The
-			// operator then starts to replace the first member with one built from the normal template. It does not
-			// remove the first member while no other member is ready, and adds the new one only once the first one
-			// is ready. The new member never answers as healthy, so the first member stays, and the status shows
-			// exactly one ready member once the first one is ready, however far the replacement gets.
+			// The cluster answers through its Service once, with no member ready, so that it has been ready. It has the
+			// one member of its specification, which the operator keeps.
 			members := &harness.FakeMembers{ClusterAddress: harness.GetClusterAddress(ctx, e), ClusterHealthy: true}
 			members.Answer()
 			Eventually(

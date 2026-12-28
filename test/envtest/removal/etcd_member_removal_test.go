@@ -64,15 +64,8 @@ var _ = Describe("Removing a member of an etcd cluster", func() {
 	// ETCD-052.
 	buildModel := func() (*kubernetesimalv1alpha1.Etcd, *harness.MemberModel) {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
-		// The operator replaces the first member of a new cluster once, which is a known limitation. The record
-		// starts after that, so that it holds only what the test makes the operator do.
-		m.Set(func(m *harness.MemberModel) {
-			m.LeaveBeforeMachineGoes = true
-			m.Left = nil
-			m.Removals = 0
-			m.MachinesDeleted = nil
-		})
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
+		m.Set(func(m *harness.MemberModel) { m.LeaveBeforeMachineGoes = true })
 		return e, m
 	}
 

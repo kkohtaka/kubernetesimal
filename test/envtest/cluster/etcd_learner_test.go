@@ -112,7 +112,7 @@ var _ = Describe("Joining an etcd cluster", func() {
 		"before its etcd starts, then promotes it", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
 		m.Set(func(m *harness.MemberModel) { m.NoChangeWhileLearner = true })
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		Expect(m.RecordedViolations()).To(BeEmpty())
 
 		var first []string
@@ -149,7 +149,7 @@ var _ = Describe("Joining an etcd cluster", func() {
 
 	It("[ETCD-151] does not count a learner as ready until it is promoted", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		m.Set(func(m *harness.MemberModel) { m.RefuseLaggingPromotions = 1 << 20 })
 
 		harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
@@ -195,7 +195,7 @@ var _ = Describe("Joining an etcd cluster", func() {
 	It("[ETCD-152] tries again within ten seconds when etcd refuses to add, promote, or remove a member for now, "+
 		"and logs no error", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		start := time.Now()
 		cluster := harness.GetClusterAddress(ctx, e)
 
@@ -227,7 +227,7 @@ var _ = Describe("Joining an etcd cluster", func() {
 	It("[ETCD-153] takes a learner whose etcd has not started out of the member list before its virtual machine is "+
 		"deleted, so that the next member can join", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		m.Set(func(m *harness.MemberModel) {
 			m.SetupFails = true
 			m.LeaveBeforeMachineGoes = true
@@ -269,7 +269,7 @@ var _ = Describe("Joining an etcd cluster", func() {
 		"which joins the cluster of that member", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
 		m.Set(func(m *harness.MemberModel) { m.NoChangeWhileLearner = true })
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		members := m.Members()
 		Expect(members).To(HaveLen(1))
 		setUp := members[0]

@@ -256,8 +256,7 @@ var _ = Describe("The operator in envtest", func() {
 			memberURL := fmt.Sprintf("https://%s", memberAddress)
 			cluster := clusterAddress(e)
 
-			// The member answers first, and the cluster only when the member is ready. Once the cluster has been
-			// ready, the operator adds a second EtcdNode, and the member list below would no longer match.
+			// The member answers first, and the cluster only when the member is ready.
 			harness.EtcdCluster.AnswerHealth(func(address string) (bool, error) {
 				return address == memberAddress, nil
 			})

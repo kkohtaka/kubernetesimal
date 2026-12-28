@@ -55,7 +55,7 @@ func withDataDisks(
 	size string,
 	old []string,
 ) func() error {
-	settled := harness.SettledWithoutFirstMember(ctx, m, e, replicas, "3.5.1")
+	settled := harness.SettledAt(ctx, m, e, replicas, "3.5.1")
 	return func() error {
 		for _, name := range m.Members() {
 			for _, o := range old {
@@ -223,7 +223,7 @@ var _ = Describe("The data disks of an etcd cluster", func() {
 	It("[ETCD-181] keeps the EtcdNodeSets and the virtual machines of a cluster without spec.dataDisk when the "+
 		"operator starts again, and runs no command", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		before, err := readClusterState(ctx, e)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(before.UIDs).To(HaveLen(6))

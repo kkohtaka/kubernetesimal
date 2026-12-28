@@ -563,12 +563,11 @@ var _ = Describe("The certificates of a member and setting it up", func() {
 	It("[ETCD-145] keeps one entry for a member and does not restart its etcd when it sets the member up again",
 		func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace)
-			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
+			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 
 			// The operator cannot record that the next member is set up, once.
-			// The members that are already there write that they are set up too, as the first member does when it
-			// writes its status once its finalizer is gone, and that write can come after the wait above. Only a
-			// member that is not set up yet can be the one whose write fails.
+			// The members that are already there may write that they are set up too, and that write can come after
+			// the wait above. Only a member that is not set up yet can be the one whose write fails.
 			known := map[string]bool{}
 			for _, member := range m.CalledMembers() {
 				known[member] = true

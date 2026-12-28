@@ -145,11 +145,7 @@ var _ = Describe("Restarting the operator", func() {
 		// show as members of another version.
 		const version = "3.5.4"
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithVersion(version))
-		// The first member is replaced once after the cluster becomes ready for the first time, which is a known
-		// limitation and not caused by a restart. The test restarts the operator after that replacement, once it is
-		// complete: the EtcdNode of the first member goes away only after its virtual machine has, and the status can
-		// show three ready members before that, since it may take a moment to show the fourth (ETCD-047).
-		settled := harness.SettledWithoutFirstMember(ctx, m, e, 3, version)
+		settled := harness.SettledAt(ctx, m, e, 3, version)
 		var objects map[string]types.UID
 		m.Drive(harness.AnyMember, func() error {
 			if err := settled(); err != nil {

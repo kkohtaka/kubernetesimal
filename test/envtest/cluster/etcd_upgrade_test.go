@@ -160,7 +160,7 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 		"runs no command in them while their certificates are not due, and runs none when the Etcd object is deleted",
 		func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 			members := m.Members()
 			before, err := uidsOf(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred())
@@ -219,7 +219,7 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 	It("[ETCD-161] sets up an etcdadm member that was not set up at the upgrade as a new member, and makes it ready",
 		func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(2))
-			m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 2, "3.5.1"))
+			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 			setUp := m.Members()
 
 			By("adding a member whose virtual machine does not run yet")
@@ -260,7 +260,7 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 	It("[ETCD-162] [ETCD-163] [ETCD-154] sets up the members that it adds to a cluster of etcdadm members as new "+
 		"members, and removes the etcdadm members without running a command in them", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		etcdadmMembers := m.Members()
 		counts := upgradeFromEtcdadm(ctx, namespace, m)
 
@@ -323,7 +323,7 @@ var _ = Describe("Removing etcd members", func() {
 	It("[ETCD-154] runs no command in the virtual machine of a member that is removed, or of any member when the "+
 		"Etcd object is deleted", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 3, "3.5.1"))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		counts := commandCounts(m)
 
 		By("decreasing spec.replicas")

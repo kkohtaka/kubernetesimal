@@ -143,11 +143,8 @@ var _ = Describe("The rollout of the members of an etcd cluster", func() {
 		namespace := harness.NewNamespace(ctx)
 		e, m := harness.NewEtcdWithModel(ctx, namespace)
 
-		// The first member is replaced right after the cluster becomes ready for the first time, which leaves the
-		// EtcdNodeSet of the first member behind. Two changes of the version leave two more.
-		Eventually(m.Members, harness.Timeout, harness.Interval).Should(HaveLen(1))
-		first := m.Members()[0]
-		m.Drive(harness.AnyMember, harness.HasLeft(m, first, harness.SettledAt(ctx, m, e, 1, "3.5.1")))
+		// Each of two changes of the version leaves the EtcdNodeSet of the members it replaced behind.
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		harness.ChangeEtcd(ctx, e, harness.WithVersion("3.5.6"))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.6"))
 		Eventually(listEtcdNodeSets(ctx, namespace), harness.Timeout, harness.Interval).Should(HaveLen(2))

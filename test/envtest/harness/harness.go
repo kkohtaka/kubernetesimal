@@ -126,8 +126,8 @@ func WaitForNode(ctx context.Context, namespace string) (*kubernetesimalv1alpha1
 	return node, service.Spec.ClusterIP
 }
 
-// NodeStatus reads the status of one EtcdNode. It asks for the node by name, because the operator adds a second
-// EtcdNode to a cluster once the cluster has been ready.
+// NodeStatus reads the status of one EtcdNode. It asks for the node by name, because a cluster can have more than one
+// EtcdNode.
 func NodeStatus(
 	ctx context.Context,
 	node *kubernetesimalv1alpha1.EtcdNode,

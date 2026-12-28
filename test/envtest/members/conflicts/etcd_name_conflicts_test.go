@@ -714,10 +714,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 	It("[ETCD-102] adds, removes, and replaces no members of a cluster that runs while an object of the Etcd object "+
 		"is not owned", func() {
 		e, model := harness.NewEtcdWithModel(ctx, namespace)
-		// The operator replaces the first member of a new cluster once (ETCD-065), and it can do that after the cluster
-		// has become ready, so the test waits until that is over. The EtcdNode of the first member goes last, after
-		// its virtual machine.
-		model.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, model, e, 1, "3.5.1"))
+		model.Drive(harness.AnyMember, harness.SettledAt(ctx, model, e, 1, "3.5.1"))
 		Expect(model.Members()).To(HaveLen(1))
 		var members []string
 		Eventually(func() ([]string, error) {

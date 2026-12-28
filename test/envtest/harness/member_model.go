@@ -126,6 +126,15 @@ type MemberModel struct {
 	additions []string
 	// SetupFails makes the setup script fail on every machine, without starting etcd.
 	SetupFails bool
+	// SetupFailsAfterStart makes the setup script fail on every machine after it has started etcd, as a script that
+	// fails in a step after the start of etcd does (ETCD-145).
+	SetupFailsAfterStart bool
+	// FirstMemberStartsAgain lets a member whose virtual machine is gone after its etcd had started be set up in the
+	// new virtual machine as a new cluster of one member, without expecting its data, while no other member has
+	// started. That is the exception of ETCD-029 for the first member, whose set-up the operator could not record:
+	// with a data disk etcd finds its data and ignores the configuration, and without one it starts a new cluster of
+	// one member in place of the one that was gone with the earlier machine. Without it, such a set-up is a violation.
+	FirstMemberStartsAgain bool
 	// RefuseAdditions, RefusePromotions, and RefuseRemovals are how many requests to add a learner, to promote one,
 	// and to remove a member the cluster refuses for now before it accepts one, as etcd does with
 	// "etcdserver: unhealthy cluster" while a member has started too recently.
@@ -190,6 +199,17 @@ func NewEtcdWithModel(
 	namespace string,
 	changes ...func(*kubernetesimalv1alpha1.Etcd),
 ) (*kubernetesimalv1alpha1.Etcd, *MemberModel) {
+	return NewEtcdWithPreparedModel(ctx, namespace, nil, changes...)
+}
+
+// NewEtcdWithPreparedModel is NewEtcdWithModel, and lets prepare change the model before the Etcd object is created,
+// so that the change holds for the first script that the operator runs.
+func NewEtcdWithPreparedModel(
+	ctx context.Context,
+	namespace string,
+	prepare func(*MemberModel),
+	changes ...func(*kubernetesimalv1alpha1.Etcd),
+) (*kubernetesimalv1alpha1.Etcd, *MemberModel) {
 	m := &MemberModel{
 		ctx:       ctx,
 		Namespace: namespace,
@@ -204,6 +224,9 @@ func NewEtcdWithModel(
 		stopped:   map[string]bool{},
 
 		FailRotations: map[string]int{},
+	}
+	if prepare != nil {
+		prepare(m)
 	}
 	Machines.Answer(m.Run)
 	EtcdCluster.AnswerHealth(m.health)
@@ -298,12 +321,18 @@ func (m *MemberModel) Run(call CommandCall) error {
 		return nil
 	}
 	m.mu.Lock()
-	fails := m.SetupFails
+	fails, failsAfterStart := m.SetupFails, m.SetupFailsAfterStart
 	m.mu.Unlock()
 	if fails {
 		return errors.New("the setup script failed: the test makes it fail")
 	}
-	return m.setUp(name, call.Stdin)
+	if err := m.setUp(name, call.Stdin); err != nil {
+		return err
+	}
+	if failsAfterStart {
+		return errors.New("the setup script failed after it started etcd: the test makes it fail")
+	}
+	return nil
 }
 
 // ExitError is the error of a command that ran and exited with a status other than zero, as the command runner of the
@@ -346,6 +375,10 @@ func (m *MemberModel) setUp(name string, script []byte) error {
 		// The member comes back in a new virtual machine. Its etcd starts on the data that it had, and ignores the
 		// initial cluster of its configuration, as etcd does with a data directory that holds data.
 		if !parsed.ExpectData {
+			if m.FirstMemberStartsAgain && config.InitialClusterState == "new" && m.onlyStartedLocked(name) {
+				delete(m.stopped, name)
+				return nil
+			}
 			m.violate("%s, which had started, was set up again without expecting its data", name)
 		}
 		if m.NoDataOnDisk {
@@ -392,6 +425,16 @@ func (m *MemberModel) setUp(name string, script []byte) error {
 		m.violate("%s started with the initial cluster state %q", name, config.InitialClusterState)
 	}
 	return nil
+}
+
+// onlyStartedLocked returns whether no member but the one of a name has started.
+func (m *MemberModel) onlyStartedLocked(name string) bool {
+	for other := range m.started {
+		if other != name {
+			return false
+		}
+	}
+	return true
 }
 
 // unhealthy returns the error with which etcd refuses a change of the membership while a member has started too
@@ -1076,40 +1119,6 @@ func CountVirtualMachines(ctx context.Context, namespace string) (int, error) {
 		return 0, err
 	}
 	return len(vmis.Items), nil
-}
-
-// SettledWithoutFirstMember is SettledAt, and also returns an error while the EtcdNode of the first member of the
-// cluster exists.
-//
-// The operator replaces the first member of a new cluster once, which is a known limitation. It can do that after the
-// cluster has reached its size, so a cluster that SettledAt accepts can still be about to add a member and remove the
-// first one. A test that records what the operator does from then on waits with this instead.
-func SettledWithoutFirstMember(
-	ctx context.Context,
-	m *MemberModel,
-	e *kubernetesimalv1alpha1.Etcd,
-	replicas int,
-	version string,
-) func() error {
-	settled := SettledAt(ctx, m, e, replicas, version)
-	return func() error {
-		if err := settled(); err != nil {
-			return err
-		}
-		// The EtcdNode of the first member can outlive its place in the member list and its virtual machine for a
-		// moment, while it is finalized, so every EtcdNode of the namespace counts.
-		var nodes kubernetesimalv1alpha1.EtcdNodeList
-		if err := K8sClient.List(ctx, &nodes, client.InNamespace(m.Namespace)); err != nil {
-			return err
-		}
-		for _, node := range nodes.Items {
-			if node.Spec.AsFirstNode {
-				return fmt.Errorf("%s is the first member, which the operator has not replaced and deleted yet",
-					node.Name)
-			}
-		}
-		return nil
-	}
 }
 
 // SettledAt returns an error until the cluster has the given number of members, all of them ready and of the given
