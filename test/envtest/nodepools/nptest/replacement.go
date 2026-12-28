@@ -236,7 +236,9 @@ func RunImages(
 
 // RolloutWatch watches the nodes of a NodePool object while a spec runs, and records each time it saw more nodes
 // than the desired number plus one, or fewer ready nodes than a minimum. The nodes that are counted are the ones that
-// exist and are not being removed, as the number of nodes of the specification counts them.
+// exist and are not being removed, as the number of nodes of the specification counts them. Each sample compares the
+// nodes with the desired number of the same moment: a sample during which the specification changed is dropped,
+// because its nodes may already follow a desired number that it did not read.
 type RolloutWatch struct {
 	mu         sync.Mutex
 	violations []string
@@ -300,6 +302,13 @@ func (w *RolloutWatch) sample(ctx context.Context, pool *kubernetesimalv1alpha1.
 	}
 	nodes, err := PoolNodes(ctx, pool)()
 	if err != nil {
+		return
+	}
+	// The pool is read again after its nodes: if spec.replicas changed in between, the operator may have created nodes
+	// for the new number before they were listed, and they cannot be compared with the number read first. The next
+	// sample reads both again.
+	again, err := GetPool(ctx, pool)()
+	if err != nil || again.Generation != current.Generation {
 		return
 	}
 	counted, ready := 0, 0
