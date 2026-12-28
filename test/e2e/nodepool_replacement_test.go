@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,8 @@ const (
 	// agentChangeTimeout is how long the agents of the tunnel may take to become not ready once no konnectivity
 	// server runs.
 	agentChangeTimeout = 2 * time.Minute
+	// oneServerFor is how long the agents are asked for /readyz while one konnectivity server runs.
+	oneServerFor = 30 * time.Second
 	// markerFile is the file that the test writes on the boot disk of a node, for NP-012.
 	markerFile = "/var/lib/kubernetesimal-e2e-marker"
 )
@@ -394,36 +397,7 @@ func verifyClaimBoot(t *testing.T, s *nodePoolSuite) {
 	}
 	joined := workloadNodes(t, s.admin)
 	for _, m := range nodes {
-		var vmi claimBootVolume
-		raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstance", m.Name, "-o", "json"))
-		if err := json.Unmarshal([]byte(raw), &vmi); err != nil {
-			t.Fatalf("the virtual machine %s cannot be read: %v", m.Name, err)
-		}
-		if vmi.Status.Phase != "Running" || m.Deleting {
-			t.Errorf("the virtual machine %s is %s (being deleted: %v), not running", m.Name, vmi.Status.Phase,
-				m.Deleting)
-		}
-		var boot []string
-		for _, v := range vmi.Spec.Volumes {
-			if v.ContainerDisk != nil || v.PersistentVolumeClaim != nil || v.DataVolume != nil {
-				t.Errorf("the virtual machine %s has the volume %s of a containerDisk or a claim that is not "+
-					"ephemeral", m.Name, v.Name)
-			}
-			if v.Ephemeral == nil {
-				continue
-			}
-			boot = append(boot, v.Name)
-			if claim := v.Ephemeral.PersistentVolumeClaim; claim == nil || claim.ClaimName != nodeImageClaim ||
-				!claim.ReadOnly {
-				t.Errorf("the ephemeral volume %s of the virtual machine %s is %+v, not a read-only copy of %s",
-					v.Name, m.Name, claim, nodeImageClaim)
-			}
-		}
-		if len(boot) != 1 {
-			t.Errorf("the virtual machine %s has %d ephemeral volumes %v, not one", m.Name, len(boot), boot)
-		} else if d := vmi.Spec.Domain.Devices.Disks; len(d) == 0 || d[0].Name != boot[0] {
-			t.Errorf("the first disk of the virtual machine %s is not the ephemeral volume %s", m.Name, boot[0])
-		}
+		verifyBootsFromClaim(t, m)
 		if !joined[m.Name].ready() {
 			t.Errorf("the Node object %s is not ready", m.Name)
 		}
@@ -434,11 +408,48 @@ func verifyClaimBoot(t *testing.T, s *nodePoolSuite) {
 	}
 }
 
+// verifyBootsFromClaim verifies that the virtual machine of a node runs, and boots from an ephemeral volume of
+// nodeImageClaim, a copy on write of the claim that KubeVirt attaches read-only, as its first and only boot disk, with
+// no other volume of a claim or a containerDisk.
+func verifyBootsFromClaim(t *testing.T, m machine) {
+	t.Helper()
+	var vmi claimBootVolume
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstance", m.Name, "-o", "json"))
+	if err := json.Unmarshal([]byte(raw), &vmi); err != nil {
+		t.Fatalf("the virtual machine %s cannot be read: %v", m.Name, err)
+	}
+	if vmi.Status.Phase != "Running" || m.Deleting {
+		t.Errorf("the virtual machine %s is %s (being deleted: %v), not running", m.Name, vmi.Status.Phase,
+			m.Deleting)
+	}
+	var boot []string
+	for _, v := range vmi.Spec.Volumes {
+		if v.ContainerDisk != nil || v.PersistentVolumeClaim != nil || v.DataVolume != nil {
+			t.Errorf("the virtual machine %s has the volume %s of a containerDisk or a claim that is not "+
+				"ephemeral", m.Name, v.Name)
+		}
+		if v.Ephemeral == nil {
+			continue
+		}
+		boot = append(boot, v.Name)
+		if claim := v.Ephemeral.PersistentVolumeClaim; claim == nil || claim.ClaimName != nodeImageClaim ||
+			!claim.ReadOnly {
+			t.Errorf("the ephemeral volume %s of the virtual machine %s is %+v, not a read-only copy of %s",
+				v.Name, m.Name, claim, nodeImageClaim)
+		}
+	}
+	if len(boot) != 1 {
+		t.Errorf("the virtual machine %s has %d ephemeral volumes %v, not one", m.Name, len(boot), boot)
+	} else if d := vmi.Spec.Domain.Devices.Disks; len(d) == 0 || d[0].Name != boot[0] {
+		t.Errorf("the first disk of the virtual machine %s is not the ephemeral volume %s", m.Name, boot[0])
+	}
+}
+
 // verifyMachineLoss verifies NP-100 and NP-012. A marker is written on the boot disk of one node, and its virtual
 // machine is deleted. Within one minute after the virtual machine is gone, the WorkerNode object of the node is being
-// deleted or gone; a new node joins and becomes ready in its place, the Node object of the lost node is deleted, and
-// no virtual machine of the name of the lost node is started again. The marker is on neither the new node nor the
-// other node, and the disk image in the claim is the one that was imported.
+// deleted or gone; a new node joins and becomes ready in its place, from the current spec.bootImage, the Node object
+// of the lost node is deleted, and no virtual machine of the name of the lost node is started again. The marker is on
+// neither the new node nor the other node, and the disk image in the claim is the one that was imported.
 func verifyMachineLoss(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	before := poolMachines(t, nodePoolName)
@@ -539,6 +550,11 @@ func verifyMachineLoss(t *testing.T, s *nodePoolSuite) {
 	if len(survivors) != nodePoolReplicas {
 		t.Errorf("the virtual machines of %s and %s are %v", replacement, other.Name, survivors)
 	}
+	for _, m := range survivors {
+		if m.Name == replacement {
+			verifyBootsFromClaim(t, m)
+		}
+	}
 	verifyNoMarker(t, survivors)
 	if fingerprint := claimFingerprint(t, nodeImageClaim); fingerprint != s.claimFingerprint {
 		t.Errorf("the disk image of the PersistentVolumeClaim %s has %s, and had %s after the import",
@@ -624,16 +640,26 @@ func agentReadiness(t *testing.T, nodes []machine) map[string]string {
 	return codes
 }
 
-// waitForAgents waits until the agent on every node answers /readyz with 200, or with anything else when ready is
-// false, and fails the test unless that happens within timeout.
-func waitForAgents(t *testing.T, nodes []machine, ready bool, timeout time.Duration) {
+// agentReady tells whether an agent answered /readyz with 200.
+func agentReady(code string) bool { return code == "200" }
+
+// agentNotReady tells whether an agent answered /readyz with an HTTP status other than 200. No answer, such as 000
+// from curl or nothing from a failed session, is neither ready nor not ready.
+func agentNotReady(code string) bool {
+	n, err := strconv.Atoi(code)
+	return err == nil && len(code) == 3 && n >= 100 && n != 200
+}
+
+// waitForAgents waits until the answer of the agent on every node to /readyz is one that want accepts, and fails the
+// test unless that happens within timeout.
+func waitForAgents(t *testing.T, nodes []machine, want func(code string) bool, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
 		codes := agentReadiness(t, nodes)
-		done := true
+		done := len(codes) == len(nodes)
 		for _, code := range codes {
-			if (code == "200") != ready {
+			if !want(code) {
 				done = false
 			}
 		}
@@ -642,9 +668,41 @@ func waitForAgents(t *testing.T, nodes []machine, ready bool, timeout time.Durat
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("within %v, the agents answer /readyz with %v, want ready %v", timeout, codes, ready)
+			t.Fatalf("within %v, the agents answer /readyz with %v", timeout, codes)
 		}
 		time.Sleep(5 * time.Second)
+	}
+}
+
+// verifyAgentsStayReady verifies that the agent on every node answers /readyz with 200 each time it is asked, for d.
+func verifyAgentsStayReady(t *testing.T, nodes []machine, d time.Duration) {
+	t.Helper()
+	until := time.Now().Add(d)
+	for time.Now().Before(until) {
+		for name, code := range agentReadiness(t, nodes) {
+			if !agentReady(code) {
+				t.Fatalf("the agent on %s answers /readyz with %q while a konnectivity server runs", name, code)
+			}
+		}
+		time.Sleep(5 * time.Second)
+	}
+	t.Logf("the agents answered /readyz with 200 for %v", d)
+}
+
+// waitForPods waits until a Deployment of the management cluster has exactly n Pods, and fails the test unless that
+// happens within five minutes.
+func waitForPods(t *testing.T, namespace, name, selector string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		pods := strings.Fields(mustOutput(t, kubectl("-n", namespace, "get", "pods", "-l", selector, "-o", "name")))
+		if len(pods) == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Deployment %s has the Pods %v, want %d", name, pods, n)
+		}
+		time.Sleep(2 * time.Second)
 	}
 }
 
@@ -656,30 +714,21 @@ func scaleDeployment(t *testing.T, namespace, name, selector string, replicas in
 	if replicas != 0 {
 		return
 	}
-	deadline := time.Now().Add(5 * time.Minute)
-	for {
-		pods := strings.TrimSpace(mustOutput(t, kubectl("-n", namespace, "get", "pods", "-l", selector, "-o", "name")))
-		if pods == "" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Deployment %s has no replicas, and still has the Pods %s", name, pods)
-		}
-		time.Sleep(2 * time.Second)
-	}
+	waitForPods(t, namespace, name, selector, 0)
 }
 
 // verifyAgentsNeedServer verifies the part of CP-173 that says when the Pod of an agent is ready: the agent on each
-// node answers /readyz with 200 while it is connected. Once the operator is stopped and the Deployment of the API
-// server, whose Pods run the konnectivity servers, has no replicas, no agent answers /readyz with 200. Once both run
-// again, the control plane becomes available again, and so do the agents, the nodes, and the NodePool object.
+// node answers /readyz with 200 while it is connected to at least one konnectivity server. The operator is stopped,
+// and the Deployment of the API server, whose Pods run the konnectivity servers, is scaled down: with one replica, the
+// agents keep answering 200; with none, every agent answers with an HTTP status other than 200. Once both run again,
+// the control plane becomes available again, and so do the agents, the nodes, and the NodePool object.
 func verifyAgentsNeedServer(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	nodes := poolMachines(t, nodePoolName)
 	if len(nodes) != nodePoolReplicas {
 		t.Fatalf("the node pool has the virtual machines %v, want %d", nodes, nodePoolReplicas)
 	}
-	waitForAgents(t, nodes, true, time.Minute)
+	waitForAgents(t, nodes, agentReady, time.Minute)
 
 	operatorReplicas := strings.TrimSpace(mustOutput(t, kubectl("-n", operatorNamespace, "get", "deployment",
 		operatorDeployment, "-o", "jsonpath={.spec.replicas}")))
@@ -702,11 +751,16 @@ func verifyAgentsNeedServer(t *testing.T, s *nodePoolSuite) {
 	// The rest of the test needs both, whatever happens here.
 	t.Cleanup(restore)
 
-	t.Log("the operator stops, and the API server has no replicas")
+	t.Log("the operator stops, and the API server has one replica")
 	scaleDeployment(t, operatorNamespace, operatorDeployment, operatorSelector, 0)
+	scaleDeployment(t, etcdNamespace, apiServer, apiServerSelector, 1)
+	waitForPods(t, etcdNamespace, apiServer, apiServerSelector, 1)
+	verifyAgentsStayReady(t, nodes, oneServerFor)
+
+	t.Log("the API server has no replicas")
 	scaleDeployment(t, etcdNamespace, apiServer, apiServerSelector, 0)
 	stopped := time.Now()
-	waitForAgents(t, nodes, false, agentChangeTimeout)
+	waitForAgents(t, nodes, agentNotReady, agentChangeTimeout)
 	t.Logf("no agent was ready %v after the last konnectivity server stopped", time.Since(stopped).Round(time.Second))
 
 	t.Log("the operator and the API server run again")
@@ -719,6 +773,6 @@ func verifyAgentsNeedServer(t *testing.T, s *nodePoolSuite) {
 	// replicas of the API server are waited for first.
 	waitForReadyAPIServers(t, controlPlaneReplicas, controlPlaneAvailableTimeout)
 	waitUntilAvailable(t, controlPlaneAvailableTimeout)
-	waitForAgents(t, nodes, true, nodeReadyTimeout)
+	waitForAgents(t, nodes, agentReady, nodeReadyTimeout)
 	verifyNodesReady(t, s)
 }
