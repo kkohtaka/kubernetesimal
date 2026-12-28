@@ -26,7 +26,14 @@ package etcd
 
 import (
 	"context"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"net"
+	nethttp "net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +50,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
+	"github.com/kkohtaka/kubernetesimal/net/failure"
 	"github.com/kkohtaka/kubernetesimal/pki"
 )
 
@@ -212,4 +221,274 @@ func TestProberSaysWhyTheClusterIsNotReady(t *testing.T) {
 			t.Errorf("the message of a ready cluster is %q, want none", condition.Message)
 		}
 	})
+}
+
+// updateObject changes an object that a fake client serves.
+func updateObject[T client.Object](t *testing.T, c client.Client, obj T, name string, change func(T)) {
+	t.Helper()
+	ctx := context.Background()
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: name}, obj); err != nil {
+		t.Fatal(err)
+	}
+	change(obj)
+	if err := c.Update(ctx, obj); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProberSaysWhyTheClusterIsNotReadyOnEveryPath(t *testing.T) {
+	_, otherKey, err := pki.CreateCertificateAuthority("other", pki.WithKeySize(1024))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		failing string
+		change  func(*testing.T, client.Client, *kubernetesimalv1alpha1.EtcdStatus)
+		want    []string
+	}{
+		{
+			name: "a Service without a port named etcd",
+			change: func(t *testing.T, c client.Client, _ *kubernetesimalv1alpha1.EtcdStatus) {
+				updateObject(t, c, &corev1.Service{}, "etcd", func(s *corev1.Service) {
+					s.Spec.Ports[0].Name = "other"
+				})
+			},
+			want: []string{"Service etcd", "no port named etcd"},
+		},
+		{
+			name:    "a CA certificate that cannot be read",
+			failing: "ca-etcd",
+			want:    []string{"CA certificate", "cannot be read"},
+		},
+		{
+			name: "a CA certificate that does not load",
+			change: func(t *testing.T, c client.Client, _ *kubernetesimalv1alpha1.EtcdStatus) {
+				updateObject(t, c, &corev1.Secret{}, "ca-etcd", func(s *corev1.Secret) {
+					s.Data[corev1.TLSCertKey] = []byte("not a certificate")
+				})
+			},
+			want: []string{"CA certificate", "cannot be loaded"},
+		},
+		{
+			name: "a client certificate that is not prepared yet",
+			change: func(_ *testing.T, _ client.Client, status *kubernetesimalv1alpha1.EtcdStatus) {
+				status.ClientCertificateRef = nil
+			},
+			want: []string{"client certificate", "not prepared yet"},
+		},
+		{
+			name:    "a client certificate that cannot be read",
+			failing: "api-client-etcd",
+			want:    []string{"client certificate", "cannot be read"},
+		},
+		{
+			name: "a client private key that is not prepared yet",
+			change: func(_ *testing.T, _ client.Client, status *kubernetesimalv1alpha1.EtcdStatus) {
+				status.ClientPrivateKeyRef = nil
+			},
+			want: []string{"private key", "not prepared yet"},
+		},
+		{
+			name:    "a client private key that cannot be read",
+			failing: "key-etcd",
+			change: func(_ *testing.T, _ client.Client, status *kubernetesimalv1alpha1.EtcdStatus) {
+				status.ClientPrivateKeyRef.Name = "key-etcd"
+			},
+			want: []string{"private key", "cannot be read"},
+		},
+		{
+			name: "a client certificate and a private key that are not a pair",
+			change: func(t *testing.T, c client.Client, _ *kubernetesimalv1alpha1.EtcdStatus) {
+				updateObject(t, c, &corev1.Secret{}, "api-client-etcd", func(s *corev1.Secret) {
+					s.Data[corev1.TLSPrivateKeyKey] = otherKey
+				})
+			},
+			want: []string{"client certificate", "private key", "cannot be loaded"},
+		},
+		{
+			name: "a Service whose address makes no URL",
+			change: func(t *testing.T, c client.Client, _ *kubernetesimalv1alpha1.EtcdStatus) {
+				updateObject(t, c, &corev1.Service{}, "etcd", func(s *corev1.Service) {
+					s.Spec.ClusterIP = "not an address"
+				})
+			},
+			// The message is the error of the client, which holds the address of the Service alone.
+			want: []string{"not an address:2379"},
+		},
+	} {
+		t.Run("[ETCD-041] "+tc.name+" is named, the same way at every check", func(t *testing.T) {
+			e, spec, status, c := certifiedEtcd(t, tc.failing)
+			if tc.change != nil {
+				tc.change(t, c, status)
+			}
+			prober := &Prober{Client: c, EtcdClient: etcdclient.New()}
+			message, first := readyMessageOf(t, prober, e, spec, status)
+			for _, want := range tc.want {
+				if !strings.Contains(message, want) {
+					t.Errorf("the message is %q, want one that holds %q", message, want)
+				}
+			}
+			if strings.Contains(message, "unable to") {
+				t.Errorf("the message %q holds the text of an error", message)
+			}
+			if _, second := readyMessageOf(t, prober, e, spec, first); !apiequality.Semantic.DeepEqual(
+				first.Conditions, second.Conditions) {
+				t.Errorf("the conditions changed from %+v to %+v", first.Conditions, second.Conditions)
+			}
+		})
+	}
+
+	t.Run("[ETCD-041] an error that names no step of the certificates still names the certificates", func(t *testing.T) {
+		if got := whyNoClusterTLSConfig(errors.New("something else")); !strings.Contains(got, "certificates") {
+			t.Errorf("the message is %q, want one that names the certificates", got)
+		}
+	})
+}
+
+// serveClusterAt points the cluster Service of a fake client at a local address.
+func serveClusterAt(t *testing.T, c client.Client, address string) {
+	t.Helper()
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateObject(t, c, &corev1.Service{}, "etcd", func(s *corev1.Service) {
+		s.Spec.ClusterIP = host
+		if _, err := fmt.Sscan(port, &s.Spec.Ports[0].Port); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// clusterServingCertificate returns a serving certificate for the cluster Service, signed by the authority of the
+// cluster that a fake client serves.
+func clusterServingCertificate(t *testing.T, c client.Client) tls.Certificate {
+	t.Helper()
+	var secret corev1.Secret
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "api-client-etcd"},
+		&secret); err != nil {
+		t.Fatal(err)
+	}
+	return servingCertificate(t, secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
+}
+
+// servingCertificate returns a serving certificate for the cluster Service, signed by an authority in PEM.
+func servingCertificate(t *testing.T, caCertificate, caKey []byte) tls.Certificate {
+	t.Helper()
+	pair, err := tls.X509KeyPair(caCertificate, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, key, err := pki.IssueServerCertificate("etcd", []string{"etcd.default.svc"}, nil, ca,
+		pair.PrivateKey.(*rsa.PrivateKey), pki.WithKeySize(1024))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serving, err := tls.X509KeyPair(certificate, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return serving
+}
+
+func TestProberSaysTheCauseOfARealHealthCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		serve func(*testing.T, client.Client) string
+		want  string
+	}{
+		{
+			name: "a refused connection",
+			serve: func(t *testing.T, _ client.Client) string {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				address := listener.Addr().String()
+				_ = listener.Close()
+				return address
+			},
+			want: failure.Refused,
+		},
+		{
+			name: "a cluster that does not answer",
+			serve: func(t *testing.T, _ client.Client) string {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = listener.Close() })
+				go func() {
+					for {
+						conn, err := listener.Accept()
+						if err != nil {
+							return
+						}
+						t.Cleanup(func() { _ = conn.Close() })
+					}
+				}()
+				return listener.Addr().String()
+			},
+			want: failure.NoAnswerInTime,
+		},
+		{
+			// The certificate of httptest is valid for other names than that of the cluster Service.
+			name: "a certificate for another name",
+			serve: func(t *testing.T, _ client.Client) string {
+				server := httptest.NewTLSServer(nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) {}))
+				t.Cleanup(server.Close)
+				return server.Listener.Addr().String()
+			},
+			want: failure.WrongName,
+		},
+		{
+			name: "a certificate of another authority",
+			serve: func(t *testing.T, _ client.Client) string {
+				caCertificate, caKey, err := pki.CreateCertificateAuthority("other", pki.WithKeySize(1024))
+				if err != nil {
+					t.Fatal(err)
+				}
+				server := httptest.NewUnstartedServer(nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) {}))
+				server.TLS = &tls.Config{Certificates: []tls.Certificate{servingCertificate(t, caCertificate, caKey)}}
+				server.StartTLS()
+				t.Cleanup(server.Close)
+				return server.Listener.Addr().String()
+			},
+			want: failure.UnknownAuthority,
+		},
+		{
+			name: "a cluster without a leader",
+			serve: func(t *testing.T, c client.Client) string {
+				server := httptest.NewUnstartedServer(nethttp.HandlerFunc(
+					func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+						w.WriteHeader(nethttp.StatusServiceUnavailable)
+						_, _ = w.Write([]byte(`{"health":"false","reason":"RAFT NO LEADER"}`))
+					}))
+				server.TLS = &tls.Config{Certificates: []tls.Certificate{clusterServingCertificate(t, c)}}
+				server.StartTLS()
+				t.Cleanup(server.Close)
+				return server.Listener.Addr().String()
+			},
+			want: "no leader",
+		},
+	} {
+		t.Run("[ETCD-041] "+tc.name+" is named, the same way at every check", func(t *testing.T) {
+			e, spec, status, c := certifiedEtcd(t, "")
+			serveClusterAt(t, c, tc.serve(t, c))
+			prober := &Prober{Client: c, EtcdClient: etcdclient.New()}
+			message, first := readyMessageOf(t, prober, e, spec, status)
+			if !strings.Contains(message, tc.want) || !strings.Contains(message, "Service etcd") {
+				t.Errorf("the message is %q, want one that names the Service etcd and holds %q", message, tc.want)
+			}
+			if _, second := readyMessageOf(t, prober, e, spec, first); !apiequality.Semantic.DeepEqual(
+				first.Conditions, second.Conditions) {
+				t.Errorf("the conditions changed from %+v to %+v", first.Conditions, second.Conditions)
+			}
+		})
+	}
 }
