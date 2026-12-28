@@ -245,6 +245,9 @@ func apiServerDeployment(
 		"--kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname",
 		// Every connection into the workload cluster goes through the konnectivity server (CP-171).
 		"--egress-selector-config-file=" + egress.file(egressSelectorKey),
+		// Webhooks and aggregated API servers are called at a ready endpoint of their Service, not at the address of
+		// the Service, so that the call does not depend on kube-proxy of the node of the agent (CP-176).
+		"--enable-aggregator-routing=true",
 	}
 
 	container := corev1ac.Container().
