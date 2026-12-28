@@ -64,7 +64,7 @@ interface of the operator and may change in a later release, so only read them; 
 
 - **`EtcdNode`**, one for each member of an etcd cluster, named `<etcd>-...`. Its condition
   `Provisioned` says whether the operator could set up etcd in the virtual machine, and why not. Its condition `Ready`
-  says whether the member answers.
+  says whether the member is ready, and why not, also before the member has been set up.
 
   ```sh
   kubectl -n "$NS" get etcdnodes
@@ -215,9 +215,9 @@ script printed last, for example when the virtual machine could not resolve the 
 unable to complete a command: Process exited with status 28: curl: (28) Resolving timed out after 10000 milliseconds
 ```
 
-Until a member has been set up once, its `EtcdNode` has no condition `Ready`; `Provisioned` is the condition that says
-why. That differs from what the specification of etcd clusters says, and is
-[#670](https://github.com/kkohtaka/kubernetesimal/issues/670).
+Until a member has been set up once, the condition `Ready` of its `EtcdNode` is `False` with the reason
+`HealthCheckFailed` and the message `the etcd member has not been set up yet`. It says only that the set-up has not
+succeeded; `Provisioned` is the condition that says why.
 
 **Why.** The operator sets up etcd in each virtual machine over SSH. Common causes:
 
