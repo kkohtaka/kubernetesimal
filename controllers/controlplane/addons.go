@@ -126,8 +126,16 @@ type kubeProxyConfiguration struct {
 		Kubeconfig string `json:"kubeconfig"`
 	} `json:"clientConnection"`
 	ClusterCIDR string `json:"clusterCIDR"`
-	Mode        string `json:"mode"`
+	IPTables    struct {
+		MinSyncPeriod string `json:"minSyncPeriod"`
+	} `json:"iptables"`
+	Mode string `json:"mode"`
 }
+
+// kubeProxyMinSyncPeriod is the shortest time between two updates of the rules of a node by kube-proxy (CP-160).
+// The default of one second keeps a new Service unprogrammed on a node for up to about a second after its endpoint
+// is ready, and the API server reaches a Service through any node (issue #666). kube-proxy takes 0 as one second.
+const kubeProxyMinSyncPeriod = "100ms"
 
 // addonParameters is what the add-on objects are made from.
 type addonParameters struct {
@@ -177,6 +185,7 @@ func kubeProxyObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) 
 		Mode:        "iptables",
 	}
 	config.ClientConnection.Kubeconfig = path.Join(kubeProxyConfigDir, "kubeconfig.conf")
+	config.IPTables.MinSyncPeriod = kubeProxyMinSyncPeriod
 	configDocument, err := yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("unable to write the KubeProxyConfiguration: %w", err)
