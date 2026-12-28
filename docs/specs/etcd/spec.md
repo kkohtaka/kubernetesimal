@@ -267,7 +267,13 @@ objects are in the namespace of that object.
 
 - **ETCD-040**: `status.readyReplicas` is the number of members that are ready.
 - **ETCD-041**: The condition `Ready` is `True` when a request for `/health` through the cluster Service, made with
-  the client certificate, is answered with the HTTP status 200. Otherwise it is `False`.
+  the client certificate, is answered with the HTTP status 200. Otherwise it is `False`, and its message names the
+  cause: for example that there is no cluster Service yet, that the certificates of the cluster are not prepared yet,
+  that the connection was refused, that no answer came in time, that `/health` answered that there is no leader, or
+  that a certificate was not accepted. The wording of the message is not part of this requirement. While the cause
+  stays the same, the message stays the same from one check to the next: it holds no port of the operator's end of a
+  connection, no time, and nothing else that differs between two checks that fail for the same cause. It holds no
+  private key, bootstrap token, or kubeconfig.
 - **ETCD-042**: The condition `MembersHealthy` is `True` when the member list of the cluster and the members that the
   operator runs are the same set, and every member in the list answers a status request. Otherwise it is `False`,
   and its message names a member that is missing, unexpected, or does not answer.
@@ -904,6 +910,10 @@ check left the message empty, and the reason was only in the log of the operator
 ETCD-195 was revised on 2026-12-28 for issue #637, when the owner decided that the election of a new leader that the
 replacement of certificates did not cause may fail requests of its client, within the limits that the requirement
 states, and the note under it was added.
+
+ETCD-041 was revised on 2026-12-28 for issue #627, when the owner decided that the condition `Ready` of the `Etcd`
+object says the cause in its message too, as ETCD-115 does for members, together with the code that meets it. Until
+then, a failed health check of the cluster left the message empty.
 
 ETCD-061 was revised on 2026-12-27 for issue #609, when the owner decided that the election of a new leader that
 follows the removal of the old leader may leave a remaining member not ready, as long as it is healthy again two
