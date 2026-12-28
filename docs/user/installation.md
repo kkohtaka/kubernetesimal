@@ -2,7 +2,8 @@
 
 This page says what the operator needs from the Kubernetes cluster it runs in, and how to install it, configure it,
 move it to a newer release, and uninstall it. The cluster the operator runs in is called the **management cluster**
-here. The clusters that the operator builds run in virtual machines and Pods of that cluster.
+here. The clusters that the operator builds run in virtual machines and Pods of that cluster. When something does not
+work, see [Troubleshooting](troubleshooting.md).
 
 > [!NOTE]
 > The latest release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has etcd clusters
