@@ -34,6 +34,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/election"
 )
 
 // The end-to-end test of CP-024 of docs/specs/controlplane/spec.md: the etcd client certificate of the API server is
@@ -209,20 +211,23 @@ done`, p.file, int(namespaceProbeTimeout.Seconds()), int(rotationProbeInterval.S
 	return p
 }
 
-// expectProbeSucceeded fails the test for every request of a probe that failed, and when it had fewer answers than a
-// number.
-func expectProbeSucceeded(t *testing.T, p namespaceProbe, atLeast int) {
+// expectProbeSucceeded fails the test for every request of a probe that failed, unless the failures are the election
+// that CP-024 excepts, given the raft terms of the etcd cluster read before and after the replacement, and when it had
+// fewer answers than a number.
+func expectProbeSucceeded(t *testing.T, p namespaceProbe, atLeast int, before, after election.Terms) {
 	t.Helper()
 	results := p.results(t)
 	var failed []string
+	var requests []election.Request
 	for _, r := range results {
+		requests = append(requests, election.Request{Sent: r.sent, OK: r.ok, Error: r.error})
 		if !r.ok {
 			failed = append(failed, fmt.Sprintf("%s: %s", time.Unix(r.sent, 0).UTC().Format(time.TimeOnly), r.error))
 		}
 	}
 	if len(failed) > 0 {
-		t.Errorf("%d of the %d requests of the client failed:\n%s", len(failed), len(results),
-			strings.Join(failed, "\n"))
+		expectExcused(t, fmt.Sprintf("%d of the %d requests of the client failed", len(failed), len(results)),
+			failed, requests, before, after, namespaceProbeTimeout)
 	}
 	if len(results) < atLeast {
 		t.Errorf("the client had %d answers, want at least %d", len(results), atLeast)
@@ -349,7 +354,7 @@ func verifyEtcdClientRotation(t *testing.T, c controlPlaneClients) {
 	// The last requests may still be on their way.
 	time.Sleep(namespaceProbeTimeout + time.Second)
 	// The loop sleeps between requests and starts kubectl for each, so it sends somewhat fewer than one per interval.
-	expectProbeSucceeded(t, probe, int(probed/rotationProbeInterval)/2)
+	expectProbeSucceeded(t, probe, int(probed/rotationProbeInterval)/2, members.termsBefore, members.termsAfter)
 	if after := apiServerPods(t); fmt.Sprint(after) != fmt.Sprint(pods) {
 		t.Errorf("the Pods of the API server changed while the certificate was replaced: before %v, after %v",
 			pods, after)

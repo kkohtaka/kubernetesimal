@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/kkohtaka/kubernetesimal/etcdrelease"
+	"github.com/kkohtaka/kubernetesimal/test/e2e/election"
 )
 
 // The end-to-end test of ETCD-193 to ETCD-196 of docs/specs/etcd/spec.md, the test of #505: the serving and peer
@@ -56,6 +57,8 @@ const (
 	// etcdctlStopMargin is how long before the client certificate that it read expires the client of ETCD-195 stops,
 	// so that no request of it is made with an expired certificate.
 	etcdctlStopMargin = 10 * time.Second
+	// etcdctlWait is how long the client of ETCD-195 waits for each answer.
+	etcdctlWait = 5 * time.Second
 	// journalLines is how many lines of journalPattern logEtcdJournalIfNeeded logs at most for each member, the last
 	// ones, journalFrequentLines how many lines of journalFrequentPattern, the first ones, and journalLineLength how
 	// many characters of each line.
@@ -108,9 +111,9 @@ type memberRotation struct {
 	vmis map[string]string
 	// beforeKey is a key that the test wrote before the replacement, with the value beforeValue.
 	beforeKey, beforeValue string
-	// termsBefore are the raft terms that the members said that they were in before the replacement, or nil when
-	// they could not be asked.
-	termsBefore []string
+	// termsBefore are the raft terms that the members said that they were in before the replacement, read before the
+	// client of ETCD-195 and the client of CP-024 start, with no terms when they could not be asked.
+	termsBefore election.Terms
 
 	// started is when the test started to follow the replacement.
 	started time.Time
@@ -118,9 +121,9 @@ type memberRotation struct {
 	mu sync.Mutex
 	// ended is when the test stopped following the replacement, or zero until then.
 	ended time.Time
-	// termsAfter are the raft terms that the members said that they were in after the replacement, or nil until
-	// then or when they could not be asked.
-	termsAfter []string
+	// termsAfter are the raft terms that the members said that they were in after the replacement, read before the
+	// clients stop, with no terms until then or when they could not be asked.
+	termsAfter election.Terms
 	changes    map[string]*memberChange
 	lowest     int
 	watchErr   []string
@@ -362,22 +365,30 @@ func readyConditions(name string) string {
 }
 
 // logLeaders logs which member each member of the cluster takes to be the leader, and in which raft term, or why it
-// cannot, and returns the raft terms that the members said, or nil when it cannot. It does not fail the test, because
-// it only adds to what the test logs.
-func (r *memberRotation) logLeaders(when string) []string {
+// cannot, and returns the raft terms that the members said, at the time by the clock of the Pods of the clients
+// before they were asked, which the clients write the times of their requests by. It returns no terms when it cannot
+// read them or that time. It does not fail the test, because it only adds to what the test logs, and ETCD-195 and
+// CP-024 excuse no failed request without the terms.
+func (r *memberRotation) logLeaders(when string) election.Terms {
+	clock, err := r.pod.run("date +%s")
+	sent, errClock := strconv.ParseInt(strings.TrimSpace(clock), 10, 64)
+	if err != nil || errClock != nil {
+		r.t.Logf("%s, the clock of the Pod %s cannot be read: %v %v %q", when, r.pod.name, err, errClock, clock)
+		return election.Terms{}
+	}
 	members, err := readMemberList(r.pod, r.name, r.clientSecret)
 	if err != nil {
 		r.t.Logf("%s, the member list of %s cannot be read to ask for the leader: %v", when, r.name, err)
-		return nil
+		return election.Terms{}
 	}
 	answers, err := countReady(r.pod, r.name, members, r.clientSecret)
 	if err != nil {
 		r.t.Logf("%s, the members of %s cannot be asked for the leader: %v", when, r.name, err)
-		return nil
+		return election.Terms{}
 	}
 	r.t.Logf("%s, the members of %s were asked at %s: %s", when, r.name, timeOf(answers.asked),
 		strings.Join(answers.answers, ", "))
-	return answers.terms
+	return election.Terms{At: time.Unix(sent, 0), Terms: answers.terms}
 }
 
 // termChanged reports whether the raft terms that the members said after the replacement differ from those before
@@ -433,12 +444,12 @@ func (r *memberRotation) logEtcdJournalIfNeeded() {
 	if until.IsZero() {
 		until = time.Now()
 	}
-	changed := termChanged(r.termsBefore, after)
+	changed := termChanged(r.termsBefore.Terms, after.Terms)
 	if !r.t.Failed() && !changed {
 		return
 	}
 	r.t.Logf("the test failed (%t) or the raft terms of the members changed from %v to %v (%t), so the journal "+
-		"of etcd.service of every member is read from %s to %s", r.t.Failed(), r.termsBefore, after, changed,
+		"of etcd.service of every member is read from %s to %s", r.t.Failed(), r.termsBefore.Terms, after.Terms, changed,
 		timeOf(r.started), timeOf(until))
 	sessions := runOverSSH(r.t, r.name, r.members, []string{loginUser}, journalScript(r.started, until))
 	for _, m := range r.members {
@@ -621,7 +632,7 @@ func (r *memberRotation) verifyAfterExpiry(t *testing.T) {
 	}
 
 	// ETCD-195: the client never failed, with the certificate that it read at its start and after.
-	r.client.stopAndVerify(t)
+	r.client.stopAndVerify(t, r.termsBefore, terms)
 	out := r.pod.mustRun(t, r.client.command(r.client.newDir(t), "get", r.beforeKey, "--print-value-only"))
 	if strings.TrimSpace(out) != r.beforeValue {
 		t.Errorf("the key written before the replacement reads %q, want %q", strings.TrimSpace(out), r.beforeValue)
@@ -742,7 +753,8 @@ func (c *etcdctlClient) certificateIn(t *testing.T, dir string) *x509.Certificat
 // command is a command line of etcdctl with the client certificate of a directory.
 func (c *etcdctlClient) command(dir string, args ...string) string {
 	return fmt.Sprintf("/tmp/etcdctl --endpoints=%s --cacert=%s --cert=%s/tls.crt --key=%s/tls.key "+
-		"--dial-timeout=5s --command-timeout=5s %s", c.endpoint, c.ca, dir, dir, strings.Join(args, " "))
+		"--dial-timeout=%[5]s --command-timeout=%[5]s %[6]s", c.endpoint, c.ca, dir, dir, etcdctlWait,
+		strings.Join(args, " "))
 }
 
 // run runs rounds of the client, each with a copy of the client certificate, until it is stopped.
@@ -831,9 +843,30 @@ func (c *etcdctlClient) stopRounds() {
 	}
 }
 
-// stopAndVerify stops the client, and fails the test for every request that failed, and when the client answered
-// fewer requests than half of the seconds that it ran.
-func (c *etcdctlClient) stopAndVerify(t *testing.T) {
+// expectExcused fails the test with a message and the failed requests, unless election.Excused says that the requests
+// of a client that waits for an answer for wait failed in the election that ETCD-195 and CP-024 except. Then it logs
+// them with the raft terms, so that an excused failure does not pass silently; the journal of etcd of every member is
+// logged too, because the term changed.
+func expectExcused(t *testing.T, message string, failed []string, requests []election.Request,
+	before, after election.Terms, wait time.Duration) {
+	t.Helper()
+	excused, reason := election.Excused(requests, before, after, wait)
+	if !excused {
+		t.Errorf("%s, and they are not the election of a new leader that the replacement did not cause (%s):\n%s",
+			message, reason, strings.Join(failed, "\n"))
+		return
+	}
+	t.Logf("%s, all within %v while the raft terms changed from %v (asked at %s by the clock of the client) to %v "+
+		"(asked at %s), with no error about a certificate or TLS and a request that succeeded after them, so they "+
+		"are the election of a new leader that the replacement did not cause, which ETCD-195 and CP-024 except:\n%s",
+		message, election.Period(wait), before.Terms, timeOf(before.At), after.Terms, timeOf(after.At),
+		strings.Join(failed, "\n"))
+}
+
+// stopAndVerify stops the client, and fails the test for every request that failed, unless the failures are the
+// election that ETCD-195 excepts, given the raft terms read before and after the replacement, and when the client
+// answered fewer requests than half of the seconds that it ran.
+func (c *etcdctlClient) stopAndVerify(t *testing.T, before, after election.Terms) {
 	t.Helper()
 	c.stopRounds()
 	c.mu.Lock()
@@ -844,6 +877,7 @@ func (c *etcdctlClient) stopAndVerify(t *testing.T) {
 	}
 	out := c.pod.mustRun(t, "cat "+c.log)
 	var failed []string
+	var requests []election.Request
 	var first, last int64
 	answers := 0
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -860,6 +894,8 @@ func (c *etcdctlClient) stopAndVerify(t *testing.T) {
 		}
 		last = sent
 		answers++
+		requests = append(requests, election.Request{Sent: sent, OK: fields[1] == "OK",
+			Error: strings.Join(fields[1:], " ")})
 		if fields[1] != "OK" {
 			failed = append(failed, time.Unix(sent, 0).UTC().Format(time.TimeOnly)+" "+strings.Join(fields[1:], " "))
 		}
@@ -867,8 +903,8 @@ func (c *etcdctlClient) stopAndVerify(t *testing.T) {
 	t.Logf("the client of ETCD-195 made %d requests in %d rounds from %v to %v", answers, rounds,
 		time.Unix(first, 0).UTC(), time.Unix(last, 0).UTC())
 	if len(failed) > 0 {
-		t.Errorf("%d of the %d writes and reads of the client failed:\n%s", len(failed), answers,
-			strings.Join(failed, "\n"))
+		expectExcused(t, fmt.Sprintf("%d of the %d writes and reads of the client failed", len(failed), answers),
+			failed, requests, before, after, etcdctlWait)
 	}
 	if answers == 0 || int64(answers) < (last-first)/2 {
 		t.Errorf("the client made %d requests in %d seconds", answers, last-first)
