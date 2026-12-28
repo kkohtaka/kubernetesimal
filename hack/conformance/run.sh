@@ -37,7 +37,7 @@
 #   E2E_CONFORMANCE_DENYLIST  a file of strings, one a line, that the results must not contain (default: none)
 #   E2E_CONFORMANCE_TIMEOUT   the seconds to wait for hydrophone (default: 3600 for smoke, 12600 for full)
 #
-# Needs kubectl, tar, and Go.
+# Needs kubectl, tar, timeout, and Go.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -175,13 +175,16 @@ if ! kubectl -n "${namespace}" wait pod "${runner}" --for=condition=Ready --time
   exit 1
 fi
 
-# Follow the log of the Pod until the runner says that hydrophone exited, connecting again when the stream ends early.
+# Follow the log of the Pod until the runner says that hydrophone exited, connecting again when the stream ends early,
+# until E2E_CONFORMANCE_TIMEOUT.
 # A line can be printed twice or missed around a new connection: the log only shows the progress.
 began=${SECONDS}
 since=()
 finished=false
 while [ $((SECONDS - began)) -lt "${timeout}" ]; do
-  exec {log}< <(kubectl -n "${namespace}" logs -f "${runner}" "${since[@]}" 2>/dev/null)
+  # The stream is cut at the deadline too, since the Pod keeps running, and a silent stream would never end.
+  exec {log}< <(timeout "$((timeout - (SECONDS - began)))" kubectl -n "${namespace}" logs -f "${runner}" \
+    "${since[@]}" 2>/dev/null)
   log_pid=$!
   if "${tool}" progress <&"${log}"; then
     finished=true
@@ -195,6 +198,9 @@ while [ $((SECONDS - began)) -lt "${timeout}" ]; do
   phase=$(kubectl -n "${namespace}" get pod "${runner}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
   if [ "${phase}" != Running ] && [ -n "${phase}" ]; then
     echo "The Pod ${runner} stopped running (${phase}) before hydrophone exited." >&2
+    break
+  fi
+  if [ $((SECONDS - began)) -ge "${timeout}" ]; then
     break
   fi
   echo "The log of ${runner} ended early; connecting again."
@@ -217,9 +223,9 @@ done
 if [ "${copied}" != true ]; then
   echo "The results could not be copied out of the Pod ${runner}." >&2
 fi
-code=1
+code=
 if [ "${finished}" = true ]; then
-  code=$(kubectl -n "${namespace}" exec "${runner}" -- cat /work/exit-code)
+  code=$(kubectl -n "${namespace}" exec "${runner}" -- cat /work/exit-code || true)
 fi
 
 failed=false
@@ -233,10 +239,14 @@ fi
 echo
 cat "${dir}/summary.md"
 
+if [ -z "${code}" ]; then
+  echo "hydrophone did not finish, or its exit code could not be read." >&2
+  exit 1
+fi
 if [ "${code}" != 0 ]; then
   echo "hydrophone exited with code ${code}." >&2
   exit "${code}"
 fi
-if [ "${finished}" != true ] || [ "${copied}" != true ] || [ "${failed}" = true ]; then
+if [ "${copied}" != true ] || [ "${failed}" = true ]; then
   exit 1
 fi
