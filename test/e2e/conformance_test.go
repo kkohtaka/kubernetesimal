@@ -1,0 +1,243 @@
+//go:build e2e
+
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// The test of this file runs the Kubernetes conformance tests against a cluster that the operator built (issue
+// #530): an etcd cluster of one member, a control plane of two replicas, and a node pool of two nodes of the node
+// image with flannel, as decision D13 of issue #495 sizes it. hack/conformance/run.sh runs the tests with hydrophone
+// (ADR 0012); E2E_CONFORMANCE selects the smoke subset or the full suite. It needs the operator, which TestInstall
+// installs.
+package e2e
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	// conformancePoolName is the NodePool object of the nodes that the conformance tests run on. It differs from the
+	// node pools of TestNodePool, so that 'make e2e-local', which runs every group on one cluster, never mixes them.
+	conformancePoolName = "np-conformance"
+	// conformancePoolReplicas is the number of nodes: the suite needs at least two untainted nodes.
+	conformancePoolReplicas = 2
+	// conformanceEtcdReplicas is the number of members of the etcd cluster of the control plane.
+	conformanceEtcdReplicas = 1
+	// conformanceDefaultDir is where hack/conformance/run.sh writes the results when E2E_CONFORMANCE_DIR is empty,
+	// relative to the root of the repository.
+	conformanceDefaultDir = "conformance-results"
+	// conformanceJournalLines is how many lines of the journals of kubelet and containerd of each node the
+	// diagnostics keep.
+	conformanceJournalLines = 300
+)
+
+// conformanceDir returns the directory of the results, as hack/conformance/run.sh resolves it from the root of the
+// repository.
+func conformanceDir() string {
+	dir := os.Getenv("E2E_CONFORMANCE_DIR")
+	if dir == "" {
+		dir = conformanceDefaultDir
+	}
+	dir = strings.TrimSuffix(dir, "/")
+	if filepath.IsAbs(dir) {
+		return dir
+	}
+	return filepath.Join(repositoryRoot, dir)
+}
+
+// TestConformance creates an etcd cluster of one member and a control plane of two replicas on it, and once the
+// control plane is available, a node pool of two nodes of the node image, and installs flannel into the workload
+// cluster. Once the nodes and the add-ons are ready, it runs hack/conformance/run.sh against the control plane, and
+// fails when the script fails. On a failure, it writes diagnostics of the workload cluster and of the nodes into the
+// directory of the results, where the checks for secrets of hack/conformance run on them too.
+func TestConformance(t *testing.T) {
+	startControlPlane(t, conformanceEtcdReplicas)
+	// Registered after the deletion of the control plane, so that the node pool goes first: its nodes are drained
+	// while the control plane is available.
+	t.Cleanup(func() {
+		if out, err := output(kubectl("-n", etcdNamespace, "delete", "nodepool", conformancePoolName,
+			"--ignore-not-found", "--timeout=10m")); err != nil {
+			t.Logf("the NodePool object %s could not be deleted: %v\n%s", conformancePoolName, err, out)
+		}
+	})
+	waitUntilSettled(t, controlPlaneEtcd, conformanceEtcdReplicas)
+	admin := startAdminClient(t)
+	waitUntilAvailable(t, controlPlaneAvailableTimeout)
+	createNodePool(t, conformancePoolName, conformancePoolReplicas, nodeImage(t))
+	installFlannel(t, admin)
+	waitForJoinedNodes(t, admin, conformancePoolName, conformancePoolReplicas, nodeJoinTimeout)
+	waitForConformanceCluster(t, admin)
+
+	// The script prints only the progress and the result: the whole output goes to the results.
+	run := command("hack/conformance/run.sh", etcdNamespace, controlPlaneName)
+	run.Stdout = os.Stdout
+	run.Stderr = os.Stderr
+	started := time.Now()
+	err := run.Run()
+	t.Logf("hack/conformance/run.sh took %v", time.Since(started).Round(time.Second))
+	logResourceUsage(t)
+	if err != nil {
+		t.Errorf("the conformance tests failed (%v): %s/summary.md names the failed tests", err, conformanceDir())
+	}
+	if t.Failed() {
+		collectConformanceDiagnostics(t)
+	}
+}
+
+// waitForConformanceCluster waits until the node pool is ready, and so are, in the workload cluster, every Pod of
+// kube-system and kube-flannel, a Pod of konnectivity-agent and of kube-proxy on each node, and both replicas of
+// coredns.
+func waitForConformanceCluster(t *testing.T, admin clientPod) {
+	t.Helper()
+	deadline := time.Now().Add(nodeReadyTimeout)
+	var report time.Time
+	for {
+		var problems []string
+		pool, _ := readNodePool(t, conformancePoolName)
+		if ready := conditionOf(pool.Status.Conditions, "Ready"); pool.Status.ReadyReplicas != conformancePoolReplicas ||
+			ready.Status != "True" {
+			problems = append(problems, "the NodePool object has "+pool.String())
+		}
+		nodes := workloadNodes(t, admin)
+		for name, node := range nodes {
+			if !node.ready() {
+				problems = append(problems, "the node "+name+" is not ready")
+			}
+		}
+		for _, namespace := range []string{"kube-system", "kube-flannel"} {
+			pods := workloadPods(t, admin, namespace)
+			if len(pods) == 0 {
+				problems = append(problems, "the namespace "+namespace+" has no Pod")
+			}
+			for _, p := range pods {
+				if !p.ready() {
+					problems = append(problems, fmt.Sprintf("the Pod %s/%s is not ready", namespace, p.Metadata.Name))
+				}
+			}
+			if namespace != "kube-system" {
+				continue
+			}
+			for name := range nodes {
+				for _, daemonSet := range []string{"konnectivity-agent", "kube-proxy"} {
+					found := false
+					for _, p := range pods {
+						found = found || (p.Spec.NodeName == name && p.ownedBy("DaemonSet", daemonSet))
+					}
+					if !found {
+						problems = append(problems, fmt.Sprintf("no Pod of %s runs on %s", daemonSet, name))
+					}
+				}
+			}
+		}
+		coreDNS := strings.TrimSpace(runWorkload(t, admin,
+			"kubectl -n kube-system get deployment coredns -o jsonpath='{.status.readyReplicas}'"))
+		if coreDNS != "2" {
+			problems = append(problems, fmt.Sprintf("coredns has %q ready replicas", coreDNS))
+		}
+		if len(nodes) == conformancePoolReplicas && len(problems) == 0 {
+			t.Logf("the nodes, the add-ons, and the NodePool object are ready: %s", pool)
+			logResourceUsage(t)
+			return
+		}
+		if time.Since(report) >= time.Minute {
+			report = time.Now()
+			t.Logf("waiting for the cluster to become ready for the conformance tests:\n%s",
+				strings.Join(problems, "\n"))
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("within %v, the cluster did not become ready for the conformance tests:\n%s", nodeReadyTimeout,
+				strings.Join(problems, "\n"))
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// collectConformanceDiagnostics writes, into the directory diagnostics of the results, the nodes, the Pods, and the
+// events of the workload cluster, the logs of the Pods of kube-system and kube-flannel, and the end of the journals of
+// kubelet and containerd of each node. They go to files and not to the log of the test, because the log of a job on
+// a self-hosted runner is public, and the checks for secrets of hack/conformance run on the files before anything
+// uploads them. It starts a client of its own, since a full run outlives the client of the test.
+func collectConformanceDiagnostics(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join(conformanceDir(), "diagnostics")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Logf("the diagnostics cannot be written: %v", err)
+		return
+	}
+	write := func(name, content string, err error) {
+		if err != nil {
+			content += fmt.Sprintf("\n(failed: %v)\n", err)
+		}
+		if werr := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); werr != nil {
+			t.Logf("the diagnostics %s cannot be written: %v", name, werr)
+		}
+	}
+
+	admin := startAdminClient(t)
+	out, err := admin.run("kubectl get nodes -o wide; kubectl get pods -A -o wide")
+	write("workload.txt", out, err)
+	out, err = admin.run("kubectl get events -A --sort-by=.lastTimestamp")
+	write("events.txt", out, err)
+	out, err = admin.run(`for namespace in kube-system kube-flannel; do
+  for pod in $(kubectl -n "${namespace}" get pods -o name); do
+    echo "=== ${namespace} ${pod}"
+    kubectl -n "${namespace}" logs "${pod}" --all-containers --timestamps --tail=500 2>&1
+  done
+done`)
+	write("pod-logs.txt", out, err)
+
+	machines := poolMachines(t, conformancePoolName)
+	if len(machines) == 0 {
+		write("journals.txt", "no virtual machine of the node pool exists", nil)
+	} else {
+		secrets := sshSecrets{
+			keyPair:     conformancePoolName + "-ssh-keypair",
+			hostKeyPair: func(node string) string { return node + "-ssh-host-keypair" },
+		}
+		sessions := runOverSSHWith(t, secrets, machines, []string{loginUser}, fmt.Sprintf(
+			"for unit in kubelet containerd; do echo \"=== ${unit}\"; "+
+				"sudo -n journalctl --no-pager -o short-iso -u \"${unit}\" -n %d; done", conformanceJournalLines))
+		var b strings.Builder
+		for _, m := range machines {
+			s := sessions[m.Name][loginUser]
+			fmt.Fprintf(&b, "##### %s (exit %s)\n%s\n", m.Name, s.exit, s.output)
+		}
+		write("journals.txt", b.String(), nil)
+	}
+
+	// The checks of run.sh ran before these files existed, so they run again.
+	args := []string{"run", "./hack/conformance", "withhold", "-dir", conformanceDir(), "-to",
+		conformanceDir() + ".withheld"}
+	if denylist := os.Getenv("E2E_CONFORMANCE_DENYLIST"); denylist != "" {
+		args = append(args, "-denylist", denylist)
+	}
+	if out, err := output(command("go", args...)); err != nil {
+		t.Errorf("the diagnostics matched the checks for secrets: %v\n%s", err, out)
+	}
+	t.Logf("the diagnostics of the workload cluster and the nodes are in %s", dir)
+}

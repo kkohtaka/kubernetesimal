@@ -13,11 +13,13 @@
 #     image built from this checkout: see hack/e2e/cluster.sh. When the versions differ, it fails and says to build
 #     the golden image again (e2e-vm golden build kubernetesimal --checkout .).
 #  2. It runs every group of end-to-end tests of hack/e2e/shards on that one cluster: first, the shards in the order
-#     of the file, and last. CI runs each shard on a cluster of its own, between first and last.
+#     of the file, and last. CI runs each shard on a cluster of its own, between first and last. E2E_GROUPS runs only
+#     the groups it names, in its order.
 #
 # A failed run removes the virtual machine, unless E2E_KEEP=1: then e2e-vm keeps it to be looked at, and prints how
 # to reach it and how to remove it. Before that, the run keeps the log of the operator and the objects it manages in a
-# directory of this machine, under E2E_LOGS_DIR, and prints where.
+# directory of this machine, under E2E_LOGS_DIR, and prints where, with the results of the conformance tests if
+# there are any.
 #
 # Without e2e-vm, set E2E_LOCAL_KIND=1 to run in a kind cluster of the machine's own Docker instead, which stays
 # between runs:
@@ -27,7 +29,7 @@
 #  2. It removes what earlier runs left in the cluster, if the cluster exists: see hack/e2e/reset.sh.
 #  3. It reuses the cluster, or creates it when it is missing or differs from the pinned versions, and loads the
 #     operator image built from this checkout: see hack/e2e/cluster.sh.
-#  4. It runs every group of end-to-end tests of hack/e2e/shards on the cluster, as in step 2 above.
+#  4. It runs the groups of end-to-end tests of hack/e2e/shards on the cluster, as in step 2 above.
 #
 # There, a failed run leaves the cluster as it is, to be looked at, and the next run resets it. The kubeconfig of the
 # cluster is kept in a file of its own, so the current context of ~/.kube/config is neither used nor changed. To look
@@ -38,6 +40,12 @@
 # Environment:
 #   E2E_VM          the path of e2e-vm (default: e2e-vm on PATH)
 #   E2E_KEEP        1 to keep the virtual machine of a failed run
+#   E2E_GROUPS      the groups of hack/e2e/shards to run, separated by spaces, in this order (default: all of them,
+#                   in the order of 'go run ./hack/testshard e2e-groups'). 'make conformance-local' sets it to
+#                   "first conformance last".
+#   E2E_CONFORMANCE, E2E_CONFORMANCE_FOCUS, E2E_CONFORMANCE_DIR, E2E_CONFORMANCE_DENYLIST, E2E_CONFORMANCE_TIMEOUT
+#                   the settings of the conformance tests of the group conformance: see hack/conformance/run.sh
+#   E2E_TIMEOUT     the time limit of 'go test' for each group (default: 60m)
 #   E2E_LOGS_DIR    where a failed run keeps the log of the operator and the objects, in a directory of its own
 #                   (default: ~/.cache/kubernetesimal/e2e-logs)
 #   E2E_BOOT_IMAGE  the boot image of the etcd virtual machines: empty for the reference image, or fedora for the
@@ -156,6 +164,14 @@ keep_logs() {
   kubectl get vm,vmi -A -o yaml >"${dir}/virtual-machines.yaml" 2>&1 || true
   kubectl get pods -A -o wide >"${dir}/pods.txt" 2>&1 || true
   kubectl get events -A --sort-by=.lastTimestamp >"${dir}/events.txt" 2>&1 || true
+  # The results of the conformance tests stay in the checkout too, until the next run replaces them.
+  local results=${E2E_CONFORMANCE_DIR:-conformance-results}
+  results=${results%/}
+  for kept in "${results}" "${results}.withheld"; do
+    if [ -d "${kept}" ]; then
+      cp -R "${kept}" "${dir}/" || true
+    fi
+  done
   echo "The log of the operator and the objects of the failed run are kept in ${dir}." >&2
 }
 report() {
@@ -176,7 +192,7 @@ if [ -z "${E2E_VM_RUN:-}" ]; then
   fi
 fi
 step "Create or reuse a cluster with KubeVirt" hack/e2e/cluster.sh
-groups=$(go run ./hack/testshard e2e-groups)
+groups=${E2E_GROUPS:-$(go run ./hack/testshard e2e-groups)}
 for group in ${groups}; do
   step "Run the end-to-end tests of the group ${group}" hack/e2e/group.sh "${group}"
 done
