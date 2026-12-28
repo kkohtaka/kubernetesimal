@@ -597,6 +597,12 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   virtual machine keeps running without a restart.
 - **ETCD-146**: The private keys of ETCD-131 reach the virtual machine of a member only through the SSH connection of
   ETCD-140 or of ETCD-193, and are never part of the command line of a process in the virtual machine.
+- **ETCD-147**: When setting up a member fails, the operator tries again, at most five minutes after the end of the
+  attempt that failed, for as long as the member exists, without any change to the `Etcd` object or to the `EtcdNode`
+  object of the member. This holds whatever made the attempt fail: the setup in the virtual machine, such as the
+  download of ETCD-142, that failed or did not finish in time, a virtual machine that did not answer, a request to etcd
+  or to the API server of the management cluster that failed, or the certificates of the member that could not be
+  issued. It holds as well when the operator sets up a member again in a new virtual machine (ETCD-174).
 
 ### Adding and removing members
 
@@ -978,6 +984,11 @@ first time, and the change replaced the first member: a whole set-up and a remov
 and a change of the leader while the control plane on it started. The decisions that were taken while drafting are
 decisions 77 to 84 of the [plan](plan.md#decisions).
 
+ETCD-147 and the limitation on what a user sees of a setup that fails were added on 2026-12-28 for issue #667, when
+the owner decided that the operator tries again a setup that failed within five minutes, as NP-085 says for a node
+pool, together with the code that meets it. Until then, the wait between two attempts doubled with each failure in a
+row, up to about 17 minutes.
+
 ETCD-115 was added on 2026-12-28 for issue #627, when the owner decided that the condition `Ready` of a member that
 is not ready carries the reason in its message, together with the code that meets it. Until then, a failed health
 check left the message empty, and the reason was only in the log of the operator.
@@ -1132,6 +1143,15 @@ on them staying this way.
 
 **Reporting**
 
+- A member whose setup fails is seen in the condition `Provisioned` of its `EtcdNode` object, which is `False` with
+  the reason `ProvisioningFailed` and the message of the last failure, and in the log of the operator, where each
+  failed attempt is a line `Reconciler error` that names the `EtcdNode`, except while the virtual machine does not
+  answer or etcd refuses a change for now (ETCD-152), which the operator waits for without logging an error. Nothing
+  in the status says when the operator tried last or when it tries next: the message is often the same from one
+  attempt to the next, and `lastTransitionTime` changes only when the `status` of the condition changes. ETCD-147 bounds the wait between two attempts, not an attempt itself, which may take
+  up to ten minutes, the time limit of the operator for a command in a virtual machine. A user who has fixed the cause
+  and does not want to wait can restart the operator, which replaces no member (ETCD-082) and tries every member
+  that is not set up right after it starts.
 - `status.replicas` repeats `spec.replicas` and says nothing about the members that exist.
 - `status.observedGeneration` is never set.
 - The Secret `peer-<name>` and the status fields that name it exist but are not used for anything.
