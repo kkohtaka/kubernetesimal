@@ -515,6 +515,15 @@ whose call was refused by the address of the new Service, the failure that decis
     from the network of its node, which reaches the Pods of every node through the network plugin. An address of a
     Pod is not the address of a node, unless the Pod runs on the network of its node, so the konnectivity servers send
     it through any agent, as before, and kube-proxy of that node no longer plays a part.
+83. **kube-proxy goes back to its default of one second between two syncs** (CP-160 sets no
+    `iptables.minSyncPeriod`), which overrules decisions 77 and 78. The owner decided this on 2026-12-28, together
+    with decision 80. The only reason for `100ms` was the calls of the API server to the addresses of Services, which
+    decision 80 removes. What is left is a Pod of the workload cluster that reaches a new Service, which waits for the
+    rules of its own node, as in any cluster with the default of kube-proxy and of kubeadm. The cost of up to ten syncs
+    a second on nodes of 1 vCPU was never measured. A cluster that was created with `100ms` gets the default in its
+    ConfigMap `kube-proxy` within a minute after the update of the operator (CP-190), and its running kube-proxy keeps
+    `100ms` until its Pods are started again, as decision 79 says. No release contains `100ms`, so the change file of
+    decision 77 is removed rather than reversed by another.
 
 ## Design
 
@@ -1004,7 +1013,7 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-154 | envtest | Writes the status fake so that `Available` is `False` and checks that nothing is written, then `True` and checks the bound. Deletes an object, changes a field for joining, adds a key and a label, and creates one object before the operator. |
 | CP-191 | envtest and end-to-end | Lists every object of every kind of the workload cluster and checks the managed fields of the field manager. #517 claims it with the objects for joining, and #518 and #519 extend the list of objects the test allows with the add-on objects they add. |
 | CP-156 | envtest | Deletes a `ControlPlane` object with a fake `WorkloadClients` that fails every call, and with the objects for joining in place, and checks that the deletion completes and the objects stay. |
-| CP-160, CP-161 | envtest | Reads the add-on objects in the API server of envtest and compares the fields that the requirements name: images and versions, the network of the node, tolerations, the mode, `clusterCIDR`, and `iptables.minSyncPeriod`, the server and the authority of the kubeconfig, the Service and its address and ports, the Corefile parsed into its zones and its `forward`, and the RBAC objects. What kube-proxy and CoreDNS do with them is CP-162. |
+| CP-160, CP-161 | envtest | Reads the add-on objects in the API server of envtest and compares the fields that the requirements name: images and versions, the network of the node, tolerations, the mode, `clusterCIDR`, that `iptables.minSyncPeriod` is not set (decision 83), the server and the authority of the kubeconfig, the Service and its address and ports, the Corefile parsed into its zones and its `forward`, and the RBAC objects. What kube-proxy and CoreDNS do with them is CP-162. |
 | CP-162 | end-to-end of node pools (#529) | With two nodes and flannel: a client Pod on one node reaches an agnhost Service, with TCP and UDP, served from both nodes, resolves the names of the requirement, an external name that the node resolves, and calls `https://kubernetes.default.svc` with its ServiceAccount. Until #529, the pull request of #518 does the same by hand on the local dev machine and says so. |
 | CP-163 | envtest | The fake `ManagementAddresses` returns an address inside `spec.serviceCIDR`, then inside `spec.podCIDR`: no add-on object is written, the objects for joining are, and the condition says which. An add-on object written before stays as it is. Then the address moves out, and the objects come within the bound. |
 | CP-170 | envtest | As CP-016 with the common name of CP-170, and the Secret is added to the tests of CP-018, CP-019, CP-090, CP-091, and CP-100 to CP-104, and to the check that it does not wait for the `Etcd` object. |
