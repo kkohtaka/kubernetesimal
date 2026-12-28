@@ -553,10 +553,10 @@ func TestNodePool(t *testing.T) {
 		verifyClaimDeletion(t, s)
 	})
 
-	t.Run("[CP-173] the agents of the tunnel stay ready while one konnectivity server runs, are not ready while none "+
-		"runs, and are ready again once the servers run", func(t *testing.T) {
-		verifyAgentsNeedServer(t, s)
-	})
+	t.Run("[CP-173] the agents of the tunnel are ready with one konnectivity server, and not with none",
+		func(t *testing.T) {
+			verifyAgentsNeedServer(t, s)
+		})
 
 	t.Run("[NP-110] deleting the node pool drains its nodes at the same time, and deletes their virtual machines and "+
 		"Secrets before the NodePool object, while the control plane stays available", func(t *testing.T) {
