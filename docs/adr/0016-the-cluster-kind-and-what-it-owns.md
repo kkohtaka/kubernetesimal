@@ -47,6 +47,45 @@ behaves, that was read from the code on the same day.
   field.
 - **Defaults.** The default `spec.version` of an `Etcd` is 3.5.1, older than what Kubernetes v1.37 needs.
 
+### What the experiments showed
+
+Experiments E1 and E2 of #656 were run on 2026-12-28 for this record and for #649, with an operator built from
+`main`. The `Cluster` controller does not exist yet, so E1 deleted the children with `kubectl`, and in two runs
+through a ConfigMap that stood in for the `Cluster` as their owner. Each run used an `Etcd` of one member with a data
+disk, a `ControlPlane` of two replicas, and a `NodePool` of two nodes, with flannel installed, and a Deployment in the
+workload cluster with a PodDisruptionBudget that allows no eviction.
+
+| Run | How the children were deleted | Gone after | Drain | Left behind |
+|---|---|---|---|---|
+| 1 | All three with one `kubectl delete` | 36 s (`Etcd` 13 s, `NodePool` 34 s, `ControlPlane` 36 s) | None (NP-111) | Nothing |
+| 2 | The `Etcd` first, the other two 30 s later | 64 s after the second delete | None (NP-111) | Nothing |
+| 3 | The `NodePool` first, the other two 5 s later, while its drain was blocked by the PodDisruptionBudget | 45 s | Released 5 s after the `ControlPlane` began to be deleted | Nothing |
+| 4 | Through the owner, in the foreground | 35 s | None (NP-111) | Nothing, but out of order (see below) |
+| 5 | Through the owner, in the background | 47 s | None (NP-111) | Nothing |
+
+- In every run the virtual machines, the Secrets, the Services, the EndpointSlices, the Deployments, the Pods, and the
+  PersistentVolumeClaims of the data disks were gone, and the order of CP-091 and ETCD-072 held, except in run 4.
+- The time is set by the deletion of the `ControlPlane`, which stops its components one step after the other
+  (CP-091) and can wait twice for the grace period of 30 seconds of a Pod.
+- **Run 4.** When the owner is deleted in the foreground, the garbage collector deletes the children in the
+  foreground too, and then deletes what each child owns at once, without waiting for the operator's finalizers. All
+  Secrets of the control plane went while its API server still ran, and the Secret `peer-<name>` of the etcd cluster
+  went 10 seconds before the `Etcd` object. The same gap exists for a layer that a user deletes alone in the
+  foreground; that was inferred, not tried, and is
+  [#664](https://github.com/kkohtaka/kubernetesimal/issues/664).
+- The operator logged four errors over all runs, none repeated, all from the control plane controller writing to a
+  workload cluster whose etcd cluster was already gone (runs 2 and 5). It did not restart.
+- **E2**, in envtest: a second field manager that applies the fields of a `ControlPlane` other than
+  `spec.controlPlaneEndpoint`, with or without forcing, never conflicts with the control plane controller, and the
+  endpoint stays. A second field manager that includes the endpoint conflicts with the operator without forcing, and
+  with forcing loses it back to the operator within ten seconds. The operator writes nothing into the `spec` of an
+  `Etcd` or a `NodePool`.
+
+E1 did not try: an etcd cluster of three members, several node pools on one control plane, more than two nodes, a
+drain that is progressing rather than blocked when the deletion starts, a node pool deleted while its control plane
+is unavailable but not being deleted, a restart of the operator or a change of leader during a deletion, virtual
+machines that do not answer, and the Fedora image.
+
 ### Why now
 
 The owner adopted the decisions below on 2026-12-28, as D1, D3 to D6, and D9 of the breakdown of M5
@@ -113,6 +152,28 @@ own once it is decided.
   management cluster that also has Cluster API. That situation does not exist today, and the full name of the
   resource answers it when it does.
 
+### 7. How does the `Cluster` delete its children and wait for them?
+
+This question came up with run 4 of E1, after the owner had adopted D3. It is decided here for the owner to confirm
+with this record.
+
+- **(a) Owner references as in decision 1, a finalizer of the `Cluster`, and ordinary deletes.** The `Cluster`
+  holds a finalizer of its own, deletes its three kinds of children with ordinary deletes, which are in the
+  background, and removes its finalizer once all of them are gone (run 1). A deletion of the `Cluster` in the
+  foreground is not supported: the garbage collector would then delete the children in the foreground and break the
+  order of the layers, as in run 4, and the finalizer of the `Cluster` cannot stop it. It costs a documented limit,
+  the same one that the layers have today (#664).
+- **(b) No owner references; the children are found by name and a label.** The foreground then does not reach the
+  children. But every layer, and `NameConflict` of decision 5, define owning by an owner reference with
+  `controller: true`, and a label is something any user can set, so the `Cluster` would need a rule of owning of its
+  own. A `Cluster` whose finalizer is removed by hand, or whose operator is uninstalled, leaves its children behind,
+  because the garbage collector does not know them. Tools that follow owner references, and a move of M8 that
+  follows them, would not see that the children belong to the `Cluster`.
+- **(c) Finalizers of the operator on the objects whose order matters**, such as the Secrets of a control plane and
+  of an etcd cluster, removed in the order of the deletion. This keeps the order in the foreground too, for the
+  layers used alone as well. But it changes the deletion of every layer and two specifications (one of them not to
+  be revised before #534), and leaves each such Secret stuck while the operator is not running.
+
 ## Decision
 
 Option (a) of each question.
@@ -140,6 +201,9 @@ Option (a) of each question.
    does not go on for that child. **`Etcd`, `ControlPlane`, and `NodePool` stay usable on their own.** The
    documentation presents `Cluster` as the way in, and the three kinds as its parts.
 6. **The kind is named `Cluster`.**
+7. **The `Cluster` holds a finalizer of its own and deletes its children with ordinary deletes.** The owner
+   references of decision 1 stay. A deletion of a `Cluster` in the foreground is not supported, and the
+   documentation says so.
 
 The reasons, in the order of their weight:
 
@@ -156,12 +220,16 @@ The reasons, in the order of their weight:
    and points to the child for the details. A status that holds nothing else can be rebuilt after a move.
 5. **The rule of not adopting is the rule of every layer.** The `Cluster` follows it instead of making an exception,
    and keeping the layers public keeps the paths of M7 and of a Cluster API layer open.
+6. **The foreground is a gap of Kubernetes, not of the `Cluster`.** Option 7 (a) keeps the one meaning of owning
+   that the whole operator has, and the deletion that `kubectl` does by default keeps the order (run 5). The gap
+   that is left is the one that every layer has today, and #664 deals with it for all of them at once.
 
-**What is not proven.** The deletion of decision 2 rests on the specifications and on reading the code. Nothing has
-deleted the three kinds at the same time yet. Experiment E1 of #656 does that in the environment of the end-to-end
-tests, with a PodDisruptionBudget that allows no eviction, and in a second run with the `Etcd` deleted 30 seconds
-before the others. It is to confirm decision 2 before the specification of the kind (#649) is drafted. If it
-speaks against it, this record changes and the owner decides again.
+**What the experiment confirms, and what it does not.** E1 confirms decision 2 within what it tried: the three kinds
+went at the same time, in any of the orders tried, without a drain and without leaving anything behind, and no order
+of deletion is needed. A drain that had started and was blocked was released within one retry of the drain, ten
+seconds at most, once the `ControlPlane` began to be deleted. It was a stand-in for the `Cluster` controller, not the
+controller itself, and the cases listed under [What the experiments showed](#what-the-experiments-showed) were not
+tried.
 
 ## Consequences
 
@@ -176,20 +244,23 @@ speaks against it, this record changes and the owner decides again.
   `<cluster>-proxy`, `<cluster>-sa`, and `<cluster>-kubeconfig`, the names that Cluster API uses (ADR 0007). The
   authority of etcd stays in `ca-<cluster>`, the name of the etcd layer, and not in Cluster API's `<cluster>-etcd`,
   and the Secrets carry neither the type nor the label of Cluster API.
-- **Deletion.** Because a `Cluster` is gone only after its children, the operator holds it with a finalizer, deletes
-  the children itself, and waits for them. The owner references alone would let the garbage collector remove the
-  `Cluster` first. By the specifications of the layers, a deletion leaves nothing behind in the management cluster,
-  and the `Node` objects and bootstrap tokens of NP-111 stay in a workload cluster that no longer exists. E1 checks
-  the first half.
+- **Deletion.** As decision 7 says. The owner references alone would let the garbage collector remove the `Cluster`
+  first, so its finalizer is what makes it go last. A deletion leaves nothing behind in the management cluster (E1),
+  and the `Node` objects and bootstrap tokens of NP-111 stay in a workload cluster that no longer exists.
+- **A blocked drain and the deletion.** When a node pool is being deleted, its drain is blocked, and its control
+  plane then begins to be deleted, NP-113 (the deletion waits for a blocked drain) and NP-111 (no drain while the
+  control plane is not available) both apply. The code follows NP-111 (run 3). A revision of the node pool
+  specification, after #534, should add "except as NP-111 says" to NP-113 and the bound of one retry of the drain.
 - **Remembering that a child existed.** Decision 3 needs to tell an `Etcd` or a `ControlPlane` that is lost from one
   that was never created. Once the child is gone, the management cluster holds no trace of it that the operator owns,
   so the fact has to be kept on the `Cluster` object itself. Kept in the status, it would be the one thing there that
   cannot be rebuilt from the children, against decision 4, and a move does not carry the status over (ADR 0007).
   Kept in the metadata, such as an annotation, it is carried over, but a user can remove it. The specification
   chooses, and says what happens when the fact is lost.
-- **Two writers of the `spec` of a `ControlPlane`.** The `Cluster` controller applies the fields it sets, and the
-  control plane controller applies `spec.controlPlaneEndpoint`. Experiment E2 of #656 checks in envtest that the two
-  field managers do not conflict.
+- **Two writers of the `spec` of a `ControlPlane`.** The `Cluster` controller applies the fields it sets with a field
+  manager of its own, and its applied configuration never contains `spec.controlPlaneEndpoint`. Then the two field
+  managers do not conflict, with or without forcing (E2). The `Cluster` may own the whole `spec` of an `Etcd` and of a
+  `NodePool`, which the operator does not write.
 - **Rejections of a child.** What a child rejects, such as a changed `version`, `serviceCIDR`, or `podCIDR`, the
   `Cluster` rejects with the same rule (S5 of #656), so that an update of a child does not keep failing without a
   sign on the `Cluster`.
@@ -201,6 +272,7 @@ speaks against it, this record changes and the owner decides again.
 
 - One object gives a cluster. Whether its nodes become ready without a further step depends on D2.
 - Deleting a `Cluster` does not drain its nodes. A workload that needs a graceful end has to be ended before.
+- A `Cluster` is deleted with a plain `kubectl delete`. `--cascade=foreground` is not supported (decision 7).
 - A `NodePool` that a user creates and that names the control plane of a `Cluster` keeps working as the node pool
   specification says. The `Cluster` does not own it, does not count it in its status, and does not delete it. It
   stays when the `Cluster` is deleted, and once it is deleted itself, NP-111 removes its nodes without a drain.
