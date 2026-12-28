@@ -22,6 +22,8 @@ Packages:
 
 Resource Types:
 
+- [Cluster](#cluster)
+
 - [ControlPlane](#controlplane)
 
 - [EtcdNodeDeployment](#etcdnodedeployment)
@@ -42,6 +44,813 @@ Resource Types:
 
 
 
+
+## Cluster
+<sup><sup>[↩ Parent](#kubernetesimalkkohtakaorgv1alpha1 )</sup></sup>
+
+
+
+
+
+
+Cluster is the Schema for the clusters API. It describes a whole Kubernetes cluster: its etcd cluster, its control
+plane, and its node pools.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+      <td><b>apiVersion</b></td>
+      <td>string</td>
+      <td>kubernetesimal.kkohtaka.org/v1alpha1</td>
+      <td>true</td>
+      </tr>
+      <tr>
+      <td><b>kind</b></td>
+      <td>string</td>
+      <td>Cluster</td>
+      <td>true</td>
+      </tr>
+      <tr>
+      <td><b><a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta">metadata</a></b></td>
+      <td>object</td>
+      <td>Refer to the Kubernetes API documentation for the fields of the `metadata` field.</td>
+      <td>true</td>
+      </tr><tr>
+        <td><b><a href="#clusterspec">spec</a></b></td>
+        <td>object</td>
+        <td>
+          ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
+its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterstatus">status</a></b></td>
+        <td>object</td>
+        <td>
+          ClusterStatus defines the observed state of Cluster<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec
+<sup><sup>[↩ Parent](#cluster)</sup></sup>
+
+
+
+ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
+its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#clusterspecetcd">etcd</a></b></td>
+        <td>object</td>
+        <td>
+          Etcd holds the settings of the etcd cluster.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#clusterspecnetwork">network</a></b></td>
+        <td>object</td>
+        <td>
+          Network holds the ranges of addresses of the workload cluster.<br/>
+          <br/>
+            <i>Validations</i>:<li>!has(self.podCIDR) || !has(self.serviceCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip())): spec.network.podCIDR overlaps spec.network.serviceCIDR</li>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>version</b></td>
+        <td>string</td>
+        <td>
+          Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH. It cannot be changed.<br/>
+          <br/>
+            <i>Validations</i>:<li>self == oldSelf: spec.version cannot be changed</li>
+            <i>Pattern</i>: <code>^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#clusterspeccontrolplane">controlPlane</a></b></td>
+        <td>object</td>
+        <td>
+          ControlPlane holds the settings of the control plane.<br/>
+          <br/>
+            <i>Default</i>: {}<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterspecnodepoolsindex">nodePools</a></b></td>
+        <td>[]object</td>
+        <td>
+          NodePools holds the settings of the node pools, one entry per pool. The NodePool object of an entry is named
+<cluster>-<name>, which has at most 40 characters.<br/>
+          <br/>
+            <i>MaxItems</i>: 32<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.etcd
+<sup><sup>[↩ Parent](#clusterspec)</sup></sup>
+
+
+
+Etcd holds the settings of the etcd cluster.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#clusterspecetcdbootimage">bootImage</a></b></td>
+        <td>object</td>
+        <td>
+          BootImage is the disk image that the virtual machines of the members boot from.<br/>
+          <br/>
+            <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>version</b></td>
+        <td>enum</td>
+        <td>
+          Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
+accepts, and has no default. It can be changed.<br/>
+          <br/>
+            <i>Enum</i>: 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7, 3.5.8, 3.5.9, 3.5.10, 3.5.11, 3.5.12, 3.5.13, 3.5.14, 3.5.15, 3.5.16, 3.5.17, 3.5.18, 3.5.19, 3.5.20, 3.5.21, 3.5.22, 3.5.23, 3.5.24, 3.5.25, 3.5.26, 3.5.27, 3.5.28, 3.5.29, 3.5.30, 3.5.31, 3.5.32, 3.5.33, 3.5.34, 3.5.35, 3.5.36, 3.5.37, 3.6.0, 3.6.1, 3.6.2, 3.6.3, 3.6.4, 3.6.5, 3.6.6, 3.6.7, 3.6.8, 3.6.9, 3.6.10, 3.6.11, 3.6.12, 3.6.13, 3.6.14, 3.6.15, 3.6.16, 3.6.17, 3.6.18, 3.7.0, 3.7.1, 3.7.2, 3.7.3, 3.7.4, 3.7.5<br/>
+            <i>Pattern</i>: <code>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#clusterspecetcddatadisk">dataDisk</a></b></td>
+        <td>object</td>
+        <td>
+          DataDisk asks for a disk of its own for the data of each member. Every change of it replaces the members.<br/>
+          <br/>
+            <i>Validations</i>:<li>quantity(string(self.size)).compareTo(quantity('1Gi')) >= 0: spec.dataDisk.size must be at least 1Gi</li>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterspecetcdloginpasswordsecretkeyselector">loginPasswordSecretKeySelector</a></b></td>
+        <td>object</td>
+        <td>
+          LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
+virtual machines of the members.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>replicas</b></td>
+        <td>integer</td>
+        <td>
+          Replicas is the number of members of the etcd cluster.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.etcd.bootImage
+<sup><sup>[↩ Parent](#clusterspecetcd)</sup></sup>
+
+
+
+BootImage is the disk image that the virtual machines of the members boot from.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#clusterspecetcdbootimagecontainerdisk">containerDisk</a></b></td>
+        <td>object</td>
+        <td>
+          ContainerDisk is a container image that holds the disk image, which every virtual machine boots from a copy of.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterspecetcdbootimagepersistentvolumeclaim">persistentVolumeClaim</a></b></td>
+        <td>object</td>
+        <td>
+          PersistentVolumeClaim names a PersistentVolumeClaim that holds the disk image, which every virtual machine boots
+from a copy of. Several virtual machines use it at the same time, and none writes to it.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.etcd.bootImage.containerDisk
+<sup><sup>[↩ Parent](#clusterspecetcdbootimage)</sup></sup>
+
+
+
+ContainerDisk is a container image that holds the disk image, which every virtual machine boots from a copy of.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>image</b></td>
+        <td>string</td>
+        <td>
+          Image is the reference of the container image by digest, optionally with a tag before the digest, such as
+quay.io/containerdisks/ubuntu:26.04@sha256:<64 hexadecimal digits>. The nodes pull it with the credentials that
+they have.<br/>
+          <br/>
+            <i>Pattern</i>: <code>^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$</code><br/>
+            <i>MaxLength</i>: 512<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.etcd.bootImage.persistentVolumeClaim
+<sup><sup>[↩ Parent](#clusterspecetcdbootimage)</sup></sup>
+
+
+
+PersistentVolumeClaim names a PersistentVolumeClaim that holds the disk image, which every virtual machine boots
+from a copy of. Several virtual machines use it at the same time, and none writes to it.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          Name is the name of the PersistentVolumeClaim.<br/>
+          <br/>
+            <i>MinLength</i>: 1<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.etcd.dataDisk
+<sup><sup>[↩ Parent](#clusterspecetcd)</sup></sup>
+
+
+
+DataDisk asks for a disk of its own for the data of each member. Every change of it replaces the members.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>size</b></td>
+        <td>int or string</td>
+        <td>
+          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.<br/>
+          <br/>
+            <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>storageClassName</b></td>
+        <td>string</td>
+        <td>
+          StorageClassName is the storage class of the PersistentVolumeClaims. The default storage class of the cluster
+when unset.<br/>
+          <br/>
+            <i>MinLength</i>: 1<br/>
+            <i>MaxLength</i>: 253<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.etcd.loginPasswordSecretKeySelector
+<sup><sup>[↩ Parent](#clusterspecetcd)</sup></sup>
+
+
+
+LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
+virtual machines of the members.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>key</b></td>
+        <td>string</td>
+        <td>
+          The key of the secret to select from.  Must be a valid secret key.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
+          <br/>
+            <i>Default</i>: ""<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>optional</b></td>
+        <td>boolean</td>
+        <td>
+          Specify whether the Secret or its key must be defined<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.network
+<sup><sup>[↩ Parent](#clusterspec)</sup></sup>
+
+
+
+Network holds the ranges of addresses of the workload cluster.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>podCIDR</b></td>
+        <td>string</td>
+        <td>
+          PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
+their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.<br/>
+          <br/>
+            <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self): spec.network.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix</li><li>self == oldSelf: spec.network.podCIDR cannot be changed</li>
+            <i>MaxLength</i>: 18<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>serviceCIDR</b></td>
+        <td>string</td>
+        <td>
+          ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
+cluster get their addresses. It cannot be changed.<br/>
+          <br/>
+            <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self): spec.network.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix</li><li>self == oldSelf: spec.network.serviceCIDR cannot be changed</li>
+            <i>MaxLength</i>: 18<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.controlPlane
+<sup><sup>[↩ Parent](#clusterspec)</sup></sup>
+
+
+
+ControlPlane holds the settings of the control plane.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>replicas</b></td>
+        <td>integer</td>
+        <td>
+          Replicas is the number of replicas of each component of the control plane.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.nodePools[index]
+<sup><sup>[↩ Parent](#clusterspec)</sup></sup>
+
+
+
+ClusterNodePoolSpec holds the settings of one node pool of a Cluster object, which become the spec of its NodePool
+object.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#clusterspecnodepoolsindexbootimage">bootImage</a></b></td>
+        <td>object</td>
+        <td>
+          BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.<br/>
+          <br/>
+            <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          Name is the name of the pool. The NodePool object of the pool is named <cluster>-<name>.<br/>
+          <br/>
+            <i>Pattern</i>: <code>^[a-z0-9]([-a-z0-9]*[a-z0-9])?$</code><br/>
+            <i>MinLength</i>: 1<br/>
+            <i>MaxLength</i>: 38<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>replicas</b></td>
+        <td>integer</td>
+        <td>
+          Replicas is the number of nodes of the pool.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 0<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.nodePools[index].bootImage
+<sup><sup>[↩ Parent](#clusterspecnodepoolsindex)</sup></sup>
+
+
+
+BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#clusterspecnodepoolsindexbootimagecontainerdisk">containerDisk</a></b></td>
+        <td>object</td>
+        <td>
+          ContainerDisk is a container image that holds the disk image, which every virtual machine boots from a copy of.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterspecnodepoolsindexbootimagepersistentvolumeclaim">persistentVolumeClaim</a></b></td>
+        <td>object</td>
+        <td>
+          PersistentVolumeClaim names a PersistentVolumeClaim that holds the disk image, which every virtual machine boots
+from a copy of. Several virtual machines use it at the same time, and none writes to it.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.nodePools[index].bootImage.containerDisk
+<sup><sup>[↩ Parent](#clusterspecnodepoolsindexbootimage)</sup></sup>
+
+
+
+ContainerDisk is a container image that holds the disk image, which every virtual machine boots from a copy of.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>image</b></td>
+        <td>string</td>
+        <td>
+          Image is the reference of the container image by digest, optionally with a tag before the digest, such as
+quay.io/containerdisks/ubuntu:26.04@sha256:<64 hexadecimal digits>. The nodes pull it with the credentials that
+they have.<br/>
+          <br/>
+            <i>Pattern</i>: <code>^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$</code><br/>
+            <i>MaxLength</i>: 512<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.nodePools[index].bootImage.persistentVolumeClaim
+<sup><sup>[↩ Parent](#clusterspecnodepoolsindexbootimage)</sup></sup>
+
+
+
+PersistentVolumeClaim names a PersistentVolumeClaim that holds the disk image, which every virtual machine boots
+from a copy of. Several virtual machines use it at the same time, and none writes to it.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          Name is the name of the PersistentVolumeClaim.<br/>
+          <br/>
+            <i>MinLength</i>: 1<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.status
+<sup><sup>[↩ Parent](#cluster)</sup></sup>
+
+
+
+ClusterStatus defines the observed state of Cluster
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#clusterstatusconditionsindex">conditions</a></b></td>
+        <td>[]object</td>
+        <td>
+          Conditions is a list of statuses respected to certain conditions.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterstatuscontrolplaneendpoint">controlPlaneEndpoint</a></b></td>
+        <td>object</td>
+        <td>
+          ControlPlaneEndpoint is the endpoint of the API server, as the ControlPlane object of the cluster has it. It is
+absent until the ControlPlane object has its endpoint.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterstatusinitialization">initialization</a></b></td>
+        <td>object</td>
+        <td>
+          Initialization records what has happened to the cluster at least once.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>version</b></td>
+        <td>string</td>
+        <td>
+          Version is the version that the API server of the cluster last reported. It is absent until the API server has
+answered.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.status.conditions[index]
+<sup><sup>[↩ Parent](#clusterstatus)</sup></sup>
+
+
+
+Condition contains details for one aspect of the current state of this API Resource.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>lastTransitionTime</b></td>
+        <td>string</td>
+        <td>
+          lastTransitionTime is the last time the condition transitioned from one status to another.
+This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>message</b></td>
+        <td>string</td>
+        <td>
+          message is a human readable message indicating details about the transition.
+This may be an empty string.<br/>
+          <br/>
+            <i>MaxLength</i>: 32768<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>reason</b></td>
+        <td>string</td>
+        <td>
+          reason contains a programmatic identifier indicating the reason for the condition's last transition.
+Producers of specific condition types may define expected values and meanings for this field,
+and whether the values are considered a guaranteed API.
+The value should be a CamelCase string.
+This field may not be empty.<br/>
+          <br/>
+            <i>Pattern</i>: <code>^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$</code><br/>
+            <i>MinLength</i>: 1<br/>
+            <i>MaxLength</i>: 1024<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>status</b></td>
+        <td>enum</td>
+        <td>
+          status of the condition, one of True, False, Unknown.<br/>
+          <br/>
+            <i>Enum</i>: True, False, Unknown<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>type</b></td>
+        <td>string</td>
+        <td>
+          type of condition in CamelCase or in foo.example.com/CamelCase.<br/>
+          <br/>
+            <i>Pattern</i>: <code>^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$</code><br/>
+            <i>MaxLength</i>: 316<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>observedGeneration</b></td>
+        <td>integer</td>
+        <td>
+          observedGeneration represents the .metadata.generation that the condition was set based upon.
+For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+with respect to the current state of the instance.<br/>
+          <br/>
+            <i>Format</i>: int64<br/>
+            <i>Minimum</i>: 0<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.status.controlPlaneEndpoint
+<sup><sup>[↩ Parent](#clusterstatus)</sup></sup>
+
+
+
+ControlPlaneEndpoint is the endpoint of the API server, as the ControlPlane object of the cluster has it. It is
+absent until the ControlPlane object has its endpoint.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>host</b></td>
+        <td>string</td>
+        <td>
+          Host is the name or the address of the API server.<br/>
+          <br/>
+            <i>MinLength</i>: 1<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>port</b></td>
+        <td>integer</td>
+        <td>
+          Port is the port of the API server.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Minimum</i>: 1<br/>
+            <i>Maximum</i>: 65535<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.status.initialization
+<sup><sup>[↩ Parent](#clusterstatus)</sup></sup>
+
+
+
+Initialization records what has happened to the cluster at least once.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>controlPlaneCreated</b></td>
+        <td>boolean</td>
+        <td>
+          ControlPlaneCreated is true once the ControlPlane object of the cluster has existed. It is absent before then.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>etcdCreated</b></td>
+        <td>boolean</td>
+        <td>
+          EtcdCreated is true once the Etcd object of the cluster has existed. It is absent before then.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
 
 ## ControlPlane
 <sup><sup>[↩ Parent](#kubernetesimalkkohtakaorgv1alpha1 )</sup></sup>
