@@ -327,6 +327,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodeDeploymentSpec
   map:
     fields:
+    - name: asFirstNode
+      type:
+        scalar: boolean
     - name: replicas
       type:
         scalar: numeric
@@ -394,6 +397,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodeSetSpec
   map:
     fields:
+    - name: asFirstNode
+      type:
+        scalar: boolean
     - name: replicas
       type:
         scalar: numeric

@@ -54,6 +54,18 @@ func WithReplicas(replicas int32) k8s_object.ObjectOption {
 	}
 }
 
+// WithAsFirstNode sets whether the EtcdNode that the deployment creates is the first member of a cluster.
+func WithAsFirstNode(asFirstNode bool) k8s_object.ObjectOption {
+	return func(o runtime.Object) error {
+		deployment, ok := o.(*kubernetesimalv1alpha1.EtcdNodeDeployment)
+		if !ok {
+			return errors.New("not a instance of EtcdNodeDeployment")
+		}
+		deployment.Spec.AsFirstNode = asFirstNode
+		return nil
+	}
+}
+
 func WithTemplate(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		deployment, ok := o.(*kubernetesimalv1alpha1.EtcdNodeDeployment)

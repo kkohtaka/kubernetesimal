@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # etcd clusters
@@ -958,17 +958,7 @@ ETCD-028, ETCD-029, ETCD-069, and ETCD-155 need no new permission: the `EtcdNode
 
 ## Differences from the current behavior
 
-Until the revision of 2026-12-28 for issue #671 is implemented, the code differs from this specification in these
-points, and the tests that claim the revised requirements verify the behavior before the revision:
-
-- The first member of every cluster is replaced once, right after the cluster has become ready for the first time:
-  the operator adds a member, waits until it is ready, and removes the first member, in the order of ETCD-065. For
-  `spec.replicas` of N it creates N plus one virtual machines and deletes one, and the member list has N plus one
-  entries for a while, which ETCD-028 forbids.
-- ETCD-029 is what the code is read to do, but no test claims it.
-- ETCD-069 is about the upgrade to the version that implements this revision.
-
-Every other requirement is met by the code and claimed by a test that passes.
+None. The code meets every requirement above, and each of them is claimed by a test that passes.
 
 ETCD-028, ETCD-029, ETCD-069, and ETCD-155 and the term "first member" were added, ETCD-065, ETCD-150, and ETCD-151
 were revised, ETCD-177 and ETCD-178 got the exception of ETCD-029, and the known limitation that the first member

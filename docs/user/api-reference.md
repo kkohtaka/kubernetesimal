@@ -1347,6 +1347,15 @@ sets them.
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>asFirstNode</b></td>
+        <td>boolean</td>
+        <td>
+          AsFirstNode is whether the EtcdNode that is created is the first member of a cluster, which starts the cluster.
+It is outside the template, so that the template, and with it the EtcdNodeSet, stays the same when it changes.
+Absent means false.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
@@ -3109,6 +3118,15 @@ EtcdNodeSetSpec is the number and the template of the EtcdNode objects of one Et
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>asFirstNode</b></td>
+        <td>boolean</td>
+        <td>
+          AsFirstNode is whether the EtcdNode that is created is the first member of a cluster, which starts the cluster.
+It is outside the template, so that the template, and with it the EtcdNodeSet, stays the same when it changes.
+Absent means false.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>

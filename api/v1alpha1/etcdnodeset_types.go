@@ -34,6 +34,12 @@ type EtcdNodeSetSpec struct {
 	//+kubebuilder:default=1
 	Replicas *int32 `json:"replicas,omitempty"`
 
+	// AsFirstNode is whether the EtcdNode that is created is the first member of a cluster, which starts the cluster.
+	// It is outside the template, so that the template, and with it the EtcdNodeSet, stays the same when it changes.
+	// Absent means false.
+	//+optional
+	AsFirstNode bool `json:"asFirstNode,omitempty"`
+
 	// Template describes the EtcdNode objects that are created when there are fewer than replicas.
 	Template EtcdNodeTemplateSpec `json:"template,omitempty"`
 }

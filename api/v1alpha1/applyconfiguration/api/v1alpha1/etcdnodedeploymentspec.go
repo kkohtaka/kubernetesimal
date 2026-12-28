@@ -33,6 +33,10 @@ package v1alpha1
 type EtcdNodeDeploymentSpecApplyConfiguration struct {
 	// Replicas is the number of members.
 	Replicas *int32 `json:"replicas,omitempty"`
+	// AsFirstNode is whether the EtcdNode that is created is the first member of a cluster, which starts the cluster.
+	// It is outside the template, so that the template, and with it the EtcdNodeSet, stays the same when it changes.
+	// Absent means false.
+	AsFirstNode *bool `json:"asFirstNode,omitempty"`
 	// Template describes the EtcdNode objects. A change of it replaces the members, one at a time.
 	Template *EtcdNodeTemplateSpecApplyConfiguration `json:"template,omitempty"`
 	// RevisionHistoryLimit is the number of old EtcdNodeSets without EtcdNode objects that are kept. Unset, or
@@ -51,6 +55,14 @@ func EtcdNodeDeploymentSpec() *EtcdNodeDeploymentSpecApplyConfiguration {
 // If called multiple times, the Replicas field is set to the value of the last call.
 func (b *EtcdNodeDeploymentSpecApplyConfiguration) WithReplicas(value int32) *EtcdNodeDeploymentSpecApplyConfiguration {
 	b.Replicas = &value
+	return b
+}
+
+// WithAsFirstNode sets the AsFirstNode field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the AsFirstNode field is set to the value of the last call.
+func (b *EtcdNodeDeploymentSpecApplyConfiguration) WithAsFirstNode(value bool) *EtcdNodeDeploymentSpecApplyConfiguration {
+	b.AsFirstNode = &value
 	return b
 }
 
