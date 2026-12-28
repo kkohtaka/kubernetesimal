@@ -135,7 +135,9 @@ step() {
 # keep_logs keeps what a failed run leaves to be looked at, since the virtual machine goes with the run: the log of the
 # operator, with the time of each line, including what a container logged before a restart, and the objects of the
 # operator and of KubeVirt, the Pods, and the events. It keeps no Secret, and leaves out any line of the log that looks
-# like a private key or a kubeconfig, which the operator must never log anyway.
+# like a private key or a kubeconfig, which the operator must never log anyway. It also keeps the logs of the Pods of
+# the operator that the tests replaced, which they keep in e2e-operator-logs as replaced-*.log (see keepOperatorLog in
+# test/e2e), with the same filter.
 keep_logs() {
   local dir pod
   dir="${E2E_LOGS_DIR:-${HOME}/.cache/kubernetesimal/e2e-logs}/$(date -u +%Y%m%dT%H%M%SZ)-${E2E_VM_RUN:-${CLUSTER_NAME}}"
@@ -148,6 +150,7 @@ keep_logs() {
     } | grep -v -e 'PRIVATE KEY' -e 'client-key-data' -e 'client-certificate-data' \
       >"${dir}/operator-${pod}.log" || true
   done
+  cp e2e-operator-logs/replaced-*.log "${dir}/" 2>/dev/null || true
   kubectl get etcd,etcdnodedeployment,etcdnodeset,etcdnode,controlplane -A -o yaml >"${dir}/objects.yaml" 2>&1 || true
   kubectl get nodepool,workernodedeployment,workernodeset,workernode -A -o yaml >"${dir}/node-pools.yaml" 2>&1 || true
   kubectl get vm,vmi -A -o yaml >"${dir}/virtual-machines.yaml" 2>&1 || true
@@ -160,6 +163,10 @@ report() {
   echo "=== Summary ($((SECONDS - start))s)"
   printf '%s\n' "${summary[@]}"
 }
+
+# The tests keep the logs of the Pods of the operator that they replace here, and keep_logs copies them, so that a
+# failed run keeps its own and none of an earlier run.
+rm -rf e2e-operator-logs
 
 if [ -z "${E2E_VM_RUN:-}" ]; then
   kind=$(hack/e2e/kind.sh)

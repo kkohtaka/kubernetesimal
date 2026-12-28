@@ -242,7 +242,10 @@ func TestInstall(t *testing.T) {
 			}
 		}
 
+		// Applying again must not replace the Pod of the operator. If it did, its log would be lost.
+		stop := keepOperatorLog(t, "before-applying-again")
 		out, err := output(kubectl("apply", "-k", manifests))
+		stop(0, false)
 		if err != nil {
 			t.Fatalf("applying the manifests a second time failed: %v\n%s", err, out)
 		}

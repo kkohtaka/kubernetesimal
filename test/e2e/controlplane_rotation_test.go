@@ -92,9 +92,27 @@ func operatorArgs(t *testing.T) (int, []string) {
 }
 
 // setOperatorValidity runs the operator with --etcd-certificate-validity set to a value, or without the flag when the
-// value is empty, and waits until the Deployment of the operator has rolled out.
+// value is empty, and waits until the Deployment of the operator has rolled out. That replaces the Pod of the operator
+// and loses its log, so the log is kept first, up to the moment when the old Pod is gone: see keepOperatorLog. The
+// cleanup of useShortValidity calls it too, after every cleanup that was registered later, so that what is kept
+// covers the test and its cleanups.
 func setOperatorValidity(t *testing.T, value string) {
 	t.Helper()
+	why := "before-the-default-validity"
+	if value != "" {
+		why = "before-the-validity-" + value
+	}
+	stop := keepOperatorLog(t, why)
+	// The old Pod is gone once the rollout is over, so its log has ended or ends within moments. When the rollout
+	// fails, the old Pod may stay, and its log is kept until now.
+	rolledOut := false
+	defer func() {
+		if rolledOut {
+			stop(30*time.Second, true)
+		} else {
+			stop(0, false)
+		}
+	}()
 	index, args := operatorArgs(t)
 	args = slices.DeleteFunc(args, func(arg string) bool { return strings.HasPrefix(arg, validityFlag+"=") })
 	if value != "" {
@@ -121,6 +139,7 @@ func setOperatorValidity(t *testing.T, value string) {
 		pods := strings.Fields(mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
 			"-o", "jsonpath={.items[*].metadata.name}")))
 		if fmt.Sprint(len(pods)) == want {
+			rolledOut = true
 			return
 		}
 		if time.Now().After(deadline) {
