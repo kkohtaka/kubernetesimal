@@ -9,6 +9,8 @@ create a cluster step by step.
 > release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has only the `Etcd` kind.
 > `ControlPlane` and `NodePool` are not released yet; to try them, build the operator from a checkout as the
 > [README](../../README.md#try-a-control-plane) shows. Where v0.1.0 differs in a way that matters, this page says so.
+> The `Cluster` kind is newer still: on `main` the API server accepts it, but the operator does nothing with it yet.
+> See [One object for a whole cluster](#one-object-for-a-whole-cluster-the-cluster-kind).
 
 ## Two clusters
 
@@ -23,10 +25,70 @@ Two Kubernetes clusters take part, and this documentation keeps their names apar
 The workload cluster does not run on separate hardware. Everything it is made of runs inside the management cluster:
 its etcd members and its nodes as virtual machines, and its API server, controller manager, and scheduler as Pods.
 
+## One object for a whole cluster: the `Cluster` kind
+
+> **Not in a release yet, and not working yet.** The `Cluster` kind is on the `main` branch as an API only. The API
+> server accepts a `Cluster` object and checks it, but the operator does nothing with it: it creates no `Etcd`,
+> `ControlPlane`, or `NodePool` object for it, and writes no status, so `kubectl get clusters` shows the object with
+> empty `AVAILABLE` and `READY` columns. No release contains the kind. Until the operator handles it, create the three
+> objects yourself, as [Three layers](#three-layers) describes. This section says how a `Cluster` object is meant to
+> work, so that you know where the project is going.
+
+A `Cluster` object is the way in to a whole workload cluster. It holds the settings of the three layers that the rest
+of this page describes, in one manifest: the Kubernetes version and the address ranges of the cluster, the settings of
+its etcd cluster, of its control plane, and of each of its node pools. The operator is to create the three kinds from
+it. They are the parts of the cluster:
+
+```text
+Cluster <cluster>
+├── Etcd <cluster>
+├── ControlPlane <cluster>        names the Etcd in spec.etcdRef
+└── NodePool <cluster>-<pool>     one for each entry of spec.nodePools, names the ControlPlane in spec.controlPlaneRef
+```
+
+Because the control plane has the name of the cluster, its Secrets and its Service have it too: the administrator's
+kubeconfig is in the Secret `<cluster>-kubeconfig`, as for any `ControlPlane` object. The `Cluster` object makes no
+copy of it. The [sample](../../config/samples/kubernetesimal_v1alpha1_cluster.yaml) describes a cluster of three etcd
+members, two replicas of the control plane, and one pool of two nodes, and the
+[API reference](api-reference.md#cluster) lists every field.
+
+How a `Cluster` object is meant to keep its parts:
+
+- **You change the `Cluster` object, not its parts.** A change of the `Cluster` object reaches the part that it is
+  about, and that part acts on it as its layer does: a new boot image of a pool, for example, replaces the nodes one
+  at a time. If you change a field of a part that the `Cluster` object sets, the operator puts it back within about a
+  minute.
+- **Adding and removing pools.** Adding an entry to `spec.nodePools` creates a node pool, and removing one deletes
+  it, with its nodes drained as for any `NodePool` object.
+- **A deleted part.** A node pool that you delete directly is created again, with new nodes. An `Etcd` or a
+  `ControlPlane` object that you delete directly is not created again: a new one would have empty data or new
+  certificate authorities, and would not be the same cluster. The `Cluster` object reports the loss, and the way out
+  is to delete it and create it again, which gives a new cluster.
+- **One place to look.** The condition `Available` of the `Cluster` object says whether the API server answers, and
+  the condition `Ready` whether the whole cluster can run workloads. While `Ready` is `False`, its reason names the
+  layer that holds it up, and its message names the object whose conditions say more.
+- **Existing objects are not taken over.** If an `Etcd`, `ControlPlane`, or `NodePool` object with one of these names
+  already exists and the `Cluster` object did not create it, the operator leaves it alone, does not go on with the
+  parts that depend on it, and sets the condition `NameConflict` of the `Cluster` object.
+- **Deleting a `Cluster` object deletes all of its parts at the same time**, and the nodes are not drained: the cluster
+  is going away, so there is nowhere to move its Pods. With the parts go the virtual machines, the Secrets, and the
+  data of etcd. The `Cluster` object is gone only after all of its parts.
+
+The three kinds stay usable on their own. An etcd cluster without a control plane, for example, is still made with
+an `Etcd` object alone. A `NodePool` object that you create yourself and that names the control plane of a `Cluster`
+object adds nodes to that cluster, but the `Cluster` object does not own it, does not delete it, and does not count
+it in `Ready`.
+
+What a `Cluster` object cannot do: it has no setting that the three kinds lack, and it has fewer. Its Kubernetes
+version cannot be changed after it is created, and the network plugin is not part of it yet: you install one, as
+[below](#what-the-operator-installs-in-the-workload-cluster-and-what-you-install) says. The design is recorded in
+[ADR 0016](../adr/0016-the-cluster-kind-and-what-it-owns.md), and exactly what the operator is to do is in the
+[specification of clusters](../specs/cluster/spec.md).
+
 ## Three layers
 
-You describe a workload cluster with objects of three kinds in the management cluster. Each kind is one layer, and
-each layer builds on the one below it.
+A workload cluster is made of objects of three kinds in the management cluster. Each kind is one layer, and each layer
+builds on the one below it. A `Cluster` object is meant to create them for you; today you create them yourself.
 
 ```text
 NodePool  ──controlPlaneRef──▶  ControlPlane  ──etcdRef──▶  Etcd
@@ -148,6 +210,10 @@ backend `vxlan` and its network set to the Pod range of the control plane (`spec
 `host-gw` does not work on the network of the virtual machines. Install the plugin with the administrator's
 kubeconfig, as you would on any cluster. The [README](../../README.md#try-a-control-plane) shows how.
 
+This is going to change. [ADR 0017](../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md) decides
+that a control plane will say which network plugin its cluster gets, Cilium, which the operator then installs, or
+none, and you install your own. No version of the operator does that yet.
+
 ## Boot images
 
 The virtual machines boot from a disk image that you name in the object: `spec.bootImage` of an `Etcd` object and of
@@ -222,9 +288,10 @@ The decision on images is in [ADR 0009](../adr/0009-os-images-of-the-virtual-mac
 
 ## Creating and deleting the layers
 
-Today you create the three objects yourself: an `Etcd` object, a `ControlPlane` object that names it, and a
-`NodePool` object that names the control plane. You can create them at the same time. A control plane waits until
-its etcd cluster is ready, and a node pool creates no nodes until its control plane is available.
+Until the operator handles `Cluster` objects, you create the three objects yourself: an `Etcd` object, a
+`ControlPlane` object that names it, and a `NodePool` object that names the control plane. You can create them at the
+same time. A control plane waits until its etcd cluster is ready, and a node pool creates no nodes until its control
+plane is available.
 
 Deleting works layer by layer too, and no layer deletes the one below it:
 
@@ -244,6 +311,7 @@ Deleting works layer by layer too, and no layer deletes the one below it:
 - [Troubleshooting](troubleshooting.md) says where to look when an object does not become ready, and what to do
   about common failures.
 - The specifications say exactly what the operator does, as requirements:
-  [etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md), and
-  [node pools](../specs/nodepool/spec.md). Each one also lists its known limitations.
+  [etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md),
+  [node pools](../specs/nodepool/spec.md), and [clusters](../specs/cluster/spec.md), which the operator does not
+  meet yet. Each one also lists its known limitations.
 - The [roadmap](../roadmap.md) says what comes next.
