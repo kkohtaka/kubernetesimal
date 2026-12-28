@@ -478,15 +478,22 @@ func TestSSHUsesThePortOfTheService(t *testing.T) {
 
 	t.Run("setting a member up", func(t *testing.T) {
 		node, spec, status := removalNode()
-		// The first member, which asks nothing of etcd.
+		// The first member, which asks nothing of etcd while no other member is set up (ETCD-155).
 		spec.AsFirstNode = true
-		objects := append(objectsWithPorts(t), &kubernetesimalv1alpha1.Etcd{
+		var objects []client.Object
+		for _, object := range objectsWithPorts(t) {
+			if object.GetName() != "other" {
+				objects = append(objects, object)
+			}
+		}
+		objects = append(objects, &kubernetesimalv1alpha1.Etcd{
 			ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "etcd", UID: "etcd-uid"},
 		})
 		c := removalClient(t, objects, "", "", false)
 		runner := &addressRunner{}
 
-		err := provisionEtcdMember(context.Background(), c, runner, nil, node, spec, status, &memberTLS{address: "10.244.0.10"})
+		err := provisionEtcdMember(context.Background(), c, c, runner, nil, node, spec, status,
+			&memberTLS{address: "10.244.0.10"})
 		checkError(t, err, "", false)
 		if want := []string{"10.0.0.2:2222"}; fmt.Sprint(runner.addresses) != fmt.Sprint(want) {
 			t.Errorf("ran commands at %v, want %v", runner.addresses, want)

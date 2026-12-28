@@ -34,6 +34,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -173,6 +174,9 @@ type MemberModel struct {
 	LeaveBeforeMachineGoes bool
 
 	violations []string
+	// secondClusters holds every moment at which a member started a new cluster while another member was set up,
+	// which ETCD-155 forbids. Unlike the other violations, it is checked at the end of every spec that has a model.
+	secondClusters []string
 }
 
 // NewEtcdWithModel creates an Etcd object, as NewEtcd does, together with the model of its cluster.
@@ -213,6 +217,12 @@ func NewEtcdWithModel(
 	EtcdCluster.AnswerLearner(m.learnerAt)
 	EtcdCluster.AnswerMemberUpdate(m.memberUpdate)
 	Writes.BeforeDelete(m.BeforeDelete)
+
+	// Every spec of the etcd layer checks ETCD-155 in passing: no member starts a second cluster.
+	ginkgo.DeferCleanup(func() {
+		gomega.Expect(m.SecondClusters()).To(gomega.BeEmpty(),
+			"a member started a new cluster while another member was set up (ETCD-155)")
+	})
 
 	e := NewEtcd(ctx, namespace, changes...)
 	address := GetClusterAddress(ctx, e)
@@ -352,6 +362,12 @@ func (m *MemberModel) setUp(name string, script []byte) error {
 		}
 		for other := range m.listed {
 			m.violate("%s started a new cluster while %s was in the member list", name, other)
+		}
+		for other := range m.started {
+			if other != name {
+				m.secondClusters = append(m.secondClusters,
+					fmt.Sprintf("%s started a new cluster while %s was set up", name, other))
+			}
 		}
 		m.joinLocked(name, config.InitialAdvertisePeerURLs)
 		m.started[name] = true
@@ -928,6 +944,15 @@ func (m *MemberModel) CalledMembers() []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// SecondClusters returns every moment at which a member started a new cluster, with a setup script of the initial
+// cluster state "new", while another member was set up: its etcd had been started, and it had not left the member
+// list since (ETCD-155).
+func (m *MemberModel) SecondClusters() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.secondClusters...)
 }
 
 func (m *MemberModel) RecordedViolations() []string {
