@@ -595,9 +595,10 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   of [the table of the add-ons](#what-a-control-plane-needs-from-its-environment) on every node, on the network of the
   node. kube-proxy runs in the mode `iptables`, with `clusterCIDR` set to `spec.podCIDR`, and reads its configuration
   from the ConfigMap `kube-proxy`. kube-proxy waits at least 100 milliseconds between two updates of the rules of its
-  node (`iptables.minSyncPeriod` is `100ms`), not the second that it waits by default. It reaches the API server at the endpoint, accepts only a server whose certificate
-  the cluster authority signed, and authenticates with a token of the ServiceAccount `kube-proxy`. The
-  ClusterRoleBinding `kubeadm:node-proxier` gives that ServiceAccount the ClusterRole `system:node-proxier`.
+  node (`iptables.minSyncPeriod` is `100ms`), not the second that it waits by default. It reaches the API server at
+  the endpoint, accepts only a server whose certificate the cluster authority signed, and authenticates with a token
+  of the ServiceAccount `kube-proxy`. The ClusterRoleBinding `kubeadm:node-proxier` gives that ServiceAccount the
+  ClusterRole `system:node-proxier`.
 - **CP-161**: The workload cluster has the Deployment `coredns` with two replicas, which runs CoreDNS of the image and
   the version of the table of the add-ons with the ServiceAccount `coredns`, and the Service `kube-dns` of the type
   `ClusterIP` with the DNS address and the ports `dns` (53, UDP), `dns-tcp` (53, TCP), and `metrics` (9153, TCP), which
