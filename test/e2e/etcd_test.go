@@ -528,7 +528,8 @@ func settleRecording(t *testing.T, name string, replicas int, settle time.Durati
 		case since.IsZero() || state != previous:
 			since = time.Now()
 		case time.Since(since) >= settle:
-			t.Logf("the Etcd object %s has settled after %s: %s", name, time.Since(start).Round(time.Second), state)
+			t.Logf("the Etcd object %s has settled at %s, %s after the wait started: %s", name,
+				time.Now().UTC().Format(time.TimeOnly), time.Since(start).Round(time.Second), state)
 			return current
 		}
 		previous = state
