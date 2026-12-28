@@ -112,7 +112,7 @@ kubectl api-resources --api-group kubernetesimal.kkohtaka.org
 ```
 
 The kinds that you create are `Etcd` and, from the next release, `ControlPlane` and `NodePool`. The operator creates
-the others itself.
+the others itself. The [API reference](api-reference.md) lists their fields as the `main` branch has them.
 
 ### v0.1.0 and boot images
 

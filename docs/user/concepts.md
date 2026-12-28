@@ -35,7 +35,8 @@ NodePool  ──controlPlaneRef──▶  ControlPlane  ──etcdRef──▶  
 ```
 
 All three are in the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`. An object names the layer below it
-by name, and both must be in the same namespace.
+by name, and both must be in the same namespace. The [API reference](api-reference.md) lists every field of the
+kinds, with its default and the rules that it must follow.
 
 ### etcd: the `Etcd` kind
 
@@ -238,6 +239,8 @@ Deleting works layer by layer too, and no layer deletes the one below it:
 
 ## Read more
 
+- The [API reference](api-reference.md) lists every field of the kinds, generated from the API. It describes the
+  `main` branch; v0.1.0 has the kind `Etcd` only.
 - [Troubleshooting](troubleshooting.md) says where to look when an object does not become ready, and what to do
   about common failures.
 - The specifications say exactly what the operator does, as requirements:
