@@ -1,6 +1,6 @@
 # 0017. The operator installs Cilium as the network plugin of a workload cluster, or none
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-28
 
 ## Context
@@ -192,7 +192,7 @@ The form that the owner was shown with these questions, and that the specificati
 - **The kube-proxy of the operator stays.** CP-160, the reason `KubeProxyNotReady` of CP-180, and CP-190 do not
   change. Replacing kube-proxy can be a revision of its own later.
 - **The `Cluster` kind passes the value on** to the `ControlPlane` that it creates
-  ([ADR 0016](https://github.com/kkohtaka/kubernetesimal/pull/663), proposed). With `None`, a `Cluster` stays not
+  ([ADR 0016](0016-the-cluster-kind-and-what-it-owns.md)). With `None`, a `Cluster` stays not
   ready until the user installs a plugin, on purpose.
 - **No release before the field and the installation are on `main`,** because `ControlPlane` gets a required field.
 
@@ -234,10 +234,11 @@ the specification ([#675](https://github.com/kkohtaka/kubernetesimal/issues/675)
   replaces kube-proxy needs `socketLB.hostNamespaceOnly: true`, or the operator cannot set up etcd members; the
   installation page for users should say so. The nodes pull the images of Cilium from outside, which "nothing is
   downloaded at boot" of M8 has to cover.
-- **The tests.** The end-to-end tests install flannel today. Which of them move to `Cilium`, and whether flannel stays
-  as the plugin of a test of `None`, is proposed in #676 and is the owner's to decide.
-- **flannel stays possible** through `None`, without a conformance run of kubernetesimal behind it unless a test
-  keeps it.
+- **The tests.** The end-to-end tests install flannel today. The owner decided on 2026-12-28 that all of them move to
+  `Cilium` and that flannel leaves the repository, with #676. Keeping flannel in the test of node pools, as a test of
+  `None`, was offered and not taken.
+- **flannel stays possible** through `None`, without a test of kubernetesimal behind it: envtest shows only that the
+  operator then installs no plugin.
 
 ### Not tested
 
