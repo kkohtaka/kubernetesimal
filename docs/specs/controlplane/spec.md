@@ -594,7 +594,8 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
 - **CP-160**: The workload cluster has the DaemonSet `kube-proxy`, which runs kube-proxy of the image and the version
   of [the table of the add-ons](#what-a-control-plane-needs-from-its-environment) on every node, on the network of the
   node. kube-proxy runs in the mode `iptables`, with `clusterCIDR` set to `spec.podCIDR`, and reads its configuration
-  from the ConfigMap `kube-proxy`. It reaches the API server at the endpoint, accepts only a server whose certificate
+  from the ConfigMap `kube-proxy`. kube-proxy waits at least 100 milliseconds between two updates of the rules of its
+  node (`iptables.minSyncPeriod` is `100ms`), not the second that it waits by default. It reaches the API server at the endpoint, accepts only a server whose certificate
   the cluster authority signed, and authenticates with a token of the ServiceAccount `kube-proxy`. The
   ClusterRoleBinding `kubeadm:node-proxier` gives that ServiceAccount the ClusterRole `system:node-proxier`.
 - **CP-161**: The workload cluster has the Deployment `coredns` with two replicas, which runs CoreDNS of the image and
@@ -872,6 +873,11 @@ should rely on them staying this way.
   agent of a node is not connected, its kubelet cannot be reached. The condition `TunnelReady` says so (CP-180).
 - The agents depend on the name servers of the nodes, on the network of the management cluster, and on the API server.
   They do not depend on kube-proxy, cluster DNS, or a network plugin of the workload cluster.
+- A new Service works on a node only once kube-proxy of that node has written its rules, and each node does that at
+  its own time. The API server reaches a Service through a node that can differ from call to call (CP-175). So calls
+  to a webhook or to an aggregated API server can fail for a moment after its Service was created, also after a first
+  call got through. With the value of CP-160 the rules were usually there after about 0.2 seconds, and after about 1
+  second at worst on a loaded node (issue #666).
 
 **Function**
 
