@@ -492,6 +492,30 @@ none after.
     kube-proxy by itself now, such as with a checksum of the configuration in the Pod template, because no release
     contains the `ControlPlane` kind yet: issue #690 keeps the question for the upgrades of M6 (#543).
 
+### Decided by the owner for issue #666, a second time
+
+With `iptables.minSyncPeriod` at `100ms` (decision 77), the conformance job of pull requests still failed in 2 of its
+first 5 runs, both on a pull request that changes no code of the operator. One of them was an `AdmissionWebhook` test
+whose call was refused by the address of the new Service, the failure that decision 77 made rarer and did not remove.
+
+80. **The API server connects to a ready endpoint of the Service of a webhook or an aggregated API server**
+    (`--enable-aggregator-routing=true`, CP-176), instead of the address of the Service. The owner chose option 1 of
+    decision 77 on 2026-12-28, and accepted its cost: a webhook or an APIService whose Service has the type
+    `ExternalName` no longer works, which is a known limitation of the specification. The end-to-end test of CP-175
+    and CP-176 without nodes reaches its webhook and its aggregated API server, which are Pods of the management
+    cluster, through Services of the type `ClusterIP` without a selector, with an EndpointSlice of its own that names
+    the address of the Pod, instead of Services of the type `ExternalName`.
+81. **The flag covers every path of these calls.** In Kubernetes `v1.37.0`, the flag selects the resolver of the
+    Services of the API server (`buildServiceResolver` in `cmd/kube-apiserver/app/server.go`), and the same resolver
+    is used by the admission webhooks, by the proxy of the aggregator, and by the check of the availability of an
+    APIService, which connects to the discovery of the aggregated API server. The check also requires a ready endpoint
+    when the Service has the type `ClusterIP`, with or without the flag. `services/proxy` and `pods/proxy` already
+    connected to an endpoint or a Pod, and do not change.
+82. **The agents need nothing new.** An agent already connects to the address of a Pod for `pods/proxy` (CP-175),
+    from the network of its node, which reaches the Pods of every node through the network plugin. An address of a
+    Pod is not the address of a node, unless the Pod runs on the network of its node, so the konnectivity servers send
+    it through any agent, as before, and kube-proxy of that node no longer plays a part.
+
 ## Design
 
 ### The API (CP-001 to CP-008)
@@ -988,7 +1012,8 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-172 | envtest and end-to-end | envtest compares the RBAC objects. End to end, a stand-in agent with a token of `kube-system/konnectivity-agent` and the audience is accepted, and one with another ServiceAccount, another audience, or no token is not. |
 | CP-173 | envtest and end-to-end of node pools (#529) | envtest compares the DaemonSet, its arguments, the projected token, the probe, and the RBAC objects. With nodes, the Pod of the agent on each node is ready, and is not ready while the servers are scaled away. |
 | CP-174 | end-to-end | With the stand-in agent connected, scales the control plane from two to three replicas and back. The stand-in is connected to every server within the bound, as the metrics of the servers and the requests through each replica show, and the Pods of the API server that were ready are the same Pods. |
-| CP-175 | end-to-end, and end-to-end of node pools (#529) | With the stand-in agent: the logs of a Pod on the stand-in kubelet, `pods/proxy`, `services/proxy`, a validating webhook that denies, and an APIService served by agnhost, each through both replicas, then each fails once the stand-in stops. With nodes: the same against real Pods and kubelets on two nodes. |
+| CP-175 | end-to-end, and end-to-end of node pools (#529) | With the stand-in agent: the logs of a Pod on the stand-in kubelet, `pods/proxy`, `services/proxy`, a validating webhook that denies, and an APIService served by agnhost, each through both replicas, then each fails once the stand-in stops. The webhook and the APIService are reached through Services of the type `ClusterIP` without a selector, with an EndpointSlice that names a Pod of the management cluster. With nodes: the same against real Pods and kubelets on two nodes. |
+| CP-176 | envtest and end-to-end | envtest reads `--enable-aggregator-routing=true` in the arguments of the API server. End to end with the stand-in agent: the webhook and the APIService of CP-175 are reached at the address of their endpoint, although nothing answers the address of their Services, which have no selector and no kube-proxy behind them; once the endpoints are marked as not ready, a call to the webhook through each replica fails with `no endpoints available for service`, and the API of the APIService answers 503; once they are ready again, both are reached again. |
 | CP-180, CP-181 | envtest | Drives every row of the table with `Node` objects and the status of Pods, DaemonSets, and the Deployment, written by the test, and checks the reason, the order of the rows, and the message, including the waiting reason of a container and the limit of ten nodes. |
 | CP-182 | envtest | Measures the bound of one minute after a change of the status of a Pod, and the bound of CP-065 after the fake makes `Available` `False`. |
 | CP-190 | envtest | As CP-154: nothing is written while `Available` is `False`; then the add-on objects come within the bound; a deleted object and a changed field of the add-ons come back; a label of another manager stays; an object created before the operator is taken over. A test that changes the version constant and restarts the manager sees the new form. |

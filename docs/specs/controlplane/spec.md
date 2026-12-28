@@ -658,13 +658,21 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   - the kubelet of that node, as CP-142 says, through the agent of that node;
   - a Pod on any node, for `pods/proxy`;
   - a Service of the workload cluster, for `services/proxy`;
-  - a validating or mutating admission webhook whose `clientConfig` names a Service of the workload cluster, which is
-    called for the requests it matches;
-  - an aggregated API server that an APIService names through a Service of the workload cluster, whose API the API
-    server then serves.
+  - a validating or mutating admission webhook whose `clientConfig` names a Service of the workload cluster, at an
+    endpoint of that Service as CP-176 says, which is called for the requests it matches;
+  - an aggregated API server that an APIService names through a Service of the workload cluster, at an endpoint of
+    that Service as CP-176 says, whose API the API server then serves.
 
   A connection to the address of a node goes through the agent of that node. Any other connection goes through any
   agent.
+- **CP-176**: The API server connects to a webhook or an aggregated API server that a Service names (CP-175) at an
+  endpoint of that Service, not at the address of the Service: the replica that makes the call takes the address and
+  the port of one endpoint that the EndpointSlices of the Service mark as ready, as the replica has seen them, and
+  connects to that address through the tunnel. kube-proxy of the nodes plays no part in such a call, so it works as
+  soon as the replica has seen a ready endpoint. While the replica sees none, it opens no connection: a call to a
+  webhook fails with an error that says `no endpoints available for service`, and an APIService whose Service has no
+  ready endpoint has the condition `Available` `False`, and requests to its API are answered with the status 503. The
+  Service has the type `ClusterIP`, `NodePort`, or `LoadBalancer`, with or without a selector.
 
 ### Status of the add-ons and the tunnel
 
@@ -875,10 +883,9 @@ should rely on them staying this way.
 - The agents depend on the name servers of the nodes, on the network of the management cluster, and on the API server.
   They do not depend on kube-proxy, cluster DNS, or a network plugin of the workload cluster.
 - A new Service works on a node only once kube-proxy of that node has written its rules, and each node does that at
-  its own time. The API server reaches a Service through a node that can differ from call to call (CP-175). So calls
-  to a webhook or to an aggregated API server can fail for a moment after its Service was created, also after a first
-  call got through. With the value of CP-160 the rules were usually there after about 0.2 seconds, and after about 1
-  second at worst on a loaded node (issue #666).
+  its own time, so a Pod of the workload cluster can fail to reach a new Service for a moment. With the value of
+  CP-160 the rules were usually there after about 0.2 seconds, and after about 1 second at worst on a loaded node
+  (issue #666). The calls of the API server to webhooks and aggregated API servers do not wait for them (CP-176).
 
 **Function**
 
@@ -902,6 +909,14 @@ should rely on them staying this way.
 - `spec.version` is not checked against the versions that exist or that the etcd cluster supports. A control plane
   with a version that cannot run never becomes available, and says so only with the reason `APIServerNotReady`.
 - IPv6 and dual-stack networks of Services and of Pods are not supported.
+- The API server reaches no webhook and no aggregated API server through a Service of the type `ExternalName`
+  (CP-176). Each call to such a webhook fails with `unsupported service type "ExternalName"`, so a webhook with the
+  `failurePolicy` `Fail` rejects what it matches, and such an APIService stays `Available` `False`, so its API is not
+  served. A Service of the type `ClusterIP` without a selector, with an EndpointSlice that names the address, can be
+  used instead.
+- What kube-proxy does for a Service does not apply to the calls of the API server to webhooks and aggregated API
+  servers (CP-176): session affinity, `internalTrafficPolicy`, `trafficDistribution`, and routing by topology are not
+  taken into account, and the endpoint is any ready endpoint of the Service.
 - The issuer of service account tokens (CP-033) and the `jwks_uri` of its discovery document (CP-036) are names
   inside the workload cluster. A relying party outside it, such as an identity provider of a cloud that trusts the
   tokens of the workload cluster, can neither resolve them nor fetch the keys there, so it cannot verify the tokens by
@@ -936,6 +951,11 @@ certificate of CP-013 does not cover. The same pull request implemented it.
 CP-160 was revised, and a known limitation added, on 2026-12-28 for issue #666, when the owner decided that kube-proxy
 syncs the rules of its node at most every 100 milliseconds instead of every second, so that a new Service works
 through every node sooner (decision 77 of the [plan](plan.md#decisions)). The same pull request implemented it.
+CP-175 was revised, CP-176 added, and the known limitations about Services revised, on 2026-12-28 for issue #666,
+when the owner decided that the API server connects to a ready endpoint of the Service of a webhook or an aggregated
+API server instead of the address of the Service, so that these calls no longer depend on kube-proxy of a node, and
+that Services of the type `ExternalName` no longer work for them (decision 80 of the [plan](plan.md#decisions)). The
+same pull request implemented it.
 
 ## Open questions
 
