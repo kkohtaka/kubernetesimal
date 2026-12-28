@@ -222,10 +222,10 @@ func expectKubeProxy(ctx context.Context, namespace string) {
 	ExpectWithOffset(1, config).To(HaveKeyWithValue("kind", "KubeProxyConfiguration"))
 	ExpectWithOffset(1, config).To(HaveKeyWithValue("mode", "iptables"))
 	ExpectWithOffset(1, config).To(HaveKeyWithValue("clusterCIDR", harness.ControlPlanePodCIDR))
-	iptables, ok := config["iptables"].(map[string]any)
-	ExpectWithOffset(1, ok).To(BeTrue(), "the configuration has iptables")
-	ExpectWithOffset(1, iptables).To(HaveKeyWithValue("minSyncPeriod", "100ms"),
-		"kube-proxy waits at least 100 milliseconds between two updates of the rules of its node")
+	if iptables, ok := config["iptables"].(map[string]any); ok {
+		ExpectWithOffset(1, iptables).NotTo(HaveKey("minSyncPeriod"),
+			"kube-proxy keeps its default interval between two updates of the rules of its node (decision 83)")
+	}
 	connection, ok := config["clientConnection"].(map[string]any)
 	ExpectWithOffset(1, ok).To(BeTrue(), "the configuration has clientConnection")
 	kubeconfigFile, ok := connection["kubeconfig"].(string)
@@ -389,8 +389,8 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 		})
 
 		It("[CP-160] has the DaemonSet kube-proxy, which runs kube-proxy of spec.version on every node, on the "+
-			"network of the node, in the mode iptables with a minSyncPeriod of 100ms, with the endpoint and the token of "+
-			"its ServiceAccount", func() {
+			"network of the node, in the mode iptables with its default minSyncPeriod, with the endpoint and the token "+
+			"of its ServiceAccount", func() {
 			Eventually(addonObjectsAsSpecified(ctx, namespace), harness.Timeout, harness.Interval).Should(Succeed())
 			expectKubeProxy(ctx, namespace)
 		})
