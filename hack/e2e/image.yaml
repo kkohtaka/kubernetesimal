@@ -1,6 +1,8 @@
-# The boot image of the etcd virtual machines in the end-to-end tests: the reference image, a cloud image of Ubuntu,
-# imported by the Containerized Data Importer from a containerDisk of the KubeVirt project. hack/e2e/image.sh applies this, with
-# BOOT_IMAGE replaced by the image of hack/e2e/boot-image/Dockerfile, where the image is pinned.
+# An image that the end-to-end tests import with the Containerized Data Importer from a containerDisk:
+# hack/e2e/image.sh applies this, with BOOT_IMAGE replaced by the image of a Dockerfile, where the image is pinned,
+# VOLUME_NAME by the name of the DataVolume and its PersistentVolumeClaim, and VOLUME_SIZE by their size. By default it
+# is the boot image of the etcd virtual machines, the reference image, a cloud image of Ubuntu from a containerDisk of
+# the KubeVirt project, of hack/e2e/boot-image/Dockerfile.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -9,7 +11,7 @@ metadata:
 apiVersion: cdi.kubevirt.io/v1beta1
 kind: DataVolume
 metadata:
-  name: boot-image
+  name: VOLUME_NAME
   namespace: e2e-etcd
   annotations:
     # The default storage class of kind binds a volume only when a Pod uses it. Import the image right away instead.
@@ -23,4 +25,4 @@ spec:
       - ReadWriteOnce
     resources:
       requests:
-        storage: 8Gi
+        storage: VOLUME_SIZE

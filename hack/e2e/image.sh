@@ -10,15 +10,25 @@
 # It can run again on a cluster that has the importer and the image already. When the image of the cluster is not the
 # one pinned, it is imported again.
 #
-# Usage: image.sh
+# Usage: image.sh [<dockerfile> <volume> <size>]
+#
+# With arguments, it imports the image of the FROM line of <dockerfile> instead, into the DataVolume and the
+# PersistentVolumeClaim <volume> of the size <size> in the same namespace. The end-to-end test of node pools does so
+# for a node image that its nodes boot from (TestNodePool of test/e2e), since CI runs this script for no other test.
 #
 # Environment:
-#   E2E_BOOT_IMAGE  which boot image to import: empty for the reference image of hack/e2e/boot-image/Dockerfile, or
-#                   the name of a second image, whose Dockerfile is hack/e2e/boot-image-<name>/Dockerfile. Only
-#                   fedora exists; a scheduled workflow runs the end-to-end tests against it (issue #474).
+#   E2E_BOOT_IMAGE  without arguments, which boot image to import: empty for the reference image of
+#                   hack/e2e/boot-image/Dockerfile, or the name of a second image, whose Dockerfile is
+#                   hack/e2e/boot-image-<name>/Dockerfile. Only fedora exists; a scheduled workflow runs the end-to-end
+#                   tests against it (issue #474).
 #
 # Needs kubectl.
 set -euo pipefail
+
+if [ "$#" -ne 0 ] && [ "$#" -ne 3 ]; then
+  echo "usage: $0 [<dockerfile> <volume> <size>]" >&2
+  exit 2
+fi
 
 # The version is pinned, and updated like other dependencies.
 CDI_VERSION=v1.66.1
@@ -48,10 +58,23 @@ if [ "${installed}" != "${CDI_VERSION}" ]; then
   exit 1
 fi
 
-dockerfile=hack/e2e/boot-image${E2E_BOOT_IMAGE:+-${E2E_BOOT_IMAGE}}/Dockerfile
-if [ ! -r "${dockerfile}" ]; then
-  echo "E2E_BOOT_IMAGE=${E2E_BOOT_IMAGE:-} names no boot image: ${dockerfile} does not exist." >&2
-  exit 1
+# The DataVolume and the PersistentVolumeClaim of the image, which test/e2e names too, and their size.
+volume=boot-image
+size=8Gi
+if [ "$#" -eq 3 ]; then
+  dockerfile=$1
+  volume=$2
+  size=$3
+  if [ ! -r "${dockerfile}" ]; then
+    echo "${dockerfile} does not exist." >&2
+    exit 1
+  fi
+else
+  dockerfile=hack/e2e/boot-image${E2E_BOOT_IMAGE:+-${E2E_BOOT_IMAGE}}/Dockerfile
+  if [ ! -r "${dockerfile}" ]; then
+    echo "E2E_BOOT_IMAGE=${E2E_BOOT_IMAGE:-} names no boot image: ${dockerfile} does not exist." >&2
+    exit 1
+  fi
 fi
 # The image of the FROM line, which Dependabot keeps up to date.
 boot_image=$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*$/\1/p' "${dockerfile}")
@@ -59,7 +82,7 @@ if [ -z "${boot_image}" ]; then
   echo "${dockerfile} names no image." >&2
   exit 1
 fi
-echo "The boot image is ${boot_image}, from ${dockerfile}."
+echo "The image of ${volume} is ${boot_image}, from ${dockerfile}."
 # The importer does not take a reference with both a tag and a digest. The tag only tells Dependabot the version.
 if [[ "${boot_image}" == *@* ]]; then
   name=${boot_image%@*}
@@ -68,13 +91,12 @@ if [[ "${boot_image}" == *@* ]]; then
   fi
   boot_image=${name}@${boot_image#*@}
 fi
-manifest=$(sed "s|BOOT_IMAGE|${boot_image}|" hack/e2e/image.yaml)
+manifest=$(sed -e "s|BOOT_IMAGE|${boot_image}|" -e "s|VOLUME_NAME|${volume}|" -e "s|VOLUME_SIZE|${size}|" \
+  hack/e2e/image.yaml)
 
-# The DataVolume and the PersistentVolumeClaim of the boot image, which test/e2e names too.
-volume=boot-image
 # A reused cluster may still have the boot image under the name it had before the reference image, which named the
 # distribution. It is not used any more, and takes room.
-if kubectl -n e2e-etcd get datavolume fedora >/dev/null 2>&1; then
+if [ "${volume}" = boot-image ] && kubectl -n e2e-etcd get datavolume fedora >/dev/null 2>&1; then
   echo "The cluster has the boot image under its earlier name, fedora. Deleting it."
   kubectl -n e2e-etcd delete datavolume fedora --timeout=5m
   kubectl -n e2e-etcd wait persistentvolumeclaim fedora --for=delete --timeout=5m
@@ -83,7 +105,7 @@ fi
 # The source of a DataVolume cannot be changed, so a reused cluster with another image imports the pinned one again.
 imported=$(kubectl -n e2e-etcd get datavolume "${volume}" -o jsonpath='{.spec.source.registry.url}' 2>/dev/null || true)
 if kubectl -n e2e-etcd get datavolume "${volume}" >/dev/null 2>&1 && [ "${imported}" != "docker://${boot_image}" ]; then
-  echo "The cluster has another boot image${imported:+ (${imported})}. Importing ${boot_image} again."
+  echo "The cluster has another image in ${volume}${imported:+ (${imported})}. Importing ${boot_image} again."
   kubectl -n e2e-etcd delete datavolume "${volume}" --timeout=5m
   kubectl -n e2e-etcd wait persistentvolumeclaim "${volume}" --for=delete --timeout=5m
 fi
@@ -94,10 +116,10 @@ for attempt in $(seq 1 12); do
     break
   fi
   if [ "${attempt}" -eq 12 ]; then
-    echo "The boot image could not be created." >&2
+    echo "The DataVolume ${volume} could not be created." >&2
     exit 1
   fi
-  echo "Attempt ${attempt} to create the boot image failed. Retrying."
+  echo "Attempt ${attempt} to create the DataVolume ${volume} failed. Retrying."
   sleep 10
 done
 kubectl -n e2e-etcd wait datavolume "${volume}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=20m
