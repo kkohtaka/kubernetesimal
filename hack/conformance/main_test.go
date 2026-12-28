@@ -120,14 +120,14 @@ func TestFocusOfTheSmokeList(t *testing.T) {
 	for _, test := range tests {
 		assert.True(t, re.MatchString(test.Name), test.Name)
 	}
-	assert.False(t, re.MatchString(oidcTest), "the test of issue #640 is left out until it is fixed")
+	assert.True(t, re.MatchString(oidcTest), "the test of OIDC discovery, which CP-036 makes pass, is in the list")
 }
 
 func TestCheckListOfTheSmokeList(t *testing.T) {
 	t.Chdir("../..")
 	code, stdout, stderr := runCommand(t, "", "check-list")
 	require.Equal(t, 0, code, stderr)
-	assert.Equal(t, "hack/conformance/smoke-tests lists 38 tests.\n", stdout)
+	assert.Equal(t, "hack/conformance/smoke-tests lists 39 tests.\n", stdout)
 }
 
 func TestCheckListRejectsWhatTheSmokeSubsetCannotRun(t *testing.T) {
