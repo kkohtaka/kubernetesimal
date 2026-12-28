@@ -479,6 +479,62 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
     test still finds the risk of [a handshake between two renames](#risks). Retrying a failed request (option 3) was
     rejected because it would hide that handshake, and a longer election timeout (option 4) because it changes the
     product for the sake of the runner.
+77. **Whether a member is the first one is said outside the template (ETCD-028).** Decided by the owner on
+    2026-12-28 for issue #671: creating a cluster no longer replaces its first member, the internal kinds may get an
+    optional field for it, and no field of the `Etcd` kind changes. The field is `asFirstNode` in the specification
+    of an `EtcdNodeDeployment` and of an `EtcdNodeSet`, next to `replicas`, under the name that the field of an
+    `EtcdNode` has. The template is then the same before and after the first readiness, so its hash and the
+    `EtcdNodeSet` stay, and the set grows from one member to `spec.replicas`. Two other ways were rejected. Leaving
+    `asFirstNode` in the template but out of the comparison and the hash, and changing it in the set in place
+    (B' of the investigation of #671), needs no field, but makes the template of a set something that changes under
+    its members, and after an upgrade two sets of one cluster would compare as equal, so that the rollout could turn
+    around. Letting the `EtcdNode` controller decide alone, from the status of the `Etcd` object or from the member
+    list (C), needs no field either, but then nothing that is written down once says which member starts the
+    cluster, and a wrong answer starts a second cluster. Decision 79 uses such a check only to forbid a new cluster,
+    never to allow one for a member that is not marked.
+78. **The template keeps the field `asFirstNode` of `EtcdNodeSpec`, and the operator leaves it false there
+    (ETCD-069).** The template is an `EtcdNodeSpec`, and an `EtcdNode` still needs the field. A cluster in which the
+    replacement of the first member is over has a template with `asFirstNode: false` today, so the template that the
+    new version writes is the same, field for field, `computeHash` and the values that `TestComputeHashIsStable` pins
+    do not change, and the upgrade starts no rollout. An `EtcdNodeSet` that an earlier version made with
+    `asFirstNode: true` in its template is an old set after the upgrade, and the `EtcdNodeSet` controller still
+    honors that value when it creates a node from it.
+79. **A new cluster is started only while no other member is set up, and that is read from the API server, not from
+    the cache (ETCD-155).** The mark of decision 77 is written when the internal object of a member is created, and
+    the member may be set up much later, after its machine was created again, after another template took over, or
+    after an upgrade. So the `EtcdNode` controller checks again at the moment it would start a new cluster, and joins
+    the member as ETCD-151 says when another `EtcdNode` of the cluster has the condition `Provisioned`. Asking whether
+    the cluster has become ready for the first time instead was rejected: when the specification changes at that
+    moment, the first member that made the cluster ready can be removed while its replacement is still marked as
+    first, and that replacement would then wait for a cluster that no longer exists. A read from the cache was
+    rejected because a cache that is behind allows what the check is there to forbid.
+80. **ETCD-065 is revised, not retired.** What it says, the order in which the first member is replaced, still holds
+    for a change of ETCD-060, and is still worth a test of its own, because a cluster of one member is where
+    removing before adding loses the cluster (decision 10). Retiring it would also take its tests out in the same
+    pull request, which this revision of documents cannot do.
+81. **A cluster that is being created during the upgrade may have its first member replaced once (ETCD-069).** Its
+    `EtcdNodeSet` has the template of the earlier version, with `asFirstNode: true`, which the new version never
+    writes, so the set is an old one and its member is replaced, as the earlier version would have done a moment
+    later anyway. Keeping that member would need the comparison of decision 77 that was rejected, for a state that
+    lasts minutes in the life of a cluster. A cluster in which the replacement is over is not touched.
+82. **What the operator knows about a member is what it recorded (ETCD-029).** The terms "set up" and "has started"
+    are about the virtual machine, and the operator acts on the condition `Provisioned` and on the member list, as
+    it does for ETCD-174 to ETCD-178. A set-up of the first member that started etcd and failed before the operator
+    recorded it is therefore tried again, and when the virtual machine was created again in between, etcd starts as
+    a new cluster of one once more. That is no second cluster: the earlier machine is gone, and by decision 79 no
+    other member is set up. With a data disk, etcd finds its data and ignores the configuration of a new cluster.
+83. **The time limits of the end-to-end tests stay as they are.** `waitUntilSettled` allows 15 minutes and the 90
+    seconds for which the cluster has to stay as it is. A cluster of three members then takes three set-ups instead
+    of four and a removal: about 9 to 13 minutes at the 3 to 4 minutes and 15 seconds per set-up that issue #671
+    reports, against about 14 to 20 minutes before. `settleTime` stays at 90 seconds: it no longer waits for a
+    replacement to pass, and now shows that none starts. Keeping the log of an operator Pod that a test replaces,
+    the second question of issue #671, is a change of the tests alone and not part of this revision.
+84. **No record under `docs/adr`, the identifiers, and the status.** The two fields are optional fields of internal
+    kinds and cheap to reverse. The new requirements take ETCD-028 and ETCD-029 (forming a cluster), ETCD-069 (next to
+    the other requirements on upgrades), and ETCD-155 (adding members), which are free and away from ETCD-199, the
+    next number at the end, which the revision for issue #667 is likely to take. The specification goes to
+    `approved` with this revision, as with every revision that comes before its code, because the requirements are
+    not met yet; the second pull request of the implementation sets it back to `implemented`.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -624,6 +680,8 @@ it has no owner reference to the `Etcd` object.
 
 The branch that scales the first member away when the specification changes before the first readiness is removed.
 A changed template is simply applied. The first member is then replaced like any other, which ETCD-061 covers.
+Since the revision for issue #671, a template changes only when the specification does: see
+[Keeping the first member](#keeping-the-first-member-etcd-028-etcd-029-etcd-065-etcd-069-etcd-155).
 
 ### Keeping a ready member (ETCD-065, ETCD-066)
 
@@ -633,7 +691,8 @@ so a removal from a set that has a node that is not ready needs one ready node, 
 are all ready needs two. Two cases are exempt: a new `EtcdNodeSet` whose template is that of the first node, which
 means the `Etcd` object has not been ready yet (ETCD-064), and zero replicas, which means the `Etcd` object is being
 deleted (ETCD-070, ETCD-071). The automatic replacement of the first member then follows ETCD-061, which is
-ETCD-065.
+ETCD-065. Since the revision for issue #671 there is no automatic replacement, the first exemption reads
+`spec.asFirstNode` of the `EtcdNodeDeployment`, and ETCD-065 is about a change of ETCD-060.
 
 ### Verifying the certificates of members (ETCD-016 to ETCD-019)
 
@@ -1138,7 +1197,8 @@ The `EtcdNodeSpec` keeps all its fields (decision 39). `Version` selects the che
 `provisionEtcdMember` becomes these steps, after the Secret of the member:
 
 1. **The first member** (`spec.asFirstNode`): the configuration has `initial-cluster-state: new` and an
-   `initial-cluster` of itself. No call to etcd (ETCD-150).
+   `initial-cluster` of itself. No call to etcd (ETCD-150). Since the revision for issue #671, only while no other
+   member is set up (ETCD-155); otherwise it is added as every other member.
 2. **Every other member**: the controller lists the members through the cluster Service. When an entry has the peer
    URL of the member, it is reused, so a second pass adds nothing (ETCD-145). Otherwise it calls `MemberAddAsLearner`
    with the peer URL. The configuration has `initial-cluster-state: existing` and an `initial-cluster` of the entries
@@ -1496,6 +1556,91 @@ the `Etcd` object, and removes it at the end. The first certificates are then du
 expire after 10 minutes, so one test sees a replacement and the expiry of the replaced certificates in about twelve
 minutes. The test of CP-024 does the same in the end-to-end test of the control plane.
 
+### Keeping the first member (ETCD-028, ETCD-029, ETCD-065, ETCD-069, ETCD-155)
+
+**Why the first member was replaced.** `reconcileEtcdNodeDeployment` in `controllers/etcd` wrote `asFirstNode: true`
+and one replica into the template of the `EtcdNodeDeployment` until the cluster had become ready for the first time,
+and `asFirstNode: false` and `spec.replicas` afterwards. The field is part of the template, so of the hash that names
+the `EtcdNodeSet`: the change was a new template, and the rollout of ETCD-060 built `spec.replicas` new members and
+removed the first one. No requirement asked for it. Issue #671 has the record of a run.
+
+**The fields.** `EtcdNodeDeploymentSpec` and `EtcdNodeSetSpec` each get `AsFirstNode bool`
+(`json:"asFirstNode,omitempty"`), which says that the `EtcdNode` that is created is the first member of a cluster.
+`EtcdNodeSpec.AsFirstNode` stays as it is (decision 78). Who writes what, and when:
+
+| Writer | Writes | When |
+|---|---|---|
+| `Etcd` controller | `spec.asFirstNode` and `spec.replicas` of the `EtcdNodeDeployment`, in the one update that it makes today. The template never has `asFirstNode: true`. | `true` and one replica while `status.initialization.becameReady` is not true, `false` and `spec.replicas` afterwards, as today for the template. |
+| `EtcdNodeDeployment` controller | `spec.asFirstNode` of the new `EtcdNodeSet`: when it creates the set, and in the same update in which it changes its replicas, or alone when only the field differs. Old sets are not written. | Whenever it differs from the one of the deployment. |
+| `EtcdNodeSet` controller | `spec.asFirstNode` of an `EtcdNode`, when it creates it: the value of the set, or `true` when the template of the set says so, which only a set of an earlier version does. | Once, at the creation. The field of a node never changes. |
+
+A set is read as one object, so the `EtcdNodeSet` controller sees one replica with the mark or `spec.replicas`
+without it, never a mix. The exemption of `mayRemoveFrom` for a cluster that has not been ready reads
+`spec.asFirstNode` of the deployment. `equalIgnoreHash` and `computeHash` do not change.
+
+**What happens when a cluster is created.** The deployment has one replica and the mark, its set creates the first
+member with the mark, and the member starts a new cluster. Once the cluster is ready, the `Etcd` controller writes
+`spec.replicas` and takes the mark off in one update. The template is the same, so the set is the same: it grows one
+member at a time (ETCD-025), each without the mark, each added as a learner (ETCD-151). The first member stays. A
+change of the specification before the first readiness makes a new set with the mark, as today (ETCD-064).
+
+**Never a second cluster (ETCD-155).** In `provisionEtcdMember`, a member starts a new cluster only when its
+`spec.asFirstNode` is true and no other `EtcdNode` with the labels of the cluster has the condition `Provisioned`,
+whether or not that node is being deleted. The list is read with the `APIReader` of the reconciler (decision 79);
+the function that looks for another set-up member when the last member is removed gets the reader as a parameter and
+serves both. Otherwise the member takes the path of every other member: the member list through the cluster Service,
+a learner, the configuration of a member that joins, the promotion. Why this is enough:
+
+1. A member without the mark never starts a new cluster.
+2. Members without the mark are created only after the cluster has become ready for the first time, which takes a
+   member that is ready, and a member is ready only once `Provisioned` is recorded for it (the prober of the
+   `EtcdNode` does not probe before). So when a second member exists, a first member is recorded as set up.
+3. A member that is recorded as set up is never set up as a new member again: when its virtual machine is created
+   again, it comes back with its data (ETCD-174, ETCD-177) or is not set up (ETCD-178). That code does not look at
+   the mark.
+4. That leaves a marked member that is not recorded as set up while another member is: one that the set created in
+   place of a first member that was deleted, one of a template that changed at the moment of the first readiness, or
+   one of an upgrade. The check sends each of them through the cluster.
+
+**The machine of the first member is created again (ETCD-029).** Before `Provisioned` is recorded, the next pass sets
+the member up in the new machine. No other member is set up by point 2, so it starts a new cluster again, and the
+earlier machine with whatever etcd ran in it is gone (decision 82). After `Provisioned` is recorded, point 3 holds.
+Nothing changes in this code except the check of ETCD-155.
+
+**The upgrade (ETCD-069).** Three states of a cluster, by what the earlier version left:
+
+1. *The replacement is over.* The template has `asFirstNode: false`, and the new version writes the same template
+   and no mark. Same hash, same set, no rollout.
+2. *The cluster has not been ready.* The set has the template with `asFirstNode: true`. The new version writes the
+   template without it and the mark on the deployment, so a new set with the mark is made, and the first member is
+   replaced: removed first while it is not ready, as ETCD-064 does, and otherwise after the new member, which
+   ETCD-155 makes join it, is ready.
+3. *The replacement is under way.* The set of the new members has the template that the new version writes, so it
+   stays the new set, and the rollout ends as the earlier version would have ended it: the first member is removed
+   last.
+
+**Tests that wait for the first member to go.** About fifty places in eighteen files under `test/envtest` use
+`harness.HasLeft` with the first member or `harness.SettledWithoutFirstMember`, or say in a comment that the first
+member is replaced, so that what they test starts after that replacement. With this revision a cluster has settled
+when it has its members, so `SettledWithoutFirstMember` goes and its callers use `SettledAt`, and the waits for the
+first member to leave go where the test only waited for the cluster to stop changing. No requirement loses its test
+by that. Three kinds of tests change in what they do, not only in how they wait:
+
+- The tests of ETCD-065 and of ETCD-066 for the first member in `test/envtest/rollout` start a replacement with a
+  change of `spec.version` on a cluster of one member that has settled, instead of waiting for the one that came by
+  itself.
+- The tests of ETCD-174 to ETCD-178, and the end-to-end tests of a member that comes back, now run over the first
+  member, whose configuration says `initial-cluster-state: new`: the member of a cluster of one is the first member,
+  where it used to be its replacement. That is the case that point 3 above is about.
+- The member model of the harness reports a violation when a set-up script with `initial-cluster-state: new` is run
+  while the model has a member that is set up, so that every envtest of the etcd layer checks ETCD-155 in passing.
+
+**The end-to-end tests.** `waitUntilSettled` records every virtual machine that it sees, and the tests of a cluster
+of one member, of three members that are created at once (the cluster of the control plane tests), and of three
+members after a change of the size check that those are the members at the end (ETCD-028). The comment of
+`settleTime` and the one in `TestEtcdThreeMembers` no longer say that the first member is replaced. The time limits
+do not change (decision 83).
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -1533,7 +1678,11 @@ writing the status of the objects the operator creates.
 | ETCD-050 to ETCD-052 | envtest and end-to-end | envtest checks the order of calls. End-to-end checks the member list. |
 | ETCD-053 | envtest and end-to-end | End-to-end stops a virtual machine and scales down. |
 | ETCD-060, ETCD-061, ETCD-063, ETCD-064 | envtest | Counts members and ready members throughout. |
-| ETCD-065, ETCD-066 | envtest | Makes members look not ready at the moment a removal would leave no ready member. |
+| ETCD-065, ETCD-066 | envtest | Makes members look not ready at the moment a removal would leave no ready member. Since the revision for issue #671, the replacement of the first member is started by a change of `spec.version` on a cluster of one member. |
+| ETCD-028 | envtest and end-to-end | envtest: for one and for three replicas, the member model allows at most `spec.replicas` members, and the test counts the VirtualMachineInstances that are created and deleted from the creation until the cluster has settled, checks that there is one `EtcdNodeSet` and that the first member is in the member list, and that all of that stays so for a while. End to end: the virtual machines that `waitUntilSettled` saw are the ones at the end, for one member, for three at once, and for three after an increase. |
+| ETCD-029 | envtest | The command runner fails the set-up of the first member, the test deletes its VirtualMachineInstance and lets the next set-up pass: the script that ran in the new machine has `initial-cluster-state: new`, the cluster becomes ready and gets three members, and no fourth `EtcdNode` is created. With and without a data disk. |
+| ETCD-069 | unit test and envtest | `TestComputeHashIsStable` keeps its pinned values and claims ETCD-069 too. envtest, for each of the three states of the design, stops the manager as the test of ETCD-082 does, rewrites the `EtcdNodeDeployment`, the `EtcdNodeSets`, and the owner of the first `EtcdNode` to what the earlier version left (the template with `asFirstNode`, no field outside it), and starts the manager: in the first state no `EtcdNodeSet` and no VirtualMachineInstance is created or deleted; in the other two the cluster settles with `spec.replicas` members, at most one member was removed, and the member model reports no second cluster. |
+| ETCD-155 | envtest and unit test | envtest: an `EtcdNode` with `asFirstNode: true` that is created while a member of the cluster is set up gets a learner addition and a script with `initial-cluster-state: existing`; the VirtualMachineInstance of the first member of a settled cluster of three is deleted, with a data disk (it comes back, and its script expects data) and without (no script runs), and no script with `initial-cluster-state: new` runs in either case. The member model reports a second new cluster in every envtest (see the design). A unit test of the decision covers the cases of the list in the design, with a reader that is ahead of the cache. |
 | ETCD-060 to ETCD-062 | end-to-end | Writes a key, changes the version, reads the key. Counts the members that answer a health check as ready throughout. A remaining member that answers that it has no leader is asked again two seconds after that answer, and counts as ready only if it is healthy then and the leader that the members named before has left the member list (the exception of ETCD-061). The `test/e2e/readiness` package decides this, with unit tests. |
 | ETCD-070 | envtest and end-to-end | |
 | ETCD-071 | envtest and end-to-end | envtest makes the fakes fail. End-to-end stops the virtual machines first. |
@@ -1771,6 +1920,26 @@ two pull requests:
 The case of ETCD-197 for a member that comes back needs step 2 of #503; whichever of the two pull requests comes
 second claims it. Step 1 does not depend on #501, but waits for it, because both change `controllers/etcd/pki.go`.
 
+Issue #671 revised this specification so that creating a cluster replaces no member (decisions 77 to 84). It is
+implemented before the controller of the `Cluster` kind (#651), in two pull requests, after the revision itself:
+
+1. **This revision.** ETCD-028, ETCD-029, ETCD-069, ETCD-155, the revised ETCD-065, ETCD-150, and ETCD-151, and the
+   known limitation that goes. Only documents. Label: `skip-changelog`. It sets the specification to `approved`.
+2. **Never a second cluster.** The tests of ETCD-155 first: the unit test, the envtest of a marked `EtcdNode` that is
+   created while a member is set up, and the violation of the member model. Then the check in `provisionEtcdMember`
+   with the `APIReader`. No API change. The automatic replacement of the first member still happens, and passes the
+   check, because the first member is the only one that is set up when it starts. A change file of the kind `Fixed`.
+3. **Keeping the first member.** The tests of ETCD-028, ETCD-029, ETCD-069, and the revised ETCD-065 first, with the
+   changes to the tests that wait for the first member to go, and the end-to-end checks of ETCD-028. Then the two
+   fields, the three controllers, and `make manifests generate`. The pull request lists the internal API change. A
+   change file of the kind `Changed` that says that creating an etcd cluster no longer replaces its first member,
+   that a cluster of three members is ready a set-up and a removal sooner, and that an upgrade replaces no member of
+   a cluster that exists. It reports the time that `TestControlPlane` and `TestEtcdThreeMembers` took to settle,
+   before and after. Sets the specification to `implemented`, unless another revision is open.
+
+Step 2 can be merged into step 3 when it turns out small; it is apart because it stands alone and makes step 3 safe
+to review. Both wait for the revision of issue #667 only where they change the same lines of `provisionEtcdMember`.
+
 After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
 which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue
 of its own for the owner to request. Fedora 45, which the end-to-end tests use today, is the natural second
@@ -1856,3 +2025,24 @@ distribution.
   replaces the password that `lock_passwd` locked, and that `root` gets no usable key are known from the
   documentation of cloud-init. The end-to-end tests of step 2 check all three on the reference image, and step 1
   shows the first and the login on Fedora 45.
+- **A first member that stays (issue #671).** Until this revision, no settled cluster had a member whose
+  configuration says `initial-cluster-state: new`, because the first member was always replaced. That etcd ignores
+  that line once its data directory holds data, on a restart, on a reboot, and when the member comes back in a new
+  machine with its data disk, is known from the documentation of etcd and from the end-to-end test of ETCD-174 for
+  one member, where the same holds for `initial-cluster`. The end-to-end tests of a reboot and of a comeback run
+  over the first member after step 3 and show it. If etcd refuses to start, the work stops and is reported.
+- **Recorded and real (issue #671).** Point 2 of the argument for ETCD-155 reads the code: a member is ready only
+  after `Provisioned` is recorded, and the cluster becomes ready only through a ready member. No test shows the
+  chain as a whole. The check of ETCD-155 does not lean on it: it reads what is recorded at the moment it matters.
+  What it cannot see is an etcd that runs in a machine without a record (decision 82), which exists only for the
+  first member before the cluster is ready, or for two first members when the specification changes then. Two such
+  members can each start a cluster, as they can today; one of them is removed with its machine, and no member
+  without the mark exists yet that could have joined the wrong one.
+- **The states of an upgrade in envtest (issue #671).** The test of ETCD-069 writes the objects of the earlier
+  version by hand while the manager is stopped. If the harness cannot stop the manager between the creation of the
+  first member and the first readiness, the second state is built from objects that the test creates itself, and the
+  pull request says so. The upgrade is also tried once by hand from the released version on the local dev machine,
+  with a settled cluster of three members, and the result is recorded in the description of step 3.
+- **The times (issue #671).** The times of decision 83 come from one run that issue #671 reports. Step 3 reports the
+  times that it measures, and the limits are looked at again only if a cluster of three then takes more than 13
+  minutes to settle.
