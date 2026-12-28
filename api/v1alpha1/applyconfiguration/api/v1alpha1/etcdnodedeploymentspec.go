@@ -28,18 +28,15 @@ package v1alpha1
 // EtcdNodeDeploymentSpecApplyConfiguration represents a declarative configuration of the EtcdNodeDeploymentSpec type for use
 // with apply.
 //
-// EtcdNodeDeploymentSpec defines the desired state of EtcdNodeDeployment
+// EtcdNodeDeploymentSpec is the number and the template of the EtcdNode objects of an Etcd object, as the operator
+// sets them.
 type EtcdNodeDeploymentSpecApplyConfiguration struct {
-	// Replicas is the number of desired replicas.
-	// This is a pointer to distinguish between explicit zero and unspecified.
-	// Defaults to 1.
+	// Replicas is the number of members.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.
+	// Template describes the EtcdNode objects. A change of it replaces the members, one at a time.
 	Template *EtcdNodeTemplateSpecApplyConfiguration `json:"template,omitempty"`
-	// The number of old EtcdNodeSets to retain to allow rollback.
-	// This is a pointer to distinguish between explicit zero and not specified.
-	// This is set to the max value of int32 (i.e. 2147483647) by default, which means
-	// "retaining all old EtcdNodeSets".
+	// RevisionHistoryLimit is the number of old EtcdNodeSets without EtcdNode objects that are kept. Unset, or
+	// 2147483647, keeps all of them.
 	RevisionHistoryLimit *int32 `json:"revisionHistoryLimit,omitempty"`
 }
 

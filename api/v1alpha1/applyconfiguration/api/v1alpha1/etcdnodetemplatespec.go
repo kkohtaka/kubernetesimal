@@ -33,9 +33,11 @@ import (
 
 // EtcdNodeTemplateSpecApplyConfiguration represents a declarative configuration of the EtcdNodeTemplateSpec type for use
 // with apply.
+//
+// EtcdNodeTemplateSpec describes the EtcdNode objects that an EtcdNodeSet creates.
 type EtcdNodeTemplateSpecApplyConfiguration struct {
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`
-	// Specification of the desired behavior of the EtcdNode.
+	// Spec is the specification of the EtcdNode objects.
 	Spec *EtcdNodeSpecApplyConfiguration `json:"spec,omitempty"`
 }
 

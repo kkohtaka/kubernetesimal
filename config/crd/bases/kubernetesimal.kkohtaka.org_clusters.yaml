@@ -31,8 +31,10 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Cluster is the Schema for the clusters API. It describes a whole Kubernetes cluster: its etcd cluster, its control
-          plane, and its node pools.
+          Cluster is a whole Kubernetes cluster: its etcd cluster, its control plane, and its node pools. Where CLUSTER is
+          its name, the operator creates from it the Etcd object CLUSTER, the ControlPlane object CLUSTER, and the NodePool
+          object CLUSTER-POOL for each pool POOL, and puts back what it sets on them when they are changed directly. The
+          Secret CLUSTER-kubeconfig holds a kubeconfig of an administrator of the cluster.
         properties:
           apiVersion:
             description: |-
@@ -53,27 +55,32 @@ spec:
             type: object
           spec:
             description: |-
-              ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
-              its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
+              ClusterSpec is the cluster that you want: the settings of its etcd cluster, of its control plane, and of its node
+              pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
             properties:
               controlPlane:
                 default: {}
-                description: ControlPlane holds the settings of the control plane.
+                description: |-
+                  ControlPlane holds the settings of the control plane, which become part of the spec of the ControlPlane object of
+                  the cluster.
                 properties:
                   replicas:
                     default: 1
-                    description: Replicas is the number of replicas of each component
-                      of the control plane.
+                    description: |-
+                      Replicas is the number of replicas of each component of the control plane: the API server, the controller
+                      manager, and the scheduler.
                     format: int32
                     minimum: 1
                     type: integer
                 type: object
               etcd:
-                description: Etcd holds the settings of the etcd cluster.
+                description: Etcd holds the settings of the etcd cluster, which become
+                  the spec of the Etcd object of the cluster.
                 properties:
                   bootImage:
-                    description: BootImage is the disk image that the virtual machines
-                      of the members boot from.
+                    description: |-
+                      BootImage is the disk image that the virtual machines of the members boot from. A change replaces every member,
+                      one at a time.
                     properties:
                       containerDisk:
                         description: ContainerDisk is a container image that holds
@@ -111,15 +118,18 @@ spec:
                       rule: '[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x,
                         x).size() == 1'
                   dataDisk:
-                    description: DataDisk asks for a disk of its own for the data
-                      of each member. Every change of it replaces the members.
+                    description: |-
+                      DataDisk gives each member a disk of its own for its data, which outlives its virtual machine. Without it, the
+                      data of a member is lost with its virtual machine. Setting it, removing it, or changing it replaces every member,
+                      one at a time.
                     properties:
                       size:
                         anyOf:
                         - type: integer
                         - type: string
-                        description: Size is the storage that the PersistentVolumeClaim
-                          of each member requests. At least 1Gi.
+                        description: |-
+                          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+                          expanded: a change replaces the members with new ones that have disks of the new size.
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
                       storageClassName:
@@ -139,8 +149,9 @@ spec:
                         >= 0
                   loginPasswordSecretKeySelector:
                     description: |-
-                      LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
-                      virtual machines of the members.
+                      LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+                      kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+                      it, no user of a member has a password. A change of this field replaces every member, one at a time.
                     properties:
                       key:
                         description: The key of the secret to select from.  Must be
@@ -166,13 +177,15 @@ spec:
                   replicas:
                     default: 1
                     description: Replicas is the number of members of the etcd cluster.
+                      A change adds or removes members one at a time.
                     format: int32
                     minimum: 1
                     type: integer
                   version:
                     description: |-
                       Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
-                      accepts, and has no default. It can be changed.
+                      accepts, and has no default. A change replaces every member of the etcd cluster, one at a time, as for an Etcd
+                      object.
                     enum:
                     - 3.5.0
                     - 3.5.1
@@ -245,7 +258,7 @@ spec:
                 type: object
               network:
                 description: Network holds the ranges of addresses of the workload
-                  cluster.
+                  cluster. They cannot be changed.
                 properties:
                   podCIDR:
                     description: |-
@@ -290,15 +303,18 @@ spec:
               nodePools:
                 description: |-
                   NodePools holds the settings of the node pools, one entry per pool. The NodePool object of an entry is named
-                  <cluster>-<name>, which has at most 40 characters.
+                  CLUSTER-POOL, where CLUSTER is the name of the Cluster object and POOL the name of the entry, and that name has
+                  at most 40 characters. A new entry creates its pool. A removed entry deletes its pool, and its nodes are drained
+                  and removed. A renamed entry is a removed entry and a new one.
                 items:
                   description: |-
                     ClusterNodePoolSpec holds the settings of one node pool of a Cluster object, which become the spec of its NodePool
                     object.
                   properties:
                     bootImage:
-                      description: BootImage is the disk image that the virtual machines
-                        of the nodes boot from. A change replaces the nodes.
+                      description: |-
+                        BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes of the
+                        pool one at a time: a new node is ready before an old one is drained and removed.
                       properties:
                         containerDisk:
                           description: ContainerDisk is a container image that holds
@@ -336,15 +352,17 @@ spec:
                         rule: '[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x,
                           x).size() == 1'
                     name:
-                      description: Name is the name of the pool. The NodePool object
-                        of the pool is named <cluster>-<name>.
+                      description: |-
+                        Name is the name of the pool. The NodePool object of the pool is named CLUSTER-NAME, where CLUSTER is the name
+                        of the Cluster object, and the names of its nodes begin with it.
                       maxLength: 38
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
                     replicas:
                       default: 1
-                      description: Replicas is the number of nodes of the pool.
+                      description: Replicas is the number of nodes of the pool. Zero
+                        removes every node and keeps the pool.
                       format: int32
                       minimum: 0
                       type: integer
@@ -358,8 +376,9 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               version:
-                description: Version is the Kubernetes version of the cluster, in
-                  the form vMAJOR.MINOR.PATCH. It cannot be changed.
+                description: |-
+                  Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
+                  spec.version of the ControlPlane object. It cannot be changed.
                 pattern: ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
                 type: string
                 x-kubernetes-validations:
@@ -371,11 +390,21 @@ spec:
             - version
             type: object
           status:
-            description: ClusterStatus defines the observed state of Cluster
+            description: ClusterStatus is the state of the cluster as the operator
+              last saw it. The operator writes it.
             properties:
               conditions:
-                description: Conditions is a list of statuses respected to certain
-                  conditions.
+                description: |-
+                  Conditions are the conditions of the cluster. Look at Ready first: its reason names the part that is not ready.
+                  Available is True, with the reason ControlPlaneAvailable, while the API server of the cluster answers. Otherwise
+                  it is False with the reason Deleting, EtcdLost, ControlPlaneLost, or ControlPlaneNotAvailable. Ready is True,
+                  with the reason ClusterReady, while the cluster is as the Cluster object describes it and can run workloads.
+                  Otherwise it is False with the reason Deleting, EtcdLost, ControlPlaneLost, EtcdNotReady,
+                  ControlPlaneNotAvailable, AddonsNotReady, TunnelNotReady, NodePoolNotReady, NodePoolBeingRemoved, or NoNodes, and
+                  its message names the object whose conditions say more. EtcdLost and ControlPlaneLost mean that the Etcd or the
+                  ControlPlane object was deleted directly; the operator does not create it again. NameConflict exists once an
+                  object with the name of a child was found and not owned by the Cluster object: True with the reason
+                  ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -455,7 +484,7 @@ spec:
                 type: object
               initialization:
                 description: Initialization records what has happened to the cluster
-                  at least once.
+                  at least once. Its fields are never cleared.
                 properties:
                   controlPlaneCreated:
                     description: ControlPlaneCreated is true once the ControlPlane

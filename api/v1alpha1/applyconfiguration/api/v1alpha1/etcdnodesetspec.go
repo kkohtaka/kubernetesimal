@@ -28,13 +28,11 @@ package v1alpha1
 // EtcdNodeSetSpecApplyConfiguration represents a declarative configuration of the EtcdNodeSetSpec type for use
 // with apply.
 //
-// EtcdNodeSetSpec defines the desired state of EtcdNodeSet
+// EtcdNodeSetSpec is the number and the template of the EtcdNode objects of one EtcdNodeSet.
 type EtcdNodeSetSpecApplyConfiguration struct {
-	// Replicas is the number of desired replicas.
-	// This is a pointer to distinguish between explicit zero and unspecified.
-	// Defaults to 1.
+	// Replicas is the number of EtcdNode objects that the set wants.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.
+	// Template describes the EtcdNode objects that are created when there are fewer than replicas.
 	Template *EtcdNodeTemplateSpecApplyConfiguration `json:"template,omitempty"`
 }
 

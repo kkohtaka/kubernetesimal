@@ -32,32 +32,35 @@ import (
 // EtcdNodeSpecApplyConfiguration represents a declarative configuration of the EtcdNodeSpec type for use
 // with apply.
 //
-// EtcdNodeSpec defines the desired state of EtcdNode
+// EtcdNodeSpec is the member that the operator wants. The kind is internal: only the operator creates its objects,
+// one for each member of an etcd cluster, from the spec of the Etcd object.
 type EtcdNodeSpecApplyConfiguration struct {
-	// Version is the desired version of the etcd cluster.
+	// Version is the version of etcd that the member runs.
 	Version *string `json:"version,omitempty"`
-	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+	// ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+	// of the member boots from a copy of. It is empty when containerDiskImage is set.
 	ImagePersistentVolumeClaimRef *v1.LocalObjectReference `json:"imagePersistentVolumeClaimRef,omitempty"`
-	// ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
-	// ImagePersistentVolumeClaimRef names a claim.
+	// ContainerDiskImage is the reference of the containerDisk that the virtual machine of the member boots from. It is
+	// empty when imagePersistentVolumeClaimRef names a claim.
 	ContainerDiskImage *string `json:"containerDiskImage,omitempty"`
-	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-	// virtual machines.
+	// LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+	// kubernetesimal can log in on the console of the virtual machine.
 	LoginPasswordSecretKeySelector *v1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
-	// CACertificateRef is a reference to a Secret key that composes a CA certificate.
+	// CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.
 	CACertificateRef *v1.SecretKeySelector `json:"caCertificateRef,omitempty"`
-	// CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+	// CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+	// signs the certificates of the member.
 	CAPrivateKeyRef *v1.SecretKeySelector `json:"caPrivateKeyRef,omitempty"`
-	// ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+	// ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.
 	ClientCertificateRef *v1.SecretKeySelector `json:"clientCertificateRef,omitempty"`
-	// ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+	// ClientPrivateKeyRef names the key that holds the private key of the client certificate.
 	ClientPrivateKeyRef *v1.SecretKeySelector `json:"clientPrivateKeyRef,omitempty"`
-	// SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+	// SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+	// machine.
 	SSHPrivateKeyRef *v1.SecretKeySelector `json:"sshPrivateKeyRef,omitempty"`
-	// SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+	// SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.
 	SSHPublicKeyRef *v1.SecretKeySelector `json:"sshPublicKeyRef,omitempty"`
-	// ServiceRef is a reference to a Service of an etcd cluster.
+	// ServiceRef names the Service of the etcd cluster through which clients reach its members.
 	ServiceRef *v1.LocalObjectReference `json:"serviceRef,omitempty"`
 	// AsFirstNode is whether the node is the first node of a cluster.
 	AsFirstNode *bool `json:"asFirstNode,omitempty"`

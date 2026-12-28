@@ -37,8 +37,8 @@ import (
 // NodePoolApplyConfiguration represents a declarative configuration of the NodePool type for use
 // with apply.
 //
-// NodePool is the Schema for the nodepools API. It describes a group of worker nodes that run as virtual machines and
-// join the cluster of a ControlPlane object.
+// NodePool is a group of worker nodes that run in virtual machines, boot from one image, and join the workload cluster
+// of a ControlPlane object with kubeadm. The operator drains a node before it removes it.
 type NodePoolApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

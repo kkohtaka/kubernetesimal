@@ -33,49 +33,53 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// EtcdNodeTemplateSpec describes the EtcdNode objects that an EtcdNodeSet creates.
 type EtcdNodeTemplateSpec struct {
 	// +kubebuilder:pruning:PreserveUnknownFields
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	// Specification of the desired behavior of the EtcdNode.
+	// Spec is the specification of the EtcdNode objects.
 	Spec EtcdNodeSpec `json:"spec,omitempty"`
 }
 
-// EtcdNodeSpec defines the desired state of EtcdNode
+// EtcdNodeSpec is the member that the operator wants. The kind is internal: only the operator creates its objects,
+// one for each member of an etcd cluster, from the spec of the Etcd object.
 type EtcdNodeSpec struct {
-	// Version is the desired version of the etcd cluster.
+	// Version is the version of etcd that the member runs.
 	Version string `json:"version"`
 
-	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+	// ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+	// of the member boots from a copy of. It is empty when containerDiskImage is set.
 	// +optional
 	ImagePersistentVolumeClaimRef corev1.LocalObjectReference `json:"imagePersistentVolumeClaimRef,omitempty"`
 
-	// ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
-	// ImagePersistentVolumeClaimRef names a claim.
+	// ContainerDiskImage is the reference of the containerDisk that the virtual machine of the member boots from. It is
+	// empty when imagePersistentVolumeClaimRef names a claim.
 	// +optional
 	ContainerDiskImage string `json:"containerDiskImage,omitempty"`
 
-	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-	// virtual machines.
+	// LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+	// kubernetesimal can log in on the console of the virtual machine.
 	LoginPasswordSecretKeySelector *corev1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
 
-	// CACertificateRef is a reference to a Secret key that composes a CA certificate.
+	// CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.
 	CACertificateRef corev1.SecretKeySelector `json:"caCertificateRef"`
-	// CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+	// CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+	// signs the certificates of the member.
 	CAPrivateKeyRef corev1.SecretKeySelector `json:"caPrivateKeyRef"`
 
-	// ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+	// ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.
 	ClientCertificateRef corev1.SecretKeySelector `json:"clientCertificateRef,omitempty"`
-	// ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+	// ClientPrivateKeyRef names the key that holds the private key of the client certificate.
 	ClientPrivateKeyRef corev1.SecretKeySelector `json:"clientPrivateKeyRef,omitempty"`
 
-	// SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+	// SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+	// machine.
 	SSHPrivateKeyRef corev1.SecretKeySelector `json:"sshPrivateKeyRef"`
-	// SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+	// SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.
 	SSHPublicKeyRef corev1.SecretKeySelector `json:"sshPublicKeyRef"`
 
-	// ServiceRef is a reference to a Service of an etcd cluster.
+	// ServiceRef names the Service of the etcd cluster through which clients reach its members.
 	ServiceRef corev1.LocalObjectReference `json:"serviceRef"`
 
 	// AsFirstNode is whether the node is the first node of a cluster.
@@ -87,20 +91,22 @@ type EtcdNodeSpec struct {
 	DataDisk *DataDisk `json:"dataDisk,omitempty"`
 }
 
-// EtcdNodeStatus defines the observed state of EtcdNode
+// EtcdNodeStatus is the state of the member as the operator last saw it.
 type EtcdNodeStatus struct {
-	// Phase indicates phase of the etcd node.
+	// Phase sums up the state of the member. Creating: the member is not set up yet. Provisioned: it is set up and not
+	// ready yet. Running: it is ready. Error: it is not ready after it had been ready. Deleting: it is being removed.
 	//+kubebuilder:default=Creating
 	//+optional
 	Phase EtcdNodePhase `json:"phase,omitempty"`
 
-	// UserDataRef is a reference to a Secret that contains a userdata used to start a virtual machine instance.
+	// UserDataRef names the Secret that holds the cloud-init data of the virtual machine of the member.
 	UserDataRef *corev1.LocalObjectReference `json:"userDataRef,omitempty"`
-	// VirtualMachineInstanceRef is a reference to a VirtualMachineInstance that composes an etcd node.
+	// VirtualMachineInstanceRef names the VirtualMachineInstance of the member.
 	VirtualMachineInstanceRef *corev1.LocalObjectReference `json:"virtualMachineInstanceRef,omitempty"`
-	// PeerServiceRef is a reference to a Service of an etcd node.
+	// PeerServiceRef names the Service of the member, which has the name of the member.
 	PeerServiceRef *corev1.LocalObjectReference `json:"peerServiceRef,omitempty"`
-	// DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.
+	// DataDiskRef names the PersistentVolumeClaim of the data disk of the member, data-MEMBER, where MEMBER is the
+	// name of the member. It is absent when the member has no data disk.
 	// +optional
 	DataDiskRef *corev1.LocalObjectReference `json:"dataDiskRef,omitempty"`
 	// MemberID is the identifier of the entry of the etcd node in the member list of its cluster, in hexadecimal, as
@@ -113,15 +119,21 @@ type EtcdNodeStatus struct {
 	ProvisionedVirtualMachineInstanceUID types.UID `json:"provisionedVirtualMachineInstanceUID,omitempty"`
 	// InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last
 	// installed in the virtual machine of the etcd node. The operator installs the certificates of the Secret
-	// member-tls-<name> whenever its serving certificate has another serial number.
+	// member-tls-MEMBER, where MEMBER is the name of the member, whenever its serving certificate has another serial
+	// number.
 	// +optional
 	InstalledCertificateSerial string `json:"installedCertificateSerial,omitempty"`
 
-	// Initialization records what has happened to the etcd node at least once.
+	// Initialization records what has happened to the member at least once. Its fields are never cleared.
 	//+optional
 	Initialization *EtcdNodeInitializationStatus `json:"initialization,omitempty"`
 
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the member. Ready is True, with the reason HealthCheckSucceeded, while the etcd
+	// of the member answers a health check and votes in the cluster, and False otherwise, with the reason
+	// HealthCheckFailed and the cause in its message. Provisioned is True once the member is set up, and False with
+	// the reason ProvisioningFailed and the last error in its message while setting it up fails. MemberFinalized is
+	// True once the member has left the member list as it is removed. NameConflict is True while an object that the
+	// operator would create for the member under its name exists and is not owned by the operator.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -192,7 +204,8 @@ const (
 //+kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 //+kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 
-// EtcdNode is the Schema for the etcd nodes API
+// EtcdNode is one member of the etcd cluster of an Etcd object: a virtual machine that runs etcd. Only the operator
+// creates its objects; read them to see how one member is doing.
 type EtcdNode struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

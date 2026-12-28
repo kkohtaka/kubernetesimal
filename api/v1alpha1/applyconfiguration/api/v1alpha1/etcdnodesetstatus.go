@@ -28,17 +28,17 @@ package v1alpha1
 // EtcdNodeSetStatusApplyConfiguration represents a declarative configuration of the EtcdNodeSetStatus type for use
 // with apply.
 //
-// EtcdNodeSetStatus defines the observed state of EtcdNodeSet
+// EtcdNodeSetStatus is the state of the EtcdNode objects of one EtcdNodeSet as the operator last saw it.
 type EtcdNodeSetStatusApplyConfiguration struct {
-	// Replicas is the most recently observed number of replicas.
+	// Replicas repeats spec.replicas.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// ActiveReplicas is the number of EtcdNodes targeted by this EtcdNodeSet.
+	// ActiveReplicas is the number of EtcdNode objects of the set that are not being deleted.
 	ActiveReplicas *int32 `json:"activeReplicas,omitempty"`
-	// ReadyReplicas is the number of EtcdNodes targeted by this EtcdNodeSet with a Ready Condition.
+	// ReadyReplicas is the number of those EtcdNode objects that are ready, with the phase Running.
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
-	// AvailableReplicas is the number of EtcdNodes targeted by this EtcdNodeSet
+	// AvailableReplicas is the same as readyReplicas.
 	AvailableReplicas *int32 `json:"availableReplicas,omitempty"`
-	// ObservedGeneration reflects the generation of the most recently observed EtcdNodeSet.
+	// ObservedGeneration is the generation of the EtcdNodeSet that the status was computed for.
 	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
 }
 

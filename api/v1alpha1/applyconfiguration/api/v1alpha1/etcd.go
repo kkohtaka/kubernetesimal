@@ -37,7 +37,9 @@ import (
 // EtcdApplyConfiguration represents a declarative configuration of the Etcd type for use
 // with apply.
 //
-// Etcd is the Schema for the etcds API
+// Etcd is an etcd cluster whose members run in virtual machines. The operator creates the members, the certificates
+// of the cluster, and a Service through which clients reach it. A ControlPlane object names one as the store of its
+// API server.
 type EtcdApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

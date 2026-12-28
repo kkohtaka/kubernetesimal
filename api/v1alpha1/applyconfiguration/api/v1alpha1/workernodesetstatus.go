@@ -28,7 +28,7 @@ package v1alpha1
 // WorkerNodeSetStatusApplyConfiguration represents a declarative configuration of the WorkerNodeSetStatus type for use
 // with apply.
 //
-// WorkerNodeSetStatus defines the observed state of WorkerNodeSet
+// WorkerNodeSetStatus is the state of the WorkerNode objects of one WorkerNodeSet as the operator last saw it.
 type WorkerNodeSetStatusApplyConfiguration struct {
 	// Replicas is the number of WorkerNode objects of the set that are not being deleted.
 	Replicas *int32 `json:"replicas,omitempty"`

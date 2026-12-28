@@ -37,8 +37,10 @@ import (
 // ClusterApplyConfiguration represents a declarative configuration of the Cluster type for use
 // with apply.
 //
-// Cluster is the Schema for the clusters API. It describes a whole Kubernetes cluster: its etcd cluster, its control
-// plane, and its node pools.
+// Cluster is a whole Kubernetes cluster: its etcd cluster, its control plane, and its node pools. Where CLUSTER is
+// its name, the operator creates from it the Etcd object CLUSTER, the ControlPlane object CLUSTER, and the NodePool
+// object CLUSTER-POOL for each pool POOL, and puts back what it sets on them when they are changed directly. The
+// Secret CLUSTER-kubeconfig holds a kubeconfig of an administrator of the cluster.
 type ClusterApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

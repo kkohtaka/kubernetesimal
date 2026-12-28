@@ -34,8 +34,10 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          ControlPlane is the Schema for the controlplanes API. It describes the control plane of a Kubernetes cluster that
-          uses the etcd cluster of an Etcd object.
+          ControlPlane is the control plane of a Kubernetes cluster, the workload cluster. Its API server, controller manager,
+          and scheduler run as Pods in this cluster, and store their data in the etcd cluster of an Etcd object. Where NAME
+          is its name, the Secret NAME-kubeconfig holds a kubeconfig of an administrator of the workload cluster. NodePool
+          objects add nodes to it.
         properties:
           apiVersion:
             description: |-
@@ -55,12 +57,15 @@ spec:
           metadata:
             type: object
           spec:
-            description: ControlPlaneSpec defines the desired state of ControlPlane
+            description: |-
+              ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
+              cluster, and the address ranges of its workload cluster.
             properties:
               controlPlaneEndpoint:
                 description: |-
-                  ControlPlaneEndpoint is the endpoint at which the API server of the control plane is reached. The operator
-                  writes it.
+                  ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
+                  NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes
+                  it once it has created the Service. Do not set it: the operator writes its own value back within one minute.
                 properties:
                   host:
                     description: Host is the name or the address of the API server.
@@ -78,8 +83,9 @@ spec:
                 type: object
               etcdRef:
                 description: |-
-                  EtcdRef names the Etcd object in the same namespace whose etcd cluster the control plane uses. It cannot be
-                  changed.
+                  EtcdRef names the Etcd object in the same namespace whose etcd cluster stores the data of the workload cluster.
+                  The operator starts the API server once that etcd cluster is ready, and only one control plane uses an etcd
+                  cluster at a time. It cannot be changed.
                 properties:
                   name:
                     description: Name is the name of the Etcd object.
@@ -95,7 +101,8 @@ spec:
               podCIDR:
                 description: |-
                   PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-                  their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.
+                  their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
+                  be changed.
                 maxLength: 18
                 type: string
                 x-kubernetes-validations:
@@ -108,15 +115,17 @@ spec:
                   rule: self == oldSelf
               replicas:
                 default: 1
-                description: Replicas is the desired number of replicas of each component
-                  of the control plane.
+                description: |-
+                  Replicas is the number of replicas of each component of the control plane: the API server, the controller
+                  manager, and the scheduler. A change adds or stops only as many replicas as needed. While it changes between two
+                  and more, the control plane stays available.
                 format: int32
                 minimum: 1
                 type: integer
               serviceCIDR:
                 description: |-
                   ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-                  cluster get their addresses. It cannot be changed.
+                  cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
                 maxLength: 18
                 type: string
                 x-kubernetes-validations:
@@ -148,11 +157,19 @@ spec:
                 || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) ||
                 cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))'
           status:
-            description: ControlPlaneStatus defines the observed state of ControlPlane
+            description: ControlPlaneStatus is the state of the control plane as the
+              operator last saw it. The operator writes it.
             properties:
               conditions:
-                description: Conditions is a list of statuses respected to certain
-                  conditions.
+                description: |-
+                  Conditions are the conditions of the control plane. Available is True, with the reason APIServerReady, while the
+                  API server answers /readyz. Otherwise it is False with the reason Deleting, EtcdInUse (another control plane uses
+                  the etcd cluster), WaitingForEtcd, or APIServerNotReady. Once Available has been True, the control plane also has
+                  AddonsReady, True while kube-proxy runs on every node and CoreDNS runs, and TunnelReady, True while the agent of
+                  the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
+                  missing. NameConflict exists once an object that the operator would create under its name was found and not
+                  owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
+                  False with the reason NoConflict.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -213,7 +230,7 @@ spec:
                 x-kubernetes-list-type: map
               initialization:
                 description: Initialization records what has happened to the control
-                  plane at least once.
+                  plane at least once. Its fields are never cleared.
                 properties:
                   controlPlaneInitialized:
                     description: ControlPlaneInitialized is true once the condition
@@ -227,8 +244,9 @@ spec:
                 format: int32
                 type: integer
               version:
-                description: Version is the version that the API server last reported.
-                  It is absent until the API server has answered.
+                description: |-
+                  Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
+                  API server has answered.
                 type: string
             type: object
         type: object

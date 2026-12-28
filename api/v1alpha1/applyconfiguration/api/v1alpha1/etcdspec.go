@@ -32,27 +32,36 @@ import (
 // EtcdSpecApplyConfiguration represents a declarative configuration of the EtcdSpec type for use
 // with apply.
 //
-// EtcdSpec defines the desired state of Etcd
+// EtcdSpec is the etcd cluster that you want: its version, its number of members, and the virtual machines that run
+// them.
 type EtcdSpecApplyConfiguration struct {
-	// Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH. It is one of the versions of
-	// etcd whose release archive the operator pins a checksum of, which etcdrelease.Checksums holds. An update is
-	// accepted when it leaves an earlier version that is not one of them unchanged.
+	// Version is the version of etcd that the members run, in the form MAJOR.MINOR.PATCH. It must be one of the
+	// versions listed here: the operator knows the checksum of their release archives and installs no other. An object
+	// that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
+	// sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
+	// Do not lower the version: etcd does not support that, and the operator does not prevent it.
 	Version *string `json:"version,omitempty"`
-	// Replicas is the desired number of etcd replicas.
+	// Replicas is the number of members of the etcd cluster. When it grows, the operator adds members one at a time,
+	// each after the one before is ready. When it shrinks, the operator removes members one at a time.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines. Exactly one of it and BootImage is set. BootImage can name the same claim; this field
-	// stays until the API is promoted to v1beta1.
+	// ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
+	// the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
+	// only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
+	// bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.
 	ImagePersistentVolumeClaimRef *LocalPersistentVolumeClaimReferenceApplyConfiguration `json:"imagePersistentVolumeClaimRef,omitempty"`
-	// BootImage is the disk image that the virtual machines boot from: a containerDisk or a PersistentVolumeClaim.
-	// Exactly one of it and ImagePersistentVolumeClaimRef is set.
+	// BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
+	// PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
+	// every member with a new one, one at a time.
 	BootImage *BootImageApplyConfiguration `json:"bootImage,omitempty"`
-	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-	// virtual machines.
+	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+	// kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+	// it, no user of a member has a password. While the Secret or the key does not exist, no member is created. A
+	// change of this field replaces every member, one at a time.
 	LoginPasswordSecretKeySelector *v1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
-	// DataDisk asks for a disk of its own for the data of each member, a PersistentVolumeClaim that outlives its
-	// virtual machine. Without it, the data of a member is on the boot disk of its virtual machine. Every change of it
-	// replaces the members.
+	// DataDisk gives each member a disk of its own for its data: the PersistentVolumeClaim data-MEMBER, where MEMBER is
+	// the name of the member. It outlives the virtual machine, so that a member whose virtual machine is deleted or
+	// fails comes back with its data. Without it, the data of a member is on the boot disk of its virtual machine and
+	// is lost with it. Setting it, removing it, or changing it replaces every member, one at a time.
 	DataDisk *DataDiskApplyConfiguration `json:"dataDisk,omitempty"`
 }
 

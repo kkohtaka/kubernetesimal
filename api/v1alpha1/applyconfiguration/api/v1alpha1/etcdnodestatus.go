@@ -35,17 +35,19 @@ import (
 // EtcdNodeStatusApplyConfiguration represents a declarative configuration of the EtcdNodeStatus type for use
 // with apply.
 //
-// EtcdNodeStatus defines the observed state of EtcdNode
+// EtcdNodeStatus is the state of the member as the operator last saw it.
 type EtcdNodeStatusApplyConfiguration struct {
-	// Phase indicates phase of the etcd node.
+	// Phase sums up the state of the member. Creating: the member is not set up yet. Provisioned: it is set up and not
+	// ready yet. Running: it is ready. Error: it is not ready after it had been ready. Deleting: it is being removed.
 	Phase *apiv1alpha1.EtcdNodePhase `json:"phase,omitempty"`
-	// UserDataRef is a reference to a Secret that contains a userdata used to start a virtual machine instance.
+	// UserDataRef names the Secret that holds the cloud-init data of the virtual machine of the member.
 	UserDataRef *v1.LocalObjectReference `json:"userDataRef,omitempty"`
-	// VirtualMachineInstanceRef is a reference to a VirtualMachineInstance that composes an etcd node.
+	// VirtualMachineInstanceRef names the VirtualMachineInstance of the member.
 	VirtualMachineInstanceRef *v1.LocalObjectReference `json:"virtualMachineInstanceRef,omitempty"`
-	// PeerServiceRef is a reference to a Service of an etcd node.
+	// PeerServiceRef names the Service of the member, which has the name of the member.
 	PeerServiceRef *v1.LocalObjectReference `json:"peerServiceRef,omitempty"`
-	// DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.
+	// DataDiskRef names the PersistentVolumeClaim of the data disk of the member, data-MEMBER, where MEMBER is the
+	// name of the member. It is absent when the member has no data disk.
 	DataDiskRef *v1.LocalObjectReference `json:"dataDiskRef,omitempty"`
 	// MemberID is the identifier of the entry of the etcd node in the member list of its cluster, in hexadecimal, as
 	// etcdctl prints it. It is recorded once the entry exists.
@@ -55,11 +57,17 @@ type EtcdNodeStatusApplyConfiguration struct {
 	ProvisionedVirtualMachineInstanceUID *types.UID `json:"provisionedVirtualMachineInstanceUID,omitempty"`
 	// InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last
 	// installed in the virtual machine of the etcd node. The operator installs the certificates of the Secret
-	// member-tls-<name> whenever its serving certificate has another serial number.
+	// member-tls-MEMBER, where MEMBER is the name of the member, whenever its serving certificate has another serial
+	// number.
 	InstalledCertificateSerial *string `json:"installedCertificateSerial,omitempty"`
-	// Initialization records what has happened to the etcd node at least once.
+	// Initialization records what has happened to the member at least once. Its fields are never cleared.
 	Initialization *EtcdNodeInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the member. Ready is True, with the reason HealthCheckSucceeded, while the etcd
+	// of the member answers a health check and votes in the cluster, and False otherwise, with the reason
+	// HealthCheckFailed and the cause in its message. Provisioned is True once the member is set up, and False with
+	// the reason ProvisioningFailed and the last error in its message while setting it up fails. MemberFinalized is
+	// True once the member has left the member list as it is removed. NameConflict is True while an object that the
+	// operator would create for the member under its name exists and is not owned by the operator.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 

@@ -28,7 +28,7 @@ package v1alpha1
 // WorkerNodeSetSpecApplyConfiguration represents a declarative configuration of the WorkerNodeSetSpec type for use
 // with apply.
 //
-// WorkerNodeSetSpec defines the desired state of WorkerNodeSet
+// WorkerNodeSetSpec is the number and the template of the WorkerNode objects of one WorkerNodeSet.
 type WorkerNodeSetSpecApplyConfiguration struct {
 	// Replicas is the number of desired WorkerNode objects.
 	Replicas *int32 `json:"replicas,omitempty"`

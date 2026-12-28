@@ -29,27 +29,31 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
-// its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
+// ClusterSpec is the cluster that you want: the settings of its etcd cluster, of its control plane, and of its node
+// pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
 type ClusterSpec struct {
-	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH. It cannot be changed.
+	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
+	// spec.version of the ControlPlane object. It cannot be changed.
 	//+kubebuilder:validation:Pattern=`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.version cannot be changed"
 	Version string `json:"version"`
 
-	// Network holds the ranges of addresses of the workload cluster.
+	// Network holds the ranges of addresses of the workload cluster. They cannot be changed.
 	Network ClusterNetworkSpec `json:"network"`
 
-	// Etcd holds the settings of the etcd cluster.
+	// Etcd holds the settings of the etcd cluster, which become the spec of the Etcd object of the cluster.
 	Etcd ClusterEtcdSpec `json:"etcd"`
 
-	// ControlPlane holds the settings of the control plane.
+	// ControlPlane holds the settings of the control plane, which become part of the spec of the ControlPlane object of
+	// the cluster.
 	//+kubebuilder:default={}
 	//+optional
 	ControlPlane ClusterControlPlaneSpec `json:"controlPlane,omitempty"`
 
 	// NodePools holds the settings of the node pools, one entry per pool. The NodePool object of an entry is named
-	// <cluster>-<name>, which has at most 40 characters.
+	// CLUSTER-POOL, where CLUSTER is the name of the Cluster object and POOL the name of the entry, and that name has
+	// at most 40 characters. A new entry creates its pool. A removed entry deletes its pool, and its nodes are drained
+	// and removed. A renamed entry is a removed entry and a new one.
 	//+listType=map
 	//+listMapKey=name
 	//+kubebuilder:validation:MaxItems=32
@@ -80,26 +84,31 @@ type ClusterNetworkSpec struct {
 // object.
 type ClusterEtcdSpec struct {
 	// Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
-	// accepts, and has no default. It can be changed.
+	// accepts, and has no default. A change replaces every member of the etcd cluster, one at a time, as for an Etcd
+	// object.
 	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
 	//+kubebuilder:validation:Enum="3.5.0";"3.5.1";"3.5.2";"3.5.3";"3.5.4";"3.5.5";"3.5.6";"3.5.7";"3.5.8";"3.5.9";"3.5.10";"3.5.11";"3.5.12";"3.5.13";"3.5.14";"3.5.15";"3.5.16";"3.5.17";"3.5.18";"3.5.19";"3.5.20";"3.5.21";"3.5.22";"3.5.23";"3.5.24";"3.5.25";"3.5.26";"3.5.27";"3.5.28";"3.5.29";"3.5.30";"3.5.31";"3.5.32";"3.5.33";"3.5.34";"3.5.35";"3.5.36";"3.5.37";"3.6.0";"3.6.1";"3.6.2";"3.6.3";"3.6.4";"3.6.5";"3.6.6";"3.6.7";"3.6.8";"3.6.9";"3.6.10";"3.6.11";"3.6.12";"3.6.13";"3.6.14";"3.6.15";"3.6.16";"3.6.17";"3.6.18";"3.7.0";"3.7.1";"3.7.2";"3.7.3";"3.7.4";"3.7.5"
 	Version string `json:"version"`
 
-	// Replicas is the number of members of the etcd cluster.
+	// Replicas is the number of members of the etcd cluster. A change adds or removes members one at a time.
 	//+kubebuilder:default=1
 	//+kubebuilder:validation:Minimum=1
 	//+optional
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// BootImage is the disk image that the virtual machines of the members boot from.
+	// BootImage is the disk image that the virtual machines of the members boot from. A change replaces every member,
+	// one at a time.
 	BootImage BootImage `json:"bootImage"`
 
-	// DataDisk asks for a disk of its own for the data of each member. Every change of it replaces the members.
+	// DataDisk gives each member a disk of its own for its data, which outlives its virtual machine. Without it, the
+	// data of a member is lost with its virtual machine. Setting it, removing it, or changing it replaces every member,
+	// one at a time.
 	//+optional
 	DataDisk *DataDisk `json:"dataDisk,omitempty"`
 
-	// LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
-	// virtual machines of the members.
+	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+	// kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+	// it, no user of a member has a password. A change of this field replaces every member, one at a time.
 	//+optional
 	LoginPasswordSecretKeySelector *corev1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
 }
@@ -107,7 +116,8 @@ type ClusterEtcdSpec struct {
 // ClusterControlPlaneSpec holds the settings of the control plane of a Cluster object, which become part of the spec
 // of its ControlPlane object.
 type ClusterControlPlaneSpec struct {
-	// Replicas is the number of replicas of each component of the control plane.
+	// Replicas is the number of replicas of each component of the control plane: the API server, the controller
+	// manager, and the scheduler.
 	//+kubebuilder:default=1
 	//+kubebuilder:validation:Minimum=1
 	//+optional
@@ -117,23 +127,25 @@ type ClusterControlPlaneSpec struct {
 // ClusterNodePoolSpec holds the settings of one node pool of a Cluster object, which become the spec of its NodePool
 // object.
 type ClusterNodePoolSpec struct {
-	// Name is the name of the pool. The NodePool object of the pool is named <cluster>-<name>.
+	// Name is the name of the pool. The NodePool object of the pool is named CLUSTER-NAME, where CLUSTER is the name
+	// of the Cluster object, and the names of its nodes begin with it.
 	//+kubebuilder:validation:MinLength=1
 	//+kubebuilder:validation:MaxLength=38
 	//+kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Name string `json:"name"`
 
-	// Replicas is the number of nodes of the pool.
+	// Replicas is the number of nodes of the pool. Zero removes every node and keeps the pool.
 	//+kubebuilder:default=1
 	//+kubebuilder:validation:Minimum=0
 	//+optional
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+	// BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes of the
+	// pool one at a time: a new node is ready before an old one is drained and removed.
 	BootImage BootImage `json:"bootImage"`
 }
 
-// ClusterStatus defines the observed state of Cluster
+// ClusterStatus is the state of the cluster as the operator last saw it. The operator writes it.
 type ClusterStatus struct {
 	// ControlPlaneEndpoint is the endpoint of the API server, as the ControlPlane object of the cluster has it. It is
 	// absent until the ControlPlane object has its endpoint.
@@ -145,11 +157,20 @@ type ClusterStatus struct {
 	//+optional
 	Version *string `json:"version,omitempty"`
 
-	// Initialization records what has happened to the cluster at least once.
+	// Initialization records what has happened to the cluster at least once. Its fields are never cleared.
 	//+optional
 	Initialization *ClusterInitializationStatus `json:"initialization,omitempty"`
 
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the cluster. Look at Ready first: its reason names the part that is not ready.
+	// Available is True, with the reason ControlPlaneAvailable, while the API server of the cluster answers. Otherwise
+	// it is False with the reason Deleting, EtcdLost, ControlPlaneLost, or ControlPlaneNotAvailable. Ready is True,
+	// with the reason ClusterReady, while the cluster is as the Cluster object describes it and can run workloads.
+	// Otherwise it is False with the reason Deleting, EtcdLost, ControlPlaneLost, EtcdNotReady,
+	// ControlPlaneNotAvailable, AddonsNotReady, TunnelNotReady, NodePoolNotReady, NodePoolBeingRemoved, or NoNodes, and
+	// its message names the object whose conditions say more. EtcdLost and ControlPlaneLost mean that the Etcd or the
+	// ControlPlane object was deleted directly; the operator does not create it again. NameConflict exists once an
+	// object with the name of a child was found and not owned by the Cluster object: True with the reason
+	// ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -240,8 +261,10 @@ const (
 //+kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 //+kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Cluster is the Schema for the clusters API. It describes a whole Kubernetes cluster: its etcd cluster, its control
-// plane, and its node pools.
+// Cluster is a whole Kubernetes cluster: its etcd cluster, its control plane, and its node pools. Where CLUSTER is
+// its name, the operator creates from it the Etcd object CLUSTER, the ControlPlane object CLUSTER, and the NodePool
+// object CLUSTER-POOL for each pool POOL, and puts back what it sets on them when they are changed directly. The
+// Secret CLUSTER-kubeconfig holds a kubeconfig of an administrator of the cluster.
 type Cluster struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

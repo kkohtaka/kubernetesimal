@@ -1,0 +1,3 @@
+kind: Changed
+body: The descriptions of the fields of all kinds, which kubectl explain and the API reference show, now say what each field does, what a change of it does, and what the conditions and their reasons mean.
+time: 2026-12-28T22:27:25.713735087Z

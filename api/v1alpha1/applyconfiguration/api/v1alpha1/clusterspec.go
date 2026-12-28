@@ -28,19 +28,23 @@ package v1alpha1
 // ClusterSpecApplyConfiguration represents a declarative configuration of the ClusterSpec type for use
 // with apply.
 //
-// ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
-// its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
+// ClusterSpec is the cluster that you want: the settings of its etcd cluster, of its control plane, and of its node
+// pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
 type ClusterSpecApplyConfiguration struct {
-	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH. It cannot be changed.
+	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
+	// spec.version of the ControlPlane object. It cannot be changed.
 	Version *string `json:"version,omitempty"`
-	// Network holds the ranges of addresses of the workload cluster.
+	// Network holds the ranges of addresses of the workload cluster. They cannot be changed.
 	Network *ClusterNetworkSpecApplyConfiguration `json:"network,omitempty"`
-	// Etcd holds the settings of the etcd cluster.
+	// Etcd holds the settings of the etcd cluster, which become the spec of the Etcd object of the cluster.
 	Etcd *ClusterEtcdSpecApplyConfiguration `json:"etcd,omitempty"`
-	// ControlPlane holds the settings of the control plane.
+	// ControlPlane holds the settings of the control plane, which become part of the spec of the ControlPlane object of
+	// the cluster.
 	ControlPlane *ClusterControlPlaneSpecApplyConfiguration `json:"controlPlane,omitempty"`
 	// NodePools holds the settings of the node pools, one entry per pool. The NodePool object of an entry is named
-	// <cluster>-<name>, which has at most 40 characters.
+	// CLUSTER-POOL, where CLUSTER is the name of the Cluster object and POOL the name of the entry, and that name has
+	// at most 40 characters. A new entry creates its pool. A removed entry deletes its pool, and its nodes are drained
+	// and removed. A renamed entry is a removed entry and a new one.
 	NodePools []ClusterNodePoolSpecApplyConfiguration `json:"nodePools,omitempty"`
 }
 

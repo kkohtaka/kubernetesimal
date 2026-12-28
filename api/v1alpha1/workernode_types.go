@@ -39,8 +39,8 @@ type WorkerNodeTemplateSpec struct {
 	Spec WorkerNodeSpec `json:"spec,omitempty"`
 }
 
-// WorkerNodeSpec defines the desired state of WorkerNode. The kind is internal: only the operator creates its objects,
-// one for each node of a NodePool.
+// WorkerNodeSpec is the node that the operator wants. The kind is internal: only the operator creates its objects, one
+// for each node of a NodePool.
 type WorkerNodeSpec struct {
 	// BootImage is the disk image that the virtual machine of the node boots from.
 	BootImage BootImage `json:"bootImage"`
@@ -54,7 +54,7 @@ type WorkerNodeSpec struct {
 	SSHPublicKeyRef corev1.SecretKeySelector `json:"sshPublicKeyRef"`
 }
 
-// WorkerNodeStatus defines the observed state of WorkerNode
+// WorkerNodeStatus is the state of the node as the operator last saw it.
 type WorkerNodeStatus struct {
 	// UserDataRef is a reference to the Secret that holds the cloud-init data of the virtual machine.
 	//+optional
@@ -74,7 +74,9 @@ type WorkerNodeStatus struct {
 	//+optional
 	LastJoinAttemptTime *metav1.Time `json:"lastJoinAttemptTime,omitempty"`
 
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the node: Ready, ImageChecked, Joined, Draining, and NameConflict. Ready is True
+	// while the node has passed the check of its image and its Node object in the workload cluster is ready; it is
+	// False with the reason VMLost when its virtual machine is gone or has stopped, and the node is then removed.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -145,8 +147,8 @@ const (
 //+kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 //+kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// WorkerNode is the Schema for the workernodes API. It is one node of a NodePool: a virtual machine that joins the
-// cluster of a ControlPlane object. Only the operator creates its objects.
+// WorkerNode is one node of a NodePool: a virtual machine that joins the workload cluster of a ControlPlane object.
+// Only the operator creates its objects; read them to see how one node is doing.
 type WorkerNode struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

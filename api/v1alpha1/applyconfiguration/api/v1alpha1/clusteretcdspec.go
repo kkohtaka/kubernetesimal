@@ -36,16 +36,21 @@ import (
 // object.
 type ClusterEtcdSpecApplyConfiguration struct {
 	// Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
-	// accepts, and has no default. It can be changed.
+	// accepts, and has no default. A change replaces every member of the etcd cluster, one at a time, as for an Etcd
+	// object.
 	Version *string `json:"version,omitempty"`
-	// Replicas is the number of members of the etcd cluster.
+	// Replicas is the number of members of the etcd cluster. A change adds or removes members one at a time.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// BootImage is the disk image that the virtual machines of the members boot from.
+	// BootImage is the disk image that the virtual machines of the members boot from. A change replaces every member,
+	// one at a time.
 	BootImage *BootImageApplyConfiguration `json:"bootImage,omitempty"`
-	// DataDisk asks for a disk of its own for the data of each member. Every change of it replaces the members.
+	// DataDisk gives each member a disk of its own for its data, which outlives its virtual machine. Without it, the
+	// data of a member is lost with its virtual machine. Setting it, removing it, or changing it replaces every member,
+	// one at a time.
 	DataDisk *DataDiskApplyConfiguration `json:"dataDisk,omitempty"`
-	// LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
-	// virtual machines of the members.
+	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+	// kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+	// it, no user of a member has a password. A change of this field replaces every member, one at a time.
 	LoginPasswordSecretKeySelector *v1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
 }
 

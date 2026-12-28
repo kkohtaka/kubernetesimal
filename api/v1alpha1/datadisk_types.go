@@ -31,7 +31,8 @@ import (
 // DataDisk is a disk of its own for the data of each etcd member, which outlives its virtual machine.
 // +kubebuilder:validation:XValidation:rule="quantity(string(self.size)).compareTo(quantity('1Gi')) >= 0",message="spec.dataDisk.size must be at least 1Gi",fieldPath=".size"
 type DataDisk struct {
-	// Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.
+	// Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+	// expanded: a change replaces the members with new ones that have disks of the new size.
 	Size resource.Quantity `json:"size"`
 
 	// StorageClassName is the storage class of the PersistentVolumeClaims. The default storage class of the cluster

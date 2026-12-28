@@ -28,7 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// WorkerNodeSetSpec defines the desired state of WorkerNodeSet
+// WorkerNodeSetSpec is the number and the template of the WorkerNode objects of one WorkerNodeSet.
 type WorkerNodeSetSpec struct {
 	// Replicas is the number of desired WorkerNode objects.
 	//+kubebuilder:validation:Minimum=0
@@ -39,7 +39,7 @@ type WorkerNodeSetSpec struct {
 	Template WorkerNodeTemplateSpec `json:"template,omitempty"`
 }
 
-// WorkerNodeSetStatus defines the observed state of WorkerNodeSet
+// WorkerNodeSetStatus is the state of the WorkerNode objects of one WorkerNodeSet as the operator last saw it.
 type WorkerNodeSetStatus struct {
 	// Replicas is the number of WorkerNode objects of the set that are not being deleted.
 	//+kubebuilder:validation:Minimum=0
@@ -63,8 +63,7 @@ type WorkerNodeSetStatus struct {
 //+kubebuilder:printcolumn:name="Current Replicas",type=integer,JSONPath=`.status.replicas`
 //+kubebuilder:printcolumn:name="Ready Replicas",type=integer,JSONPath=`.status.readyReplicas`
 
-// WorkerNodeSet is the Schema for the workernodesets API. It keeps a number of WorkerNode objects of one template.
-// Only the operator creates its objects.
+// WorkerNodeSet keeps a number of WorkerNode objects of one template. Only the operator creates its objects.
 type WorkerNodeSet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

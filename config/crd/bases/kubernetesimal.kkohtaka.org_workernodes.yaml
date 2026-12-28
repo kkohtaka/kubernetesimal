@@ -25,8 +25,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          WorkerNode is the Schema for the workernodes API. It is one node of a NodePool: a virtual machine that joins the
-          cluster of a ControlPlane object. Only the operator creates its objects.
+          WorkerNode is one node of a NodePool: a virtual machine that joins the workload cluster of a ControlPlane object.
+          Only the operator creates its objects; read them to see how one node is doing.
         properties:
           apiVersion:
             description: |-
@@ -47,8 +47,8 @@ spec:
             type: object
           spec:
             description: |-
-              WorkerNodeSpec defines the desired state of WorkerNode. The kind is internal: only the operator creates its objects,
-              one for each node of a NodePool.
+              WorkerNodeSpec is the node that the operator wants. The kind is internal: only the operator creates its objects, one
+              for each node of a NodePool.
             properties:
               bootImage:
                 description: BootImage is the disk image that the virtual machine
@@ -155,7 +155,8 @@ spec:
             - sshPublicKeyRef
             type: object
           status:
-            description: WorkerNodeStatus defines the observed state of WorkerNode
+            description: WorkerNodeStatus is the state of the node as the operator
+              last saw it.
             properties:
               bootstrapTokenID:
                 description: |-
@@ -163,8 +164,10 @@ spec:
                   attempt to join the node, until the operator deletes the token. The secret of the token is not recorded.
                 type: string
               conditions:
-                description: Conditions is a list of statuses respected to certain
-                  conditions.
+                description: |-
+                  Conditions are the conditions of the node: Ready, ImageChecked, Joined, Draining, and NameConflict. Ready is True
+                  while the node has passed the check of its image and its Node object in the workload cluster is ready; it is
+                  False with the reason VMLost when its virtual machine is gone or has stopped, and the node is then removed.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
