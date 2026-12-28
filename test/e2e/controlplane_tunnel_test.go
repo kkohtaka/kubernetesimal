@@ -43,7 +43,7 @@ import (
 )
 
 // The checks of this file verify the requirements of the revision of issue #513 of docs/specs/controlplane about the
-// tunnel, as far as a workload cluster without nodes shows them (CP-171 to CP-175): the konnectivity servers next to
+// tunnel, as far as a workload cluster without nodes shows them (CP-171 to CP-176): the konnectivity servers next to
 // the API server, which accept agents on port 8132, and the connections of the API server into the workload cluster,
 // which go through them. TestControlPlane runs them on its control plane.
 //
@@ -587,10 +587,11 @@ type tunnelRequest struct {
 // webhookService and apiService of tunnelNamespace. It returns the certificate of the authority that signed it, and
 // the addresses of the three Pods.
 //
-// The webhook and the aggregated API server are reached through Services of the type ExternalName whose external
-// name is the address of their Pod, which only the agent can open a connection to: a Service of the type ClusterIP
-// would be reached at its address in spec.serviceCIDR, which only kube-proxy on a node of the workload cluster
-// answers. The API server verifies their certificates under the names of those Services.
+// The webhook and the aggregated API server are reached through Services of the type ClusterIP without a selector,
+// whose EndpointSlices name the address of their Pod (tunnelEndpointSlice). Nothing answers the address of such a
+// Service in spec.serviceCIDR, since the workload cluster has no node and so no kube-proxy, so a request that reaches
+// them connected to the address of the endpoint (CP-176), which only the agent can open a connection to. The API
+// server verifies their certificates under the names of those Services.
 func startTunnelServers(t *testing.T, webhookService, apiService string) (caPEM, httpAddress, webhookAddress,
 	apiAddress string) {
 	t.Helper()
@@ -637,6 +638,27 @@ func startTunnelServers(t *testing.T, webhookService, apiService string) (caPEM,
 	return authority, httpAddress, webhookAddress, apiAddress
 }
 
+// tunnelServicePort is the name of the port of the Services of the webhook and of the aggregated API server of
+// verifyTunnel, and of the port of their EndpointSlices, which the API server matches by name.
+const tunnelServicePort = "https"
+
+// tunnelEndpointSlice is the EndpointSlice of the Service name of tunnelNamespace, which has no selector: one endpoint
+// at address on port 8443, marked as ready or not.
+func tunnelEndpointSlice(name, address string, ready bool) map[string]any {
+	return map[string]any{
+		"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice",
+		"metadata": map[string]any{
+			"name": name, "namespace": tunnelNamespace,
+			"labels": map[string]string{"kubernetes.io/service-name": name},
+		},
+		"addressType": "IPv4",
+		"endpoints": []map[string]any{{
+			"addresses": []string{address}, "conditions": map[string]bool{"ready": ready},
+		}},
+		"ports": []map[string]any{{"name": tunnelServicePort, "port": 8443, "protocol": "TCP"}},
+	}
+}
+
 // waitForTunnelRequests asks every replica for each of requests until each request through each replica reaches its
 // server when reached is true, or none does when it is false, and fails the test with failure and the requests that
 // answered otherwise when that does not happen within within.
@@ -663,20 +685,20 @@ func waitForTunnelRequests(t *testing.T, ask func() map[string]map[string][2]str
 	}
 }
 
-// verifyTunnel verifies CP-175 and the part of CP-171 about the connections with the stand-in agent: through every
-// replica, the API server reaches the stand-in kubelet, a Pod for pods/proxy, a Service for services/proxy, a
-// validating webhook, and an aggregated API server, each of which is a Pod of the management cluster. Once the
-// stand-in agent is stopped, each of these requests fails, so they went through the tunnel.
+// verifyTunnel verifies CP-175, CP-176, and the part of CP-171 about the connections with the stand-in agent: through
+// every replica, the API server reaches the stand-in kubelet, a Pod for pods/proxy, a Service for services/proxy, a
+// validating webhook, and an aggregated API server, each of which is a Pod of the management cluster. The webhook and
+// the aggregated API server are reached at the address of the endpoint of their Services, and not while that endpoint
+// is not ready. Once the stand-in agent is stopped, each of these requests fails, so they went through the tunnel.
 func verifyTunnel(t *testing.T, c controlPlaneClients) {
 	t.Helper()
 	createKubeletNode(t, c, tunnelNode, tunnelNamespace, "bound")
 	webhookService, apiService := tunnelNamespace+"-webhook", tunnelNamespace+"-api"
 	caPEM, httpAddress, webhookAddress, apiAddress := startTunnelServers(t, webhookService, apiService)
 
-	// The objects of the workload cluster that lead to them. The webhook and the aggregated API server are reached through Services of the type ExternalName
-	// whose external name is the address of their Pod, which only the agent can open a connection to: a Service of
-	// the type ClusterIP would be reached at its address in spec.serviceCIDR, which only kube-proxy on a node of the
-	// workload cluster answers. The API server verifies their certificates under the names of those Services.
+	// The objects of the workload cluster that lead to them. The webhook and the aggregated API server are reached
+	// through Services without a selector whose EndpointSlices name the address of their Pod, as startTunnelServers
+	// says.
 	const deniedNamespace = tunnelNamespace + "-denied"
 	t.Cleanup(func() {
 		_, _ = c.admin.run("kubectl delete validatingwebhookconfiguration " + tunnelNamespace + " --ignore-not-found; " +
@@ -732,12 +754,17 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 		}},
 		"ports": []map[string]any{{"name": "http", "port": 8080, "protocol": "TCP"}},
 	})
-	for name, address := range map[string]string{webhookService: webhookAddress, apiService: apiAddress} {
+	endpoints := map[string]string{webhookService: webhookAddress, apiService: apiAddress}
+	for name, address := range endpoints {
 		applyWorkloadObject(t, c.admin, map[string]any{
 			"apiVersion": "v1", "kind": "Service",
 			"metadata": map[string]string{"name": name, "namespace": tunnelNamespace},
-			"spec":     map[string]any{"type": "ExternalName", "externalName": address},
+			"spec": map[string]any{
+				"type":  "ClusterIP",
+				"ports": []map[string]any{{"name": tunnelServicePort, "port": 8443, "targetPort": 8443}},
+			},
 		})
+		applyWorkloadObject(t, c.admin, tunnelEndpointSlice(name, address, true))
 	}
 	caBundle := []byte(caPEM)
 	applyWorkloadObject(t, c.admin, map[string]any{
@@ -836,6 +863,30 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 	t.Log("every replica reaches each server through the stand-in agent")
 	waitForTunnelRequests(t, ask, requests, true, 2*tunnelWithin,
 		"these requests did not reach their servers through the tunnel")
+
+	t.Log("while the endpoints of the webhook and of the aggregated API server are not ready, calls to them fail")
+	for name, address := range endpoints {
+		applyWorkloadObject(t, c.admin, tunnelEndpointSlice(name, address, false))
+	}
+	withoutEndpoint := []tunnelRequest{
+		{
+			what: "a validating webhook that denies", options: requests[3].options, path: requests[3].path,
+			reached: func(code, body string) bool {
+				return code == "500" && strings.Contains(body, "no endpoints available for service")
+			},
+		},
+		{
+			what: "an aggregated API server", options: requests[4].options, path: requests[4].path,
+			reached: func(code, _ string) bool { return code == "503" },
+		},
+	}
+	waitForTunnelRequests(t, ask, withoutEndpoint, true, tunnelWithin,
+		"these requests did not fail as CP-176 says while the endpoint of their Service was not ready")
+	for name, address := range endpoints {
+		applyWorkloadObject(t, c.admin, tunnelEndpointSlice(name, address, true))
+	}
+	waitForTunnelRequests(t, ask, requests, true, tunnelWithin,
+		"these requests did not reach their servers again once the endpoint of their Service was ready")
 
 	t.Log("once the stand-in agent is stopped, each request fails")
 	c.agent.stop(t)
