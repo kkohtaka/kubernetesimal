@@ -208,27 +208,21 @@ func TestAnOldEtcdNodeSetKeepsWhatAnEarlierVersionWrote(t *testing.T) {
 }
 
 // TestMayRemoveFromReadsTheMarkOfTheDeployment checks that the exemption of a cluster that has not been ready reads
-// the mark of the first member of the EtcdNodeDeployment, and no longer the template of the new EtcdNodeSet
-// (ETCD-064, ETCD-065).
+// the mark of the first member of the EtcdNodeDeployment (ETCD-064, ETCD-065). The new EtcdNodeSet is no longer an
+// argument: its template never has the mark.
 func TestMayRemoveFromReadsTheMarkOfTheDeployment(t *testing.T) {
 	notReady := &etcdNodeCounts{active: 1}
-	marked := &kubernetesimalv1alpha1.EtcdNodeSet{}
-	marked.Spec.Template.Spec.AsFirstNode = true
-
 	for _, tc := range []struct {
 		name  string
 		first bool
-		set   *kubernetesimalv1alpha1.EtcdNodeSet
 		want  bool
 	}{
-		{name: "a deployment with the mark", first: true, set: &kubernetesimalv1alpha1.EtcdNodeSet{}, want: true},
-		{name: "a deployment without the mark", first: false, set: &kubernetesimalv1alpha1.EtcdNodeSet{}, want: false},
-		{name: "a new set whose template has the mark, of a deployment without it", first: false, set: marked,
-			want: false},
+		{name: "a deployment with the mark", first: true, want: true},
+		{name: "a deployment without the mark", first: false, want: false},
 	} {
 		t.Run("[ETCD-065] "+tc.name, func(t *testing.T) {
 			spec := &kubernetesimalv1alpha1.EtcdNodeDeploymentSpec{Replicas: ptr.To[int32](1), AsFirstNode: tc.first}
-			if got := mayRemoveFrom(spec, tc.set, notReady, 0); got != tc.want {
+			if got := mayRemoveFrom(spec, notReady, 0); got != tc.want {
 				t.Errorf("mayRemoveFrom() = %v, want %v", got, tc.want)
 			}
 		})
