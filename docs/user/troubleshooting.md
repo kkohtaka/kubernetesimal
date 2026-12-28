@@ -1,0 +1,459 @@
+# Troubleshooting
+
+This page says where to look when an etcd cluster, a control plane, or a node pool does not become ready, and what
+to do about the failures that users meet most often. It assumes that you know the parts that [Concepts](concepts.md)
+describes, and that the operator is installed as [Installing the operator](installation.md) says.
+
+> [!NOTE]
+> The latest release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has etcd clusters
+> (the kind `Etcd`) only. The sections on control planes (`ControlPlane`) and node pools (`NodePool`) apply to the
+> operator built from the `main` branch, and to the next release. Where v0.1.0 is different for an etcd cluster, the
+> page says so.
+
+The commands on this page work on Linux and macOS. They use shell variables for the namespace and the names of your
+objects. Set them to your own values first. The values below are those of the samples in
+[`config/samples`](../../config/samples):
+
+```sh
+NS=kubernetesimal-test
+ETCD=etcd-sample
+CP=controlplane-sample
+POOL=nodepool-sample
+```
+
+## Where to look
+
+Look in this order: the conditions of the object that you created, then the objects that the operator created for
+it, then the events, and last the log of the operator.
+
+### The conditions of your objects
+
+Every object that you create has conditions in `status.conditions`. Each condition has a `type`, a `status` (`True`
+or `False`), a `reason`, which is one word that you can search for on this page, and a `message`, which says more.
+This command prints them, one line each:
+
+```sh
+kubectl -n "$NS" get etcd "$ETCD" \
+  -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
+```
+
+Use `controlplane "$CP"` or `nodepool "$POOL"` instead of `etcd "$ETCD"` for the other kinds. `kubectl describe`
+shows the conditions too, together with the events of the object.
+
+| Kind | Conditions | `True` when |
+|---|---|---|
+| `Etcd` | `Ready` | etcd answers its health check. |
+| | `MembersHealthy` | Every member is in the member list of etcd and answers. |
+| | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
+| `ControlPlane` | `Available` | The API server answers that it is ready. |
+| | `AddonsReady` | kube-proxy runs on every node of the workload cluster, and cluster DNS answers. It exists once `Available` has been `True`. |
+| | `TunnelReady` | The konnectivity agent runs on every node. It exists once `Available` has been `True`. |
+| | `NameConflict` | As for `Etcd`. |
+| `NodePool` | `Ready` | The pool has the number of nodes that you asked for, all of them ready, and none is being removed. |
+| | `BootImageUpToDate` | Every node boots from `spec.bootImage` and is ready. |
+| | `NameConflict` | As for `Etcd`. |
+
+An `Etcd` object also has `status.phase`: `Creating`, `Running`, `Deleting`, or `Error`. `kubectl get` shows the
+phase of an `Etcd` object, the condition `Available` of a `ControlPlane` object, and `BootImageUpToDate` and the number
+of ready nodes of a `NodePool` object.
+
+### The objects that the operator creates
+
+When the condition of your object does not say enough, look one layer down. These objects are not part of the
+interface of the operator and may change in a later release, so only read them; do not create or change them.
+
+- **`EtcdNode`**, one for each member of an etcd cluster, named `<etcd>-...`. Its condition
+  `Provisioned` says whether the operator could set up etcd in the virtual machine, and why not. Its condition `Ready`
+  says whether the member answers.
+
+  ```sh
+  kubectl -n "$NS" get etcdnodes
+  kubectl -n "$NS" describe etcdnode <member>
+  ```
+
+- **`WorkerNode`**, one for each node of a node pool, named `<pool>-...`. Its conditions say how far the node got:
+  `ImageChecked` (the check of the image), `Joined` (`kubeadm join`), `Ready` (the `Node` object of the workload
+  cluster), and `Draining` while the node is being removed.
+
+  ```sh
+  kubectl -n "$NS" get workernodes
+  kubectl -n "$NS" describe workernode <node>
+  ```
+
+- **VirtualMachineInstances** of KubeVirt, one for each member and each node, with the same name as the `EtcdNode` or
+  the `WorkerNode`. A virtual machine that does not reach the phase `Running` did not start.
+
+  ```sh
+  kubectl -n "$NS" get virtualmachineinstances
+  ```
+
+- **Pods** of the control plane, in the namespace of the `ControlPlane` object. They have the label
+  `app.kubernetes.io/instance` with the name of the `ControlPlane` object, and belong to the Deployments
+  `<name>-apiserver`, `<name>-controller-manager`, and `<name>-scheduler`.
+
+  ```sh
+  kubectl -n "$NS" get pods -l "app.kubernetes.io/instance=$CP"
+  ```
+
+### Events
+
+The operator itself records one kind of event: a `Warning` with the reason `NameConflict`, for your object. Most
+other events that help come from Kubernetes and KubeVirt: the kubelet records that an image cannot be pulled, and
+KubeVirt records what happens to a virtual machine. They are recorded for the Pods of KubeVirt, named
+`virt-launcher-<virtual machine>-...`, and for the VirtualMachineInstances. List the warnings of the namespace, the
+newest last:
+
+```sh
+kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp
+```
+
+Events are kept for one hour by default, so look soon after the problem starts.
+
+### The log of the operator
+
+The operator logs what it does, and every error, to the standard output of its Pod. Search it for the name of your
+object, or of the member or node:
+
+```sh
+kubectl -n kubernetesimal logs deployment/kubernetesimal-controller-manager -c manager --since=1h | grep "$ETCD"
+```
+
+Add `--previous` to read the log of the container before its last restart. An error that makes the operator try
+again later is logged as a line with `Reconciler error`, together with the name of the object and the error. The
+operator logs as text by default; [Configure the operator](installation.md#configure-the-operator) says how to log
+as JSON.
+
+### The workload cluster
+
+Some failures are seen only inside the workload cluster, for example a node that is `NotReady`. To run `kubectl`
+against it, use the administrator's kubeconfig in the Secret `<name>-kubeconfig` of the control plane. Its server is
+reachable only inside the management cluster, so forward a local port to it, as the
+[README](../../README.md#try-a-control-plane) shows. The function `wk` below runs `kubectl` against the workload
+cluster in bash and zsh:
+
+```sh
+kubectl -n "$NS" get secret "$CP-kubeconfig" -o jsonpath='{.data.value}' | base64 -d > "$CP.kubeconfig"
+kubectl -n "$NS" port-forward "service/$CP-apiserver" 6443:6443 &
+wk() { kubectl --kubeconfig "$CP.kubeconfig" --server https://127.0.0.1:6443 --tls-server-name "$CP-apiserver.$NS.svc" "$@"; }
+wk get nodes
+```
+
+The kubeconfig gives full access to the workload cluster. Keep the file private, and delete it when you are done.
+
+## Common failures
+
+Each section says what you see, why it happens, and what to do. The examples of messages are written the way the
+operator writes them, with the names of the samples. Your names and addresses differ.
+
+### An image cannot be pulled
+
+Images are pulled in four places, and each shows the failure in another condition.
+
+**The boot image of an etcd member.** When the containerDisk of `spec.bootImage` of an `Etcd` object cannot be
+pulled, the virtual machine of the member does not start. You see:
+
+- the `Etcd` object stays in the phase `Creating`, with `Ready` `False` and the reason `HealthCheckFailed`. Its
+  status does not say why;
+- the `EtcdNode` of the member has `Provisioned` `False`, with the reason `ProvisioningFailed` and the message
+  `waiting for a VirtualMachineInstance become running`;
+- the VirtualMachineInstance of the member is not `Running`, and the events of its `virt-launcher` Pod have the
+  reason `Failed` or `BackOff`, with `ErrImagePull` or `ImagePullBackOff`.
+
+v0.1.0 boots etcd members only from a PersistentVolumeClaim, so this does not happen with it.
+
+**The boot image of a node.** When the containerDisk of `spec.bootImage` of a `NodePool` object cannot be pulled, the
+virtual machine of the node does not start. You see:
+
+- `Ready` of the `NodePool` object `False` with the reason `NodeNotReady`, for example
+  `1 nodes are not ready: nodepool-sample-6b7c9d8f5-x2k4q`;
+- `BootImageUpToDate` `False` with the reason `NewNodeNotReady`, for example
+  `the node nodepool-sample-6b7c9d8f5-x2k4q boots from spec.bootImage and is not ready`;
+- the `WorkerNode` has `Ready` `False` with the message `the image of the node has not been checked yet`;
+- the same events as for an etcd member.
+
+During a replacement, no old node is removed while the new one is not ready, so the node pool keeps running on its old
+nodes.
+
+**The images of the control plane.** The Pods of the control plane pull `kube-apiserver`, `kube-controller-manager`,
+and `kube-scheduler` from `registry.k8s.io`, with the tag of `spec.version`. When they cannot, `Available` of the
+`ControlPlane` object stays `False` with the reason `APIServerNotReady`, and a message that says that the request for
+`/readyz` failed, `status.readyReplicas` stays `0`, and the Pods of the control plane wait with `ErrImagePull` or
+`ImagePullBackOff`.
+
+**The images of the add-ons.** The nodes of the workload cluster pull the images of kube-proxy, CoreDNS, and the
+konnectivity agent. When they cannot, `AddonsReady` or `TunnelReady` of the `ControlPlane` object is `False`, and
+the message names the nodes and the reason of the container, for example, with the reason `KubeProxyNotReady`:
+
+```text
+1 of 2 nodes have no ready Pod of the DaemonSet kube-proxy: nodepool-sample-6b7c9d8f5-x2k4q: the container kube-proxy waits with the reason ImagePullBackOff
+```
+
+**Why.** The name of the image is wrong, the image does not exist for that digest or tag, the nodes cannot reach the
+registry, or the registry needs credentials. A containerDisk is pulled with the credentials that the nodes of the
+management cluster have; you cannot set a pull Secret.
+
+**What to do.**
+
+1. Read the events to see which image fails, and why.
+2. Check that the image can be pulled from a node of the management cluster, or of the workload cluster for the
+   add-ons.
+3. Fix the cause. When it was the network or the registry, the image is pulled again by itself, and the virtual
+   machine or the Pod starts without any change to your object. When the image name itself is wrong:
+   - for an `Etcd` or a `NodePool` object, set `spec.bootImage` to a correct image. The operator then replaces the
+     members or the nodes that boot from the wrong one;
+   - for a `ControlPlane` object, `spec.version` cannot be changed. Delete the object and create it again with a
+     version that exists.
+
+### An etcd member is not set up: `ProvisioningFailed`
+
+**What you see.** The `Etcd` object stays in the phase `Creating`, or `Ready` or `MembersHealthy` is `False`. The
+`EtcdNode` of a member stays in the phase `Creating`, with `Provisioned` `False` and the reason `ProvisioningFailed`.
+The message says what failed. When the set-up script failed in the virtual machine, the message ends with what the
+script printed last, for example when the virtual machine could not resolve the name of GitHub:
+
+```text
+unable to complete a command: Process exited with status 28: curl: (28) Resolving timed out after 10000 milliseconds
+```
+
+Until a member has been set up once, its `EtcdNode` has no condition `Ready`; `Provisioned` is the condition that says
+why. That differs from what the specification of etcd clusters says, and is
+[#670](https://github.com/kkohtaka/kubernetesimal/issues/670).
+
+**Why.** The operator sets up etcd in each virtual machine over SSH. Common causes:
+
+- The virtual machine cannot download etcd from `github.com`: no access to the internet, a name that does not
+  resolve, or a proxy. The download is needed unless the boot image already contains etcd of the version of
+  `spec.version`.
+- The boot image lacks a tool that the set-up needs, such as `curl`, `tar`, or `sha256sum`. See
+  [the requirements on an image](../specs/etcd/spec.md#requirements-on-an-image).
+- The SSH server of the virtual machine does not answer yet, or does not accept the operator's user. The message then
+  begins with `waiting for an SSH port of an etcd member prepared`. v0.1.0 logs in as the user `fedora`, so with
+  v0.1.0 an image without that user fails here, see [v0.1.0 and boot images](installation.md#v010-and-boot-images).
+
+**What to do.**
+
+1. Fix the cause, for example the access of the virtual machines to the internet, or use a boot image that
+   contains etcd.
+2. Wait for the operator to try again. It does so by itself, but it waits longer after each failure in a row:
+   within seconds at first, and up to about 17 minutes between two attempts once the set-up has failed for a while.
+   The message of `Provisioned` stays the same from one failed attempt to the next, so it does not show whether a new
+   attempt was made. The log of the operator does: each attempt that fails adds a line `Reconciler error` with the
+   name of the `EtcdNode`.
+3. To have the operator try again at once, restart it. A restart replaces and removes no member, and every member
+   that is not set up yet is tried again right after the operator starts:
+
+   ```sh
+   kubectl -n kubernetesimal rollout restart deployment kubernetesimal-controller-manager
+   kubectl -n kubernetesimal rollout status deployment kubernetesimal-controller-manager --timeout=5m
+   ```
+
+### The node image fails its check: `ImageCheckFailed`
+
+**What you see.** `BootImageUpToDate` of the `NodePool` object is `False` with the reason `ImageCheckFailed`. The
+message names the node and each check that failed, for example:
+
+```text
+the node nodepool-sample-6b7c9d8f5-x2k4q failed the check of its image: the image failed the check: kubelet: kubelet --version reports Kubernetes v1.36.2, not Kubernetes v1.37.0; kubeadm: kubeadm version reports v1.36.2, not v1.37.0
+```
+
+`Ready` of the `NodePool` object is `False` with the reason `NodeNotReady`. The `WorkerNode` has `ImageChecked`
+`False` with the reason `ImageCheckFailed`, and `Ready` `False` with the message
+`the node failed the check of its image`.
+
+**Why.** Before a node joins, the operator checks in its virtual machine that `/sys/fs/cgroup` is cgroup v2, that
+containerd answers on `/run/containerd/containerd.sock`, and that `kubelet --version` and `kubeadm version` report
+exactly the `spec.version` of the control plane, the patch version included. The checks are named `cgroup`,
+`containerd`, `kubelet`, and `kubeadm` in the message. The most common cause is an image for another Kubernetes
+version.
+
+A node that fails the check does not join, and is kept so that you can look into its virtual machine. The operator
+creates no other node from the same image, and during a replacement it removes no old node.
+
+**What to do.** Set `spec.bootImage` of the `NodePool` object to an image that meets
+[the contract of a node image](../specs/nodepool/spec.md#the-contract-of-a-node-image) for the version of the
+control plane, such as an image of `ghcr.io/kkohtaka/kubernetesimal/node-image` whose tag begins with that version.
+The operator then removes the node that failed and creates new ones. The check is not run again on a node that has
+failed it, so changing something inside its virtual machine does not help.
+
+### A node does not join: `JoinFailed`
+
+**What you see.** `Ready` of the `NodePool` object is `False` with the reason `JoinFailed`. The message names the node
+and the last line that `kubeadm join` printed on its standard error, for example:
+
+```text
+the last attempt to join the node nodepool-sample-6b7c9d8f5-x2k4q failed: kubeadm join failed: error execution phase preflight: couldn't validate the identity of the API Server: ...
+```
+
+When `kubeadm join` succeeded but the `Node` object did not appear in the workload cluster, the message ends with
+`kubeadm join succeeded, and the Node object did not appear within 5m0s`. The `WorkerNode` has `Joined` `False` with
+the reason `JoinFailed` and the same last line.
+
+**Why.** The node joins the workload cluster through the Service `<name>-apiserver` of the control plane, with a
+bootstrap token that the operator creates for it. Common causes:
+
+- The node cannot resolve or reach the Service of the API server. The nodes resolve the names of Services of the
+  management cluster with their own name servers.
+- The control plane had just become available, and the objects that a join needs were not written into the workload
+  cluster yet. The next attempt then succeeds.
+- The kubelet in the virtual machine does not start, so the `Node` object does not appear.
+
+**What to do.** The operator tries again by itself, 30 seconds after the first failure and then with a delay that
+doubles up to 5 minutes, for as long as the node exists. It does not remove a node because its join failed. If the
+same message comes back:
+
+1. Check that the `ControlPlane` object is `Available`, and that a Pod of the management cluster can reach the
+   Service `<name>-apiserver` on port 6443.
+2. Read the whole output of `kubeadm join` and the log of the kubelet inside the virtual machine of the node. The
+   operator logs in as the user `kubernetesimal`, with the private key in the Secret `<pool>-ssh-keypair`. The virtual
+   machine is on the Pod network of the management cluster.
+
+### Nodes do not become ready: no network plugin
+
+**What you see.** The nodes join, but none becomes ready:
+
+- `Ready` of the `NodePool` object is `False` with the reason `NodeNotReady`, for example
+  `2 nodes are not ready: nodepool-sample-6b7c9d8f5-x2k4q, nodepool-sample-6b7c9d8f5-z7m2p`, and the `WorkerNode`
+  objects have `Ready` `False` with the message `the Node is not ready`;
+- `AddonsReady` of the `ControlPlane` object is `False` with the reason `ClusterDNSNotReady`, and its message ends with
+  `No node is ready, so a network plugin may be missing`;
+- in the workload cluster, `wk get nodes` shows the nodes as `NotReady`, and the condition `Ready` of a node names
+  `NetworkPluginNotReady`.
+
+When you change `spec.bootImage`, the replacement stops at the first new node, because it waits for that node to be
+ready.
+
+**Why.** The operator does not install a network plugin in the workload cluster. You install it.
+
+**What to do.** Install a network plugin in the workload cluster with the administrator's kubeconfig. The operator is
+tested with [flannel](https://github.com/flannel-io/flannel) `v0.29.0` with the backend `vxlan`; flannel's backend
+`host-gw` does not work on the network of the virtual machines. flannel's network has to be the `spec.podCIDR` of the
+control plane. The manifest of flannel uses `10.244.0.0/16`, which is the range of the sample, so with the sample you
+can apply it as it is:
+
+```sh
+wk apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml
+```
+
+With another `spec.podCIDR`, replace the range in the manifest first:
+
+```sh
+POD_CIDR="$(kubectl -n "$NS" get controlplane "$CP" -o jsonpath='{.spec.podCIDR}')"
+curl -fsSL https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml \
+  | sed "s#10.244.0.0/16#${POD_CIDR}#" > kube-flannel.yml
+wk apply -f kube-flannel.yml
+```
+
+The nodes become ready within a few minutes once flannel runs on them, and the conditions follow within a minute.
+
+### A drain does not finish: `DrainBlocked`
+
+**What you see.** A node that is being removed stays. `Ready` of the `NodePool` object, and `BootImageUpToDate`
+during a replacement, are `False` with the reason `DrainBlocked`. The message names the node, the Pods whose eviction
+was refused, and what the API server of the workload cluster answered, for example:
+
+```text
+the drain of the node nodepool-sample-6b7c9d8f5-x2k4q is blocked: the eviction of the Pods default/web-5d8f7c9b4-q8w2n on the node nodepool-sample-6b7c9d8f5-x2k4q was refused: Cannot evict pod as it would violate the pod's disruption budget.
+```
+
+The `WorkerNode` has `Draining` `True` with the reason `DrainBlocked`.
+
+**Why.** Before the operator removes a node, it marks the node unschedulable and evicts its Pods. It respects
+PodDisruptionBudgets, and an eviction that a PodDisruptionBudget does not allow is refused. The operator tries again,
+and there is no time limit. A replacement, a scale-down, and the deletion of the `NodePool` object all wait for it.
+
+**What to do.** Find the PodDisruptionBudget that protects the Pods, and make room for the eviction:
+
+```sh
+wk get poddisruptionbudgets --all-namespaces
+```
+
+For example, add replicas to the application so that one Pod can go, or change or delete the PodDisruptionBudget for
+the time of the change. A PodDisruptionBudget whose `ALLOWED DISRUPTIONS` stays `0` blocks the drain for good. The
+operator goes on by itself once the eviction is allowed.
+
+### An object is in the way: `NameConflict`
+
+**What you see.** An `Etcd`, `ControlPlane`, or `NodePool` object has the condition `NameConflict` `True`, with the
+reason `ObjectNotOwned`. The message names the kind and the name of the object in the way, for example:
+
+```text
+the Secret kubernetesimal-test/controlplane-sample-kubeconfig exists and is not owned by the operator
+```
+
+The operator also records an event of the type `Warning` with the reason `NameConflict` for your object. To list such
+events in a namespace:
+
+```sh
+kubectl -n "$NS" get events --field-selector reason=NameConflict
+```
+
+The `EtcdNode` and `WorkerNode` objects have the same condition when the object in the way belongs to one member or
+one node.
+
+**Why.** The operator creates Secrets, Services, virtual machines, and other objects under names that it derives from
+the name of your object, such as the Secret `<name>-kubeconfig` of a control plane or the Secret `ssh-keypair-<name>`
+of an etcd cluster. When an object with such a name already exists and the operator does not own it, the operator
+leaves it as it is, does not use it, and does not go on past it. Such an object may have been created by hand, by
+another tool, or be left over from an earlier object of the same name.
+
+**What to do.**
+
+- If you do not need the object in the way, delete it. Within a minute, the operator creates its own object in its
+  place and goes on, and the condition becomes `False` with the reason `NoConflict`.
+- If you need it, delete your object and create it again under another name.
+
+Do not add an owner reference to the object in the way by hand to make the operator take it: the operator would then
+use what it holds, such as keys that it did not create.
+
+### Address ranges overlap
+
+The Service range (`spec.serviceCIDR`) and the Pod range (`spec.podCIDR`) of a control plane must overlap neither
+each other nor the Services, the Pods, and the nodes of the management cluster.
+
+**What you see.**
+
+- **The two ranges of the control plane overlap each other.** The API server rejects the `ControlPlane` object when
+  you create it, with the message `spec.podCIDR overlaps spec.serviceCIDR`.
+- **A range contains an address that the operator uses.** The operator checks the address of its own Pod, the
+  address of the Service `kubernetes` in the namespace `default` of the management cluster, and the name servers of
+  its Pod. When a range contains one of them, `AddonsReady` and `TunnelReady` of the `ControlPlane` object are
+  `False` with the reason `AddressRangeOverlap`, and no add-on is installed in the workload cluster. The message names
+  the address and the field, for example:
+
+  ```text
+  the management address 10.96.0.10 is in spec.serviceCIDR 10.96.0.0/16, so no add-on is installed
+  ```
+
+- **A range overlaps the management cluster elsewhere.** The operator does not see this. The workload cluster then
+  does not work: with an overlapping Service range, for example, cluster DNS takes the address of the name server of
+  the management cluster, and the nodes stop resolving names. Nodes may fail to join, Pods may not reach each other,
+  and no condition names the cause.
+
+**What to do.** Find the ranges of the management cluster:
+
+```sh
+kubectl get servicecidrs
+kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.podCIDRs}{"\n"}{end}'
+kubectl get nodes -o wide
+```
+
+The first command lists the Service ranges. The second lists the Pod ranges of the nodes, where the network plugin
+uses them; Calico, for example, uses its IP pools instead (`kubectl get ippools`). The third shows the addresses of
+the nodes.
+
+`spec.serviceCIDR` and `spec.podCIDR` cannot be changed. Delete the `NodePool` objects and the `ControlPlane` object,
+and create them again with ranges that overlap none of those. The objects of the workload cluster stay in etcd when
+the control plane is deleted, and they hold addresses of the old ranges, so create a new `Etcd` object for the new
+control plane too.
+
+## If this page does not help
+
+Search the [issues](https://github.com/kkohtaka/kubernetesimal/issues) for the reason and the message that you see,
+and open a new issue if none fits. Say which version of the operator, of Kubernetes, and of KubeVirt you run, and add
+the conditions of your objects, the warnings of the namespace, and the lines of the log of the operator about your
+object. Remove anything private first: names of your hosts and addresses, and never paste a kubeconfig or the
+contents of a Secret.
+
+The specifications say exactly what the operator does and list its known limitations:
+[etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md), and
+[node pools](../specs/nodepool/spec.md).

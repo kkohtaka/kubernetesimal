@@ -238,6 +238,8 @@ Deleting works layer by layer too, and no layer deletes the one below it:
 
 ## Read more
 
+- [Troubleshooting](troubleshooting.md) says where to look when an object does not become ready, and what to do
+  about common failures.
 - The specifications say exactly what the operator does, as requirements:
   [etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md), and
   [node pools](../specs/nodepool/spec.md). Each one also lists its known limitations.
