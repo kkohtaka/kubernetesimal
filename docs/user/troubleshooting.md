@@ -234,11 +234,13 @@ why. That differs from what the specification of etcd clusters says, and is
 
 1. Fix the cause, for example the access of the virtual machines to the internet, or use a boot image that
    contains etcd.
-2. Wait for the operator to try again. It does so by itself, but it waits longer after each failure in a row:
-   within seconds at first, and up to about 17 minutes between two attempts once the set-up has failed for a while.
-   The message of `Provisioned` stays the same from one failed attempt to the next, so it does not show whether a new
-   attempt was made. The log of the operator does: each attempt that fails adds a line `Reconciler error` with the
-   name of the `EtcdNode`.
+2. Wait for the operator to try again. It does so by itself, at most five minutes after the attempt that failed
+   ended, for as long as the member exists. It waits longer after each failure in a row, within seconds at first and
+   five minutes once the set-up has failed for a while. One attempt can take up to ten minutes before it fails, for
+   example while a download hangs. v0.1.0 waits up to about 17 minutes between two attempts.
+   The message of `Provisioned` often stays the same from one failed attempt to the next, so it does not show whether
+   a new attempt was made. The log of the operator does: each attempt that fails adds a line `Reconciler error` with
+   the name of the `EtcdNode`.
 3. To have the operator try again at once, restart it. A restart replaces and removes no member, and every member
    that is not set up yet is tried again right after the operator starts:
 
