@@ -37,8 +37,8 @@ import (
 // WorkerNodeDeploymentApplyConfiguration represents a declarative configuration of the WorkerNodeDeployment type for use
 // with apply.
 //
-// WorkerNodeDeployment is the Schema for the workernodedeployments API. It keeps the WorkerNode objects of a NodePool
-// at their number and template, through WorkerNodeSets. Only the operator creates its objects.
+// WorkerNodeDeployment keeps the WorkerNode objects of a NodePool at their number and template, through
+// WorkerNodeSets. Only the operator creates its objects.
 type WorkerNodeDeploymentApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

@@ -28,14 +28,21 @@ package v1alpha1
 // NodePoolSpecApplyConfiguration represents a declarative configuration of the NodePoolSpec type for use
 // with apply.
 //
-// NodePoolSpec defines the desired state of NodePool
+// NodePoolSpec is the node pool that you want: the cluster that its nodes join, their number, and the image that they
+// boot from.
 type NodePoolSpecApplyConfiguration struct {
-	// ControlPlaneRef names the ControlPlane object in the same namespace whose cluster the nodes join. It cannot be
-	// changed.
+	// ControlPlaneRef names the ControlPlane object in the same namespace whose workload cluster the nodes join. While
+	// that control plane is not available, the operator creates no node and removes no node that has joined. It cannot
+	// be changed.
 	ControlPlaneRef *LocalControlPlaneReferenceApplyConfiguration `json:"controlPlaneRef,omitempty"`
-	// Replicas is the desired number of nodes.
+	// Replicas is the number of nodes. When it grows, the operator creates the missing nodes at once. When it shrinks,
+	// the operator drains and removes nodes one at a time: first nodes that are not ready, then nodes from an older
+	// boot image, then the newest. Zero removes every node and keeps the NodePool object.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// BootImage names the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+	// BootImage is the disk image that the virtual machines of the nodes boot from. The image must use cgroup v2 and
+	// run containerd, and have kubelet and kubeadm of the version of the control plane. A node that fails this check
+	// does not join, and is kept so that you can inspect it. A change replaces every node: the operator creates a new
+	// node, waits until it is ready, and then drains and removes an old one.
 	BootImage *BootImageApplyConfiguration `json:"bootImage,omitempty"`
 }
 

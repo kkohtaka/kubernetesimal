@@ -32,8 +32,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          WorkerNodeDeployment is the Schema for the workernodedeployments API. It keeps the WorkerNode objects of a NodePool
-          at their number and template, through WorkerNodeSets. Only the operator creates its objects.
+          WorkerNodeDeployment keeps the WorkerNode objects of a NodePool at their number and template, through
+          WorkerNodeSets. Only the operator creates its objects.
         properties:
           apiVersion:
             description: |-
@@ -54,8 +54,8 @@ spec:
             type: object
           spec:
             description: |-
-              WorkerNodeDeploymentSpec defines the desired state of WorkerNodeDeployment. A change of the template replaces the
-              WorkerNode objects with a surge of one, which is not configurable.
+              WorkerNodeDeploymentSpec is the number and the template of the WorkerNode objects of a NodePool, as the operator
+              sets them. A change of the template replaces the WorkerNode objects with a surge of one, which is not configurable.
             properties:
               paused:
                 description: |-
@@ -196,8 +196,8 @@ spec:
                 type: object
             type: object
           status:
-            description: WorkerNodeDeploymentStatus defines the observed state of
-              WorkerNodeDeployment
+            description: WorkerNodeDeploymentStatus is the state of the WorkerNode
+              objects of a NodePool as the operator last saw it.
             properties:
               collisionCount:
                 description: |-

@@ -32,8 +32,8 @@ import (
 // WorkerNodeSpecApplyConfiguration represents a declarative configuration of the WorkerNodeSpec type for use
 // with apply.
 //
-// WorkerNodeSpec defines the desired state of WorkerNode. The kind is internal: only the operator creates its objects,
-// one for each node of a NodePool.
+// WorkerNodeSpec is the node that the operator wants. The kind is internal: only the operator creates its objects, one
+// for each node of a NodePool.
 type WorkerNodeSpecApplyConfiguration struct {
 	// BootImage is the disk image that the virtual machine of the node boots from.
 	BootImage *BootImageApplyConfiguration `json:"bootImage,omitempty"`

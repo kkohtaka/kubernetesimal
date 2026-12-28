@@ -48,7 +48,8 @@ type APIEndpoint struct {
 	Port int32 `json:"port"`
 }
 
-// ControlPlaneSpec defines the desired state of ControlPlane
+// ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
+// cluster, and the address ranges of its workload cluster.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))",message="spec.podCIDR overlaps spec.serviceCIDR",fieldPath=".podCIDR"
 type ControlPlaneSpec struct {
@@ -57,44 +58,50 @@ type ControlPlaneSpec struct {
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.version cannot be changed"
 	Version string `json:"version"`
 
-	// Replicas is the desired number of replicas of each component of the control plane.
+	// Replicas is the number of replicas of each component of the control plane: the API server, the controller
+	// manager, and the scheduler. A change adds or stops only as many replicas as needed. While it changes between two
+	// and more, the control plane stays available.
 	//+kubebuilder:default=1
 	//+kubebuilder:validation:Minimum=1
 	//+optional
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// EtcdRef names the Etcd object in the same namespace whose etcd cluster the control plane uses. It cannot be
-	// changed.
+	// EtcdRef names the Etcd object in the same namespace whose etcd cluster stores the data of the workload cluster.
+	// The operator starts the API server once that etcd cluster is ready, and only one control plane uses an etcd
+	// cluster at a time. It cannot be changed.
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.etcdRef cannot be changed"
 	EtcdRef LocalEtcdReference `json:"etcdRef"`
 
 	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-	// cluster get their addresses. It cannot be changed.
+	// cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
 	//+kubebuilder:validation:MaxLength=18
 	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self)",message="spec.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix"
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.serviceCIDR cannot be changed"
 	ServiceCIDR string `json:"serviceCIDR"`
 
 	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-	// their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.
+	// their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
+	// be changed.
 	//+kubebuilder:validation:MaxLength=18
 	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self)",message="spec.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix"
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.podCIDR cannot be changed"
 	PodCIDR string `json:"podCIDR"`
 
-	// ControlPlaneEndpoint is the endpoint at which the API server of the control plane is reached. The operator
-	// writes it.
+	// ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
+	// NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes
+	// it once it has created the Service. Do not set it: the operator writes its own value back within one minute.
 	//+optional
 	ControlPlaneEndpoint *APIEndpoint `json:"controlPlaneEndpoint,omitempty"`
 }
 
-// ControlPlaneStatus defines the observed state of ControlPlane
+// ControlPlaneStatus is the state of the control plane as the operator last saw it. The operator writes it.
 type ControlPlaneStatus struct {
-	// Initialization records what has happened to the control plane at least once.
+	// Initialization records what has happened to the control plane at least once. Its fields are never cleared.
 	//+optional
 	Initialization *ControlPlaneInitializationStatus `json:"initialization,omitempty"`
 
-	// Version is the version that the API server last reported. It is absent until the API server has answered.
+	// Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
+	// API server has answered.
 	//+optional
 	Version *string `json:"version,omitempty"`
 
@@ -103,7 +110,14 @@ type ControlPlaneStatus struct {
 	//+optional
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
 
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the control plane. Available is True, with the reason APIServerReady, while the
+	// API server answers /readyz. Otherwise it is False with the reason Deleting, EtcdInUse (another control plane uses
+	// the etcd cluster), WaitingForEtcd, or APIServerNotReady. Once Available has been True, the control plane also has
+	// AddonsReady, True while kube-proxy runs on every node and CoreDNS runs, and TunnelReady, True while the agent of
+	// the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
+	// missing. NameConflict exists once an object that the operator would create under its name was found and not
+	// owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
+	// False with the reason NoConflict.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -157,8 +171,10 @@ const (
 //+kubebuilder:printcolumn:name="Available",type=string,JSONPath=`.status.conditions[?(@.type=="Available")].status`
 //+kubebuilder:printcolumn:name="Initialized",type=boolean,JSONPath=`.status.initialization.controlPlaneInitialized`
 
-// ControlPlane is the Schema for the controlplanes API. It describes the control plane of a Kubernetes cluster that
-// uses the etcd cluster of an Etcd object.
+// ControlPlane is the control plane of a Kubernetes cluster, the workload cluster. Its API server, controller manager,
+// and scheduler run as Pods in this cluster, and store their data in the etcd cluster of an Etcd object. Where NAME
+// is its name, the Secret NAME-kubeconfig holds a kubeconfig of an administrator of the workload cluster. NodePool
+// objects add nodes to it.
 type ControlPlane struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

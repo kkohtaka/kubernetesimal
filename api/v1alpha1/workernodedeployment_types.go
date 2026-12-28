@@ -28,8 +28,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// WorkerNodeDeploymentSpec defines the desired state of WorkerNodeDeployment. A change of the template replaces the
-// WorkerNode objects with a surge of one, which is not configurable.
+// WorkerNodeDeploymentSpec is the number and the template of the WorkerNode objects of a NodePool, as the operator
+// sets them. A change of the template replaces the WorkerNode objects with a surge of one, which is not configurable.
 type WorkerNodeDeploymentSpec struct {
 	// Replicas is the number of desired WorkerNode objects.
 	//+kubebuilder:validation:Minimum=0
@@ -52,7 +52,7 @@ type WorkerNodeDeploymentSpec struct {
 	Paused bool `json:"paused,omitempty"`
 }
 
-// WorkerNodeDeploymentStatus defines the observed state of WorkerNodeDeployment
+// WorkerNodeDeploymentStatus is the state of the WorkerNode objects of a NodePool as the operator last saw it.
 type WorkerNodeDeploymentStatus struct {
 	// Replicas is the number of WorkerNode objects of all WorkerNodeSets that are not being deleted.
 	//+kubebuilder:validation:Minimum=0
@@ -91,8 +91,8 @@ type WorkerNodeDeploymentStatus struct {
 //+kubebuilder:printcolumn:name="Updated Replicas",type=integer,priority=1,JSONPath=`.status.updatedReplicas`
 //+kubebuilder:printcolumn:name="Ready Replicas",type=integer,JSONPath=`.status.readyReplicas`
 
-// WorkerNodeDeployment is the Schema for the workernodedeployments API. It keeps the WorkerNode objects of a NodePool
-// at their number and template, through WorkerNodeSets. Only the operator creates its objects.
+// WorkerNodeDeployment keeps the WorkerNode objects of a NodePool at their number and template, through
+// WorkerNodeSets. Only the operator creates its objects.
 type WorkerNodeDeployment struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

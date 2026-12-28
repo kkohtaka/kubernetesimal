@@ -32,13 +32,22 @@ import (
 // NodePoolStatusApplyConfiguration represents a declarative configuration of the NodePoolStatus type for use
 // with apply.
 //
-// NodePoolStatus defines the observed state of NodePool
+// NodePoolStatus is the state of the node pool as the operator last saw it. The operator writes it.
 type NodePoolStatusApplyConfiguration struct {
-	// Replicas is the number of nodes.
+	// Replicas is the number of nodes, without the nodes that are being removed.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// ReadyReplicas is the number of nodes that are ready.
+	// ReadyReplicas is the number of those nodes that are ready: the node passed the check of its image, and its Node
+	// object in the workload cluster is ready.
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the node pool. Ready is True, with the reason NodesReady, when the control plane
+	// is available, no node is being removed, and the pool has spec.replicas nodes, all ready. Otherwise it is False
+	// with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, JoinFailed, DrainBlocked, NodeNotReady,
+	// ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate, when the pool has
+	// spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is False with the reason
+	// PersistentVolumeClaimNotFound, ImageCheckFailed, DrainBlocked, NewNodeNotReady, or Replacing. The message of a
+	// condition that is False names the node or the object. NameConflict exists once an object that the operator would
+	// create under its name was found and not owned by the operator: True with the reason ObjectNotOwned and the object
+	// in its message while it is there, then False with the reason NoConflict.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 

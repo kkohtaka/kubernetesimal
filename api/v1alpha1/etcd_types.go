@@ -47,87 +47,117 @@ type LocalPersistentVolumeClaimReference struct {
 	Name string `json:"name"`
 }
 
-// EtcdSpec defines the desired state of Etcd
+// EtcdSpec is the etcd cluster that you want: its version, its number of members, and the virtual machines that run
+// them.
 // +kubebuilder:validation:XValidation:rule="has(self.imagePersistentVolumeClaimRef) != has(self.bootImage)",message="exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage must be set"
 type EtcdSpec struct {
-	// Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH. It is one of the versions of
-	// etcd whose release archive the operator pins a checksum of, which etcdrelease.Checksums holds. An update is
-	// accepted when it leaves an earlier version that is not one of them unchanged.
+	// Version is the version of etcd that the members run, in the form MAJOR.MINOR.PATCH. It must be one of the
+	// versions listed here: the operator knows the checksum of their release archives and installs no other. An object
+	// that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
+	// sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
+	// Do not lower the version: etcd does not support that, and the operator does not prevent it.
 	//+kubebuilder:default="3.5.1"
 	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
 	//+kubebuilder:validation:Enum="3.5.0";"3.5.1";"3.5.2";"3.5.3";"3.5.4";"3.5.5";"3.5.6";"3.5.7";"3.5.8";"3.5.9";"3.5.10";"3.5.11";"3.5.12";"3.5.13";"3.5.14";"3.5.15";"3.5.16";"3.5.17";"3.5.18";"3.5.19";"3.5.20";"3.5.21";"3.5.22";"3.5.23";"3.5.24";"3.5.25";"3.5.26";"3.5.27";"3.5.28";"3.5.29";"3.5.30";"3.5.31";"3.5.32";"3.5.33";"3.5.34";"3.5.35";"3.5.36";"3.5.37";"3.6.0";"3.6.1";"3.6.2";"3.6.3";"3.6.4";"3.6.5";"3.6.6";"3.6.7";"3.6.8";"3.6.9";"3.6.10";"3.6.11";"3.6.12";"3.6.13";"3.6.14";"3.6.15";"3.6.16";"3.6.17";"3.6.18";"3.7.0";"3.7.1";"3.7.2";"3.7.3";"3.7.4";"3.7.5"
 	Version *string `json:"version,omitempty"`
 
-	// Replicas is the desired number of etcd replicas.
+	// Replicas is the number of members of the etcd cluster. When it grows, the operator adds members one at a time,
+	// each after the one before is ready. When it shrinks, the operator removes members one at a time.
 	//+kubebuilder:default=1
 	//+kubebuilder:validation:Minimum=1
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-	// to boot VirtualMachines. Exactly one of it and BootImage is set. BootImage can name the same claim; this field
-	// stays until the API is promoted to v1beta1.
+	// ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
+	// the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
+	// only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
+	// bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.
 	// +optional
 	ImagePersistentVolumeClaimRef *LocalPersistentVolumeClaimReference `json:"imagePersistentVolumeClaimRef,omitempty"`
 
-	// BootImage is the disk image that the virtual machines boot from: a containerDisk or a PersistentVolumeClaim.
-	// Exactly one of it and ImagePersistentVolumeClaimRef is set.
+	// BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
+	// PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
+	// every member with a new one, one at a time.
 	// +optional
 	BootImage *BootImage `json:"bootImage,omitempty"`
 
-	// LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-	// virtual machines.
+	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+	// kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+	// it, no user of a member has a password. While the Secret or the key does not exist, no member is created. A
+	// change of this field replaces every member, one at a time.
 	LoginPasswordSecretKeySelector *corev1.SecretKeySelector `json:"loginPasswordSecretKeySelector,omitempty"`
 
-	// DataDisk asks for a disk of its own for the data of each member, a PersistentVolumeClaim that outlives its
-	// virtual machine. Without it, the data of a member is on the boot disk of its virtual machine. Every change of it
-	// replaces the members.
+	// DataDisk gives each member a disk of its own for its data: the PersistentVolumeClaim data-MEMBER, where MEMBER is
+	// the name of the member. It outlives the virtual machine, so that a member whose virtual machine is deleted or
+	// fails comes back with its data. Without it, the data of a member is on the boot disk of its virtual machine and
+	// is lost with it. Setting it, removing it, or changing it replaces every member, one at a time.
 	// +optional
 	DataDisk *DataDisk `json:"dataDisk,omitempty"`
 }
 
-// EtcdStatus defines the observed state of Etcd
+// EtcdStatus is the state of the etcd cluster as the operator last saw it. The operator writes it.
 type EtcdStatus struct {
-	// Phase indicates phase of the etcd cluster.
+	// Phase sums up the state of the etcd cluster. Creating: the cluster has not reached spec.replicas ready members,
+	// and has not failed after it was ready; this is also the phase while a ready cluster is resized or its members are
+	// replaced. Running: the condition Ready is True and spec.replicas members are ready. Error: the condition Ready is
+	// False, and the cluster was ready before or has spec.replicas ready members. Deleting: the object is being
+	// deleted.
 	//+kubebuilder:default=Creating
 	//+optional
 	Phase EtcdPhase `json:"phase,omitempty"`
 
-	// CACertificateRef is a reference to a Secret key that composes a CA certificate.
+	// CACertificateRef names the key that holds the certificate of the certificate authority of the cluster, in the
+	// Secret ca-NAME, where NAME is the name of the Etcd object. Clients verify the members with it.
 	CACertificateRef *corev1.SecretKeySelector `json:"caCertificateRef,omitempty"`
-	// CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+	// CAPrivateKeyRef names the key that holds the private key of the certificate authority, in the Secret ca-NAME.
 	CAPrivateKeyRef *corev1.SecretKeySelector `json:"caPrivateKeyRef,omitempty"`
-	// ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+	// ClientCertificateRef names the key that holds the client certificate, in the Secret api-client-NAME. The
+	// members accept only clients with a certificate of the authority, such as this one. The operator replaces it
+	// before it expires, under the same name.
 	ClientCertificateRef *corev1.SecretKeySelector `json:"clientCertificateRef,omitempty"`
-	// ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+	// ClientPrivateKeyRef names the key that holds the private key of the client certificate, in the Secret
+	// api-client-NAME.
 	ClientPrivateKeyRef *corev1.SecretKeySelector `json:"clientPrivateKeyRef,omitempty"`
-	// PeerCertificateRef is a reference to a Secret key that composes a certificate for peer communication.
+	// PeerCertificateRef names the key of a certificate in the Secret peer-NAME. Nothing uses it: each member has
+	// certificates of its own.
 	PeerCertificateRef *corev1.SecretKeySelector `json:"peerCertificateRef,omitempty"`
-	// PeerPrivateKeyRef is a reference to a Secret key that composes a peer private key for peer communication.
+	// PeerPrivateKeyRef names the key of the private key in the Secret peer-NAME. Nothing uses it.
 	PeerPrivateKeyRef *corev1.SecretKeySelector `json:"peerPrivateKeyRef,omitempty"`
-	// SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+	// SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+	// machines of the members, in the Secret ssh-keypair-NAME.
 	SSHPrivateKeyRef *corev1.SecretKeySelector `json:"sshPrivateKeyRef,omitempty"`
-	// SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+	// SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef, in the Secret
+	// ssh-keypair-NAME.
 	SSHPublicKeyRef *corev1.SecretKeySelector `json:"sshPublicKeyRef,omitempty"`
-	// ServiceRef is a reference to a Service of an etcd cluster.
+	// ServiceRef names the Service through which clients reach the ready members on port 2379. It has the name of the
+	// Etcd object.
 	ServiceRef *corev1.LocalObjectReference `json:"serviceRef,omitempty"`
-	// EndpointSliceRef is a reference to an EndpointSlice of an etcd cluster.
+	// EndpointSliceRef names the EndpointSlice of the Service of serviceRef, which lists the addresses of the ready
+	// members.
 	EndpointSliceRef *corev1.LocalObjectReference `json:"endpointSliceRef,omitempty"`
 
-	// The generation observed by the EtcdNodeDeployment controller.
+	// ObservedGeneration is not set.
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// Replicas is the current number of EtcdNode replicas.
+	// Replicas repeats spec.replicas. It does not count the members that exist; readyReplicas counts those that are
+	// ready.
 	//+kubebuilder:default=0
 	Replicas int32 `json:"replicas,omitempty"`
 
-	// Total number of ready EtcdNode targeted by this EtcdNodeDeployment.
+	// ReadyReplicas is the number of members that are ready: their etcd answers a health check, and they vote in the
+	// cluster.
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
 
-	// Initialization records what has happened to the etcd cluster at least once.
+	// Initialization records what has happened to the etcd cluster at least once. Its fields are never cleared.
 	//+optional
 	Initialization *EtcdInitializationStatus `json:"initialization,omitempty"`
 
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the etcd cluster. Ready is True while etcd answers a health check through the
+	// Service, with the reason HealthCheckSucceeded, and False otherwise, with the reason HealthCheckFailed and the
+	// cause in its message. MembersHealthy is True while the member list of etcd and the members that the operator runs
+	// are the same and each member answers; otherwise it is False with the reason MemberListUnavailable,
+	// MemberUnexpected, MemberNotAnswering, or MemberMissing, and its message names the member. NameConflict exists
+	// once an object that the operator would create under its name was found and not owned by the operator: True with
+	// the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -201,7 +231,9 @@ const (
 //+kubebuilder:printcolumn:name="Desired Replicas",type=integer,JSONPath=`.spec.replicas`
 //+kubebuilder:printcolumn:name="Current Replicas",type=integer,JSONPath=`.status.replicas`
 
-// Etcd is the Schema for the etcds API
+// Etcd is an etcd cluster whose members run in virtual machines. The operator creates the members, the certificates
+// of the cluster, and a Service through which clients reach it. A ControlPlane object names one as the store of its
+// API server.
 type Etcd struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

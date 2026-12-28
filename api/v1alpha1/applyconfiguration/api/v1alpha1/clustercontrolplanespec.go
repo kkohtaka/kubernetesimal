@@ -31,7 +31,8 @@ package v1alpha1
 // ClusterControlPlaneSpec holds the settings of the control plane of a Cluster object, which become part of the spec
 // of its ControlPlane object.
 type ClusterControlPlaneSpecApplyConfiguration struct {
-	// Replicas is the number of replicas of each component of the control plane.
+	// Replicas is the number of replicas of each component of the control plane: the API server, the controller
+	// manager, and the scheduler.
 	Replicas *int32 `json:"replicas,omitempty"`
 }
 

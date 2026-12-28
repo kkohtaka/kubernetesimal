@@ -27,8 +27,7 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          WorkerNodeSet is the Schema for the workernodesets API. It keeps a number of WorkerNode objects of one template.
+        description: WorkerNodeSet keeps a number of WorkerNode objects of one template.
           Only the operator creates its objects.
         properties:
           apiVersion:
@@ -49,7 +48,8 @@ spec:
           metadata:
             type: object
           spec:
-            description: WorkerNodeSetSpec defines the desired state of WorkerNodeSet
+            description: WorkerNodeSetSpec is the number and the template of the WorkerNode
+              objects of one WorkerNodeSet.
             properties:
               replicas:
                 default: 1
@@ -178,7 +178,8 @@ spec:
                 type: object
             type: object
           status:
-            description: WorkerNodeSetStatus defines the observed state of WorkerNodeSet
+            description: WorkerNodeSetStatus is the state of the WorkerNode objects
+              of one WorkerNodeSet as the operator last saw it.
             properties:
               observedGeneration:
                 description: ObservedGeneration is the generation of the WorkerNodeSet

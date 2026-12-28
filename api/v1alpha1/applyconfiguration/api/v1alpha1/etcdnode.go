@@ -37,7 +37,8 @@ import (
 // EtcdNodeApplyConfiguration represents a declarative configuration of the EtcdNode type for use
 // with apply.
 //
-// EtcdNode is the Schema for the etcd nodes API
+// EtcdNode is one member of the etcd cluster of an Etcd object: a virtual machine that runs etcd. Only the operator
+// creates its objects; read them to see how one member is doing.
 type EtcdNodeApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

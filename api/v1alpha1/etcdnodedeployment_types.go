@@ -28,56 +28,53 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EtcdNodeDeploymentSpec defines the desired state of EtcdNodeDeployment
+// EtcdNodeDeploymentSpec is the number and the template of the EtcdNode objects of an Etcd object, as the operator
+// sets them.
 type EtcdNodeDeploymentSpec struct {
-	// Replicas is the number of desired replicas.
-	// This is a pointer to distinguish between explicit zero and unspecified.
-	// Defaults to 1.
+	// Replicas is the number of members.
 	//+kubebuilder:default=1
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.
+	// Template describes the EtcdNode objects. A change of it replaces the members, one at a time.
 	Template EtcdNodeTemplateSpec `json:"template,omitempty"`
 
-	// The number of old EtcdNodeSets to retain to allow rollback.
-	// This is a pointer to distinguish between explicit zero and not specified.
-	// This is set to the max value of int32 (i.e. 2147483647) by default, which means
-	// "retaining all old EtcdNodeSets".
+	// RevisionHistoryLimit is the number of old EtcdNodeSets without EtcdNode objects that are kept. Unset, or
+	// 2147483647, keeps all of them.
 	//+kubebuilder:validation:Minimum=0
 	RevisionHistoryLimit *int32 `json:"revisionHistoryLimit,omitempty"`
 }
 
-// EtcdNodeDeploymentStatus defines the observed state of EtcdNodeDeployment
+// EtcdNodeDeploymentStatus is the state of the EtcdNode objects of an Etcd object as the operator last saw it.
 type EtcdNodeDeploymentStatus struct {
-	// Replicas is the most recently observed number of replicas.
+	// Replicas is the sum of status.replicas of all EtcdNodeSets.
 	//+kubebuilder:validation:Minimum=0
 	Replicas int32 `json:"replicas,omitempty"`
 
-	// UpdatedReplicas
+	// UpdatedReplicas is status.replicas of the EtcdNodeSet of the template.
 	//+kubebuilder:validation:Minimum=0
 	UpdatedReplicas int32 `json:"updatedReplicas,omitempty"`
 
-	// ReadyReplicas is the number of EtcdNodes targeted by this EtcdNodeSet with a Ready Condition.
+	// ReadyReplicas is the number of members of all EtcdNodeSets that are ready.
 	//+kubebuilder:validation:Minimum=0
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
 
-	// AvailableReplicas
+	// AvailableReplicas is the number of members of all EtcdNodeSets that are available, which is the number that are
+	// ready.
 	//+kubebuilder:validation:Minimum=0
 	AvailableReplicas int32 `json:"availableReplicas,omitempty"`
 
-	// UnavailableReplicas
+	// UnavailableReplicas is the number of members that the EtcdNodeSets want and that are not available.
 	//+kubebuilder:validation:Minimum=0
 	UnavailableReplicas int32 `json:"unavailableReplicas,omitempty"`
 
-	// ObservedGeneration reflects the generation of the most recently observed EtcdNodeSet.
+	// ObservedGeneration is the generation of the EtcdNodeDeployment that the status was computed for.
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// Count of hash collisions for the EtcdNodeDeployment.
-	// The EtcdNodeDeployment controller uses this field as a collision avoidance mechanism when it needs to create the
-	// name for the newest EtcdNodeSet.
+	// CollisionCount counts the collisions of the hash of the template, which the name of a new EtcdNodeSet is made
+	// of. It is part of the hash, so that the next EtcdNodeSet gets another name.
 	CollisionCount *int32 `json:"collisionCount,omitempty"`
 
-	// Revision
+	// Revision is the revision of the EtcdNodeSet of the template.
 	//+kubebuilder:default=0
 	Revision *int64 `json:"revision,omitempty"`
 }
@@ -93,7 +90,8 @@ type EtcdNodeDeploymentStatus struct {
 //+kubebuilder:printcolumn:name="Available Replicas",type=integer,priority=1,JSONPath=`.status.availableReplicas`
 //+kubebuilder:printcolumn:name="Unavailable Replicas",type=integer,priority=1,JSONPath=`.status.unavailableReplicas`
 
-// EtcdNodeDeployment is the Schema for the etcdnodedeployments API
+// EtcdNodeDeployment keeps the EtcdNode objects of an Etcd object at their number and template, through
+// EtcdNodeSets. Only the operator creates its objects.
 type EtcdNodeDeployment struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

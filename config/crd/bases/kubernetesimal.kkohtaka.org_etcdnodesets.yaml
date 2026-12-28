@@ -36,7 +36,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: EtcdNodeSet is the Schema for the etcdnodesets API
+        description: EtcdNodeSet keeps a number of EtcdNode objects of one template.
+          Only the operator creates its objects.
         properties:
           apiVersion:
             description: |-
@@ -56,33 +57,32 @@ spec:
           metadata:
             type: object
           spec:
-            description: EtcdNodeSetSpec defines the desired state of EtcdNodeSet
+            description: EtcdNodeSetSpec is the number and the template of the EtcdNode
+              objects of one EtcdNodeSet.
             properties:
               replicas:
                 default: 1
-                description: |-
-                  Replicas is the number of desired replicas.
-                  This is a pointer to distinguish between explicit zero and unspecified.
-                  Defaults to 1.
+                description: Replicas is the number of EtcdNode objects that the set
+                  wants.
                 format: int32
                 type: integer
               template:
-                description: Template is the object that describes the EtcdNode that
-                  will be created if insufficient replicas are detected.
+                description: Template describes the EtcdNode objects that are created
+                  when there are fewer than replicas.
                 properties:
                   metadata:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                   spec:
-                    description: Specification of the desired behavior of the EtcdNode.
+                    description: Spec is the specification of the EtcdNode objects.
                     properties:
                       asFirstNode:
                         description: AsFirstNode is whether the node is the first
                           node of a cluster.
                         type: boolean
                       caCertificateRef:
-                        description: CACertificateRef is a reference to a Secret key
-                          that composes a CA certificate.
+                        description: CACertificateRef names the key that holds the
+                          certificate of the certificate authority of the cluster.
                         properties:
                           key:
                             description: The key of the secret to select from.  Must
@@ -106,8 +106,9 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       caPrivateKeyRef:
-                        description: CAPrivateKeyRef is a reference to a Secret key
-                          that composes a CA private key.
+                        description: |-
+                          CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+                          signs the certificates of the member.
                         properties:
                           key:
                             description: The key of the secret to select from.  Must
@@ -131,8 +132,9 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       clientCertificateRef:
-                        description: ClientCertificateRef is a reference to a Secret
-                          key that composes a Client certificate.
+                        description: ClientCertificateRef names the key that holds
+                          the client certificate with which the operator connects
+                          to etcd.
                         properties:
                           key:
                             description: The key of the secret to select from.  Must
@@ -156,8 +158,8 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       clientPrivateKeyRef:
-                        description: ClientPrivateKeyRef is a reference to a Secret
-                          key that composes a Client private key.
+                        description: ClientPrivateKeyRef names the key that holds
+                          the private key of the client certificate.
                         properties:
                           key:
                             description: The key of the secret to select from.  Must
@@ -182,8 +184,8 @@ spec:
                         x-kubernetes-map-type: atomic
                       containerDiskImage:
                         description: |-
-                          ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
-                          ImagePersistentVolumeClaimRef names a claim.
+                          ContainerDiskImage is the reference of the containerDisk that the virtual machine of the member boots from. It is
+                          empty when imagePersistentVolumeClaimRef names a claim.
                         type: string
                       dataDisk:
                         description: |-
@@ -194,8 +196,9 @@ spec:
                             anyOf:
                             - type: integer
                             - type: string
-                            description: Size is the storage that the PersistentVolumeClaim
-                              of each member requests. At least 1Gi.
+                            description: |-
+                              Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+                              expanded: a change replaces the members with new ones that have disks of the new size.
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
                           storageClassName:
@@ -215,8 +218,8 @@ spec:
                             >= 0
                       imagePersistentVolumeClaimRef:
                         description: |-
-                          ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-                          to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+                          ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+                          of the member boots from a copy of. It is empty when containerDiskImage is set.
                         properties:
                           name:
                             default: ""
@@ -231,8 +234,8 @@ spec:
                         x-kubernetes-map-type: atomic
                       loginPasswordSecretKeySelector:
                         description: |-
-                          LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-                          virtual machines.
+                          LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+                          kubernetesimal can log in on the console of the virtual machine.
                         properties:
                           key:
                             description: The key of the secret to select from.  Must
@@ -256,8 +259,8 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       serviceRef:
-                        description: ServiceRef is a reference to a Service of an
-                          etcd cluster.
+                        description: ServiceRef names the Service of the etcd cluster
+                          through which clients reach its members.
                         properties:
                           name:
                             default: ""
@@ -271,8 +274,9 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       sshPrivateKeyRef:
-                        description: SSHPrivateKeyRef is a reference to a Secret key
-                          that composes an SSH private key.
+                        description: |-
+                          SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+                          machine.
                         properties:
                           key:
                             description: The key of the secret to select from.  Must
@@ -296,8 +300,8 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       sshPublicKeyRef:
-                        description: SSHPublicKeyRef is a reference to a Secret key
-                          that composes an SSH public key.
+                        description: SSHPublicKeyRef names the key that holds the
+                          SSH public key of sshPrivateKeyRef.
                         properties:
                           key:
                             description: The key of the secret to select from.  Must
@@ -321,7 +325,8 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       version:
-                        description: Version is the desired version of the etcd cluster.
+                        description: Version is the version of etcd that the member
+                          runs.
                         type: string
                     required:
                     - asFirstNode
@@ -335,33 +340,33 @@ spec:
                 type: object
             type: object
           status:
-            description: EtcdNodeSetStatus defines the observed state of EtcdNodeSet
+            description: EtcdNodeSetStatus is the state of the EtcdNode objects of
+              one EtcdNodeSet as the operator last saw it.
             properties:
               activeReplicas:
-                description: ActiveReplicas is the number of EtcdNodes targeted by
-                  this EtcdNodeSet.
+                description: ActiveReplicas is the number of EtcdNode objects of the
+                  set that are not being deleted.
                 format: int32
                 minimum: 0
                 type: integer
               availableReplicas:
-                description: AvailableReplicas is the number of EtcdNodes targeted
-                  by this EtcdNodeSet
+                description: AvailableReplicas is the same as readyReplicas.
                 format: int32
                 minimum: 0
                 type: integer
               observedGeneration:
-                description: ObservedGeneration reflects the generation of the most
-                  recently observed EtcdNodeSet.
+                description: ObservedGeneration is the generation of the EtcdNodeSet
+                  that the status was computed for.
                 format: int64
                 type: integer
               readyReplicas:
-                description: ReadyReplicas is the number of EtcdNodes targeted by
-                  this EtcdNodeSet with a Ready Condition.
+                description: ReadyReplicas is the number of those EtcdNode objects
+                  that are ready, with the phase Running.
                 format: int32
                 minimum: 0
                 type: integer
               replicas:
-                description: Replicas is the most recently observed number of replicas.
+                description: Replicas repeats spec.replicas.
                 format: int32
                 minimum: 0
                 type: integer

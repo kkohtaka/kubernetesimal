@@ -34,7 +34,7 @@ import (
 // WorkerNodeStatusApplyConfiguration represents a declarative configuration of the WorkerNodeStatus type for use
 // with apply.
 //
-// WorkerNodeStatus defines the observed state of WorkerNode
+// WorkerNodeStatus is the state of the node as the operator last saw it.
 type WorkerNodeStatusApplyConfiguration struct {
 	// UserDataRef is a reference to the Secret that holds the cloud-init data of the virtual machine.
 	UserDataRef *v1.LocalObjectReference `json:"userDataRef,omitempty"`
@@ -47,7 +47,9 @@ type WorkerNodeStatusApplyConfiguration struct {
 	JoinAttempts *int32 `json:"joinAttempts,omitempty"`
 	// LastJoinAttemptTime is when the last attempt to run kubeadm join in the virtual machine of the node ended.
 	LastJoinAttemptTime *metav1.Time `json:"lastJoinAttemptTime,omitempty"`
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the node: Ready, ImageChecked, Joined, Draining, and NameConflict. Ready is True
+	// while the node has passed the check of its image and its Node object in the workload cluster is ready; it is
+	// False with the reason VMLost when its virtual machine is gone or has stopped, and the node is then removed.
 	Conditions []applyconfigurationsmetav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 

@@ -53,8 +53,10 @@ Resource Types:
 
 
 
-Cluster is the Schema for the clusters API. It describes a whole Kubernetes cluster: its etcd cluster, its control
-plane, and its node pools.
+Cluster is a whole Kubernetes cluster: its etcd cluster, its control plane, and its node pools. Where CLUSTER is
+its name, the operator creates from it the Etcd object CLUSTER, the ControlPlane object CLUSTER, and the NodePool
+object CLUSTER-POOL for each pool POOL, and puts back what it sets on them when they are changed directly. The
+Secret CLUSTER-kubeconfig holds a kubeconfig of an administrator of the cluster.
 
 <table>
     <thead>
@@ -86,15 +88,15 @@ plane, and its node pools.
         <td><b><a href="#clusterspec">spec</a></b></td>
         <td>object</td>
         <td>
-          ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
-its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.<br/>
+          ClusterSpec is the cluster that you want: the settings of its etcd cluster, of its control plane, and of its node
+pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#clusterstatus">status</a></b></td>
         <td>object</td>
         <td>
-          ClusterStatus defines the observed state of Cluster<br/>
+          ClusterStatus is the state of the cluster as the operator last saw it. The operator writes it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -106,8 +108,8 @@ its node pools, from which the operator creates an Etcd, a ControlPlane, and one
 
 
 
-ClusterSpec defines the desired state of Cluster: the settings of its etcd cluster, of its control plane, and of
-its node pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
+ClusterSpec is the cluster that you want: the settings of its etcd cluster, of its control plane, and of its node
+pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
 
 <table>
     <thead>
@@ -122,14 +124,14 @@ its node pools, from which the operator creates an Etcd, a ControlPlane, and one
         <td><b><a href="#clusterspecetcd">etcd</a></b></td>
         <td>object</td>
         <td>
-          Etcd holds the settings of the etcd cluster.<br/>
+          Etcd holds the settings of the etcd cluster, which become the spec of the Etcd object of the cluster.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#clusterspecnetwork">network</a></b></td>
         <td>object</td>
         <td>
-          Network holds the ranges of addresses of the workload cluster.<br/>
+          Network holds the ranges of addresses of the workload cluster. They cannot be changed.<br/>
           <br/>
             <i>Validations</i>:<li>!has(self.podCIDR) || !has(self.serviceCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip())): spec.network.podCIDR overlaps spec.network.serviceCIDR</li>
         </td>
@@ -138,7 +140,8 @@ its node pools, from which the operator creates an Etcd, a ControlPlane, and one
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH. It cannot be changed.<br/>
+          Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
+spec.version of the ControlPlane object. It cannot be changed.<br/>
           <br/>
             <i>Validations</i>:<li>self == oldSelf: spec.version cannot be changed</li>
             <i>Pattern</i>: <code>^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
@@ -148,7 +151,8 @@ its node pools, from which the operator creates an Etcd, a ControlPlane, and one
         <td><b><a href="#clusterspeccontrolplane">controlPlane</a></b></td>
         <td>object</td>
         <td>
-          ControlPlane holds the settings of the control plane.<br/>
+          ControlPlane holds the settings of the control plane, which become part of the spec of the ControlPlane object of
+the cluster.<br/>
           <br/>
             <i>Default</i>: {}<br/>
         </td>
@@ -158,7 +162,9 @@ its node pools, from which the operator creates an Etcd, a ControlPlane, and one
         <td>[]object</td>
         <td>
           NodePools holds the settings of the node pools, one entry per pool. The NodePool object of an entry is named
-<cluster>-<name>, which has at most 40 characters.<br/>
+CLUSTER-POOL, where CLUSTER is the name of the Cluster object and POOL the name of the entry, and that name has
+at most 40 characters. A new entry creates its pool. A removed entry deletes its pool, and its nodes are drained
+and removed. A renamed entry is a removed entry and a new one.<br/>
           <br/>
             <i>MaxItems</i>: 32<br/>
         </td>
@@ -172,7 +178,7 @@ its node pools, from which the operator creates an Etcd, a ControlPlane, and one
 
 
 
-Etcd holds the settings of the etcd cluster.
+Etcd holds the settings of the etcd cluster, which become the spec of the Etcd object of the cluster.
 
 <table>
     <thead>
@@ -187,7 +193,8 @@ Etcd holds the settings of the etcd cluster.
         <td><b><a href="#clusterspecetcdbootimage">bootImage</a></b></td>
         <td>object</td>
         <td>
-          BootImage is the disk image that the virtual machines of the members boot from.<br/>
+          BootImage is the disk image that the virtual machines of the members boot from. A change replaces every member,
+one at a time.<br/>
           <br/>
             <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
         </td>
@@ -197,7 +204,8 @@ Etcd holds the settings of the etcd cluster.
         <td>enum</td>
         <td>
           Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
-accepts, and has no default. It can be changed.<br/>
+accepts, and has no default. A change replaces every member of the etcd cluster, one at a time, as for an Etcd
+object.<br/>
           <br/>
             <i>Enum</i>: 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7, 3.5.8, 3.5.9, 3.5.10, 3.5.11, 3.5.12, 3.5.13, 3.5.14, 3.5.15, 3.5.16, 3.5.17, 3.5.18, 3.5.19, 3.5.20, 3.5.21, 3.5.22, 3.5.23, 3.5.24, 3.5.25, 3.5.26, 3.5.27, 3.5.28, 3.5.29, 3.5.30, 3.5.31, 3.5.32, 3.5.33, 3.5.34, 3.5.35, 3.5.36, 3.5.37, 3.6.0, 3.6.1, 3.6.2, 3.6.3, 3.6.4, 3.6.5, 3.6.6, 3.6.7, 3.6.8, 3.6.9, 3.6.10, 3.6.11, 3.6.12, 3.6.13, 3.6.14, 3.6.15, 3.6.16, 3.6.17, 3.6.18, 3.7.0, 3.7.1, 3.7.2, 3.7.3, 3.7.4, 3.7.5<br/>
             <i>Pattern</i>: <code>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
@@ -207,7 +215,9 @@ accepts, and has no default. It can be changed.<br/>
         <td><b><a href="#clusterspecetcddatadisk">dataDisk</a></b></td>
         <td>object</td>
         <td>
-          DataDisk asks for a disk of its own for the data of each member. Every change of it replaces the members.<br/>
+          DataDisk gives each member a disk of its own for its data, which outlives its virtual machine. Without it, the
+data of a member is lost with its virtual machine. Setting it, removing it, or changing it replaces every member,
+one at a time.<br/>
           <br/>
             <i>Validations</i>:<li>quantity(string(self.size)).compareTo(quantity('1Gi')) >= 0: spec.dataDisk.size must be at least 1Gi</li>
         </td>
@@ -216,15 +226,16 @@ accepts, and has no default. It can be changed.<br/>
         <td><b><a href="#clusterspecetcdloginpasswordsecretkeyselector">loginPasswordSecretKeySelector</a></b></td>
         <td>object</td>
         <td>
-          LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
-virtual machines of the members.<br/>
+          LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+it, no user of a member has a password. A change of this field replaces every member, one at a time.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the number of members of the etcd cluster.<br/>
+          Replicas is the number of members of the etcd cluster. A change adds or removes members one at a time.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -240,7 +251,8 @@ virtual machines of the members.<br/>
 
 
 
-BootImage is the disk image that the virtual machines of the members boot from.
+BootImage is the disk image that the virtual machines of the members boot from. A change replaces every member,
+one at a time.
 
 <table>
     <thead>
@@ -337,7 +349,9 @@ from a copy of. Several virtual machines use it at the same time, and none write
 
 
 
-DataDisk asks for a disk of its own for the data of each member. Every change of it replaces the members.
+DataDisk gives each member a disk of its own for its data, which outlives its virtual machine. Without it, the
+data of a member is lost with its virtual machine. Setting it, removing it, or changing it replaces every member,
+one at a time.
 
 <table>
     <thead>
@@ -352,7 +366,8 @@ DataDisk asks for a disk of its own for the data of each member. Every change of
         <td><b>size</b></td>
         <td>int or string</td>
         <td>
-          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.<br/>
+          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+expanded: a change replaces the members with new ones that have disks of the new size.<br/>
           <br/>
             <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
@@ -377,8 +392,9 @@ when unset.<br/>
 
 
 
-LoginPasswordSecretKeySelector selects a key of a Secret in the namespace that holds a login password of the
-virtual machines of the members.
+LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+it, no user of a member has a password. A change of this field replaces every member, one at a time.
 
 <table>
     <thead>
@@ -425,7 +441,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-Network holds the ranges of addresses of the workload cluster.
+Network holds the ranges of addresses of the workload cluster. They cannot be changed.
 
 <table>
     <thead>
@@ -467,7 +483,8 @@ cluster get their addresses. It cannot be changed.<br/>
 
 
 
-ControlPlane holds the settings of the control plane.
+ControlPlane holds the settings of the control plane, which become part of the spec of the ControlPlane object of
+the cluster.
 
 <table>
     <thead>
@@ -482,7 +499,8 @@ ControlPlane holds the settings of the control plane.
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the number of replicas of each component of the control plane.<br/>
+          Replicas is the number of replicas of each component of the control plane: the API server, the controller
+manager, and the scheduler.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -514,7 +532,8 @@ object.
         <td><b><a href="#clusterspecnodepoolsindexbootimage">bootImage</a></b></td>
         <td>object</td>
         <td>
-          BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.<br/>
+          BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes of the
+pool one at a time: a new node is ready before an old one is drained and removed.<br/>
           <br/>
             <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
         </td>
@@ -523,7 +542,8 @@ object.
         <td><b>name</b></td>
         <td>string</td>
         <td>
-          Name is the name of the pool. The NodePool object of the pool is named <cluster>-<name>.<br/>
+          Name is the name of the pool. The NodePool object of the pool is named CLUSTER-NAME, where CLUSTER is the name
+of the Cluster object, and the names of its nodes begin with it.<br/>
           <br/>
             <i>Pattern</i>: <code>^[a-z0-9]([-a-z0-9]*[a-z0-9])?$</code><br/>
             <i>MinLength</i>: 1<br/>
@@ -534,7 +554,7 @@ object.
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the number of nodes of the pool.<br/>
+          Replicas is the number of nodes of the pool. Zero removes every node and keeps the pool.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -550,7 +570,8 @@ object.
 
 
 
-BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes of the
+pool one at a time: a new node is ready before an old one is drained and removed.
 
 <table>
     <thead>
@@ -647,7 +668,7 @@ from a copy of. Several virtual machines use it at the same time, and none write
 
 
 
-ClusterStatus defines the observed state of Cluster
+ClusterStatus is the state of the cluster as the operator last saw it. The operator writes it.
 
 <table>
     <thead>
@@ -662,7 +683,16 @@ ClusterStatus defines the observed state of Cluster
         <td><b><a href="#clusterstatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
-          Conditions is a list of statuses respected to certain conditions.<br/>
+          Conditions are the conditions of the cluster. Look at Ready first: its reason names the part that is not ready.
+Available is True, with the reason ControlPlaneAvailable, while the API server of the cluster answers. Otherwise
+it is False with the reason Deleting, EtcdLost, ControlPlaneLost, or ControlPlaneNotAvailable. Ready is True,
+with the reason ClusterReady, while the cluster is as the Cluster object describes it and can run workloads.
+Otherwise it is False with the reason Deleting, EtcdLost, ControlPlaneLost, EtcdNotReady,
+ControlPlaneNotAvailable, AddonsNotReady, TunnelNotReady, NodePoolNotReady, NodePoolBeingRemoved, or NoNodes, and
+its message names the object whose conditions say more. EtcdLost and ControlPlaneLost mean that the Etcd or the
+ControlPlane object was deleted directly; the operator does not create it again. NameConflict exists once an
+object with the name of a child was found and not owned by the Cluster object: True with the reason
+ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -677,7 +707,7 @@ absent until the ControlPlane object has its endpoint.<br/>
         <td><b><a href="#clusterstatusinitialization">initialization</a></b></td>
         <td>object</td>
         <td>
-          Initialization records what has happened to the cluster at least once.<br/>
+          Initialization records what has happened to the cluster at least once. Its fields are never cleared.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -824,7 +854,7 @@ absent until the ControlPlane object has its endpoint.
 
 
 
-Initialization records what has happened to the cluster at least once.
+Initialization records what has happened to the cluster at least once. Its fields are never cleared.
 
 <table>
     <thead>
@@ -860,8 +890,10 @@ Initialization records what has happened to the cluster at least once.
 
 
 
-ControlPlane is the Schema for the controlplanes API. It describes the control plane of a Kubernetes cluster that
-uses the etcd cluster of an Etcd object.
+ControlPlane is the control plane of a Kubernetes cluster, the workload cluster. Its API server, controller manager,
+and scheduler run as Pods in this cluster, and store their data in the etcd cluster of an Etcd object. Where NAME
+is its name, the Secret NAME-kubeconfig holds a kubeconfig of an administrator of the workload cluster. NodePool
+objects add nodes to it.
 
 <table>
     <thead>
@@ -893,7 +925,8 @@ uses the etcd cluster of an Etcd object.
         <td><b><a href="#controlplanespec">spec</a></b></td>
         <td>object</td>
         <td>
-          ControlPlaneSpec defines the desired state of ControlPlane<br/>
+          ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
+cluster, and the address ranges of its workload cluster.<br/>
           <br/>
             <i>Validations</i>:<li>!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip())): spec.podCIDR overlaps spec.serviceCIDR</li>
         </td>
@@ -902,7 +935,7 @@ uses the etcd cluster of an Etcd object.
         <td><b><a href="#controlplanestatus">status</a></b></td>
         <td>object</td>
         <td>
-          ControlPlaneStatus defines the observed state of ControlPlane<br/>
+          ControlPlaneStatus is the state of the control plane as the operator last saw it. The operator writes it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -914,7 +947,8 @@ uses the etcd cluster of an Etcd object.
 
 
 
-ControlPlaneSpec defines the desired state of ControlPlane
+ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
+cluster, and the address ranges of its workload cluster.
 
 <table>
     <thead>
@@ -929,8 +963,9 @@ ControlPlaneSpec defines the desired state of ControlPlane
         <td><b><a href="#controlplanespecetcdref">etcdRef</a></b></td>
         <td>object</td>
         <td>
-          EtcdRef names the Etcd object in the same namespace whose etcd cluster the control plane uses. It cannot be
-changed.<br/>
+          EtcdRef names the Etcd object in the same namespace whose etcd cluster stores the data of the workload cluster.
+The operator starts the API server once that etcd cluster is ready, and only one control plane uses an etcd
+cluster at a time. It cannot be changed.<br/>
           <br/>
             <i>Validations</i>:<li>self == oldSelf: spec.etcdRef cannot be changed</li>
         </td>
@@ -940,7 +975,8 @@ changed.<br/>
         <td>string</td>
         <td>
           PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.<br/>
+their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
+be changed.<br/>
           <br/>
             <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self): spec.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix</li><li>self == oldSelf: spec.podCIDR cannot be changed</li>
             <i>MaxLength</i>: 18<br/>
@@ -951,7 +987,7 @@ their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and 
         <td>string</td>
         <td>
           ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-cluster get their addresses. It cannot be changed.<br/>
+cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.<br/>
           <br/>
             <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self): spec.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix</li><li>self == oldSelf: spec.serviceCIDR cannot be changed</li>
             <i>MaxLength</i>: 18<br/>
@@ -971,15 +1007,18 @@ cluster get their addresses. It cannot be changed.<br/>
         <td><b><a href="#controlplanespeccontrolplaneendpoint">controlPlaneEndpoint</a></b></td>
         <td>object</td>
         <td>
-          ControlPlaneEndpoint is the endpoint at which the API server of the control plane is reached. The operator
-writes it.<br/>
+          ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
+NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes
+it once it has created the Service. Do not set it: the operator writes its own value back within one minute.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the desired number of replicas of each component of the control plane.<br/>
+          Replicas is the number of replicas of each component of the control plane: the API server, the controller
+manager, and the scheduler. A change adds or stops only as many replicas as needed. While it changes between two
+and more, the control plane stays available.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -995,8 +1034,9 @@ writes it.<br/>
 
 
 
-EtcdRef names the Etcd object in the same namespace whose etcd cluster the control plane uses. It cannot be
-changed.
+EtcdRef names the Etcd object in the same namespace whose etcd cluster stores the data of the workload cluster.
+The operator starts the API server once that etcd cluster is ready, and only one control plane uses an etcd
+cluster at a time. It cannot be changed.
 
 <table>
     <thead>
@@ -1025,8 +1065,9 @@ changed.
 
 
 
-ControlPlaneEndpoint is the endpoint at which the API server of the control plane is reached. The operator
-writes it.
+ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
+NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes
+it once it has created the Service. Do not set it: the operator writes its own value back within one minute.
 
 <table>
     <thead>
@@ -1066,7 +1107,7 @@ writes it.
 
 
 
-ControlPlaneStatus defines the observed state of ControlPlane
+ControlPlaneStatus is the state of the control plane as the operator last saw it. The operator writes it.
 
 <table>
     <thead>
@@ -1081,14 +1122,21 @@ ControlPlaneStatus defines the observed state of ControlPlane
         <td><b><a href="#controlplanestatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
-          Conditions is a list of statuses respected to certain conditions.<br/>
+          Conditions are the conditions of the control plane. Available is True, with the reason APIServerReady, while the
+API server answers /readyz. Otherwise it is False with the reason Deleting, EtcdInUse (another control plane uses
+the etcd cluster), WaitingForEtcd, or APIServerNotReady. Once Available has been True, the control plane also has
+AddonsReady, True while kube-proxy runs on every node and CoreDNS runs, and TunnelReady, True while the agent of
+the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
+missing. NameConflict exists once an object that the operator would create under its name was found and not
+owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
+False with the reason NoConflict.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#controlplanestatusinitialization">initialization</a></b></td>
         <td>object</td>
         <td>
-          Initialization records what has happened to the control plane at least once.<br/>
+          Initialization records what has happened to the control plane at least once. Its fields are never cleared.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1105,7 +1153,8 @@ and of the scheduler.<br/>
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the version that the API server last reported. It is absent until the API server has answered.<br/>
+          Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
+API server has answered.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -1203,7 +1252,7 @@ with respect to the current state of the instance.<br/>
 
 
 
-Initialization records what has happened to the control plane at least once.
+Initialization records what has happened to the control plane at least once. Its fields are never cleared.
 
 <table>
     <thead>
@@ -1232,7 +1281,8 @@ Initialization records what has happened to the control plane at least once.
 
 
 
-EtcdNodeDeployment is the Schema for the etcdnodedeployments API
+EtcdNodeDeployment keeps the EtcdNode objects of an Etcd object at their number and template, through
+EtcdNodeSets. Only the operator creates its objects.
 
 <table>
     <thead>
@@ -1264,14 +1314,15 @@ EtcdNodeDeployment is the Schema for the etcdnodedeployments API
         <td><b><a href="#etcdnodedeploymentspec">spec</a></b></td>
         <td>object</td>
         <td>
-          EtcdNodeDeploymentSpec defines the desired state of EtcdNodeDeployment<br/>
+          EtcdNodeDeploymentSpec is the number and the template of the EtcdNode objects of an Etcd object, as the operator
+sets them.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentstatus">status</a></b></td>
         <td>object</td>
         <td>
-          EtcdNodeDeploymentStatus defines the observed state of EtcdNodeDeployment<br/>
+          EtcdNodeDeploymentStatus is the state of the EtcdNode objects of an Etcd object as the operator last saw it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -1283,7 +1334,8 @@ EtcdNodeDeployment is the Schema for the etcdnodedeployments API
 
 
 
-EtcdNodeDeploymentSpec defines the desired state of EtcdNodeDeployment
+EtcdNodeDeploymentSpec is the number and the template of the EtcdNode objects of an Etcd object, as the operator
+sets them.
 
 <table>
     <thead>
@@ -1298,9 +1350,7 @@ EtcdNodeDeploymentSpec defines the desired state of EtcdNodeDeployment
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the number of desired replicas.
-This is a pointer to distinguish between explicit zero and unspecified.
-Defaults to 1.<br/>
+          Replicas is the number of members.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -1310,10 +1360,8 @@ Defaults to 1.<br/>
         <td><b>revisionHistoryLimit</b></td>
         <td>integer</td>
         <td>
-          The number of old EtcdNodeSets to retain to allow rollback.
-This is a pointer to distinguish between explicit zero and not specified.
-This is set to the max value of int32 (i.e. 2147483647) by default, which means
-"retaining all old EtcdNodeSets".<br/>
+          RevisionHistoryLimit is the number of old EtcdNodeSets without EtcdNode objects that are kept. Unset, or
+2147483647, keeps all of them.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -1323,7 +1371,7 @@ This is set to the max value of int32 (i.e. 2147483647) by default, which means
         <td><b><a href="#etcdnodedeploymentspectemplate">template</a></b></td>
         <td>object</td>
         <td>
-          Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.<br/>
+          Template describes the EtcdNode objects. A change of it replaces the members, one at a time.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -1335,7 +1383,7 @@ This is set to the max value of int32 (i.e. 2147483647) by default, which means
 
 
 
-Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.
+Template describes the EtcdNode objects. A change of it replaces the members, one at a time.
 
 <table>
     <thead>
@@ -1357,7 +1405,7 @@ Template is the object that describes the EtcdNode that will be created if insuf
         <td><b><a href="#etcdnodedeploymentspectemplatespec">spec</a></b></td>
         <td>object</td>
         <td>
-          Specification of the desired behavior of the EtcdNode.<br/>
+          Spec is the specification of the EtcdNode objects.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -1369,7 +1417,7 @@ Template is the object that describes the EtcdNode that will be created if insuf
 
 
 
-Specification of the desired behavior of the EtcdNode.
+Spec is the specification of the EtcdNode objects.
 
 <table>
     <thead>
@@ -1391,64 +1439,66 @@ Specification of the desired behavior of the EtcdNode.
         <td><b><a href="#etcdnodedeploymentspectemplatespeccacertificateref">caCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          CACertificateRef is a reference to a Secret key that composes a CA certificate.<br/>
+          CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentspectemplatespeccaprivatekeyref">caPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.<br/>
+          CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+signs the certificates of the member.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentspectemplatespecserviceref">serviceRef</a></b></td>
         <td>object</td>
         <td>
-          ServiceRef is a reference to a Service of an etcd cluster.<br/>
+          ServiceRef names the Service of the etcd cluster through which clients reach its members.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentspectemplatespecsshprivatekeyref">sshPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.<br/>
+          SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machine.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentspectemplatespecsshpublickeyref">sshPublicKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.<br/>
+          SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the desired version of the etcd cluster.<br/>
+          Version is the version of etcd that the member runs.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentspectemplatespecclientcertificateref">clientCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          ClientCertificateRef is a reference to a Secret key that composes a Client certificate.<br/>
+          ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentspectemplatespecclientprivatekeyref">clientPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.<br/>
+          ClientPrivateKeyRef names the key that holds the private key of the client certificate.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>containerDiskImage</b></td>
         <td>string</td>
         <td>
-          ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
-ImagePersistentVolumeClaimRef names a claim.<br/>
+          ContainerDiskImage is the reference of the containerDisk that the virtual machine of the member boots from. It is
+empty when imagePersistentVolumeClaimRef names a claim.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1465,16 +1515,16 @@ boot disk of its virtual machine.<br/>
         <td><b><a href="#etcdnodedeploymentspectemplatespecimagepersistentvolumeclaimref">imagePersistentVolumeClaimRef</a></b></td>
         <td>object</td>
         <td>
-          ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. It is empty when ContainerDiskImage is set.<br/>
+          ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+of the member boots from a copy of. It is empty when containerDiskImage is set.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodedeploymentspectemplatespecloginpasswordsecretkeyselector">loginPasswordSecretKeySelector</a></b></td>
         <td>object</td>
         <td>
-          LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.<br/>
+          LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+kubernetesimal can log in on the console of the virtual machine.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -1486,7 +1536,7 @@ virtual machines.<br/>
 
 
 
-CACertificateRef is a reference to a Secret key that composes a CA certificate.
+CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.
 
 <table>
     <thead>
@@ -1533,7 +1583,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+signs the certificates of the member.
 
 <table>
     <thead>
@@ -1580,7 +1631,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ServiceRef is a reference to a Service of an etcd cluster.
+ServiceRef names the Service of the etcd cluster through which clients reach its members.
 
 <table>
     <thead>
@@ -1613,7 +1664,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machine.
 
 <table>
     <thead>
@@ -1660,7 +1712,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.
 
 <table>
     <thead>
@@ -1707,7 +1759,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.
 
 <table>
     <thead>
@@ -1754,7 +1806,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+ClientPrivateKeyRef names the key that holds the private key of the client certificate.
 
 <table>
     <thead>
@@ -1817,7 +1869,8 @@ boot disk of its virtual machine.
         <td><b>size</b></td>
         <td>int or string</td>
         <td>
-          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.<br/>
+          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+expanded: a change replaces the members with new ones that have disks of the new size.<br/>
           <br/>
             <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
@@ -1842,8 +1895,8 @@ when unset.<br/>
 
 
 
-ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+of the member boots from a copy of. It is empty when containerDiskImage is set.
 
 <table>
     <thead>
@@ -1876,8 +1929,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.
+LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+kubernetesimal can log in on the console of the virtual machine.
 
 <table>
     <thead>
@@ -1924,7 +1977,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-EtcdNodeDeploymentStatus defines the observed state of EtcdNodeDeployment
+EtcdNodeDeploymentStatus is the state of the EtcdNode objects of an Etcd object as the operator last saw it.
 
 <table>
     <thead>
@@ -1939,7 +1992,8 @@ EtcdNodeDeploymentStatus defines the observed state of EtcdNodeDeployment
         <td><b>availableReplicas</b></td>
         <td>integer</td>
         <td>
-          AvailableReplicas<br/>
+          AvailableReplicas is the number of members of all EtcdNodeSets that are available, which is the number that are
+ready.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -1949,9 +2003,8 @@ EtcdNodeDeploymentStatus defines the observed state of EtcdNodeDeployment
         <td><b>collisionCount</b></td>
         <td>integer</td>
         <td>
-          Count of hash collisions for the EtcdNodeDeployment.
-The EtcdNodeDeployment controller uses this field as a collision avoidance mechanism when it needs to create the
-name for the newest EtcdNodeSet.<br/>
+          CollisionCount counts the collisions of the hash of the template, which the name of a new EtcdNodeSet is made
+of. It is part of the hash, so that the next EtcdNodeSet gets another name.<br/>
           <br/>
             <i>Format</i>: int32<br/>
         </td>
@@ -1960,7 +2013,7 @@ name for the newest EtcdNodeSet.<br/>
         <td><b>observedGeneration</b></td>
         <td>integer</td>
         <td>
-          ObservedGeneration reflects the generation of the most recently observed EtcdNodeSet.<br/>
+          ObservedGeneration is the generation of the EtcdNodeDeployment that the status was computed for.<br/>
           <br/>
             <i>Format</i>: int64<br/>
         </td>
@@ -1969,7 +2022,7 @@ name for the newest EtcdNodeSet.<br/>
         <td><b>readyReplicas</b></td>
         <td>integer</td>
         <td>
-          ReadyReplicas is the number of EtcdNodes targeted by this EtcdNodeSet with a Ready Condition.<br/>
+          ReadyReplicas is the number of members of all EtcdNodeSets that are ready.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -1979,7 +2032,7 @@ name for the newest EtcdNodeSet.<br/>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the most recently observed number of replicas.<br/>
+          Replicas is the sum of status.replicas of all EtcdNodeSets.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -1989,7 +2042,7 @@ name for the newest EtcdNodeSet.<br/>
         <td><b>revision</b></td>
         <td>integer</td>
         <td>
-          Revision<br/>
+          Revision is the revision of the EtcdNodeSet of the template.<br/>
           <br/>
             <i>Format</i>: int64<br/>
             <i>Default</i>: 0<br/>
@@ -1999,7 +2052,7 @@ name for the newest EtcdNodeSet.<br/>
         <td><b>unavailableReplicas</b></td>
         <td>integer</td>
         <td>
-          UnavailableReplicas<br/>
+          UnavailableReplicas is the number of members that the EtcdNodeSets want and that are not available.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -2009,7 +2062,7 @@ name for the newest EtcdNodeSet.<br/>
         <td><b>updatedReplicas</b></td>
         <td>integer</td>
         <td>
-          UpdatedReplicas<br/>
+          UpdatedReplicas is status.replicas of the EtcdNodeSet of the template.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -2026,7 +2079,8 @@ name for the newest EtcdNodeSet.<br/>
 
 
 
-EtcdNode is the Schema for the etcd nodes API
+EtcdNode is one member of the etcd cluster of an Etcd object: a virtual machine that runs etcd. Only the operator
+creates its objects; read them to see how one member is doing.
 
 <table>
     <thead>
@@ -2058,14 +2112,15 @@ EtcdNode is the Schema for the etcd nodes API
         <td><b><a href="#etcdnodespec">spec</a></b></td>
         <td>object</td>
         <td>
-          EtcdNodeSpec defines the desired state of EtcdNode<br/>
+          EtcdNodeSpec is the member that the operator wants. The kind is internal: only the operator creates its objects,
+one for each member of an etcd cluster, from the spec of the Etcd object.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodestatus">status</a></b></td>
         <td>object</td>
         <td>
-          EtcdNodeStatus defines the observed state of EtcdNode<br/>
+          EtcdNodeStatus is the state of the member as the operator last saw it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -2077,7 +2132,8 @@ EtcdNode is the Schema for the etcd nodes API
 
 
 
-EtcdNodeSpec defines the desired state of EtcdNode
+EtcdNodeSpec is the member that the operator wants. The kind is internal: only the operator creates its objects,
+one for each member of an etcd cluster, from the spec of the Etcd object.
 
 <table>
     <thead>
@@ -2099,64 +2155,66 @@ EtcdNodeSpec defines the desired state of EtcdNode
         <td><b><a href="#etcdnodespeccacertificateref">caCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          CACertificateRef is a reference to a Secret key that composes a CA certificate.<br/>
+          CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodespeccaprivatekeyref">caPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.<br/>
+          CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+signs the certificates of the member.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodespecserviceref">serviceRef</a></b></td>
         <td>object</td>
         <td>
-          ServiceRef is a reference to a Service of an etcd cluster.<br/>
+          ServiceRef names the Service of the etcd cluster through which clients reach its members.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodespecsshprivatekeyref">sshPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.<br/>
+          SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machine.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodespecsshpublickeyref">sshPublicKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.<br/>
+          SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the desired version of the etcd cluster.<br/>
+          Version is the version of etcd that the member runs.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodespecclientcertificateref">clientCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          ClientCertificateRef is a reference to a Secret key that composes a Client certificate.<br/>
+          ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodespecclientprivatekeyref">clientPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.<br/>
+          ClientPrivateKeyRef names the key that holds the private key of the client certificate.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>containerDiskImage</b></td>
         <td>string</td>
         <td>
-          ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
-ImagePersistentVolumeClaimRef names a claim.<br/>
+          ContainerDiskImage is the reference of the containerDisk that the virtual machine of the member boots from. It is
+empty when imagePersistentVolumeClaimRef names a claim.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -2173,16 +2231,16 @@ boot disk of its virtual machine.<br/>
         <td><b><a href="#etcdnodespecimagepersistentvolumeclaimref">imagePersistentVolumeClaimRef</a></b></td>
         <td>object</td>
         <td>
-          ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. It is empty when ContainerDiskImage is set.<br/>
+          ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+of the member boots from a copy of. It is empty when containerDiskImage is set.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodespecloginpasswordsecretkeyselector">loginPasswordSecretKeySelector</a></b></td>
         <td>object</td>
         <td>
-          LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.<br/>
+          LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+kubernetesimal can log in on the console of the virtual machine.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -2194,7 +2252,7 @@ virtual machines.<br/>
 
 
 
-CACertificateRef is a reference to a Secret key that composes a CA certificate.
+CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.
 
 <table>
     <thead>
@@ -2241,7 +2299,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+signs the certificates of the member.
 
 <table>
     <thead>
@@ -2288,7 +2347,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ServiceRef is a reference to a Service of an etcd cluster.
+ServiceRef names the Service of the etcd cluster through which clients reach its members.
 
 <table>
     <thead>
@@ -2321,7 +2380,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machine.
 
 <table>
     <thead>
@@ -2368,7 +2428,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.
 
 <table>
     <thead>
@@ -2415,7 +2475,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.
 
 <table>
     <thead>
@@ -2462,7 +2522,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+ClientPrivateKeyRef names the key that holds the private key of the client certificate.
 
 <table>
     <thead>
@@ -2525,7 +2585,8 @@ boot disk of its virtual machine.
         <td><b>size</b></td>
         <td>int or string</td>
         <td>
-          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.<br/>
+          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+expanded: a change replaces the members with new ones that have disks of the new size.<br/>
           <br/>
             <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
@@ -2550,8 +2611,8 @@ when unset.<br/>
 
 
 
-ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+of the member boots from a copy of. It is empty when containerDiskImage is set.
 
 <table>
     <thead>
@@ -2584,8 +2645,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.
+LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+kubernetesimal can log in on the console of the virtual machine.
 
 <table>
     <thead>
@@ -2632,7 +2693,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-EtcdNodeStatus defines the observed state of EtcdNode
+EtcdNodeStatus is the state of the member as the operator last saw it.
 
 <table>
     <thead>
@@ -2647,21 +2708,27 @@ EtcdNodeStatus defines the observed state of EtcdNode
         <td><b><a href="#etcdnodestatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
-          Conditions is a list of statuses respected to certain conditions.<br/>
+          Conditions are the conditions of the member. Ready is True, with the reason HealthCheckSucceeded, while the etcd
+of the member answers a health check and votes in the cluster, and False otherwise, with the reason
+HealthCheckFailed and the cause in its message. Provisioned is True once the member is set up, and False with
+the reason ProvisioningFailed and the last error in its message while setting it up fails. MemberFinalized is
+True once the member has left the member list as it is removed. NameConflict is True while an object that the
+operator would create for the member under its name exists and is not owned by the operator.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodestatusdatadiskref">dataDiskRef</a></b></td>
         <td>object</td>
         <td>
-          DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.<br/>
+          DataDiskRef names the PersistentVolumeClaim of the data disk of the member, data-MEMBER, where MEMBER is the
+name of the member. It is absent when the member has no data disk.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodestatusinitialization">initialization</a></b></td>
         <td>object</td>
         <td>
-          Initialization records what has happened to the etcd node at least once.<br/>
+          Initialization records what has happened to the member at least once. Its fields are never cleared.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -2670,7 +2737,8 @@ EtcdNodeStatus defines the observed state of EtcdNode
         <td>
           InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last
 installed in the virtual machine of the etcd node. The operator installs the certificates of the Secret
-member-tls-<name> whenever its serving certificate has another serial number.<br/>
+member-tls-MEMBER, where MEMBER is the name of the member, whenever its serving certificate has another serial
+number.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -2685,14 +2753,15 @@ etcdctl prints it. It is recorded once the entry exists.<br/>
         <td><b><a href="#etcdnodestatuspeerserviceref">peerServiceRef</a></b></td>
         <td>object</td>
         <td>
-          PeerServiceRef is a reference to a Service of an etcd node.<br/>
+          PeerServiceRef names the Service of the member, which has the name of the member.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>phase</b></td>
         <td>enum</td>
         <td>
-          Phase indicates phase of the etcd node.<br/>
+          Phase sums up the state of the member. Creating: the member is not set up yet. Provisioned: it is set up and not
+ready yet. Running: it is ready. Error: it is not ready after it had been ready. Deleting: it is being removed.<br/>
           <br/>
             <i>Enum</i>: Creating, Provisioned, Running, Deleting, Error<br/>
             <i>Default</i>: "Creating"<br/>
@@ -2710,14 +2779,14 @@ in. A VirtualMachineInstance of another UID is one that was created again after 
         <td><b><a href="#etcdnodestatususerdataref">userDataRef</a></b></td>
         <td>object</td>
         <td>
-          UserDataRef is a reference to a Secret that contains a userdata used to start a virtual machine instance.<br/>
+          UserDataRef names the Secret that holds the cloud-init data of the virtual machine of the member.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodestatusvirtualmachineinstanceref">virtualMachineInstanceRef</a></b></td>
         <td>object</td>
         <td>
-          VirtualMachineInstanceRef is a reference to a VirtualMachineInstance that composes an etcd node.<br/>
+          VirtualMachineInstanceRef names the VirtualMachineInstance of the member.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -2815,7 +2884,8 @@ with respect to the current state of the instance.<br/>
 
 
 
-DataDiskRef is a reference to the PersistentVolumeClaim of the data disk of the etcd node.
+DataDiskRef names the PersistentVolumeClaim of the data disk of the member, data-MEMBER, where MEMBER is the
+name of the member. It is absent when the member has no data disk.
 
 <table>
     <thead>
@@ -2848,7 +2918,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-Initialization records what has happened to the etcd node at least once.
+Initialization records what has happened to the member at least once. Its fields are never cleared.
 
 <table>
     <thead>
@@ -2875,7 +2945,7 @@ Initialization records what has happened to the etcd node at least once.
 
 
 
-PeerServiceRef is a reference to a Service of an etcd node.
+PeerServiceRef names the Service of the member, which has the name of the member.
 
 <table>
     <thead>
@@ -2908,7 +2978,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-UserDataRef is a reference to a Secret that contains a userdata used to start a virtual machine instance.
+UserDataRef names the Secret that holds the cloud-init data of the virtual machine of the member.
 
 <table>
     <thead>
@@ -2941,7 +3011,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-VirtualMachineInstanceRef is a reference to a VirtualMachineInstance that composes an etcd node.
+VirtualMachineInstanceRef names the VirtualMachineInstance of the member.
 
 <table>
     <thead>
@@ -2976,7 +3046,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-EtcdNodeSet is the Schema for the etcdnodesets API
+EtcdNodeSet keeps a number of EtcdNode objects of one template. Only the operator creates its objects.
 
 <table>
     <thead>
@@ -3008,14 +3078,14 @@ EtcdNodeSet is the Schema for the etcdnodesets API
         <td><b><a href="#etcdnodesetspec">spec</a></b></td>
         <td>object</td>
         <td>
-          EtcdNodeSetSpec defines the desired state of EtcdNodeSet<br/>
+          EtcdNodeSetSpec is the number and the template of the EtcdNode objects of one EtcdNodeSet.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetstatus">status</a></b></td>
         <td>object</td>
         <td>
-          EtcdNodeSetStatus defines the observed state of EtcdNodeSet<br/>
+          EtcdNodeSetStatus is the state of the EtcdNode objects of one EtcdNodeSet as the operator last saw it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -3027,7 +3097,7 @@ EtcdNodeSet is the Schema for the etcdnodesets API
 
 
 
-EtcdNodeSetSpec defines the desired state of EtcdNodeSet
+EtcdNodeSetSpec is the number and the template of the EtcdNode objects of one EtcdNodeSet.
 
 <table>
     <thead>
@@ -3042,9 +3112,7 @@ EtcdNodeSetSpec defines the desired state of EtcdNodeSet
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the number of desired replicas.
-This is a pointer to distinguish between explicit zero and unspecified.
-Defaults to 1.<br/>
+          Replicas is the number of EtcdNode objects that the set wants.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -3054,7 +3122,7 @@ Defaults to 1.<br/>
         <td><b><a href="#etcdnodesetspectemplate">template</a></b></td>
         <td>object</td>
         <td>
-          Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.<br/>
+          Template describes the EtcdNode objects that are created when there are fewer than replicas.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -3066,7 +3134,7 @@ Defaults to 1.<br/>
 
 
 
-Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.
+Template describes the EtcdNode objects that are created when there are fewer than replicas.
 
 <table>
     <thead>
@@ -3088,7 +3156,7 @@ Template is the object that describes the EtcdNode that will be created if insuf
         <td><b><a href="#etcdnodesetspectemplatespec">spec</a></b></td>
         <td>object</td>
         <td>
-          Specification of the desired behavior of the EtcdNode.<br/>
+          Spec is the specification of the EtcdNode objects.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -3100,7 +3168,7 @@ Template is the object that describes the EtcdNode that will be created if insuf
 
 
 
-Specification of the desired behavior of the EtcdNode.
+Spec is the specification of the EtcdNode objects.
 
 <table>
     <thead>
@@ -3122,64 +3190,66 @@ Specification of the desired behavior of the EtcdNode.
         <td><b><a href="#etcdnodesetspectemplatespeccacertificateref">caCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          CACertificateRef is a reference to a Secret key that composes a CA certificate.<br/>
+          CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetspectemplatespeccaprivatekeyref">caPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.<br/>
+          CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+signs the certificates of the member.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetspectemplatespecserviceref">serviceRef</a></b></td>
         <td>object</td>
         <td>
-          ServiceRef is a reference to a Service of an etcd cluster.<br/>
+          ServiceRef names the Service of the etcd cluster through which clients reach its members.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetspectemplatespecsshprivatekeyref">sshPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.<br/>
+          SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machine.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetspectemplatespecsshpublickeyref">sshPublicKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.<br/>
+          SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the desired version of the etcd cluster.<br/>
+          Version is the version of etcd that the member runs.<br/>
         </td>
         <td>true</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetspectemplatespecclientcertificateref">clientCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          ClientCertificateRef is a reference to a Secret key that composes a Client certificate.<br/>
+          ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetspectemplatespecclientprivatekeyref">clientPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.<br/>
+          ClientPrivateKeyRef names the key that holds the private key of the client certificate.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>containerDiskImage</b></td>
         <td>string</td>
         <td>
-          ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
-ImagePersistentVolumeClaimRef names a claim.<br/>
+          ContainerDiskImage is the reference of the containerDisk that the virtual machine of the member boots from. It is
+empty when imagePersistentVolumeClaimRef names a claim.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -3196,16 +3266,16 @@ boot disk of its virtual machine.<br/>
         <td><b><a href="#etcdnodesetspectemplatespecimagepersistentvolumeclaimref">imagePersistentVolumeClaimRef</a></b></td>
         <td>object</td>
         <td>
-          ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. It is empty when ContainerDiskImage is set.<br/>
+          ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+of the member boots from a copy of. It is empty when containerDiskImage is set.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdnodesetspectemplatespecloginpasswordsecretkeyselector">loginPasswordSecretKeySelector</a></b></td>
         <td>object</td>
         <td>
-          LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.<br/>
+          LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+kubernetesimal can log in on the console of the virtual machine.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -3217,7 +3287,7 @@ virtual machines.<br/>
 
 
 
-CACertificateRef is a reference to a Secret key that composes a CA certificate.
+CACertificateRef names the key that holds the certificate of the certificate authority of the cluster.
 
 <table>
     <thead>
@@ -3264,7 +3334,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+signs the certificates of the member.
 
 <table>
     <thead>
@@ -3311,7 +3382,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ServiceRef is a reference to a Service of an etcd cluster.
+ServiceRef names the Service of the etcd cluster through which clients reach its members.
 
 <table>
     <thead>
@@ -3344,7 +3415,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machine.
 
 <table>
     <thead>
@@ -3391,7 +3463,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef.
 
 <table>
     <thead>
@@ -3438,7 +3510,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+ClientCertificateRef names the key that holds the client certificate with which the operator connects to etcd.
 
 <table>
     <thead>
@@ -3485,7 +3557,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+ClientPrivateKeyRef names the key that holds the private key of the client certificate.
 
 <table>
     <thead>
@@ -3548,7 +3620,8 @@ boot disk of its virtual machine.
         <td><b>size</b></td>
         <td>int or string</td>
         <td>
-          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.<br/>
+          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+expanded: a change replaces the members with new ones that have disks of the new size.<br/>
           <br/>
             <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
@@ -3573,8 +3646,8 @@ when unset.<br/>
 
 
 
-ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+of the member boots from a copy of. It is empty when containerDiskImage is set.
 
 <table>
     <thead>
@@ -3607,8 +3680,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.
+LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+kubernetesimal can log in on the console of the virtual machine.
 
 <table>
     <thead>
@@ -3655,7 +3728,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-EtcdNodeSetStatus defines the observed state of EtcdNodeSet
+EtcdNodeSetStatus is the state of the EtcdNode objects of one EtcdNodeSet as the operator last saw it.
 
 <table>
     <thead>
@@ -3670,7 +3743,7 @@ EtcdNodeSetStatus defines the observed state of EtcdNodeSet
         <td><b>activeReplicas</b></td>
         <td>integer</td>
         <td>
-          ActiveReplicas is the number of EtcdNodes targeted by this EtcdNodeSet.<br/>
+          ActiveReplicas is the number of EtcdNode objects of the set that are not being deleted.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -3680,7 +3753,7 @@ EtcdNodeSetStatus defines the observed state of EtcdNodeSet
         <td><b>availableReplicas</b></td>
         <td>integer</td>
         <td>
-          AvailableReplicas is the number of EtcdNodes targeted by this EtcdNodeSet<br/>
+          AvailableReplicas is the same as readyReplicas.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -3690,7 +3763,7 @@ EtcdNodeSetStatus defines the observed state of EtcdNodeSet
         <td><b>observedGeneration</b></td>
         <td>integer</td>
         <td>
-          ObservedGeneration reflects the generation of the most recently observed EtcdNodeSet.<br/>
+          ObservedGeneration is the generation of the EtcdNodeSet that the status was computed for.<br/>
           <br/>
             <i>Format</i>: int64<br/>
         </td>
@@ -3699,7 +3772,7 @@ EtcdNodeSetStatus defines the observed state of EtcdNodeSet
         <td><b>readyReplicas</b></td>
         <td>integer</td>
         <td>
-          ReadyReplicas is the number of EtcdNodes targeted by this EtcdNodeSet with a Ready Condition.<br/>
+          ReadyReplicas is the number of those EtcdNode objects that are ready, with the phase Running.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -3709,7 +3782,7 @@ EtcdNodeSetStatus defines the observed state of EtcdNodeSet
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the most recently observed number of replicas.<br/>
+          Replicas repeats spec.replicas.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Minimum</i>: 0<br/>
@@ -3726,7 +3799,9 @@ EtcdNodeSetStatus defines the observed state of EtcdNodeSet
 
 
 
-Etcd is the Schema for the etcds API
+Etcd is an etcd cluster whose members run in virtual machines. The operator creates the members, the certificates
+of the cluster, and a Service through which clients reach it. A ControlPlane object names one as the store of its
+API server.
 
 <table>
     <thead>
@@ -3758,7 +3833,8 @@ Etcd is the Schema for the etcds API
         <td><b><a href="#etcdspec">spec</a></b></td>
         <td>object</td>
         <td>
-          EtcdSpec defines the desired state of Etcd<br/>
+          EtcdSpec is the etcd cluster that you want: its version, its number of members, and the virtual machines that run
+them.<br/>
           <br/>
             <i>Validations</i>:<li>has(self.imagePersistentVolumeClaimRef) != has(self.bootImage): exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage must be set</li>
         </td>
@@ -3767,7 +3843,7 @@ Etcd is the Schema for the etcds API
         <td><b><a href="#etcdstatus">status</a></b></td>
         <td>object</td>
         <td>
-          EtcdStatus defines the observed state of Etcd<br/>
+          EtcdStatus is the state of the etcd cluster as the operator last saw it. The operator writes it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -3779,7 +3855,8 @@ Etcd is the Schema for the etcds API
 
 
 
-EtcdSpec defines the desired state of Etcd
+EtcdSpec is the etcd cluster that you want: its version, its number of members, and the virtual machines that run
+them.
 
 <table>
     <thead>
@@ -3794,8 +3871,9 @@ EtcdSpec defines the desired state of Etcd
         <td><b><a href="#etcdspecbootimage">bootImage</a></b></td>
         <td>object</td>
         <td>
-          BootImage is the disk image that the virtual machines boot from: a containerDisk or a PersistentVolumeClaim.
-Exactly one of it and ImagePersistentVolumeClaimRef is set.<br/>
+          BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
+PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
+every member with a new one, one at a time.<br/>
           <br/>
             <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
         </td>
@@ -3804,9 +3882,10 @@ Exactly one of it and ImagePersistentVolumeClaimRef is set.<br/>
         <td><b><a href="#etcdspecdatadisk">dataDisk</a></b></td>
         <td>object</td>
         <td>
-          DataDisk asks for a disk of its own for the data of each member, a PersistentVolumeClaim that outlives its
-virtual machine. Without it, the data of a member is on the boot disk of its virtual machine. Every change of it
-replaces the members.<br/>
+          DataDisk gives each member a disk of its own for its data: the PersistentVolumeClaim data-MEMBER, where MEMBER is
+the name of the member. It outlives the virtual machine, so that a member whose virtual machine is deleted or
+fails comes back with its data. Without it, the data of a member is on the boot disk of its virtual machine and
+is lost with it. Setting it, removing it, or changing it replaces every member, one at a time.<br/>
           <br/>
             <i>Validations</i>:<li>quantity(string(self.size)).compareTo(quantity('1Gi')) >= 0: spec.dataDisk.size must be at least 1Gi</li>
         </td>
@@ -3815,24 +3894,28 @@ replaces the members.<br/>
         <td><b><a href="#etcdspecimagepersistentvolumeclaimref">imagePersistentVolumeClaimRef</a></b></td>
         <td>object</td>
         <td>
-          ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. Exactly one of it and BootImage is set. BootImage can name the same claim; this field
-stays until the API is promoted to v1beta1.<br/>
+          ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
+the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
+only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
+bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdspecloginpasswordsecretkeyselector">loginPasswordSecretKeySelector</a></b></td>
         <td>object</td>
         <td>
-          LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.<br/>
+          LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+it, no user of a member has a password. While the Secret or the key does not exist, no member is created. A
+change of this field replaces every member, one at a time.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the desired number of etcd replicas.<br/>
+          Replicas is the number of members of the etcd cluster. When it grows, the operator adds members one at a time,
+each after the one before is ready. When it shrinks, the operator removes members one at a time.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -3843,9 +3926,11 @@ virtual machines.<br/>
         <td><b>version</b></td>
         <td>enum</td>
         <td>
-          Version is the desired version of the etcd cluster, in the form MAJOR.MINOR.PATCH. It is one of the versions of
-etcd whose release archive the operator pins a checksum of, which etcdrelease.Checksums holds. An update is
-accepted when it leaves an earlier version that is not one of them unchanged.<br/>
+          Version is the version of etcd that the members run, in the form MAJOR.MINOR.PATCH. It must be one of the
+versions listed here: the operator knows the checksum of their release archives and installs no other. An object
+that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
+sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
+Do not lower the version: etcd does not support that, and the operator does not prevent it.<br/>
           <br/>
             <i>Enum</i>: 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7, 3.5.8, 3.5.9, 3.5.10, 3.5.11, 3.5.12, 3.5.13, 3.5.14, 3.5.15, 3.5.16, 3.5.17, 3.5.18, 3.5.19, 3.5.20, 3.5.21, 3.5.22, 3.5.23, 3.5.24, 3.5.25, 3.5.26, 3.5.27, 3.5.28, 3.5.29, 3.5.30, 3.5.31, 3.5.32, 3.5.33, 3.5.34, 3.5.35, 3.5.36, 3.5.37, 3.6.0, 3.6.1, 3.6.2, 3.6.3, 3.6.4, 3.6.5, 3.6.6, 3.6.7, 3.6.8, 3.6.9, 3.6.10, 3.6.11, 3.6.12, 3.6.13, 3.6.14, 3.6.15, 3.6.16, 3.6.17, 3.6.18, 3.7.0, 3.7.1, 3.7.2, 3.7.3, 3.7.4, 3.7.5<br/>
             <i>Default</i>: "3.5.1"<br/>
@@ -3861,8 +3946,9 @@ accepted when it leaves an earlier version that is not one of them unchanged.<br
 
 
 
-BootImage is the disk image that the virtual machines boot from: a containerDisk or a PersistentVolumeClaim.
-Exactly one of it and ImagePersistentVolumeClaimRef is set.
+BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
+PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
+every member with a new one, one at a time.
 
 <table>
     <thead>
@@ -3959,9 +4045,10 @@ from a copy of. Several virtual machines use it at the same time, and none write
 
 
 
-DataDisk asks for a disk of its own for the data of each member, a PersistentVolumeClaim that outlives its
-virtual machine. Without it, the data of a member is on the boot disk of its virtual machine. Every change of it
-replaces the members.
+DataDisk gives each member a disk of its own for its data: the PersistentVolumeClaim data-MEMBER, where MEMBER is
+the name of the member. It outlives the virtual machine, so that a member whose virtual machine is deleted or
+fails comes back with its data. Without it, the data of a member is on the boot disk of its virtual machine and
+is lost with it. Setting it, removing it, or changing it replaces every member, one at a time.
 
 <table>
     <thead>
@@ -3976,7 +4063,8 @@ replaces the members.
         <td><b>size</b></td>
         <td>int or string</td>
         <td>
-          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi.<br/>
+          Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+expanded: a change replaces the members with new ones that have disks of the new size.<br/>
           <br/>
             <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
@@ -4001,9 +4089,10 @@ when unset.<br/>
 
 
 
-ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-to boot VirtualMachines. Exactly one of it and BootImage is set. BootImage can name the same claim; this field
-stays until the API is promoted to v1beta1.
+ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
+the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
+only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
+bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.
 
 <table>
     <thead>
@@ -4032,8 +4121,10 @@ stays until the API is promoted to v1beta1.
 
 
 
-LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-virtual machines.
+LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
+kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
+it, no user of a member has a password. While the Secret or the key does not exist, no member is created. A
+change of this field replaces every member, one at a time.
 
 <table>
     <thead>
@@ -4080,7 +4171,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-EtcdStatus defines the observed state of Etcd
+EtcdStatus is the state of the etcd cluster as the operator last saw it. The operator writes it.
 
 <table>
     <thead>
@@ -4095,56 +4186,67 @@ EtcdStatus defines the observed state of Etcd
         <td><b><a href="#etcdstatuscacertificateref">caCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          CACertificateRef is a reference to a Secret key that composes a CA certificate.<br/>
+          CACertificateRef names the key that holds the certificate of the certificate authority of the cluster, in the
+Secret ca-NAME, where NAME is the name of the Etcd object. Clients verify the members with it.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatuscaprivatekeyref">caPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.<br/>
+          CAPrivateKeyRef names the key that holds the private key of the certificate authority, in the Secret ca-NAME.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatusclientcertificateref">clientCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          ClientCertificateRef is a reference to a Secret key that composes a Client certificate.<br/>
+          ClientCertificateRef names the key that holds the client certificate, in the Secret api-client-NAME. The
+members accept only clients with a certificate of the authority, such as this one. The operator replaces it
+before it expires, under the same name.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatusclientprivatekeyref">clientPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.<br/>
+          ClientPrivateKeyRef names the key that holds the private key of the client certificate, in the Secret
+api-client-NAME.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
-          Conditions is a list of statuses respected to certain conditions.<br/>
+          Conditions are the conditions of the etcd cluster. Ready is True while etcd answers a health check through the
+Service, with the reason HealthCheckSucceeded, and False otherwise, with the reason HealthCheckFailed and the
+cause in its message. MembersHealthy is True while the member list of etcd and the members that the operator runs
+are the same and each member answers; otherwise it is False with the reason MemberListUnavailable,
+MemberUnexpected, MemberNotAnswering, or MemberMissing, and its message names the member. NameConflict exists
+once an object that the operator would create under its name was found and not owned by the operator: True with
+the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatusendpointsliceref">endpointSliceRef</a></b></td>
         <td>object</td>
         <td>
-          EndpointSliceRef is a reference to an EndpointSlice of an etcd cluster.<br/>
+          EndpointSliceRef names the EndpointSlice of the Service of serviceRef, which lists the addresses of the ready
+members.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatusinitialization">initialization</a></b></td>
         <td>object</td>
         <td>
-          Initialization records what has happened to the etcd cluster at least once.<br/>
+          Initialization records what has happened to the etcd cluster at least once. Its fields are never cleared.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>observedGeneration</b></td>
         <td>integer</td>
         <td>
-          The generation observed by the EtcdNodeDeployment controller.<br/>
+          ObservedGeneration is not set.<br/>
           <br/>
             <i>Format</i>: int64<br/>
         </td>
@@ -4153,21 +4255,26 @@ EtcdStatus defines the observed state of Etcd
         <td><b><a href="#etcdstatuspeercertificateref">peerCertificateRef</a></b></td>
         <td>object</td>
         <td>
-          PeerCertificateRef is a reference to a Secret key that composes a certificate for peer communication.<br/>
+          PeerCertificateRef names the key of a certificate in the Secret peer-NAME. Nothing uses it: each member has
+certificates of its own.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatuspeerprivatekeyref">peerPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          PeerPrivateKeyRef is a reference to a Secret key that composes a peer private key for peer communication.<br/>
+          PeerPrivateKeyRef names the key of the private key in the Secret peer-NAME. Nothing uses it.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>phase</b></td>
         <td>enum</td>
         <td>
-          Phase indicates phase of the etcd cluster.<br/>
+          Phase sums up the state of the etcd cluster. Creating: the cluster has not reached spec.replicas ready members,
+and has not failed after it was ready; this is also the phase while a ready cluster is resized or its members are
+replaced. Running: the condition Ready is True and spec.replicas members are ready. Error: the condition Ready is
+False, and the cluster was ready before or has spec.replicas ready members. Deleting: the object is being
+deleted.<br/>
           <br/>
             <i>Enum</i>: Creating, Running, Deleting, Error<br/>
             <i>Default</i>: "Creating"<br/>
@@ -4177,7 +4284,8 @@ EtcdStatus defines the observed state of Etcd
         <td><b>readyReplicas</b></td>
         <td>integer</td>
         <td>
-          Total number of ready EtcdNode targeted by this EtcdNodeDeployment.<br/>
+          ReadyReplicas is the number of members that are ready: their etcd answers a health check, and they vote in the
+cluster.<br/>
           <br/>
             <i>Format</i>: int32<br/>
         </td>
@@ -4186,7 +4294,8 @@ EtcdStatus defines the observed state of Etcd
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the current number of EtcdNode replicas.<br/>
+          Replicas repeats spec.replicas. It does not count the members that exist; readyReplicas counts those that are
+ready.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 0<br/>
@@ -4196,21 +4305,24 @@ EtcdStatus defines the observed state of Etcd
         <td><b><a href="#etcdstatusserviceref">serviceRef</a></b></td>
         <td>object</td>
         <td>
-          ServiceRef is a reference to a Service of an etcd cluster.<br/>
+          ServiceRef names the Service through which clients reach the ready members on port 2379. It has the name of the
+Etcd object.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatussshprivatekeyref">sshPrivateKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.<br/>
+          SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machines of the members, in the Secret ssh-keypair-NAME.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#etcdstatussshpublickeyref">sshPublicKeyRef</a></b></td>
         <td>object</td>
         <td>
-          SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.<br/>
+          SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef, in the Secret
+ssh-keypair-NAME.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -4222,7 +4334,8 @@ EtcdStatus defines the observed state of Etcd
 
 
 
-CACertificateRef is a reference to a Secret key that composes a CA certificate.
+CACertificateRef names the key that holds the certificate of the certificate authority of the cluster, in the
+Secret ca-NAME, where NAME is the name of the Etcd object. Clients verify the members with it.
 
 <table>
     <thead>
@@ -4269,7 +4382,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+CAPrivateKeyRef names the key that holds the private key of the certificate authority, in the Secret ca-NAME.
 
 <table>
     <thead>
@@ -4316,7 +4429,9 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+ClientCertificateRef names the key that holds the client certificate, in the Secret api-client-NAME. The
+members accept only clients with a certificate of the authority, such as this one. The operator replaces it
+before it expires, under the same name.
 
 <table>
     <thead>
@@ -4363,7 +4478,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+ClientPrivateKeyRef names the key that holds the private key of the client certificate, in the Secret
+api-client-NAME.
 
 <table>
     <thead>
@@ -4496,7 +4612,8 @@ with respect to the current state of the instance.<br/>
 
 
 
-EndpointSliceRef is a reference to an EndpointSlice of an etcd cluster.
+EndpointSliceRef names the EndpointSlice of the Service of serviceRef, which lists the addresses of the ready
+members.
 
 <table>
     <thead>
@@ -4529,7 +4646,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-Initialization records what has happened to the etcd cluster at least once.
+Initialization records what has happened to the etcd cluster at least once. Its fields are never cleared.
 
 <table>
     <thead>
@@ -4556,7 +4673,8 @@ Initialization records what has happened to the etcd cluster at least once.
 
 
 
-PeerCertificateRef is a reference to a Secret key that composes a certificate for peer communication.
+PeerCertificateRef names the key of a certificate in the Secret peer-NAME. Nothing uses it: each member has
+certificates of its own.
 
 <table>
     <thead>
@@ -4603,7 +4721,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-PeerPrivateKeyRef is a reference to a Secret key that composes a peer private key for peer communication.
+PeerPrivateKeyRef names the key of the private key in the Secret peer-NAME. Nothing uses it.
 
 <table>
     <thead>
@@ -4650,7 +4768,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-ServiceRef is a reference to a Service of an etcd cluster.
+ServiceRef names the Service through which clients reach the ready members on port 2379. It has the name of the
+Etcd object.
 
 <table>
     <thead>
@@ -4683,7 +4802,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+machines of the members, in the Secret ssh-keypair-NAME.
 
 <table>
     <thead>
@@ -4730,7 +4850,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef, in the Secret
+ssh-keypair-NAME.
 
 <table>
     <thead>
@@ -4779,8 +4900,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-NodePool is the Schema for the nodepools API. It describes a group of worker nodes that run as virtual machines and
-join the cluster of a ControlPlane object.
+NodePool is a group of worker nodes that run in virtual machines, boot from one image, and join the workload cluster
+of a ControlPlane object with kubeadm. The operator drains a node before it removes it.
 
 <table>
     <thead>
@@ -4812,14 +4933,15 @@ join the cluster of a ControlPlane object.
         <td><b><a href="#nodepoolspec">spec</a></b></td>
         <td>object</td>
         <td>
-          NodePoolSpec defines the desired state of NodePool<br/>
+          NodePoolSpec is the node pool that you want: the cluster that its nodes join, their number, and the image that they
+boot from.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#nodepoolstatus">status</a></b></td>
         <td>object</td>
         <td>
-          NodePoolStatus defines the observed state of NodePool<br/>
+          NodePoolStatus is the state of the node pool as the operator last saw it. The operator writes it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -4831,7 +4953,8 @@ join the cluster of a ControlPlane object.
 
 
 
-NodePoolSpec defines the desired state of NodePool
+NodePoolSpec is the node pool that you want: the cluster that its nodes join, their number, and the image that they
+boot from.
 
 <table>
     <thead>
@@ -4846,7 +4969,10 @@ NodePoolSpec defines the desired state of NodePool
         <td><b><a href="#nodepoolspecbootimage">bootImage</a></b></td>
         <td>object</td>
         <td>
-          BootImage names the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.<br/>
+          BootImage is the disk image that the virtual machines of the nodes boot from. The image must use cgroup v2 and
+run containerd, and have kubelet and kubeadm of the version of the control plane. A node that fails this check
+does not join, and is kept so that you can inspect it. A change replaces every node: the operator creates a new
+node, waits until it is ready, and then drains and removes an old one.<br/>
           <br/>
             <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
         </td>
@@ -4855,8 +4981,9 @@ NodePoolSpec defines the desired state of NodePool
         <td><b><a href="#nodepoolspeccontrolplaneref">controlPlaneRef</a></b></td>
         <td>object</td>
         <td>
-          ControlPlaneRef names the ControlPlane object in the same namespace whose cluster the nodes join. It cannot be
-changed.<br/>
+          ControlPlaneRef names the ControlPlane object in the same namespace whose workload cluster the nodes join. While
+that control plane is not available, the operator creates no node and removes no node that has joined. It cannot
+be changed.<br/>
           <br/>
             <i>Validations</i>:<li>self == oldSelf: spec.controlPlaneRef cannot be changed</li>
         </td>
@@ -4865,7 +4992,9 @@ changed.<br/>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the desired number of nodes.<br/>
+          Replicas is the number of nodes. When it grows, the operator creates the missing nodes at once. When it shrinks,
+the operator drains and removes nodes one at a time: first nodes that are not ready, then nodes from an older
+boot image, then the newest. Zero removes every node and keeps the NodePool object.<br/>
           <br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
@@ -4881,7 +5010,10 @@ changed.<br/>
 
 
 
-BootImage names the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+BootImage is the disk image that the virtual machines of the nodes boot from. The image must use cgroup v2 and
+run containerd, and have kubelet and kubeadm of the version of the control plane. A node that fails this check
+does not join, and is kept so that you can inspect it. A change replaces every node: the operator creates a new
+node, waits until it is ready, and then drains and removes an old one.
 
 <table>
     <thead>
@@ -4978,8 +5110,9 @@ from a copy of. Several virtual machines use it at the same time, and none write
 
 
 
-ControlPlaneRef names the ControlPlane object in the same namespace whose cluster the nodes join. It cannot be
-changed.
+ControlPlaneRef names the ControlPlane object in the same namespace whose workload cluster the nodes join. While
+that control plane is not available, the operator creates no node and removes no node that has joined. It cannot
+be changed.
 
 <table>
     <thead>
@@ -5008,7 +5141,7 @@ changed.
 
 
 
-NodePoolStatus defines the observed state of NodePool
+NodePoolStatus is the state of the node pool as the operator last saw it. The operator writes it.
 
 <table>
     <thead>
@@ -5023,14 +5156,23 @@ NodePoolStatus defines the observed state of NodePool
         <td><b><a href="#nodepoolstatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
-          Conditions is a list of statuses respected to certain conditions.<br/>
+          Conditions are the conditions of the node pool. Ready is True, with the reason NodesReady, when the control plane
+is available, no node is being removed, and the pool has spec.replicas nodes, all ready. Otherwise it is False
+with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, JoinFailed, DrainBlocked, NodeNotReady,
+ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate, when the pool has
+spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is False with the reason
+PersistentVolumeClaimNotFound, ImageCheckFailed, DrainBlocked, NewNodeNotReady, or Replacing. The message of a
+condition that is False names the node or the object. NameConflict exists once an object that the operator would
+create under its name was found and not owned by the operator: True with the reason ObjectNotOwned and the object
+in its message while it is there, then False with the reason NoConflict.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>readyReplicas</b></td>
         <td>integer</td>
         <td>
-          ReadyReplicas is the number of nodes that are ready.<br/>
+          ReadyReplicas is the number of those nodes that are ready: the node passed the check of its image, and its Node
+object in the workload cluster is ready.<br/>
           <br/>
             <i>Format</i>: int32<br/>
         </td>
@@ -5039,7 +5181,7 @@ NodePoolStatus defines the observed state of NodePool
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
-          Replicas is the number of nodes.<br/>
+          Replicas is the number of nodes, without the nodes that are being removed.<br/>
           <br/>
             <i>Format</i>: int32<br/>
         </td>
@@ -5141,8 +5283,8 @@ with respect to the current state of the instance.<br/>
 
 
 
-WorkerNodeDeployment is the Schema for the workernodedeployments API. It keeps the WorkerNode objects of a NodePool
-at their number and template, through WorkerNodeSets. Only the operator creates its objects.
+WorkerNodeDeployment keeps the WorkerNode objects of a NodePool at their number and template, through
+WorkerNodeSets. Only the operator creates its objects.
 
 <table>
     <thead>
@@ -5174,15 +5316,15 @@ at their number and template, through WorkerNodeSets. Only the operator creates 
         <td><b><a href="#workernodedeploymentspec">spec</a></b></td>
         <td>object</td>
         <td>
-          WorkerNodeDeploymentSpec defines the desired state of WorkerNodeDeployment. A change of the template replaces the
-WorkerNode objects with a surge of one, which is not configurable.<br/>
+          WorkerNodeDeploymentSpec is the number and the template of the WorkerNode objects of a NodePool, as the operator
+sets them. A change of the template replaces the WorkerNode objects with a surge of one, which is not configurable.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#workernodedeploymentstatus">status</a></b></td>
         <td>object</td>
         <td>
-          WorkerNodeDeploymentStatus defines the observed state of WorkerNodeDeployment<br/>
+          WorkerNodeDeploymentStatus is the state of the WorkerNode objects of a NodePool as the operator last saw it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -5194,8 +5336,8 @@ WorkerNode objects with a surge of one, which is not configurable.<br/>
 
 
 
-WorkerNodeDeploymentSpec defines the desired state of WorkerNodeDeployment. A change of the template replaces the
-WorkerNode objects with a surge of one, which is not configurable.
+WorkerNodeDeploymentSpec is the number and the template of the WorkerNode objects of a NodePool, as the operator
+sets them. A change of the template replaces the WorkerNode objects with a surge of one, which is not configurable.
 
 <table>
     <thead>
@@ -5557,7 +5699,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-WorkerNodeDeploymentStatus defines the observed state of WorkerNodeDeployment
+WorkerNodeDeploymentStatus is the state of the WorkerNode objects of a NodePool as the operator last saw it.
 
 <table>
     <thead>
@@ -5637,8 +5779,8 @@ of. It is part of the hash, so that the next WorkerNodeSet gets another name.<br
 
 
 
-WorkerNode is the Schema for the workernodes API. It is one node of a NodePool: a virtual machine that joins the
-cluster of a ControlPlane object. Only the operator creates its objects.
+WorkerNode is one node of a NodePool: a virtual machine that joins the workload cluster of a ControlPlane object.
+Only the operator creates its objects; read them to see how one node is doing.
 
 <table>
     <thead>
@@ -5670,15 +5812,15 @@ cluster of a ControlPlane object. Only the operator creates its objects.
         <td><b><a href="#workernodespec">spec</a></b></td>
         <td>object</td>
         <td>
-          WorkerNodeSpec defines the desired state of WorkerNode. The kind is internal: only the operator creates its objects,
-one for each node of a NodePool.<br/>
+          WorkerNodeSpec is the node that the operator wants. The kind is internal: only the operator creates its objects, one
+for each node of a NodePool.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#workernodestatus">status</a></b></td>
         <td>object</td>
         <td>
-          WorkerNodeStatus defines the observed state of WorkerNode<br/>
+          WorkerNodeStatus is the state of the node as the operator last saw it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -5690,8 +5832,8 @@ one for each node of a NodePool.<br/>
 
 
 
-WorkerNodeSpec defines the desired state of WorkerNode. The kind is internal: only the operator creates its objects,
-one for each node of a NodePool.
+WorkerNodeSpec is the node that the operator wants. The kind is internal: only the operator creates its objects, one
+for each node of a NodePool.
 
 <table>
     <thead>
@@ -5961,7 +6103,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-WorkerNodeStatus defines the observed state of WorkerNode
+WorkerNodeStatus is the state of the node as the operator last saw it.
 
 <table>
     <thead>
@@ -5984,7 +6126,9 @@ attempt to join the node, until the operator deletes the token. The secret of th
         <td><b><a href="#workernodestatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
-          Conditions is a list of statuses respected to certain conditions.<br/>
+          Conditions are the conditions of the node: Ready, ImageChecked, Joined, Draining, and NameConflict. Ready is True
+while the node has passed the check of its image and its Node object in the workload cluster is ready; it is
+False with the reason VMLost when its virtual machine is gone or has stopped, and the node is then removed.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -6182,8 +6326,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-WorkerNodeSet is the Schema for the workernodesets API. It keeps a number of WorkerNode objects of one template.
-Only the operator creates its objects.
+WorkerNodeSet keeps a number of WorkerNode objects of one template. Only the operator creates its objects.
 
 <table>
     <thead>
@@ -6215,14 +6358,14 @@ Only the operator creates its objects.
         <td><b><a href="#workernodesetspec">spec</a></b></td>
         <td>object</td>
         <td>
-          WorkerNodeSetSpec defines the desired state of WorkerNodeSet<br/>
+          WorkerNodeSetSpec is the number and the template of the WorkerNode objects of one WorkerNodeSet.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b><a href="#workernodesetstatus">status</a></b></td>
         <td>object</td>
         <td>
-          WorkerNodeSetStatus defines the observed state of WorkerNodeSet<br/>
+          WorkerNodeSetStatus is the state of the WorkerNode objects of one WorkerNodeSet as the operator last saw it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -6234,7 +6377,7 @@ Only the operator creates its objects.
 
 
 
-WorkerNodeSetSpec defines the desired state of WorkerNodeSet
+WorkerNodeSetSpec is the number and the template of the WorkerNode objects of one WorkerNodeSet.
 
 <table>
     <thead>
@@ -6576,7 +6719,7 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-WorkerNodeSetStatus defines the observed state of WorkerNodeSet
+WorkerNodeSetStatus is the state of the WorkerNode objects of one WorkerNodeSet as the operator last saw it.
 
 <table>
     <thead>

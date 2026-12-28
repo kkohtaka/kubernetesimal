@@ -36,34 +36,50 @@ type LocalControlPlaneReference struct {
 	Name string `json:"name"`
 }
 
-// NodePoolSpec defines the desired state of NodePool
+// NodePoolSpec is the node pool that you want: the cluster that its nodes join, their number, and the image that they
+// boot from.
 type NodePoolSpec struct {
-	// ControlPlaneRef names the ControlPlane object in the same namespace whose cluster the nodes join. It cannot be
-	// changed.
+	// ControlPlaneRef names the ControlPlane object in the same namespace whose workload cluster the nodes join. While
+	// that control plane is not available, the operator creates no node and removes no node that has joined. It cannot
+	// be changed.
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.controlPlaneRef cannot be changed"
 	ControlPlaneRef LocalControlPlaneReference `json:"controlPlaneRef"`
 
-	// Replicas is the desired number of nodes.
+	// Replicas is the number of nodes. When it grows, the operator creates the missing nodes at once. When it shrinks,
+	// the operator drains and removes nodes one at a time: first nodes that are not ready, then nodes from an older
+	// boot image, then the newest. Zero removes every node and keeps the NodePool object.
 	//+kubebuilder:default=1
 	//+kubebuilder:validation:Minimum=0
 	//+optional
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// BootImage names the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+	// BootImage is the disk image that the virtual machines of the nodes boot from. The image must use cgroup v2 and
+	// run containerd, and have kubelet and kubeadm of the version of the control plane. A node that fails this check
+	// does not join, and is kept so that you can inspect it. A change replaces every node: the operator creates a new
+	// node, waits until it is ready, and then drains and removes an old one.
 	BootImage BootImage `json:"bootImage"`
 }
 
-// NodePoolStatus defines the observed state of NodePool
+// NodePoolStatus is the state of the node pool as the operator last saw it. The operator writes it.
 type NodePoolStatus struct {
-	// Replicas is the number of nodes.
+	// Replicas is the number of nodes, without the nodes that are being removed.
 	//+optional
 	Replicas int32 `json:"replicas,omitempty"`
 
-	// ReadyReplicas is the number of nodes that are ready.
+	// ReadyReplicas is the number of those nodes that are ready: the node passed the check of its image, and its Node
+	// object in the workload cluster is ready.
 	//+optional
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
 
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the node pool. Ready is True, with the reason NodesReady, when the control plane
+	// is available, no node is being removed, and the pool has spec.replicas nodes, all ready. Otherwise it is False
+	// with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, JoinFailed, DrainBlocked, NodeNotReady,
+	// ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate, when the pool has
+	// spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is False with the reason
+	// PersistentVolumeClaimNotFound, ImageCheckFailed, DrainBlocked, NewNodeNotReady, or Replacing. The message of a
+	// condition that is False names the node or the object. NameConflict exists once an object that the operator would
+	// create under its name was found and not owned by the operator: True with the reason ObjectNotOwned and the object
+	// in its message while it is there, then False with the reason NoConflict.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -135,8 +151,8 @@ const (
 //+kubebuilder:printcolumn:name="BootImageUpToDate",type=string,JSONPath=`.status.conditions[?(@.type=="BootImageUpToDate")].status`
 //+kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// NodePool is the Schema for the nodepools API. It describes a group of worker nodes that run as virtual machines and
-// join the cluster of a ControlPlane object.
+// NodePool is a group of worker nodes that run in virtual machines, boot from one image, and join the workload cluster
+// of a ControlPlane object with kubeadm. The operator drains a node before it removes it.
 type NodePool struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

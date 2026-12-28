@@ -31,11 +31,13 @@ package v1alpha1
 // ClusterNodePoolSpec holds the settings of one node pool of a Cluster object, which become the spec of its NodePool
 // object.
 type ClusterNodePoolSpecApplyConfiguration struct {
-	// Name is the name of the pool. The NodePool object of the pool is named <cluster>-<name>.
+	// Name is the name of the pool. The NodePool object of the pool is named CLUSTER-NAME, where CLUSTER is the name
+	// of the Cluster object, and the names of its nodes begin with it.
 	Name *string `json:"name,omitempty"`
-	// Replicas is the number of nodes of the pool.
+	// Replicas is the number of nodes of the pool. Zero removes every node and keeps the pool.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes.
+	// BootImage is the disk image that the virtual machines of the nodes boot from. A change replaces the nodes of the
+	// pool one at a time: a new node is ready before an old one is drained and removed.
 	BootImage *BootImageApplyConfiguration `json:"bootImage,omitempty"`
 }
 

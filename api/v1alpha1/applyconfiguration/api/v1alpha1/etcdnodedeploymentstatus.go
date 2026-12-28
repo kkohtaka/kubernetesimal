@@ -28,25 +28,25 @@ package v1alpha1
 // EtcdNodeDeploymentStatusApplyConfiguration represents a declarative configuration of the EtcdNodeDeploymentStatus type for use
 // with apply.
 //
-// EtcdNodeDeploymentStatus defines the observed state of EtcdNodeDeployment
+// EtcdNodeDeploymentStatus is the state of the EtcdNode objects of an Etcd object as the operator last saw it.
 type EtcdNodeDeploymentStatusApplyConfiguration struct {
-	// Replicas is the most recently observed number of replicas.
+	// Replicas is the sum of status.replicas of all EtcdNodeSets.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// UpdatedReplicas
+	// UpdatedReplicas is status.replicas of the EtcdNodeSet of the template.
 	UpdatedReplicas *int32 `json:"updatedReplicas,omitempty"`
-	// ReadyReplicas is the number of EtcdNodes targeted by this EtcdNodeSet with a Ready Condition.
+	// ReadyReplicas is the number of members of all EtcdNodeSets that are ready.
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
-	// AvailableReplicas
+	// AvailableReplicas is the number of members of all EtcdNodeSets that are available, which is the number that are
+	// ready.
 	AvailableReplicas *int32 `json:"availableReplicas,omitempty"`
-	// UnavailableReplicas
+	// UnavailableReplicas is the number of members that the EtcdNodeSets want and that are not available.
 	UnavailableReplicas *int32 `json:"unavailableReplicas,omitempty"`
-	// ObservedGeneration reflects the generation of the most recently observed EtcdNodeSet.
+	// ObservedGeneration is the generation of the EtcdNodeDeployment that the status was computed for.
 	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
-	// Count of hash collisions for the EtcdNodeDeployment.
-	// The EtcdNodeDeployment controller uses this field as a collision avoidance mechanism when it needs to create the
-	// name for the newest EtcdNodeSet.
+	// CollisionCount counts the collisions of the hash of the template, which the name of a new EtcdNodeSet is made
+	// of. It is part of the hash, so that the next EtcdNodeSet gets another name.
 	CollisionCount *int32 `json:"collisionCount,omitempty"`
-	// Revision
+	// Revision is the revision of the EtcdNodeSet of the template.
 	Revision *int64 `json:"revision,omitempty"`
 }
 

@@ -32,7 +32,7 @@ import (
 // ClusterStatusApplyConfiguration represents a declarative configuration of the ClusterStatus type for use
 // with apply.
 //
-// ClusterStatus defines the observed state of Cluster
+// ClusterStatus is the state of the cluster as the operator last saw it. The operator writes it.
 type ClusterStatusApplyConfiguration struct {
 	// ControlPlaneEndpoint is the endpoint of the API server, as the ControlPlane object of the cluster has it. It is
 	// absent until the ControlPlane object has its endpoint.
@@ -40,9 +40,18 @@ type ClusterStatusApplyConfiguration struct {
 	// Version is the version that the API server of the cluster last reported. It is absent until the API server has
 	// answered.
 	Version *string `json:"version,omitempty"`
-	// Initialization records what has happened to the cluster at least once.
+	// Initialization records what has happened to the cluster at least once. Its fields are never cleared.
 	Initialization *ClusterInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the cluster. Look at Ready first: its reason names the part that is not ready.
+	// Available is True, with the reason ControlPlaneAvailable, while the API server of the cluster answers. Otherwise
+	// it is False with the reason Deleting, EtcdLost, ControlPlaneLost, or ControlPlaneNotAvailable. Ready is True,
+	// with the reason ClusterReady, while the cluster is as the Cluster object describes it and can run workloads.
+	// Otherwise it is False with the reason Deleting, EtcdLost, ControlPlaneLost, EtcdNotReady,
+	// ControlPlaneNotAvailable, AddonsNotReady, TunnelNotReady, NodePoolNotReady, NodePoolBeingRemoved, or NoNodes, and
+	// its message names the object whose conditions say more. EtcdLost and ControlPlaneLost mean that the Etcd or the
+	// ControlPlane object was deleted directly; the operator does not create it again. NameConflict exists once an
+	// object with the name of a child was found and not owned by the Cluster object: True with the reason
+	// ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 

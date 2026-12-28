@@ -28,8 +28,8 @@ package v1alpha1
 // WorkerNodeDeploymentSpecApplyConfiguration represents a declarative configuration of the WorkerNodeDeploymentSpec type for use
 // with apply.
 //
-// WorkerNodeDeploymentSpec defines the desired state of WorkerNodeDeployment. A change of the template replaces the
-// WorkerNode objects with a surge of one, which is not configurable.
+// WorkerNodeDeploymentSpec is the number and the template of the WorkerNode objects of a NodePool, as the operator
+// sets them. A change of the template replaces the WorkerNode objects with a surge of one, which is not configurable.
 type WorkerNodeDeploymentSpecApplyConfiguration struct {
 	// Replicas is the number of desired WorkerNode objects.
 	Replicas *int32 `json:"replicas,omitempty"`

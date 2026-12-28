@@ -37,8 +37,7 @@ import (
 // WorkerNodeSetApplyConfiguration represents a declarative configuration of the WorkerNodeSet type for use
 // with apply.
 //
-// WorkerNodeSet is the Schema for the workernodesets API. It keeps a number of WorkerNode objects of one template.
-// Only the operator creates its objects.
+// WorkerNodeSet keeps a number of WorkerNode objects of one template. Only the operator creates its objects.
 type WorkerNodeSetApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

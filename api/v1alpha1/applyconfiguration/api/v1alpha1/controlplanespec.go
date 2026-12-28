@@ -28,23 +28,29 @@ package v1alpha1
 // ControlPlaneSpecApplyConfiguration represents a declarative configuration of the ControlPlaneSpec type for use
 // with apply.
 //
-// ControlPlaneSpec defines the desired state of ControlPlane
+// ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
+// cluster, and the address ranges of its workload cluster.
 type ControlPlaneSpecApplyConfiguration struct {
 	// Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. It cannot be changed.
 	Version *string `json:"version,omitempty"`
-	// Replicas is the desired number of replicas of each component of the control plane.
+	// Replicas is the number of replicas of each component of the control plane: the API server, the controller
+	// manager, and the scheduler. A change adds or stops only as many replicas as needed. While it changes between two
+	// and more, the control plane stays available.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// EtcdRef names the Etcd object in the same namespace whose etcd cluster the control plane uses. It cannot be
-	// changed.
+	// EtcdRef names the Etcd object in the same namespace whose etcd cluster stores the data of the workload cluster.
+	// The operator starts the API server once that etcd cluster is ready, and only one control plane uses an etcd
+	// cluster at a time. It cannot be changed.
 	EtcdRef *LocalEtcdReferenceApplyConfiguration `json:"etcdRef,omitempty"`
 	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-	// cluster get their addresses. It cannot be changed.
+	// cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
 	ServiceCIDR *string `json:"serviceCIDR,omitempty"`
 	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-	// their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.
+	// their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
+	// be changed.
 	PodCIDR *string `json:"podCIDR,omitempty"`
-	// ControlPlaneEndpoint is the endpoint at which the API server of the control plane is reached. The operator
-	// writes it.
+	// ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
+	// NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes
+	// it once it has created the Service. Do not set it: the operator writes its own value back within one minute.
 	ControlPlaneEndpoint *APIEndpointApplyConfiguration `json:"controlPlaneEndpoint,omitempty"`
 }
 

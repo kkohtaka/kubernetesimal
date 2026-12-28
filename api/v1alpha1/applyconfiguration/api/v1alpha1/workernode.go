@@ -37,8 +37,8 @@ import (
 // WorkerNodeApplyConfiguration represents a declarative configuration of the WorkerNode type for use
 // with apply.
 //
-// WorkerNode is the Schema for the workernodes API. It is one node of a NodePool: a virtual machine that joins the
-// cluster of a ControlPlane object. Only the operator creates its objects.
+// WorkerNode is one node of a NodePool: a virtual machine that joins the workload cluster of a ControlPlane object.
+// Only the operator creates its objects; read them to see how one node is doing.
 type WorkerNodeApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

@@ -37,7 +37,8 @@ import (
 // EtcdNodeDeploymentApplyConfiguration represents a declarative configuration of the EtcdNodeDeployment type for use
 // with apply.
 //
-// EtcdNodeDeployment is the Schema for the etcdnodedeployments API
+// EtcdNodeDeployment keeps the EtcdNode objects of an Etcd object at their number and template, through
+// EtcdNodeSets. Only the operator creates its objects.
 type EtcdNodeDeploymentApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

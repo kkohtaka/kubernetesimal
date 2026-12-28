@@ -37,8 +37,10 @@ import (
 // ControlPlaneApplyConfiguration represents a declarative configuration of the ControlPlane type for use
 // with apply.
 //
-// ControlPlane is the Schema for the controlplanes API. It describes the control plane of a Kubernetes cluster that
-// uses the etcd cluster of an Etcd object.
+// ControlPlane is the control plane of a Kubernetes cluster, the workload cluster. Its API server, controller manager,
+// and scheduler run as Pods in this cluster, and store their data in the etcd cluster of an Etcd object. Where NAME
+// is its name, the Secret NAME-kubeconfig holds a kubeconfig of an administrator of the workload cluster. NodePool
+// objects add nodes to it.
 type ControlPlaneApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

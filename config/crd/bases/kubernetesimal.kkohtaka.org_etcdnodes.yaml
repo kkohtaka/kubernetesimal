@@ -24,7 +24,9 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: EtcdNode is the Schema for the etcd nodes API
+        description: |-
+          EtcdNode is one member of the etcd cluster of an Etcd object: a virtual machine that runs etcd. Only the operator
+          creates its objects; read them to see how one member is doing.
         properties:
           apiVersion:
             description: |-
@@ -44,15 +46,17 @@ spec:
           metadata:
             type: object
           spec:
-            description: EtcdNodeSpec defines the desired state of EtcdNode
+            description: |-
+              EtcdNodeSpec is the member that the operator wants. The kind is internal: only the operator creates its objects,
+              one for each member of an etcd cluster, from the spec of the Etcd object.
             properties:
               asFirstNode:
                 description: AsFirstNode is whether the node is the first node of
                   a cluster.
                 type: boolean
               caCertificateRef:
-                description: CACertificateRef is a reference to a Secret key that
-                  composes a CA certificate.
+                description: CACertificateRef names the key that holds the certificate
+                  of the certificate authority of the cluster.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -75,8 +79,9 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               caPrivateKeyRef:
-                description: CAPrivateKeyRef is a reference to a Secret key that composes
-                  a CA private key.
+                description: |-
+                  CAPrivateKeyRef names the key that holds the private key of the certificate authority, with which the operator
+                  signs the certificates of the member.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -99,8 +104,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               clientCertificateRef:
-                description: ClientCertificateRef is a reference to a Secret key that
-                  composes a Client certificate.
+                description: ClientCertificateRef names the key that holds the client
+                  certificate with which the operator connects to etcd.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -123,8 +128,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               clientPrivateKeyRef:
-                description: ClientPrivateKeyRef is a reference to a Secret key that
-                  composes a Client private key.
+                description: ClientPrivateKeyRef names the key that holds the private
+                  key of the client certificate.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -148,8 +153,8 @@ spec:
                 x-kubernetes-map-type: atomic
               containerDiskImage:
                 description: |-
-                  ContainerDiskImage is the reference of a containerDisk that VirtualMachines boot from. It is empty when
-                  ImagePersistentVolumeClaimRef names a claim.
+                  ContainerDiskImage is the reference of the containerDisk that the virtual machine of the member boots from. It is
+                  empty when imagePersistentVolumeClaimRef names a claim.
                 type: string
               dataDisk:
                 description: |-
@@ -160,8 +165,9 @@ spec:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Size is the storage that the PersistentVolumeClaim
-                      of each member requests. At least 1Gi.
+                    description: |-
+                      Size is the storage that the PersistentVolumeClaim of each member requests. At least 1Gi. The disk is never
+                      expanded: a change replaces the members with new ones that have disks of the new size.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   storageClassName:
@@ -181,8 +187,8 @@ spec:
                     0
               imagePersistentVolumeClaimRef:
                 description: |-
-                  ImagePersistentVolumeClaimRef is a local reference to a PersistentVolumeClaim that is used as an ephemeral volume
-                  to boot VirtualMachines. It is empty when ContainerDiskImage is set.
+                  ImagePersistentVolumeClaimRef names the PersistentVolumeClaim that holds the disk image that the virtual machine
+                  of the member boots from a copy of. It is empty when containerDiskImage is set.
                 properties:
                   name:
                     default: ""
@@ -197,8 +203,8 @@ spec:
                 x-kubernetes-map-type: atomic
               loginPasswordSecretKeySelector:
                 description: |-
-                  LoginPasswordSecretKeySelector is a selector for a Secret key that holds a password used as a login password of
-                  virtual machines.
+                  LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
+                  kubernetesimal can log in on the console of the virtual machine.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -221,7 +227,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               serviceRef:
-                description: ServiceRef is a reference to a Service of an etcd cluster.
+                description: ServiceRef names the Service of the etcd cluster through
+                  which clients reach its members.
                 properties:
                   name:
                     default: ""
@@ -235,8 +242,9 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               sshPrivateKeyRef:
-                description: SSHPrivateKeyRef is a reference to a Secret key that
-                  composes an SSH private key.
+                description: |-
+                  SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+                  machine.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -259,8 +267,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               sshPublicKeyRef:
-                description: SSHPublicKeyRef is a reference to a Secret key that composes
-                  an SSH public key.
+                description: SSHPublicKeyRef names the key that holds the SSH public
+                  key of sshPrivateKeyRef.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -283,7 +291,7 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               version:
-                description: Version is the desired version of the etcd cluster.
+                description: Version is the version of etcd that the member runs.
                 type: string
             required:
             - asFirstNode
@@ -295,11 +303,17 @@ spec:
             - version
             type: object
           status:
-            description: EtcdNodeStatus defines the observed state of EtcdNode
+            description: EtcdNodeStatus is the state of the member as the operator
+              last saw it.
             properties:
               conditions:
-                description: Conditions is a list of statuses respected to certain
-                  conditions.
+                description: |-
+                  Conditions are the conditions of the member. Ready is True, with the reason HealthCheckSucceeded, while the etcd
+                  of the member answers a health check and votes in the cluster, and False otherwise, with the reason
+                  HealthCheckFailed and the cause in its message. Provisioned is True once the member is set up, and False with
+                  the reason ProvisioningFailed and the last error in its message while setting it up fails. MemberFinalized is
+                  True once the member has left the member list as it is removed. NameConflict is True while an object that the
+                  operator would create for the member under its name exists and is not owned by the operator.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -359,8 +373,9 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               dataDiskRef:
-                description: DataDiskRef is a reference to the PersistentVolumeClaim
-                  of the data disk of the etcd node.
+                description: |-
+                  DataDiskRef names the PersistentVolumeClaim of the data disk of the member, data-MEMBER, where MEMBER is the
+                  name of the member. It is absent when the member has no data disk.
                 properties:
                   name:
                     default: ""
@@ -374,8 +389,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               initialization:
-                description: Initialization records what has happened to the etcd
-                  node at least once.
+                description: Initialization records what has happened to the member
+                  at least once. Its fields are never cleared.
                 properties:
                   becameReady:
                     description: BecameReady is true once the condition Ready has
@@ -386,7 +401,8 @@ spec:
                 description: |-
                   InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last
                   installed in the virtual machine of the etcd node. The operator installs the certificates of the Secret
-                  member-tls-<name> whenever its serving certificate has another serial number.
+                  member-tls-MEMBER, where MEMBER is the name of the member, whenever its serving certificate has another serial
+                  number.
                 type: string
               memberID:
                 description: |-
@@ -394,8 +410,8 @@ spec:
                   etcdctl prints it. It is recorded once the entry exists.
                 type: string
               peerServiceRef:
-                description: PeerServiceRef is a reference to a Service of an etcd
-                  node.
+                description: PeerServiceRef names the Service of the member, which
+                  has the name of the member.
                 properties:
                   name:
                     default: ""
@@ -410,7 +426,9 @@ spec:
                 x-kubernetes-map-type: atomic
               phase:
                 default: Creating
-                description: Phase indicates phase of the etcd node.
+                description: |-
+                  Phase sums up the state of the member. Creating: the member is not set up yet. Provisioned: it is set up and not
+                  ready yet. Running: it is ready. Error: it is not ready after it had been ready. Deleting: it is being removed.
                 enum:
                 - Creating
                 - Provisioned
@@ -424,8 +442,8 @@ spec:
                   in. A VirtualMachineInstance of another UID is one that was created again after the etcd node was set up.
                 type: string
               userDataRef:
-                description: UserDataRef is a reference to a Secret that contains
-                  a userdata used to start a virtual machine instance.
+                description: UserDataRef names the Secret that holds the cloud-init
+                  data of the virtual machine of the member.
                 properties:
                   name:
                     default: ""
@@ -439,8 +457,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               virtualMachineInstanceRef:
-                description: VirtualMachineInstanceRef is a reference to a VirtualMachineInstance
-                  that composes an etcd node.
+                description: VirtualMachineInstanceRef names the VirtualMachineInstance
+                  of the member.
                 properties:
                   name:
                     default: ""

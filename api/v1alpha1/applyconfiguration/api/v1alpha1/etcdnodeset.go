@@ -37,7 +37,7 @@ import (
 // EtcdNodeSetApplyConfiguration represents a declarative configuration of the EtcdNodeSet type for use
 // with apply.
 //
-// EtcdNodeSet is the Schema for the etcdnodesets API
+// EtcdNodeSet keeps a number of EtcdNode objects of one template. Only the operator creates its objects.
 type EtcdNodeSetApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

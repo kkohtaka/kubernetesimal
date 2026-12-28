@@ -34,8 +34,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          NodePool is the Schema for the nodepools API. It describes a group of worker nodes that run as virtual machines and
-          join the cluster of a ControlPlane object.
+          NodePool is a group of worker nodes that run in virtual machines, boot from one image, and join the workload cluster
+          of a ControlPlane object with kubeadm. The operator drains a node before it removes it.
         properties:
           apiVersion:
             description: |-
@@ -55,11 +55,16 @@ spec:
           metadata:
             type: object
           spec:
-            description: NodePoolSpec defines the desired state of NodePool
+            description: |-
+              NodePoolSpec is the node pool that you want: the cluster that its nodes join, their number, and the image that they
+              boot from.
             properties:
               bootImage:
-                description: BootImage names the disk image that the virtual machines
-                  of the nodes boot from. A change replaces the nodes.
+                description: |-
+                  BootImage is the disk image that the virtual machines of the nodes boot from. The image must use cgroup v2 and
+                  run containerd, and have kubelet and kubeadm of the version of the control plane. A node that fails this check
+                  does not join, and is kept so that you can inspect it. A change replaces every node: the operator creates a new
+                  node, waits until it is ready, and then drains and removes an old one.
                 properties:
                   containerDisk:
                     description: ContainerDisk is a container image that holds the
@@ -97,8 +102,9 @@ spec:
                     x).size() == 1'
               controlPlaneRef:
                 description: |-
-                  ControlPlaneRef names the ControlPlane object in the same namespace whose cluster the nodes join. It cannot be
-                  changed.
+                  ControlPlaneRef names the ControlPlane object in the same namespace whose workload cluster the nodes join. While
+                  that control plane is not available, the operator creates no node and removes no node that has joined. It cannot
+                  be changed.
                 properties:
                   name:
                     description: Name is the name of the ControlPlane object.
@@ -113,7 +119,10 @@ spec:
                   rule: self == oldSelf
               replicas:
                 default: 1
-                description: Replicas is the desired number of nodes.
+                description: |-
+                  Replicas is the number of nodes. When it grows, the operator creates the missing nodes at once. When it shrinks,
+                  the operator drains and removes nodes one at a time: first nodes that are not ready, then nodes from an older
+                  boot image, then the newest. Zero removes every node and keeps the NodePool object.
                 format: int32
                 minimum: 0
                 type: integer
@@ -122,11 +131,20 @@ spec:
             - controlPlaneRef
             type: object
           status:
-            description: NodePoolStatus defines the observed state of NodePool
+            description: NodePoolStatus is the state of the node pool as the operator
+              last saw it. The operator writes it.
             properties:
               conditions:
-                description: Conditions is a list of statuses respected to certain
-                  conditions.
+                description: |-
+                  Conditions are the conditions of the node pool. Ready is True, with the reason NodesReady, when the control plane
+                  is available, no node is being removed, and the pool has spec.replicas nodes, all ready. Otherwise it is False
+                  with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, JoinFailed, DrainBlocked, NodeNotReady,
+                  ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate, when the pool has
+                  spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is False with the reason
+                  PersistentVolumeClaimNotFound, ImageCheckFailed, DrainBlocked, NewNodeNotReady, or Replacing. The message of a
+                  condition that is False names the node or the object. NameConflict exists once an object that the operator would
+                  create under its name was found and not owned by the operator: True with the reason ObjectNotOwned and the object
+                  in its message while it is there, then False with the reason NoConflict.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -186,11 +204,14 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               readyReplicas:
-                description: ReadyReplicas is the number of nodes that are ready.
+                description: |-
+                  ReadyReplicas is the number of those nodes that are ready: the node passed the check of its image, and its Node
+                  object in the workload cluster is ready.
                 format: int32
                 type: integer
               replicas:
-                description: Replicas is the number of nodes.
+                description: Replicas is the number of nodes, without the nodes that
+                  are being removed.
                 format: int32
                 type: integer
             type: object

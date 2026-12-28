@@ -32,16 +32,24 @@ import (
 // ControlPlaneStatusApplyConfiguration represents a declarative configuration of the ControlPlaneStatus type for use
 // with apply.
 //
-// ControlPlaneStatus defines the observed state of ControlPlane
+// ControlPlaneStatus is the state of the control plane as the operator last saw it. The operator writes it.
 type ControlPlaneStatusApplyConfiguration struct {
-	// Initialization records what has happened to the control plane at least once.
+	// Initialization records what has happened to the control plane at least once. Its fields are never cleared.
 	Initialization *ControlPlaneInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
-	// Version is the version that the API server last reported. It is absent until the API server has answered.
+	// Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
+	// API server has answered.
 	Version *string `json:"version,omitempty"`
 	// ReadyReplicas is the smallest of the numbers of ready replicas of the API server, of the controller manager,
 	// and of the scheduler.
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the control plane. Available is True, with the reason APIServerReady, while the
+	// API server answers /readyz. Otherwise it is False with the reason Deleting, EtcdInUse (another control plane uses
+	// the etcd cluster), WaitingForEtcd, or APIServerNotReady. Once Available has been True, the control plane also has
+	// AddonsReady, True while kube-proxy runs on every node and CoreDNS runs, and TunnelReady, True while the agent of
+	// the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
+	// missing. NameConflict exists once an object that the operator would create under its name was found and not
+	// owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
+	// False with the reason NoConflict.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 

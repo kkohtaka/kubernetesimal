@@ -34,39 +34,60 @@ import (
 // EtcdStatusApplyConfiguration represents a declarative configuration of the EtcdStatus type for use
 // with apply.
 //
-// EtcdStatus defines the observed state of Etcd
+// EtcdStatus is the state of the etcd cluster as the operator last saw it. The operator writes it.
 type EtcdStatusApplyConfiguration struct {
-	// Phase indicates phase of the etcd cluster.
+	// Phase sums up the state of the etcd cluster. Creating: the cluster has not reached spec.replicas ready members,
+	// and has not failed after it was ready; this is also the phase while a ready cluster is resized or its members are
+	// replaced. Running: the condition Ready is True and spec.replicas members are ready. Error: the condition Ready is
+	// False, and the cluster was ready before or has spec.replicas ready members. Deleting: the object is being
+	// deleted.
 	Phase *apiv1alpha1.EtcdPhase `json:"phase,omitempty"`
-	// CACertificateRef is a reference to a Secret key that composes a CA certificate.
+	// CACertificateRef names the key that holds the certificate of the certificate authority of the cluster, in the
+	// Secret ca-NAME, where NAME is the name of the Etcd object. Clients verify the members with it.
 	CACertificateRef *v1.SecretKeySelector `json:"caCertificateRef,omitempty"`
-	// CAPrivateKeyRef is a reference to a Secret key that composes a CA private key.
+	// CAPrivateKeyRef names the key that holds the private key of the certificate authority, in the Secret ca-NAME.
 	CAPrivateKeyRef *v1.SecretKeySelector `json:"caPrivateKeyRef,omitempty"`
-	// ClientCertificateRef is a reference to a Secret key that composes a Client certificate.
+	// ClientCertificateRef names the key that holds the client certificate, in the Secret api-client-NAME. The
+	// members accept only clients with a certificate of the authority, such as this one. The operator replaces it
+	// before it expires, under the same name.
 	ClientCertificateRef *v1.SecretKeySelector `json:"clientCertificateRef,omitempty"`
-	// ClientPrivateKeyRef is a reference to a Secret key that composes a Client private key.
+	// ClientPrivateKeyRef names the key that holds the private key of the client certificate, in the Secret
+	// api-client-NAME.
 	ClientPrivateKeyRef *v1.SecretKeySelector `json:"clientPrivateKeyRef,omitempty"`
-	// PeerCertificateRef is a reference to a Secret key that composes a certificate for peer communication.
+	// PeerCertificateRef names the key of a certificate in the Secret peer-NAME. Nothing uses it: each member has
+	// certificates of its own.
 	PeerCertificateRef *v1.SecretKeySelector `json:"peerCertificateRef,omitempty"`
-	// PeerPrivateKeyRef is a reference to a Secret key that composes a peer private key for peer communication.
+	// PeerPrivateKeyRef names the key of the private key in the Secret peer-NAME. Nothing uses it.
 	PeerPrivateKeyRef *v1.SecretKeySelector `json:"peerPrivateKeyRef,omitempty"`
-	// SSHPrivateKeyRef is a reference to a Secret key that composes an SSH private key.
+	// SSHPrivateKeyRef names the key that holds the SSH private key with which the operator logs in to the virtual
+	// machines of the members, in the Secret ssh-keypair-NAME.
 	SSHPrivateKeyRef *v1.SecretKeySelector `json:"sshPrivateKeyRef,omitempty"`
-	// SSHPublicKeyRef is a reference to a Secret key that composes an SSH public key.
+	// SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef, in the Secret
+	// ssh-keypair-NAME.
 	SSHPublicKeyRef *v1.SecretKeySelector `json:"sshPublicKeyRef,omitempty"`
-	// ServiceRef is a reference to a Service of an etcd cluster.
+	// ServiceRef names the Service through which clients reach the ready members on port 2379. It has the name of the
+	// Etcd object.
 	ServiceRef *v1.LocalObjectReference `json:"serviceRef,omitempty"`
-	// EndpointSliceRef is a reference to an EndpointSlice of an etcd cluster.
+	// EndpointSliceRef names the EndpointSlice of the Service of serviceRef, which lists the addresses of the ready
+	// members.
 	EndpointSliceRef *v1.LocalObjectReference `json:"endpointSliceRef,omitempty"`
-	// The generation observed by the EtcdNodeDeployment controller.
+	// ObservedGeneration is not set.
 	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
-	// Replicas is the current number of EtcdNode replicas.
+	// Replicas repeats spec.replicas. It does not count the members that exist; readyReplicas counts those that are
+	// ready.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// Total number of ready EtcdNode targeted by this EtcdNodeDeployment.
+	// ReadyReplicas is the number of members that are ready: their etcd answers a health check, and they vote in the
+	// cluster.
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
-	// Initialization records what has happened to the etcd cluster at least once.
+	// Initialization records what has happened to the etcd cluster at least once. Its fields are never cleared.
 	Initialization *EtcdInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
-	// Conditions is a list of statuses respected to certain conditions.
+	// Conditions are the conditions of the etcd cluster. Ready is True while etcd answers a health check through the
+	// Service, with the reason HealthCheckSucceeded, and False otherwise, with the reason HealthCheckFailed and the
+	// cause in its message. MembersHealthy is True while the member list of etcd and the members that the operator runs
+	// are the same and each member answers; otherwise it is False with the reason MemberListUnavailable,
+	// MemberUnexpected, MemberNotAnswering, or MemberMissing, and its message names the member. NameConflict exists
+	// once an object that the operator would create under its name was found and not owned by the operator: True with
+	// the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 

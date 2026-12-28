@@ -28,37 +28,35 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EtcdNodeSetSpec defines the desired state of EtcdNodeSet
+// EtcdNodeSetSpec is the number and the template of the EtcdNode objects of one EtcdNodeSet.
 type EtcdNodeSetSpec struct {
-	// Replicas is the number of desired replicas.
-	// This is a pointer to distinguish between explicit zero and unspecified.
-	// Defaults to 1.
+	// Replicas is the number of EtcdNode objects that the set wants.
 	//+kubebuilder:default=1
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// Template is the object that describes the EtcdNode that will be created if insufficient replicas are detected.
+	// Template describes the EtcdNode objects that are created when there are fewer than replicas.
 	Template EtcdNodeTemplateSpec `json:"template,omitempty"`
 }
 
-// EtcdNodeSetStatus defines the observed state of EtcdNodeSet
+// EtcdNodeSetStatus is the state of the EtcdNode objects of one EtcdNodeSet as the operator last saw it.
 type EtcdNodeSetStatus struct {
-	// Replicas is the most recently observed number of replicas.
+	// Replicas repeats spec.replicas.
 	//+kubebuilder:validation:Minimum=0
 	Replicas int32 `json:"replicas,omitempty"`
 
-	// ActiveReplicas is the number of EtcdNodes targeted by this EtcdNodeSet.
+	// ActiveReplicas is the number of EtcdNode objects of the set that are not being deleted.
 	//+kubebuilder:validation:Minimum=0
 	ActiveReplicas int32 `json:"activeReplicas,omitempty"`
 
-	// ReadyReplicas is the number of EtcdNodes targeted by this EtcdNodeSet with a Ready Condition.
+	// ReadyReplicas is the number of those EtcdNode objects that are ready, with the phase Running.
 	//+kubebuilder:validation:Minimum=0
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
 
-	// AvailableReplicas is the number of EtcdNodes targeted by this EtcdNodeSet
+	// AvailableReplicas is the same as readyReplicas.
 	//+kubebuilder:validation:Minimum=0
 	AvailableReplicas int32 `json:"availableReplicas,omitempty"`
 
-	// ObservedGeneration reflects the generation of the most recently observed EtcdNodeSet.
+	// ObservedGeneration is the generation of the EtcdNodeSet that the status was computed for.
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
@@ -72,7 +70,7 @@ type EtcdNodeSetStatus struct {
 //+kubebuilder:printcolumn:name="Ready Replicas",type=integer,JSONPath=`.status.readyReplicas`
 //+kubebuilder:printcolumn:name="Available Replicas",type=integer,priority=1,JSONPath=`.status.availableReplicas`
 
-// EtcdNodeSet is the Schema for the etcdnodesets API
+// EtcdNodeSet keeps a number of EtcdNode objects of one template. Only the operator creates its objects.
 type EtcdNodeSet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

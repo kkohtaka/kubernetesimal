@@ -28,7 +28,7 @@ package v1alpha1
 // WorkerNodeDeploymentStatusApplyConfiguration represents a declarative configuration of the WorkerNodeDeploymentStatus type for use
 // with apply.
 //
-// WorkerNodeDeploymentStatus defines the observed state of WorkerNodeDeployment
+// WorkerNodeDeploymentStatus is the state of the WorkerNode objects of a NodePool as the operator last saw it.
 type WorkerNodeDeploymentStatusApplyConfiguration struct {
 	// Replicas is the number of WorkerNode objects of all WorkerNodeSets that are not being deleted.
 	Replicas *int32 `json:"replicas,omitempty"`
