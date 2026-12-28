@@ -27,7 +27,8 @@ SOFTWARE.
 // The test of this file verifies the end-to-end rows of the plan of docs/specs/nodepool, and the requirements of
 // docs/specs/controlplane that need real nodes (CP-162, CP-173, CP-175): a node pool of two nodes of the published
 // node image joins a control plane of two replicas on an etcd cluster of one member, as decision D13 of issue #495
-// sizes it. It needs the operator, which TestInstall installs.
+// sizes it, and is then changed, replaced, and deleted. nodepool_replacement_test.go has the checks of the replacement
+// and what follows it. It needs the operator, which TestInstall installs.
 package e2e
 
 import (
@@ -91,7 +92,13 @@ const (
 // nodeImage returns the reference of the node image, as the FROM line of nodeImageDockerfile names it.
 func nodeImage(t *testing.T) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repositoryRoot, nodeImageDockerfile))
+	return nodeImageOf(t, nodeImageDockerfile)
+}
+
+// nodeImageOf returns the reference of the image that the FROM line of a Dockerfile names.
+func nodeImageOf(t *testing.T, dockerfile string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repositoryRoot, dockerfile))
 	if err != nil {
 		t.Fatalf("the node image cannot be read: %v", err)
 	}
@@ -100,7 +107,7 @@ func nodeImage(t *testing.T) string {
 			return fields[1]
 		}
 	}
-	t.Fatalf("%s names no image in a FROM line", nodeImageDockerfile)
+	t.Fatalf("%s names no image in a FROM line", dockerfile)
 	return ""
 }
 
@@ -408,11 +415,19 @@ type nodePoolSuite struct {
 	tokens *tokenWatch
 	// availableSince is when the control plane became available, by its condition Available.
 	availableSince time.Time
+	// image imports the second node image into nodeImageClaim, since imageSince.
+	image      *imageImport
+	imageSince time.Time
+	// claimFingerprint is the fingerprint of the disk image in nodeImageClaim before any node used it.
+	claimFingerprint string
+	// claimDeleted is whether nodeImageClaim was deleted while nodes used it.
+	claimDeleted bool
 }
 
 // TestNodePool creates an etcd cluster of one member, a control plane of two replicas on it, and a node pool of one
-// node of an image without a kubelet, at the same time. Once the control plane is available, it creates a node pool
-// of two nodes of the node image, and installs flannel into the workload cluster. It then verifies what the nodes do, and changes and
+// node of an image without a kubelet, at the same time, and starts to import a second node image into a
+// PersistentVolumeClaim. Once the control plane is available, it creates a node pool of two nodes of the node image,
+// and installs flannel into the workload cluster. It then verifies what the nodes do, and changes, replaces, and
 // deletes the node pools. The checks share the cluster, so their order matters.
 func TestNodePool(t *testing.T) {
 	startControlPlane(t, nodePoolEtcdReplicas)
@@ -429,6 +444,16 @@ func TestNodePool(t *testing.T) {
 			collectNodePoolDiagnostics(t)
 		}
 	})
+	// The claim of the second node image is deleted before the node pools, if a check did not delete it. Nodes that
+	// boot from it keep it until they are gone.
+	t.Cleanup(func() {
+		_, _ = output(kubectl("-n", etcdNamespace, "delete", "datavolume,persistentvolumeclaim", nodeImageClaim,
+			"--ignore-not-found", "--wait=false"))
+	})
+	// The import runs while the control plane starts, and installs the Containerized Data Importer first, which CI
+	// does not install.
+	imageSince := time.Now()
+	image := startImageImport(t)
 	// The node pool of the image without a kubelet is created right after the control plane, before it is
 	// available: the operator waits for it (NP-070).
 	createNodePool(t, stockPoolName, 1, bootImage(t))
@@ -437,7 +462,7 @@ func TestNodePool(t *testing.T) {
 	// The client starts once the Secret of its kubeconfig is there, which can be as late as when the control plane
 	// becomes available. The node pool of the node image is created only once the watch of the tokens has listed
 	// them, so that the watch sees every token that the operator creates for its nodes (NP-083).
-	s := &nodePoolSuite{admin: startAdminClient(t)}
+	s := &nodePoolSuite{admin: startAdminClient(t), image: image, imageSince: imageSince}
 	t.Cleanup(func() {
 		if t.Failed() {
 			collectWorkloadDiagnostics(t, s.admin)
@@ -503,6 +528,34 @@ func TestNodePool(t *testing.T) {
 	t.Run("[NP-090] [NP-091] [NP-040] a third node joins when spec.replicas grows, and when it shrinks again one "+
 		"node is cordoned and drained before its virtual machine is deleted, and then its Node", func(t *testing.T) {
 		verifyScaling(t, s)
+	})
+
+	if !t.Run("[NP-030] [NP-031] [NP-040] when spec.bootImage changes from the containerDisk to a "+
+		"PersistentVolumeClaim of another image, both nodes are replaced, with two ready nodes and an available Pod "+
+		"of a Deployment with a PodDisruptionBudget all the while", func(t *testing.T) {
+		verifyReplacement(t, s)
+	}) {
+		t.Fatal("the nodes were not replaced, so nothing else can be verified")
+	}
+
+	t.Run("[NP-011] both new nodes run at the same time from copies of the PersistentVolumeClaim, which stays as it "+
+		"was imported", func(t *testing.T) {
+		verifyClaimBoot(t, s)
+	})
+
+	t.Run("[NP-100] [NP-012] when the virtual machine of a node is lost, the node is removed within one minute and "+
+		"replaced by a new one, the virtual machine is not started again, and what the node wrote to its boot disk is "+
+		"gone", func(t *testing.T) {
+		verifyMachineLoss(t, s)
+	})
+
+	t.Run("[NP-014] deleting the PersistentVolumeClaim that the nodes boot from leaves them running", func(t *testing.T) {
+		verifyClaimDeletion(t, s)
+	})
+
+	t.Run("[CP-173] the agents of the tunnel are not ready while no konnectivity server runs, and are ready again "+
+		"once the servers run", func(t *testing.T) {
+		verifyAgentsNeedServer(t, s)
 	})
 
 	t.Run("[NP-110] deleting the node pool drains its nodes at the same time, and deletes their virtual machines and "+
@@ -1688,7 +1741,8 @@ func checkScaleDown(t *testing.T, samples []scaleDownSample) {
 // unschedulable at the same time, so the nodes are drained at the same time and not one after the other. The virtual
 // machines and Node objects of the nodes, the Secrets <name>-ssh-keypair, <node>-userdata, and
 // <node>-ssh-host-keypair, and the bootstrap tokens are gone, and the NodePool object is never gone while a virtual
-// machine of it is there. The ControlPlane object stays available all the while.
+// machine of it is there. The ControlPlane object stays available all the while. The PersistentVolumeClaim that the
+// nodes booted from, which was deleted while they ran, is gone once they are.
 func verifyPoolDeletion(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	nodes := workerNodeNames(workerNodes(t, nodePoolName))
@@ -1768,5 +1822,13 @@ echo "NODES ${nodes}"`)
 		t.Errorf("the ControlPlane object was not available while the node pool was deleted: %v", unavailable)
 	}
 	s.tokens.waitForNoToken(t, time.Now().Add(30*time.Second))
+	if s.claimDeleted {
+		// The claim that the nodes booted from was deleted while they used it, and goes once they are gone.
+		if out, err := output(kubectl("-n", etcdNamespace, "wait", "persistentvolumeclaim", nodeImageClaim,
+			"--for=delete", "--timeout=2m")); err != nil {
+			t.Errorf("the PersistentVolumeClaim %s is still there after the nodes are gone: %v\n%s", nodeImageClaim,
+				err, out)
+		}
+	}
 	logResourceUsage(t)
 }
