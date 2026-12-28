@@ -407,6 +407,13 @@ API server picks up the new certificate from its Secret volume without a restart
 [Rotating certificates](../etcd/plan.md#rotating-certificates-etcd-190-to-etcd-198-cp-024) of that plan, and #505
 implements it.
 
+### Decided by the owner for issue #637
+
+CP-024 was revised on 2026-12-28 together with ETCD-195, by decision 76 of the [etcd plan](../etcd/plan.md#decisions):
+an election of a new leader of the etcd cluster that the replacement did not cause may fail requests to the API
+server. The end-to-end client of CP-024 creates a Namespace every three seconds and waits ten seconds for each answer,
+so its failed requests must lie within twelve seconds. The test decides it with the same function as for ETCD-195.
+
 ## Design
 
 ### The API (CP-001 to CP-008)
@@ -860,7 +867,7 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-021 | envtest and end-to-end | envtest checks the arguments and the mounted Secrets of the API server, and that the mounted authority has no private key. End to end, the control plane works at all only through that etcd cluster. |
 | CP-022 | end-to-end | Creates a Namespace, reads its key from etcd with the client certificate of the `Etcd` object, deletes every Pod of the control plane, and reads the Namespace through the API server again. |
 | CP-023 | envtest | Two `ControlPlane` objects on one `Etcd` object: the condition and its message, no Secret of CP-015 and no Deployment for the second, then deletes the first. A case with equal creation times uses the names. |
-| CP-024 | envtest and end-to-end | envtest, with a validity of one minute: within one minute after the certificate becomes due, the Secret `<name>-apiserver-etcd-client` holds another certificate and key, signed by the etcd authority; also while the fake etcd reports the `Etcd` object not ready; and the Deployment of the API server keeps its `metadata.generation` and its Pod template. End to end, with `--etcd-certificate-validity=10m`: the Pods of the API server keep their UIDs and restart counts throughout, a Namespace is created in the workload cluster every few seconds without a failure, and once the replaced certificate has expired, etcd is restarted in every member and the API server still creates and reads an object. |
+| CP-024 | envtest and end-to-end | envtest, with a validity of one minute: within one minute after the certificate becomes due, the Secret `<name>-apiserver-etcd-client` holds another certificate and key, signed by the etcd authority; also while the fake etcd reports the `Etcd` object not ready; and the Deployment of the API server keeps its `metadata.generation` and its Pod template. End to end, with `--etcd-certificate-validity=10m`: the Pods of the API server keep their UIDs and restart counts throughout, a Namespace is created in the workload cluster every few seconds without a failure, except for failures that `test/e2e/election` excuses as an election that the replacement did not cause, with a period of twelve seconds (ten seconds of wait plus two), and once the replaced certificate has expired, etcd is restarted in every member and the API server still creates and reads an object. |
 | CP-030 | envtest and end-to-end | envtest checks the image. End to end reads `/version`. |
 | CP-031 | envtest and end-to-end | envtest checks that the API server is given the Secret of CP-013. End to end connects from a Pod with only the cluster authority. |
 | CP-032 to CP-034 | end-to-end | Requests with `curl` and `kubectl` from a Pod of the management cluster. The certificate of another authority is made in the test. |

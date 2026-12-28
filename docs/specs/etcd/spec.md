@@ -699,8 +699,12 @@ plane specification replaces the etcd client certificate of the API server in th
   does not change, and no member that is ready stops being ready, because of it.
 - **ETCD-195**: While the operator replaces certificates as ETCD-192 and ETCD-193 say, a client in the Kubernetes
   cluster that runs `etcdctl` of the version of `spec.version` against the cluster Service once a second, each time
-  writing a new key and reading it back, with the client certificate that it read from the Secret `api-client-<name>`
-  when it started, succeeds every time, also after that certificate has been replaced and until it expires. Every key
+  writing a new key and reading it back and waiting at most five seconds for each answer, with the client certificate
+  that it read from the Secret `api-client-<name>` when it started, succeeds every time, also after that certificate
+  has been replaced and until it expires. The one exception is the election of a new leader that the replacement did
+  not cause: requests of the client may fail during it, as long as the raft term of the cluster has changed while the
+  certificates were replaced, all the failed requests were sent within one period of at most seven seconds, a request
+  that was sent after them succeeds, and none of them fails with an error that names a certificate or TLS. Every key
   that was written to the cluster before can be read from it afterwards.
 - **ETCD-196**: Once the certificates that the operator replaced have expired, and without a restart of etcd since the
   replacement, every member answers a client that verifies its certificate as ETCD-016 says and presents the new
@@ -714,6 +718,21 @@ plane specification replaces the etcd client certificate of the API server in th
   virtual machine was created again after it had started and has not been set up again (ETCD-177, ETCD-178), and no
   certificate of an `Etcd` object that is being deleted. It runs no command in the virtual machine of such a member
   for it, as ETCD-154 says for a member that is removed.
+
+The exception of ETCD-195 exists because etcd has no leader for a moment whenever its leader changes, and a request
+that needs the leader can fail then, whatever the operator does. On 2026-12-28 (issue #637) the cluster of the
+end-to-end test had no leader for about six seconds, 16 seconds after the operator had installed the last
+certificates and with no command of the operator in that time, most likely because the machine that ran the test
+stalled, and one request of the client failed. A request that fails because the leader was lost was still waiting for
+its answer at that moment, so it was sent at most five seconds before, the time that the client waits; and the members
+start an election at most two seconds after they last heard from the leader, twice the election timeout of one second
+that they run with (see the note under ETCD-061). So the requests that one election fails were sent within seven
+seconds. The period bounds when the failed requests were sent, not how long the cluster has no leader, which the
+client cannot see: a stall of the machines can make that longer than two seconds, as on 2026-12-28, and is covered
+only as long as the failed requests lie within the seven seconds, as a single failed request always does. The
+exception does not cover the replacement itself: a failure that names a certificate or TLS, a failure while the raft term stays the same, and
+failures that are spread over more than seven seconds break ETCD-195 as before. CP-024 has the same exception for
+the API server.
 
 Certificates that a version before this one issued were valid for ten years. They are due by the term "due", so after
 the upgrade the operator replaces each of them once, as ETCD-192 and ETCD-193 say, and ETCD-194 holds for that too.
@@ -881,6 +900,10 @@ None. The code meets every requirement above, and each of them is claimed by a t
 ETCD-115 was added on 2026-12-28 for issue #627, when the owner decided that the condition `Ready` of a member that
 is not ready carries the reason in its message, together with the code that meets it. Until then, a failed health
 check left the message empty, and the reason was only in the log of the operator.
+
+ETCD-195 was revised on 2026-12-28 for issue #637, when the owner decided that the election of a new leader that the
+replacement of certificates did not cause may fail requests of its client, within the limits that the requirement
+states, and the note under it was added.
 
 ETCD-061 was revised on 2026-12-27 for issue #609, when the owner decided that the election of a new leader that
 follows the removal of the old leader may leave a remaining member not ready, as long as it is healthy again two

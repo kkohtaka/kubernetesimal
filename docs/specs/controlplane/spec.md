@@ -266,8 +266,13 @@ five minutes before, until ten years later.
   etcd specification defines it, the operator replaces `tls.crt` and `tls.key` of that Secret with a new certificate,
   as CP-015 says, and a new private key. It does so while the `Etcd` object exists and its status names the
   certificate and the private key of its authority, also while its condition `Ready` is not `True`. No replica of the
-  API server is restarted or replaced because of it, and the API server keeps answering reads and writes. Once the
-  replaced certificate has expired, the API server still reaches the etcd cluster, also after etcd has been restarted
+  API server is restarted or replaced because of it, and the API server keeps answering reads and writes. The one
+  exception is the election of a new leader of the etcd cluster that the replacement did not cause, as ETCD-195 of
+  the etcd specification has it: requests to the API server may fail during it, as long as the raft term of the etcd
+  cluster has changed while the certificates were replaced, all the failed requests were sent within one period no
+  longer than two seconds plus the time that the client waits for an answer, a request that was sent after them
+  succeeds, and none of them fails with an error that names a certificate or TLS. Once the replaced certificate has
+  expired, the API server still reaches the etcd cluster, also after etcd has been restarted
   in the virtual machine of every member, which closes the connections that the API server opened before.
 
 ### The API server
@@ -893,6 +898,9 @@ the same day, for issue #517, and the rows of CP-160 to CP-163, CP-180 to CP-182
 what the tunnel and the nodes still need, when the operator came to install kube-proxy and cluster DNS (issue #518).
 The rows of CP-170 to CP-175, CP-180 to CP-182, CP-190, and CP-192 were removed on the same day, when the operator
 came to run the tunnel (issue #519).
+CP-024 was revised on 2026-12-28 for issue #637, together with ETCD-195 of the etcd specification, when the owner
+decided that the election of a new leader of the etcd cluster that the replacement of certificates did not cause may
+fail requests to the API server, within the limits that the requirement states.
 CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
 replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
 CP-024. That row was removed on 2026-12-26, when the operator came to replace the certificate of CP-015
