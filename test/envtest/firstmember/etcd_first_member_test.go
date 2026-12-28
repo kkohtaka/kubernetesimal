@@ -293,12 +293,14 @@ var _ = Describe("The first member of an etcd cluster", func() {
 			By("deleting the virtual machine of the first member " + first)
 			before := len(m.SetupsOf(first))
 			old := deleteMachine(ctx, m, first)
-			m.Set(func(m *harness.MemberModel) { m.SetupFails = false })
+			// The set-up keeps failing until the new virtual machine is there, so that no set-up that the operator
+			// tries in the earlier one before it sees that machine go succeeds.
 			var uid types.UID
 			Eventually(func() (err error) {
 				uid, err = newMachine(ctx, namespace, first, old)()
 				return err
 			}, harness.Timeout, harness.Interval).Should(Succeed())
+			m.Set(func(m *harness.MemberModel) { m.SetupFails = false })
 
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, version))
 
@@ -335,12 +337,14 @@ var _ = Describe("The first member of an etcd cluster", func() {
 				By("deleting the virtual machine of the first member " + first + " before the cluster is ready")
 				before := len(m.SetupsOf(first))
 				old := deleteMachine(ctx, m, first)
-				m.Set(func(m *harness.MemberModel) { m.SetupFailsAfterStart = false })
+				// The set-up keeps failing until the new virtual machine is there, so that no set-up that the
+				// operator tries in the earlier one before it sees that machine go is recorded.
 				var uid types.UID
 				Eventually(func() (err error) {
 					uid, err = newMachine(ctx, namespace, first, old)()
 					return err
 				}, harness.Timeout, harness.Interval).Should(Succeed())
+				m.Set(func(m *harness.MemberModel) { m.SetupFailsAfterStart = false })
 
 				m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, version))
 
