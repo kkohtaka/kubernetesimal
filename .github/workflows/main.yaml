@@ -182,7 +182,7 @@ jobs:
       fail-fast: false
       matrix:
         # The shards of hack/e2e/shards. The job "Run end-to-end tests" fails when one of them is missing here.
-        shard: [etcd-one, etcd-three, controlplane, controlplane-rotation, nodepool]
+        shard: [etcd-one, etcd-three, controlplane, controlplane-rotation, nodepool, conformance]
 
     env:
       SHARD: ${{ matrix.shard }}
@@ -212,6 +212,18 @@ jobs:
       # These tests read what the operator did during the whole run, so they come after everything else.
       - name: Check what the operator did
         run: hack/e2e/group.sh last
+      # The summary holds the counts and the names of the failed tests only. hack/conformance/run.sh writes it.
+      - name: Show the summary of the conformance tests
+        if: ${{ always() && matrix.shard == 'conformance' }}
+        run: cat conformance-results/summary.md >>"$GITHUB_STEP_SUMMARY" || true
+      - name: Upload the results of the conformance tests
+        if: ${{ always() && matrix.shard == 'conformance' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-smoke
+          path: conformance-results/
+          if-no-files-found: warn
+          retention-days: 7
       # The step "Collect diagnostics" prints only the end of this log, which often starts after the failure.
       - name: Keep the log of the operator
         if: ${{ failure() }}
