@@ -42,7 +42,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -84,8 +83,6 @@ const (
 	nodePoolWithin = time.Minute
 	// keptFor is how long the test watches that something stays as it is.
 	keptFor = time.Minute
-	// tokenWatchInterval is how often the test lists the bootstrap tokens of the workload cluster.
-	tokenWatchInterval = 3 * time.Second
 	// clockSlack is what the test allows between its own clock and the clock of the API server of the workload
 	// cluster, when it compares a time that it saw with one that the API server recorded.
 	clockSlack = 10 * time.Second
@@ -372,171 +369,6 @@ func execInWorkloadPod(t *testing.T, admin clientPod, namespace, pod, container,
 	return runWorkload(t, admin, fmt.Sprintf("echo %s | base64 -d >/tmp/exec.sh\n"+
 		"kubectl -n %s exec -i %s -c %s -- sh -s </tmp/exec.sh",
 		base64.StdEncoding.EncodeToString([]byte(script)), namespace, pod, container))
-}
-
-// tokenRecord is what the watch of the bootstrap tokens saw of one token.
-type tokenRecord struct {
-	description         string
-	firstSeen, lastSeen time.Time
-}
-
-// tokenWatch lists the bootstrap tokens of the namespace kube-system of the workload cluster every
-// tokenWatchInterval, and records when it saw each, by the name of its Secret.
-type tokenWatch struct {
-	mu sync.Mutex
-	// tokens are the tokens that the watch saw.
-	tokens map[string]*tokenRecord
-	// current are the names of the tokens of the last list.
-	current []string
-	// firstList is when a list first succeeded, and lastList when one last did.
-	firstList, lastList time.Time
-	// lastFailure is when a list last failed, and lastError why.
-	lastFailure time.Time
-	lastError   string
-	stop, done  chan struct{}
-}
-
-// startTokenWatch starts the watch of the bootstrap tokens, through the client with the administrator's kubeconfig. A
-// list that fails, such as before the API server answers, is not recorded. The watch stops when the test ends.
-func startTokenWatch(t *testing.T, admin clientPod) *tokenWatch {
-	t.Helper()
-	w := &tokenWatch{tokens: map[string]*tokenRecord{}, stop: make(chan struct{}), done: make(chan struct{})}
-	go func() {
-		defer close(w.done)
-		for {
-			// A request that the API server does not answer, such as one sent before it runs, gives up soon, so that
-			// the next list is not held up.
-			began := time.Now()
-			out, err := admin.run(`timeout 10 kubectl --request-timeout=5s -n kube-system get secrets ` +
-				`--field-selector type=bootstrap.kubernetes.io/token ` +
-				`-o jsonpath='{range .items[*]}{.metadata.name}{" "}{.data.description}{"\n"}{end}'`)
-			if took := time.Since(began); took > 2*tokenWatchInterval {
-				t.Logf("a list of the bootstrap tokens took %v (%v)", took, err)
-			}
-			if err == nil {
-				w.record(out, began)
-			} else {
-				w.fail(err, time.Now())
-			}
-			select {
-			case <-w.stop:
-				return
-			case <-time.After(tokenWatchInterval):
-			}
-		}
-	}()
-	t.Cleanup(w.halt)
-	return w
-}
-
-// record records one list of the tokens.
-func (w *tokenWatch) record(out string, at time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.firstList.IsZero() {
-		w.firstList = at
-	}
-	w.lastList = at
-	w.current = nil
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		description := ""
-		if len(fields) > 1 {
-			decoded, err := base64.StdEncoding.DecodeString(fields[1])
-			if err == nil {
-				description = string(decoded)
-			}
-		}
-		r, ok := w.tokens[fields[0]]
-		if !ok {
-			r = &tokenRecord{description: description, firstSeen: at}
-			w.tokens[fields[0]] = r
-		}
-		r.lastSeen = at
-		w.current = append(w.current, fields[0])
-	}
-}
-
-// fail records a list that failed.
-func (w *tokenWatch) fail(err error, at time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.lastFailure, w.lastError = at, err.Error()
-}
-
-// failure returns when a list last failed, and why.
-func (w *tokenWatch) failure() (time.Time, string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.lastFailure, w.lastError
-}
-
-// halt stops the watch and waits until it has stopped.
-func (w *tokenWatch) halt() {
-	select {
-	case <-w.stop:
-	default:
-		close(w.stop)
-	}
-	<-w.done
-}
-
-// ofNode returns what the watch saw of the tokens whose description names a node, as the operator describes the
-// token of a node.
-func (w *tokenWatch) ofNode(node string) []tokenRecord {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	var records []tokenRecord
-	for _, r := range w.tokens {
-		if strings.Contains(r.description, "the node "+node+" of ") {
-			records = append(records, *r)
-		}
-	}
-	return records
-}
-
-// snapshot returns the names of the tokens of the last list, and when the first and the last list succeeded.
-func (w *tokenWatch) snapshot() ([]string, time.Time, time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return slices.Clone(w.current), w.firstList, w.lastList
-}
-
-// waitForList waits until a list of the tokens has succeeded, and returns when the first one did. It fails the test
-// unless that happens within timeout.
-func (w *tokenWatch) waitForList(t *testing.T, timeout time.Duration) time.Time {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		if _, first, _ := w.snapshot(); !first.IsZero() {
-			return first
-		}
-		if time.Now().After(deadline) {
-			failed, why := w.failure()
-			t.Fatalf("the watch of the tokens listed none within %v; a list last failed at %v: %s", timeout, failed,
-				why)
-		}
-		time.Sleep(time.Second)
-	}
-}
-
-// waitForNoToken waits until a list of the tokens that started after since finds none, and fails the test unless
-// that happens before deadline.
-func (w *tokenWatch) waitForNoToken(t *testing.T, since, deadline time.Time) {
-	t.Helper()
-	for {
-		current, _, last := w.snapshot()
-		if last.After(since) && len(current) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("by %v, the workload cluster still has the bootstrap tokens %v", deadline, current)
-		}
-		time.Sleep(time.Second)
-	}
 }
 
 // installFlannel installs the network plugin into the workload cluster, as a user does.
@@ -925,55 +757,6 @@ func bootstrapRequesters(t *testing.T, admin clientPod) map[string][]string {
 		}
 	}
 	return requesters
-}
-
-// verifyTokensDeleted verifies NP-083 with the watch of the bootstrap tokens, which started before the control plane
-// became available: the watch saw a token of each node, and saw it last within one minute after the Node object of
-// the node was created. Only the operator creates bootstrap tokens in this test, so none is left afterwards.
-func verifyTokensDeleted(t *testing.T, s *nodePoolSuite) {
-	t.Helper()
-	joined := workloadNodes(t, s.admin)
-	var latest time.Time
-	for _, name := range workerNodeNames(workerNodes(t, nodePoolName)) {
-		created := joined[name].Metadata.CreationTimestamp
-		if created.After(latest) {
-			latest = created
-		}
-	}
-	// The nodes may have joined long before, and the last list may be from before now, so the wait lasts at least
-	// two lists.
-	deadline := latest.Add(nodePoolWithin + clockSlack + tokenWatchInterval)
-	if least := time.Now().Add(3 * tokenWatchInterval); deadline.Before(least) {
-		deadline = least
-	}
-	s.tokens.waitForNoToken(t, time.Now(), deadline)
-
-	_, firstList, _ := s.tokens.snapshot()
-	for _, name := range workerNodeNames(workerNodes(t, nodePoolName)) {
-		node, ok := joined[name]
-		if !ok {
-			t.Errorf("the node %s has no Node object", name)
-			continue
-		}
-		created := node.Metadata.CreationTimestamp
-		if !firstList.Before(created) {
-			failed, why := s.tokens.failure()
-			t.Errorf("the watch of the tokens first listed them at %v, not before the Node object %s was created at "+
-				"%v, so it shows nothing; a list last failed at %v: %s", firstList, name, created, failed, why)
-		}
-		records := s.tokens.ofNode(name)
-		if len(records) == 0 {
-			t.Errorf("the watch never saw a bootstrap token of the node %s", name)
-		}
-		for _, r := range records {
-			if r.lastSeen.After(created.Add(nodePoolWithin + clockSlack)) {
-				t.Errorf("the bootstrap token %q of the node %s was still there at %v, more than %v after its Node "+
-					"object was created at %v", r.description, name, r.lastSeen, nodePoolWithin, created)
-			}
-			t.Logf("the bootstrap token %q was seen from %v to %v; the Node object %s was created at %v",
-				r.description, r.firstSeen, r.lastSeen, name, created)
-		}
-	}
 }
 
 // loginRecordsScript prints the user of every login that the SSH server of a node accepted since it booted, and
@@ -1614,7 +1397,7 @@ func verifyFailedImageCheck(t *testing.T, s *nodePoolSuite) {
 	if _, joined := workloadNodes(t, s.admin)[name]; joined {
 		t.Errorf("the node %s failed the check of its image, and has a Node object", name)
 	}
-	if records := s.tokens.ofNode(name); len(records) > 0 {
+	if records := s.tokens.read(t).ofNode(name); len(records) > 0 {
 		t.Errorf("the node %s failed the check of its image, and had the bootstrap tokens %v", name, records)
 	}
 	before := poolMachines(t, stockPoolName)
@@ -1984,6 +1767,6 @@ echo "NODES ${nodes}"`)
 	if len(unavailable) > 0 {
 		t.Errorf("the ControlPlane object was not available while the node pool was deleted: %v", unavailable)
 	}
-	s.tokens.waitForNoToken(t, time.Now(), time.Now().Add(30*time.Second))
+	s.tokens.waitForNoToken(t, time.Now().Add(30*time.Second))
 	logResourceUsage(t)
 }
