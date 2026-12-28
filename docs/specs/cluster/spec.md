@@ -1,0 +1,566 @@
+---
+status: approved
+---
+
+# Clusters
+
+## Purpose
+
+A user describes a whole Kubernetes cluster with one `Cluster` object: its etcd cluster, its control plane, and its
+node pools. The operator creates an `Etcd` object, a `ControlPlane` object, and one `NodePool` object per pool from
+it, keeps them as the `Cluster` object says, reports in one place whether the cluster is usable, and removes all of it
+again. This specification says what the user can rely on.
+
+It is the specification of milestone M5 of the [roadmap](../../roadmap.md), whose goal is that one resource creates a
+whole cluster ([issue #649](https://github.com/kkohtaka/kubernetesimal/issues/649), tracked in
+[#656](https://github.com/kkohtaka/kubernetesimal/issues/656)).
+
+## Scope
+
+The `Cluster` kind of the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, and everything a user can
+observe as a result of creating, changing, and deleting one: its specification and status, the `Etcd`, `ControlPlane`,
+and `NodePool` objects that the operator creates for it and their names, how a change of the `Cluster` object reaches
+them, what happens when one of them is changed or deleted directly, how a `Cluster` object is deleted, and objects
+with the name of a child that the operator does not own.
+
+In this specification, the **management cluster** is the cluster the operator runs in, and the **workload cluster**
+is the cluster that a `Cluster` object describes.
+
+### Out of scope
+
+- **What the layers do.** How an etcd cluster is formed, how a control plane runs, and how a node joins are the
+  subjects of the specifications of [etcd clusters](../etcd/spec.md), [control planes](../controlplane/spec.md), and
+  [node pools](../nodepool/spec.md). This specification adds no requirement to them and changes none.
+- **Installing the network plugin.** A `Cluster` object says which plugin its workload cluster gets
+  (CLUSTER-110 to CLUSTER-114) and passes that on to its `ControlPlane` object. That the operator installs Cilium, and
+  how, is what the specification of control planes says after its revision
+  ([#675](https://github.com/kkohtaka/kubernetesimal/issues/675)).
+- **Changing the Kubernetes version.** `spec.version` cannot be changed. M6 specifies upgrades and their order.
+- **Restoring a lost etcd cluster or control plane.** A lost one is reported and not created again (CLUSTER-061).
+  M6 specifies a restore ([#599](https://github.com/kkohtaka/kubernetesimal/issues/599)).
+- **Adopting existing objects.** An `Etcd`, `ControlPlane`, or `NodePool` object that exists is never taken over by a
+  `Cluster` object (CLUSTER-100).
+- **Settings that the layers lack.** A `Cluster` object has no setting that an `Etcd`, a `ControlPlane`, or a
+  `NodePool` object does not have. It has fewer: an etcd cluster of a `Cluster` object boots from `bootImage` only,
+  not from `imagePersistentVolumeClaimRef`.
+- **A pause, autoscaling, and a scale subresource.** The kind has none.
+- **A copy of the kubeconfig.** The administrator's kubeconfig is the Secret `<cluster>-kubeconfig` of the
+  `ControlPlane` object (CP-052). The `Cluster` object makes no other.
+- **Deleting a `Cluster` object in the foreground.** See [Known limitations](#known-limitations).
+- **Moving a `Cluster` object to another management cluster.** M8.
+- **Cluster API.** Nothing of Cluster API is installed, imported, or required.
+- **Everything under [Known limitations](#known-limitations).**
+
+## Background
+
+[ADR 0016](../../adr/0016-the-cluster-kind-and-what-it-owns.md) decides that a `Cluster` object contains the settings
+of its layers and owns what it creates, that its children are deleted at the same time and without draining the nodes,
+that a direct change of a child is put back, that a lost `Etcd` or `ControlPlane` object is not created again, that
+the status has the conditions `Available`, `Ready`, and `NameConflict`, that existing objects are not adopted, and
+that the `Cluster` object holds a finalizer and deletes its children with ordinary deletes. The network plugin is the
+decision D2 of #656, which the owner took on 2026-12-28: a required field with the values `Cilium` and `None`
+([#674](https://github.com/kkohtaka/kubernetesimal/issues/674) records it).
+
+The `Etcd`, `ControlPlane`, and `NodePool` kinds stay usable on their own. A `Cluster` object is the way in for a user
+who wants a whole cluster, and the three kinds are its parts.
+
+### What a cluster needs from its environment
+
+These are preconditions, not requirements. When one does not hold, the behavior is unspecified.
+
+- Everything that the specifications of the three layers list as their preconditions: KubeVirt in the management
+  cluster, the images of the etcd members and of the nodes, the network between the virtual machines and the Pods of
+  the management cluster, and ranges of addresses that do not overlap those of the management cluster.
+- `spec.etcd.version` is a version of etcd that the Kubernetes version of `spec.version` supports. Nothing checks it.
+- The node image of every pool has the kubelet and the kubeadm of `spec.version` exactly, as the contract of a node
+  image says. A pool whose image does not is reported by its `NodePool` object (NP-020).
+- Nobody removes or changes the owner reference of a child, and nobody deletes a `Cluster` object in the foreground.
+
+### Terms
+
+- A **cluster** is what one `Cluster` object describes. `<cluster>` is the name of that object.
+- The **expected names** of a `Cluster` object are the `Etcd` object `<cluster>`, the `ControlPlane` object
+  `<cluster>`, and, for each entry of `spec.nodePools` with the name `<pool>`, the `NodePool` object
+  `<cluster>-<pool>`, all in the namespace of the `Cluster` object.
+- An object is **owned by the `Cluster` object** when its `metadata.ownerReferences` has an entry with
+  `controller: true` that names the `Cluster` object. That is the entry the operator sets when it creates the object.
+  An object without such an entry, such as one that a user created, is not owned, whatever its name, labels, or
+  contents.
+- The **children** of a `Cluster` object are the `Etcd`, `ControlPlane`, and `NodePool` objects that it owns. Its
+  **`Etcd` object** and its **`ControlPlane` object** are the owned ones with the expected names. Its **node pools**
+  are all `NodePool` objects that it owns. A node pool is **declared** when `spec.nodePools` has an entry whose
+  expected name is the name of the `NodePool` object.
+- The **fields that the `Cluster` object sets** on a child are the ones in the table of CLUSTER-021.
+- A condition of a child **is true** when the child exists, is owned, is not being deleted, and has that condition with
+  the status `True`. It **is current** when its `observedGeneration` is the `metadata.generation` of the child.
+- The `Etcd` object or the `ControlPlane` object of a cluster is **lost** as CLUSTER-061 says.
+- The **network plugin field** of a `ControlPlane` object is the field of its `spec` that says which network plugin
+  its workload cluster gets, under the name that the specification of control planes gives it.
+
+### What a user sees when something is wrong
+
+This table is a summary of the requirements, not a requirement. The first place to look is always the condition
+`Ready` of the `Cluster` object: its reason names the layer, and its message names the object whose conditions say
+more.
+
+| What is wrong | What the `Cluster` object shows | What the user does |
+|---|---|---|
+| The manifest breaks a rule of the schema | The API server rejects it and names the field (CLUSTER-001 to CLUSTER-012) | Correct the manifest. |
+| An object with the name of a child exists and is not owned | `NameConflict` is `True` and names it, with a `Warning` event. The child is not created, and neither is a child that needs it (CLUSTER-100 to CLUSTER-103) | Delete or rename the object in the way, or create the cluster under another name. The operator goes on within one minute. |
+| The etcd cluster does not become ready, or stops being ready | `Ready` is `False` with `EtcdNotReady` | Read the conditions of the `Etcd` object `<cluster>`. |
+| The API server does not answer | `Available` is `False` with `ControlPlaneNotAvailable`, and `Ready` is `False` with the same reason | Read the conditions of the `ControlPlane` object `<cluster>`. |
+| An add-on or the tunnel is not ready | `Ready` is `False` with `AddonsNotReady` or `TunnelNotReady` | Read the conditions `AddonsReady` and `TunnelReady` of the `ControlPlane` object. |
+| A node does not boot, fails the check of its image, does not join, or does not become ready | `Ready` is `False` with `NodePoolNotReady`, and the message names the pool and its reason | Read the conditions of the `NodePool` object `<cluster>-<pool>`. |
+| `spec.network.plugin` is `None` and no plugin is installed | `Ready` is `False` with `AddonsNotReady` or `NodePoolNotReady`, and the message says that a plugin has to be installed (CLUSTER-113) | Install a network plugin in the workload cluster. |
+| The cluster has no node | `Ready` is `False` with `NoNodes`. `Available` is `True` | Declare a node pool, or join nodes in another way. |
+| A pool that was removed from the `Cluster` object cannot be drained | `Ready` is `False` with `NodePoolBeingRemoved`, and the message names the pool and its reason, `DrainBlocked` | Change what blocks the eviction, as for a `NodePool` object (NP-042). |
+| The `Etcd` or the `ControlPlane` object was deleted directly | `Ready` and `Available` are `False` with `EtcdLost` or `ControlPlaneLost`, with a `Warning` event. It is not created again (CLUSTER-061) | Delete the `Cluster` object and create it again. The cluster that comes is a new one, with empty data and new authorities. |
+| A `NodePool` object was deleted directly | It is created again, with new nodes (CLUSTER-060). `Ready` is `False` with `NodePoolNotReady` meanwhile | Nothing. |
+| A child was changed directly | The fields that the `Cluster` object sets are put back within one minute (CLUSTER-040) | Change the `Cluster` object instead. |
+| The deletion of the `Cluster` object does not finish | `Ready` is `False` with `Deleting`, and the message names the children that are left (CLUSTER-092) | Read the conditions of those children. |
+
+## Requirements
+
+Unless a requirement says otherwise, "the cluster" is the one of a `Cluster` object named `<cluster>`, and all objects
+are in the namespace of that object, in the management cluster. "Within one minute" bounds hold while the operator
+runs and the API server of the management cluster accepts its writes.
+
+### The API
+
+- **CLUSTER-001**: Creating a `Cluster` object is rejected when its name is longer than 53 characters, or is not made
+  of lower-case letters, digits, and hyphens only, beginning with a letter and ending with a letter or a digit. The
+  error says which of the two it is. This is the rule of CP-008.
+- **CLUSTER-002**: Creating or updating a `Cluster` object is rejected when `spec.version` is missing or is not of
+  the form `vMAJOR.MINOR.PATCH`, such as `v1.37.0`, as CP-002 says. Updating is rejected when it changes
+  `spec.version`. The error names the field `spec.version`.
+- **CLUSTER-003**: Creating or updating a `Cluster` object is rejected when `spec.network.serviceCIDR` is missing or
+  is not a network that CP-005 accepts, when `spec.network.podCIDR` is missing or is not a network that CP-110
+  accepts, or when the two overlap as CP-111 says. Updating is rejected when it changes either of them. The error
+  names the field.
+- **CLUSTER-004**: Creating or updating a `Cluster` object is rejected when `spec.etcd.version` is missing, or is not
+  a supported version of etcd as ETCD-130 defines it. `spec.etcd.version` has no default. The error names the field
+  `spec.etcd.version`. An update may change it to another supported version.
+- **CLUSTER-005**: A `Cluster` object that is created without `spec.etcd.replicas` gets one member, and one that is
+  created without `spec.controlPlane` or without `spec.controlPlane.replicas` gets one replica. Creating or updating
+  is rejected when either number is less than one. The error names the field.
+- **CLUSTER-006**: Creating or updating a `Cluster` object is rejected when `spec.etcd.bootImage` is missing, or is
+  not a boot image that ETCD-007 and ETCD-008 accept: exactly one of `containerDisk` and `persistentVolumeClaim`, a
+  containerDisk by digest, a PersistentVolumeClaim with a name. The error names the field. An update may change it
+  to any such value.
+- **CLUSTER-007**: Creating or updating a `Cluster` object is rejected when `spec.etcd.dataDisk` is set and is not a
+  data disk that ETCD-170 accepts. The error names the field. `spec.etcd.dataDisk` and
+  `spec.etcd.loginPasswordSecretKeySelector` are optional, and an update may set, change, or remove either.
+- **CLUSTER-008**: A `Cluster` object may be created without `spec.nodePools`, and with an empty list. Creating or
+  updating is rejected when the list has more than 32 entries, or two entries with the same `name`.
+- **CLUSTER-009**: Creating or updating a `Cluster` object is rejected when the `name` of an entry of
+  `spec.nodePools` is missing or empty, is not made of lower-case letters, digits, and hyphens only, beginning and
+  ending with a letter or a digit, or when `<cluster>-<name>` is longer than 40 characters, the limit of NP-064. The
+  error names the entry and says why.
+- **CLUSTER-010**: An entry of `spec.nodePools` that is created without `replicas` gets one node. Creating or
+  updating is rejected when `replicas` of an entry is less than zero; zero is accepted. It is rejected when
+  `bootImage` of an entry is missing or is not a boot image that NP-001 to NP-003 accept. The error names the field.
+  An update may change both.
+- **CLUSTER-011**: Every `Cluster` object that CLUSTER-001 to CLUSTER-010 accept leads to children that the schemas
+  of the `Etcd`, `ControlPlane`, and `NodePool` kinds accept, and every update of a `Cluster` object that they accept
+  leads to updates of its children that those schemas accept.
+- **CLUSTER-012**: The defaults and the rejections of CLUSTER-001 to CLUSTER-010 also apply while the operator is
+  not running.
+
+### Creating the children
+
+- **CLUSTER-020**: For a `Cluster` object the operator creates the `Etcd` object `<cluster>`, the `ControlPlane`
+  object `<cluster>`, and for each entry of `spec.nodePools` the `NodePool` object `<cluster>-<pool>`, each owned by
+  the `Cluster` object. It does not wait for one child to become ready before it creates the next: within one minute
+  after a `Cluster` object is created, all of its children exist, unless CLUSTER-101 holds one back.
+- **CLUSTER-021**: Each child has, in the fields of this table, the value that the table gives, and the operator
+  sets no other field of the `spec` of a child. Where the `Cluster` object does not set an optional field, the field
+  of the child is absent.
+
+  | Child | Field of the child | Value |
+  |---|---|---|
+  | `Etcd` | `spec.version` | `spec.etcd.version` |
+  | `Etcd` | `spec.replicas` | `spec.etcd.replicas` |
+  | `Etcd` | `spec.bootImage` | `spec.etcd.bootImage` |
+  | `Etcd` | `spec.dataDisk` | `spec.etcd.dataDisk`, or absent |
+  | `Etcd` | `spec.loginPasswordSecretKeySelector` | `spec.etcd.loginPasswordSecretKeySelector`, or absent |
+  | `Etcd` | `spec.imagePersistentVolumeClaimRef` | Always absent |
+  | `ControlPlane` | `spec.version` | `spec.version` |
+  | `ControlPlane` | `spec.replicas` | `spec.controlPlane.replicas` |
+  | `ControlPlane` | `spec.etcdRef.name` | `<cluster>` |
+  | `ControlPlane` | `spec.serviceCIDR` | `spec.network.serviceCIDR` |
+  | `ControlPlane` | `spec.podCIDR` | `spec.network.podCIDR` |
+  | `ControlPlane` | The network plugin field | `spec.network.plugin` (CLUSTER-112) |
+  | `NodePool` | `spec.controlPlaneRef.name` | `<cluster>` |
+  | `NodePool` | `spec.replicas` | `replicas` of the entry |
+  | `NodePool` | `spec.bootImage` | `bootImage` of the entry |
+
+- **CLUSTER-022**: The Secrets and the Services of the layers therefore carry the name of the cluster: the
+  administrator's kubeconfig is the Secret `<cluster>-kubeconfig`, the cluster authority is the Secret `<cluster>-ca`,
+  and the API server is reached at the Service `<cluster>-apiserver`, as the specification of control planes says of
+  a `ControlPlane` object named `<cluster>`. The operator creates no Secret and no Service for a `Cluster` object
+  itself.
+- **CLUSTER-023**: Two `Cluster` objects with the same name in different namespaces do not affect each other, and
+  neither do two `Cluster` objects with different names in one namespace whose expected names differ.
+
+### Changing a cluster
+
+- **CLUSTER-030**: Within one minute after a field of a `Cluster` object changes, the child that CLUSTER-021 names
+  for it has the new value. What the child then does, such as replacing members or nodes, is what the specification
+  of its layer says.
+- **CLUSTER-031**: An update of a `Cluster` object that changes no field of its `spec`, such as applying the same
+  manifest again, changes no child: the `metadata.generation` of every child stays as it is.
+- **CLUSTER-032**: Within one minute after an entry is added to `spec.nodePools`, the operator creates its `NodePool`
+  object as CLUSTER-020 says. The other node pools are not changed by it.
+- **CLUSTER-033**: Within one minute after an entry is removed from `spec.nodePools`, the operator deletes its
+  `NodePool` object, with an ordinary delete. The nodes of that pool are drained and removed as NP-110 says, and a
+  drain that is blocked holds the removal up (NP-113). The other node pools are not changed by it. An entry whose
+  `name` is changed is a removed entry and an added one.
+- **CLUSTER-034**: When an entry is added to `spec.nodePools` while a `NodePool` object of its expected name is still
+  being deleted, the operator creates the new `NodePool` object within one minute after the old one is gone. It does
+  not stop the deletion of the old one, and the new pool has none of the nodes of the old one.
+
+### Direct changes of a child
+
+- **CLUSTER-040**: Within one minute after something other than the operator changes or removes a field that the
+  `Cluster` object sets on a child, or sets a field that CLUSTER-021 says is absent, the field has the value of
+  CLUSTER-021 again, without any change to the `Cluster` object.
+- **CLUSTER-041**: The operator leaves every other field of a child as it is: `spec.controlPlaneEndpoint` of the
+  `ControlPlane` object, which the operator writes for the control plane (CP-051), the status, the finalizers, the
+  owner references that others set, and the labels and annotations of the child. In particular,
+  `spec.controlPlaneEndpoint` is never changed or removed because a `Cluster` object is created, changed, or
+  reconciled, and the Secret `<cluster>-kubeconfig` keeps its contents.
+
+### Direct deletions of a child
+
+- **CLUSTER-060**: When a declared node pool is deleted by something other than the operator, the operator creates a
+  `NodePool` object of the same name again within one minute after the old one is gone, as CLUSTER-020 says. The new
+  pool starts without nodes: the nodes of the old one were removed with it (NP-110).
+- **CLUSTER-061**: The `Etcd` object of a cluster is **lost** when it has existed, as CLUSTER-062 records, and now
+  either does not exist, is not owned by the `Cluster` object, or is being deleted while the `Cluster` object is
+  not. The same holds for the `ControlPlane` object. The operator does not create a lost `Etcd` or `ControlPlane`
+  object again, however long it is lost, and also after the operator restarts. It keeps the other children as this
+  specification says.
+- **CLUSTER-062**: `status.initialization.etcdCreated` is `true` from the first time that the operator has created
+  the `Etcd` object of the cluster or has found one that the `Cluster` object owns, and
+  `status.initialization.controlPlaneCreated` the same for the `ControlPlane` object. Before that, each is absent.
+  Once set, neither is cleared or set to `false`, also while the object is lost and while the `Cluster` object is
+  being deleted. A `Cluster` object whose status was emptied gets both again within one minute while the objects
+  exist and are owned.
+- **CLUSTER-063**: When the `Etcd` or the `ControlPlane` object becomes lost, the operator records an event of the
+  type `Warning` for the `Cluster` object, with the reason `EtcdLost` or `ControlPlaneLost`, whose note names the
+  object. The conditions report the loss as CLUSTER-071 and CLUSTER-072 say, for as long as the `Cluster` object
+  exists.
+- **CLUSTER-064**: While the `Etcd` object is lost, the `ControlPlane` object and the node pools are neither deleted
+  nor changed because of it, and while the `ControlPlane` object is lost, the `Etcd` object and the node pools are
+  neither deleted nor changed because of it. What they then do is what the specifications of their layers say: the
+  replicas of the control plane keep running (CP-020), and the nodes keep running (NP-070).
+
+### Status
+
+- **CLUSTER-070**: `status.controlPlaneEndpoint` is the `spec.controlPlaneEndpoint` of the `ControlPlane` object of
+  the cluster, and `status.version` is its `status.version`. Each is absent while the `ControlPlane` object does not
+  exist, is not owned, or does not have the field.
+- **CLUSTER-071**: The condition `Available` says whether the API server of the cluster answers. Its `status` and
+  `reason` are those of the first case of this table, from the top, that applies.
+
+  | Status | Reason | Case |
+  |---|---|---|
+  | `False` | `Deleting` | Deletion of the `Cluster` object has been requested. |
+  | `False` | `EtcdLost` | The `Etcd` object is lost. The message names it. |
+  | `False` | `ControlPlaneLost` | The `ControlPlane` object is lost. The message names it. |
+  | `True` | `ControlPlaneAvailable` | The condition `Available` of the `ControlPlane` object is true. |
+  | `False` | `ControlPlaneNotAvailable` | Anything else. The message is as CLUSTER-073 says. |
+
+- **CLUSTER-072**: The condition `Ready` says whether the cluster is as the `Cluster` object describes it and can
+  run workloads. Its `status` and `reason` are those of the first case of this table, from the top, that applies.
+
+  | Status | Reason | Case |
+  |---|---|---|
+  | `False` | `Deleting` | Deletion of the `Cluster` object has been requested. The message is as CLUSTER-092 says. |
+  | `False` | `EtcdLost` | The `Etcd` object is lost. The message names it. |
+  | `False` | `ControlPlaneLost` | The `ControlPlane` object is lost. The message names it. |
+  | `False` | `EtcdNotReady` | The condition `Ready` of the `Etcd` object is not both true and current. |
+  | `False` | `ControlPlaneNotAvailable` | The condition `Available` of the `ControlPlane` object is not both true and current. |
+  | `False` | `AddonsNotReady` | The condition `AddonsReady` of the `ControlPlane` object is not both true and current, and its reason is not `NoNodes`. |
+  | `False` | `TunnelNotReady` | The condition `TunnelReady` of the `ControlPlane` object is not both true and current, and its reason is not `NoNodes`. |
+  | `False` | `NodePoolNotReady` | The `NodePool` object of an entry of `spec.nodePools` does not exist or is not owned, or its condition `Ready` is not both true and current. The message is about the first such entry in the order of `spec.nodePools`. |
+  | `False` | `NodePoolBeingRemoved` | A node pool of the cluster that is not declared still exists. The message is about the one whose name comes first in byte order. |
+  | `False` | `NoNodes` | The condition `AddonsReady` or `TunnelReady` of the `ControlPlane` object is not both true and current. With the rows above, that is: the workload cluster has no node. |
+  | `True` | `ClusterReady` | None of the above. |
+
+- **CLUSTER-073**: When the reason of `Available` or `Ready` names a child, its message names the kind and the name
+  of that child and says which of these holds: that the object does not exist yet; that an object of that name exists
+  and is not owned; that the object is being deleted; that it has not reported on its latest `spec` yet, when the
+  condition is not current; or, otherwise, the type and the `reason` of the condition of the child that the row is
+  about. The message does not repeat the message of the child's condition, and holds nothing that differs between
+  two reconciliations while the case and the `reason` of the child stay the same.
+- **CLUSTER-074**: Every condition in `status.conditions` has a `type`, a `status` of `True` or `False`, a `reason`
+  that is not empty, a `message`, a `lastTransitionTime` that changes only when the `status` of the condition
+  changes, and an `observedGeneration` that is the `metadata.generation` of the `Cluster` object that the operator
+  had read when it last set the condition. No two conditions have the same `type`. A `Cluster` object has the
+  conditions `Available` and `Ready` within one minute after it is created.
+- **CLUSTER-075**: `status.controlPlaneEndpoint`, `status.version`, and the conditions change within one minute
+  after what they report changes: a condition or a field of a child, or the existence of a child.
+- **CLUSTER-076**: The status holds nothing of the cluster other than what CLUSTER-062, CLUSTER-070, and the
+  conditions say. Apart from `status.initialization` of a cluster with a lost `Etcd` or `ControlPlane` object, a
+  status that is emptied is the same again within one minute, without any change to the `Cluster` object or to a
+  child.
+- **CLUSTER-077**: A `NodePool` object that names the `ControlPlane` object of the cluster and that the `Cluster`
+  object does not own, such as one that a user created under another name, is not changed, not deleted, and not
+  counted in `Ready` by the operator for the `Cluster` object. Its nodes are nodes of the workload cluster as the
+  specification of node pools says.
+- **CLUSTER-078**: When the operator cannot write the status of a `Cluster` object, it tries again until the write
+  succeeds, and keeps running.
+
+### Deleting
+
+- **CLUSTER-090**: When a `Cluster` object is deleted with an ordinary delete, the operator deletes its `Etcd`
+  object, its `ControlPlane` object, and all of its node pools, each with an ordinary delete. The `Cluster` object is
+  gone only after all of its children are gone. With them, the virtual machines, the Secrets, the Services, and the
+  PersistentVolumeClaims of the data disks are gone, as ETCD-070, ETCD-180, CP-090, and NP-110 say.
+- **CLUSTER-091**: The operator requests the deletion of all children without waiting for any of them: within one
+  minute after the deletion of the `Cluster` object is requested, every child is being deleted or gone, also while
+  one of them cannot finish its deletion. The operator requests the deletion of the `ControlPlane` object no later
+  than that of a node pool.
+- **CLUSTER-092**: While a `Cluster` object is being deleted, its condition `Ready` is `False` with the reason
+  `Deleting`, and the message names the kind and the name of every child that still exists. The operator creates no
+  child and changes no `spec` of a child, and a lost object and a name conflict do not hold the deletion up.
+- **CLUSTER-093**: The nodes are not drained: deleting a `Cluster` object completes while a PodDisruptionBudget of
+  the workload cluster allows no eviction of a Pod on its nodes. A drain of a node that had started before, such as
+  for a pool that was being removed, is given up within one round of the drain after the `ControlPlane` object
+  begins to be deleted, as NP-111 says.
+- **CLUSTER-094**: Deleting a `Cluster` object completes when its etcd cluster was never ready, when its API server
+  never answered, when a child was never created, and when its `Etcd` or `ControlPlane` object is lost.
+- **CLUSTER-095**: Deleting a `Cluster` object does not delete and does not change an object that the `Cluster`
+  object does not own: an object with an expected name (CLUSTER-103), and a `NodePool` object of CLUSTER-077. The
+  deletion completes while such an object is still there.
+
+### Objects with expected names that the operator does not own
+
+- **CLUSTER-100**: When an `Etcd`, a `ControlPlane`, or a `NodePool` object with an expected name exists and is not
+  owned by the `Cluster` object, the operator leaves it as it is: it does not update it, does not add an owner
+  reference to it, and does not delete it. Its metadata, its specification, and its status stay as they are.
+- **CLUSTER-101**: While an object with an expected name is not owned, the operator creates no child in its place
+  and does not count the object in the status. While the `Etcd` object `<cluster>` is not owned, the operator
+  creates neither the `ControlPlane` object nor a `NodePool` object, and while the `ControlPlane` object `<cluster>`
+  is not owned, it creates no `NodePool` object, so that no child that the operator creates for the cluster names an
+  object that is not the cluster's. A `NodePool` object that is not owned holds up only its own pool. Within one
+  minute after the object is gone, the operator continues and creates a child of its own in its place, without any
+  change to the `Cluster` object, unless the child is lost (CLUSTER-061).
+- **CLUSTER-102**: While an object with an expected name is not owned, the condition `NameConflict` of the `Cluster`
+  object is `True`, with the reason `ObjectNotOwned`, and its message names the kind and the name of the first such
+  object, in the order `Etcd`, `ControlPlane`, and then the entries of `spec.nodePools`. When the condition becomes
+  `True`, and whenever it comes to name another object, the operator records an event of the type `Warning` with the
+  reason `NameConflict` for the `Cluster` object, whose note names the kind and the name of the object. Within one
+  minute after no such object is left, the condition is `False`, with the reason `NoConflict`. A `Cluster` object for
+  which the operator never found such an object has no condition `NameConflict`.
+- **CLUSTER-103**: When a `Cluster` object is deleted, or an entry is removed from `spec.nodePools`, the operator
+  does not delete an object with an expected name that the `Cluster` object does not own. The deletion completes
+  while that object is still there, and the object stays as it is.
+
+### The network plugin
+
+These requirements are implemented after the others, by
+[#677](https://github.com/kkohtaka/kubernetesimal/issues/677), once the `ControlPlane` kind has its network plugin
+field ([#675](https://github.com/kkohtaka/kubernetesimal/issues/675),
+[#676](https://github.com/kkohtaka/kubernetesimal/issues/676)). Until then the `Cluster` kind has no
+`spec.network.plugin`, and the row of the network plugin field in the table of CLUSTER-021 does not apply.
+
+- **CLUSTER-110**: Creating or updating a `Cluster` object is rejected when `spec.network.plugin` is missing, or is
+  not one of `Cilium` and `None`. The field has no default. The error names the field `spec.network.plugin`.
+- **CLUSTER-111**: Updating a `Cluster` object is rejected when it changes `spec.network.plugin`. The error names
+  the field.
+- **CLUSTER-112**: The `ControlPlane` object of the cluster has the value of `spec.network.plugin` in its network
+  plugin field. The field is one that the `Cluster` object sets, so CLUSTER-040 puts it back.
+- **CLUSTER-113**: While `spec.network.plugin` is `None`, and the reason of the condition `Ready` is
+  `AddonsNotReady`, or is `NodePoolNotReady` for a pool whose condition `Ready` has the reason `NodeNotReady`, the
+  message of `Ready` also says that `spec.network.plugin` is `None` and that the nodes become ready only once a
+  network plugin is installed in the workload cluster. The operator installs no network plugin for such a cluster,
+  and `Ready` becomes `True` as CLUSTER-072 says once the user has installed one.
+- **CLUSTER-114**: The rejections of CLUSTER-110 and CLUSTER-111 also apply while the operator is not running.
+
+### Staying in operation
+
+- **CLUSTER-120**: When the operator cannot create, update, or delete a child, it tries again until it succeeds. The
+  operator keeps running, and the other children of the cluster and other `Cluster` objects are not held up.
+- **CLUSTER-121**: When the operator restarts, and while it is not running, the children stay as they are. No child
+  is created again, changed, or deleted because of the restart, and the layers keep running as their specifications
+  say (ETCD-082, CP-074, NP-072).
+- **CLUSTER-122**: A `Cluster` object whose children do not become ready, or whose deletion does not finish, does not
+  hold up other `Cluster` objects, or `Etcd`, `ControlPlane`, and `NodePool` objects that no `Cluster` object owns.
+
+## API changes
+
+### The `Cluster` kind
+
+A new kind, `Cluster`, in the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, namespaced, with the
+plural `clusters` and a status subresource. No existing kind changes.
+
+| Field | Type | Written by | Rules |
+|---|---|---|---|
+| `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH`. Cannot be changed (CLUSTER-002). |
+| `spec.network.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28. Cannot be changed (CLUSTER-003). |
+| `spec.network.podCIDR` | string | The user | Required. An IPv4 network with a prefix length from 8 to 22 that does not overlap `serviceCIDR`. Cannot be changed (CLUSTER-003). |
+| `spec.network.plugin` | string | The user | **Added by #677, not by #650.** Required, no default. `Cilium` or `None`. Cannot be changed (CLUSTER-110, CLUSTER-111). |
+| `spec.etcd.version` | string | The user | Required, no default. A supported version of etcd (CLUSTER-004). Can be changed. |
+| `spec.etcd.replicas` | integer | The user | Default 1, minimum 1 (CLUSTER-005). |
+| `spec.etcd.bootImage` | object | The user | Required. The `BootImage` type of `Etcd` and `NodePool` (CLUSTER-006). |
+| `spec.etcd.dataDisk` | object | The user | Optional. The `DataDisk` type of `Etcd` (CLUSTER-007). |
+| `spec.etcd.loginPasswordSecretKeySelector` | object | The user | Optional. A key of a Secret in the namespace, as for `Etcd` (ETCD-023). |
+| `spec.controlPlane.replicas` | integer | The user | Default 1, minimum 1. `spec.controlPlane` may be omitted (CLUSTER-005). |
+| `spec.nodePools` | list, a map keyed by `name` | The user | Optional. At most 32 entries (CLUSTER-008). |
+| `spec.nodePools[].name` | string | The user | Required. A DNS label, and `<cluster>-<name>` has at most 40 characters (CLUSTER-009). |
+| `spec.nodePools[].replicas` | integer | The user | Default 1, minimum 0 (CLUSTER-010). |
+| `spec.nodePools[].bootImage` | object | The user | Required. The `BootImage` type (CLUSTER-010). |
+| `status.controlPlaneEndpoint.host`, `.port` | string, integer | The operator | Absent until the `ControlPlane` object has its endpoint (CLUSTER-070). |
+| `status.version` | string | The operator | Absent until the API server answered (CLUSTER-070). |
+| `status.initialization.etcdCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
+| `status.initialization.controlPlaneCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
+| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102). |
+
+- The name of a `Cluster` object is limited as CLUSTER-001 says, by a rule in the schema. A cluster whose name has
+  more than 38 characters can have no node pool, because no `<cluster>-<pool>` of 40 characters is left.
+- All validation and the defaults are in the schema, as markers and CEL rules. There is no admission webhook.
+- The settings of the layers are types of their own, `ClusterEtcdSpec`, `ClusterControlPlaneSpec`,
+  `ClusterNodePoolSpec`, and `ClusterNetworkSpec`. Only `BootImage`, `DataDisk`, and the selector of a Secret key are
+  shared with the layers.
+- The kind has no scale subresource, no `status.phase`, and no short name.
+- `kubectl get clusters` prints the columns `Version` (`spec.version`), `Available` and `Ready` (the status of the
+  conditions), and `Age`.
+- The condition types `Available`, `Ready`, and `NameConflict`, their reasons, and the reasons `EtcdLost`,
+  `ControlPlaneLost`, and `NameConflict` of the events are part of the API.
+- `spec.network.plugin` is added to an existing kind as a required field by #677. `make api-check` reports it, and
+  that pull request records it in [`docs/api-breaking-changes.md`](../../api-breaking-changes.md). No release
+  contains the `Cluster` kind before it.
+
+```yaml
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Cluster
+metadata:
+  name: sample
+spec:
+  version: v1.37.0
+  network:
+    serviceCIDR: 10.128.0.0/16
+    podCIDR: 10.244.0.0/16
+    plugin: Cilium
+  etcd:
+    version: 3.7.5
+    replicas: 3
+    bootImage:
+      containerDisk:
+        image: quay.io/containerdisks/ubuntu:26.04@sha256:<64 digits>
+    dataDisk:
+      size: 4Gi
+  controlPlane:
+    replicas: 2
+  nodePools:
+    - name: workers
+      replicas: 2
+      bootImage:
+        containerDisk:
+          image: ghcr.io/kkohtaka/kubernetesimal/node-image:v1.37.0-20261227@sha256:<64 digits>
+```
+
+### The children
+
+The operator sets on every child an owner reference to the `Cluster` object with `controller: true`. The `Etcd`,
+`ControlPlane`, and `NodePool` kinds do not change: no field, no rule, and no condition of theirs is added or
+changed, and an object of these kinds that no `Cluster` object owns behaves as before.
+
+## Permission changes
+
+The operator gets these new permissions, in its ClusterRole:
+
+| API group | Resources | Verbs | For |
+|---|---|---|---|
+| `kubernetesimal.kkohtaka.org` | `clusters` | `get`, `list`, `watch`, `patch`, `update` | Reading the objects and the finalizer. The operator does not create or delete `Cluster` objects. |
+| `kubernetesimal.kkohtaka.org` | `clusters/status` | `get`, `patch`, `update` | The status. |
+| `kubernetesimal.kkohtaka.org` | `clusters/finalizers` | `update` | Owner references that block deletion. |
+| `kubernetesimal.kkohtaka.org` | `controlplanes`, `nodepools` | `create`, `delete`, in addition to the verbs it has | Creating and deleting the children. Until now the operator neither created nor deleted objects of these kinds. |
+
+It already has every verb it needs on `etcds`, and on events. A `Cluster` object gives the operator no new
+permission on Secrets, Services, virtual machines, or anything in a workload cluster: the operator reaches a workload
+cluster only for a `ControlPlane` or a `NodePool` object, as their specifications say.
+
+A user who may create `Cluster` objects in a namespace thereby has the operator create `Etcd`, `ControlPlane`, and
+`NodePool` objects there, without needing permissions on those kinds.
+
+## Known limitations
+
+These are true of a cluster of this specification, are not requirements, and are not changed by it. Nobody should
+rely on them staying this way.
+
+**Deleting**
+
+- **A deletion in the foreground is not supported.** When a `Cluster` object is deleted with
+  `kubectl delete --cascade=foreground`, or with the propagation policy `Foreground` through the API, the garbage
+  collector of Kubernetes deletes the children in the foreground and then everything that they own at once, without
+  waiting for the operator: the Secrets of the control plane go while its API server still runs, against CP-091, and
+  references in the status of the `Etcd` object name objects that are gone, against ETCD-072. In the experiment
+  nothing was left behind. The same gap exists for a layer that is deleted alone in the foreground
+  ([#664](https://github.com/kkohtaka/kubernetesimal/issues/664)). A plain `kubectl delete` is in the background and
+  keeps the order.
+- Deleting a `Cluster` object does not drain its nodes (CLUSTER-093). A workload that needs a graceful end has to be
+  ended before.
+- The `Node` objects, the bootstrap tokens, and every other object of the workload cluster are not deleted one by
+  one: they go with the etcd cluster.
+- A `Cluster` object that is deleted with `--cascade=orphan` still has its children deleted, because the operator
+  deletes them itself.
+- A `NodePool` object of CLUSTER-077 stays when the `Cluster` object is deleted, with nodes of a cluster that no
+  longer exists. Once it is deleted itself, NP-111 removes its nodes without a drain.
+
+**A lost etcd cluster or control plane**
+
+- A lost `Etcd` or `ControlPlane` object cannot be brought back in M5. The way out is to delete the `Cluster` object
+  and to create it again, which gives a new cluster.
+- **The fact that an `Etcd` or a `ControlPlane` object existed is kept only in the status** (CLUSTER-062). While the
+  object exists, the fact can be rebuilt from it. When the object is lost **and** the status is lost too, such as
+  when the `Cluster` object is restored from a backup that does not hold the status, or when someone who may write
+  the status subresource removes the field, the operator takes the object for one that was never created and creates
+  a new one: an etcd cluster with empty data, or a control plane with new authorities that no node and no kubeconfig
+  matches. The status is not lost by `kubectl apply`, `kubectl replace`, or `kubectl edit` of the `Cluster` object.
+- While the `ControlPlane` object of a cluster is lost, a `ControlPlane` object that a user created and that names
+  the `Etcd` object of the cluster gets an API server on its data, as CP-023 says of the next one in line. While the
+  `Etcd` object is lost, an `Etcd` object that someone creates under its name is used by the control plane that
+  still exists, as CP-020 and CP-024 say. Neither is prevented.
+- Removing the owner reference from a child makes it an object that is not owned: a name conflict, and for an `Etcd`
+  or a `ControlPlane` object a loss.
+
+**Function**
+
+- `Ready` follows the conditions of the children, so it says no more than they do. The condition `Ready` of an
+  `Etcd` object stays `True` while its members are replaced, so `Ready` of the `Cluster` object does not show that a
+  change of `spec.etcd` has finished.
+- For up to a minute after a change of a `Cluster` object, `Ready` may still have the value from before. Compare its
+  `observedGeneration` with `metadata.generation`.
+- A cluster without a node is not `Ready` (the reason `NoNodes`), also when its `Cluster` object declares no node
+  pool on purpose. `Available` says whether its API server answers.
+- A pool that is deleted directly, or renamed in `spec.nodePools`, loses all of its nodes after a drain, and new
+  nodes are created only afterwards (CLUSTER-034, CLUSTER-060).
+- The `Etcd` kind has a scale subresource. `kubectl scale` of the `Etcd` object of a cluster is a direct change and
+  is put back (CLUSTER-040).
+- Two `Cluster` objects in one namespace can have the same expected name, such as the pool `b-c` of the cluster `a`
+  and the pool `c` of the cluster `a-b`. The second one to come gets a name conflict. The same holds for the objects
+  that the layers name after their own names.
+- The `Cluster` object has no setting for `imagePersistentVolumeClaimRef` of `Etcd`, and nothing that the layers
+  cannot set either: the size of the virtual machines, labels and taints of nodes, the settings of the components.
+- A direct change of a child lasts until the operator sees it, which is less than a minute, and may be acted on by
+  the layer meanwhile: a changed `spec.bootImage` of a `NodePool` object may start a replacement that the operator
+  then turns back.
+
+**Security**
+
+- Whoever may create a `Cluster` object in a namespace gets virtual machines, Secrets with the keys of authorities,
+  and an administrator's kubeconfig there through the operator. Everyone who may read Secrets in the namespace may
+  read all of them, as the specifications of the layers say.
+
+## Differences from the current behavior
+
+The `Cluster` kind does not exist in the code. No requirement of this specification is met. The
+[plan](plan.md#order-of-work) gives the order in which issues #650 to #653, #677, and #654 implement them.
+
+## Open questions
+
+None. The decisions of the owner and the decisions that were taken while drafting are listed in the
+[plan](plan.md#decisions), so that they can be overruled.
