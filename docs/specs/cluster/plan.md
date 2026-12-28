@@ -113,10 +113,11 @@ what was chosen, what it costs, and what else was possible.
     does not repeat the child's message (CLUSTER-073).** #652 asks for both "the reason and the message of that
     layer" and "no message contains an error text that changes from one attempt to the next". The two do not go
     together: the message of `Available` of a `ControlPlane` object contains the text of the error of the request
-    (`controllers/controlplane/status.go`), and no specification of a layer promises a stable message for the
-    conditions that are summed up here (ETCD-115 does, for members only). A copy would change with every attempt and
-    be written each time. The cost: one more `kubectl describe`, of the object that the message names. The other
-    way: copy the message, and accept the writes, or first make the messages of the layers stable.
+    (`controllers/controlplane/status.go`), and of the conditions that are summed up here only `Ready` of an `Etcd`
+    object has a message that is promised to stay the same (ETCD-041, since 2026-12-28). A copy of the others could
+    change with every attempt and be written each time. The cost: one more `kubectl describe`, of the object that
+    the message names. The other way: copy the message, and accept the writes, or first make the messages of the
+    layers stable.
 17. **Where the `Cluster` object does not set an optional field, the operator removes it from the child
     (CLUSTER-021, CLUSTER-040).** D4 says that the fields which the operator writes are put back "with server-side
     apply". Server-side apply alone does not remove a field that another manager set: a user could add
