@@ -27,6 +27,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -43,7 +45,8 @@ import (
 // These tests claim the requirements of docs/specs/etcd/spec.md on how a member joins its cluster (ETCD-150 to
 // ETCD-152): the first member starts a new cluster, and every later member is added as a learner before its etcd
 // starts, and promoted afterwards. A learner whose etcd never started is taken out of the member list when its
-// member is removed (ETCD-153).
+// member is removed (ETCD-153). A first member that is set up while another member is set up joins its cluster as
+// well (ETCD-155).
 
 // setupOf returns the configuration of the last setup script that the operator ran for a member.
 func setupOf(ctx context.Context, namespace, member string) *harness.MemberConfig {
@@ -259,6 +262,61 @@ var _ = Describe("Joining an etcd cluster", func() {
 		m.Set(func(m *harness.MemberModel) { m.SetupFails = false })
 		harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
+		Expect(m.RecordedViolations()).To(BeEmpty())
+	})
+
+	It("[ETCD-155] [ETCD-151] adds a first member that is created while another member is set up as a learner, "+
+		"which joins the cluster of that member", func() {
+		e, m := harness.NewEtcdWithModel(ctx, namespace)
+		m.Set(func(m *harness.MemberModel) { m.NoChangeWhileLearner = true })
+		m.Drive(harness.AnyMember, harness.SettledWithoutFirstMember(ctx, m, e, 1, "3.5.1"))
+		members := m.Members()
+		Expect(members).To(HaveLen(1))
+		setUp := members[0]
+		existing, err := harness.GetNodeOf(ctx, namespace, setUp)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(existing.Status.IsProvisioned()).To(BeTrue())
+
+		By("creating the EtcdNode of a first member next to the member that is set up")
+		// The operator creates such an EtcdNode when the specification changes at the moment in which the cluster
+		// becomes ready for the first time, or after an upgrade. The test creates it itself, with the specification
+		// and the labels of the member that is set up, and without an owner, so that no EtcdNodeSet counts it.
+		marked := &kubernetesimalv1alpha1.EtcdNode{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      e.Name + "-marked",
+				Labels:    existing.Labels,
+			},
+			Spec: *existing.Spec.DeepCopy(),
+		}
+		marked.Spec.AsFirstNode = true
+		Expect(harness.K8sClient.Create(ctx, marked)).To(Succeed())
+
+		m.Drive(harness.AnyMember, func() error {
+			if len(m.SetupsOf(marked.Name)) == 0 || !m.Started(marked.Name) {
+				return fmt.Errorf("%s has not been set up", marked.Name)
+			}
+			return nil
+		})
+		config := setupOf(ctx, namespace, marked.Name)
+		Expect(config.InitialClusterState).To(Equal("existing"),
+			"the first member started a new cluster while %s was set up", setUp)
+		Expect(m.Added()).To(ContainElement(marked.Name), "the first member was not added as a learner")
+		Expect(strings.Split(config.InitialCluster, ",")).To(ConsistOf(
+			marked.Name+"="+config.InitialAdvertisePeerURLs,
+			setUp+"="+m.PeerURLOf(setUp),
+		))
+
+		By("promoting it, as every member that joins")
+		m.Drive(harness.AnyMember, func() error {
+			if !slices.Contains(m.Promoted(), marked.Name) {
+				return fmt.Errorf("%s has not been promoted", marked.Name)
+			}
+			return nil
+		})
+		Expect(m.Members()).To(ConsistOf(setUp, marked.Name))
+		Expect(m.Learners()).To(BeEmpty())
+		Expect(m.SecondClusters()).To(BeEmpty())
 		Expect(m.RecordedViolations()).To(BeEmpty())
 	})
 })

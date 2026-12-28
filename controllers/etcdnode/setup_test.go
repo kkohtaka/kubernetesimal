@@ -466,7 +466,7 @@ func TestProvisioningSetsUpNoMemberOfAVersionWithoutAPinnedChecksum(t *testing.T
 			c := removalClient(t, objects, "", "", false)
 			runner := &stdinRunner{}
 
-			err := provisionEtcdMember(context.Background(), c, runner, nil, node, spec, status, testMemberTLS())
+			err := provisionEtcdMember(context.Background(), c, c, runner, nil, node, spec, status, testMemberTLS())
 			if err == nil || !strings.Contains(err.Error(), "3.4.20") {
 				t.Errorf("got the error %v, want one that names the version", err)
 			}
