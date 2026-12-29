@@ -945,9 +945,9 @@ rely on them staying this way.
 ## Differences from the current behavior
 
 The `Cluster` kind and its controller are in the code: issues #650 to #653 implemented CLUSTER-001 to CLUSTER-103
-and CLUSTER-120 to CLUSTER-122, and issue #677 CLUSTER-110 to CLUSTER-114, and tests claim each of them. The
-end-to-end test `TestCluster` of issue #654 does not exist yet. The [plan](plan.md#order-of-work) gives the order of
-the steps that are left.
+and CLUSTER-120 to CLUSTER-122, and issue #677 CLUSTER-110 to CLUSTER-114, and tests claim each of them. Issue #654
+added the end-to-end test `TestCluster`, which applies the sample. The [plan](plan.md#order-of-work) gives the order
+of the steps that are left.
 
 The row of CLUSTER-021 for `spec.imagePersistentVolumeClaimRef` of the `Etcd` object, which said that the field is
 always absent, was removed on 2026-12-29 for issue #769, when the field was removed from the `Etcd` kind (see the
