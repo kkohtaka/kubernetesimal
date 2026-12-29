@@ -383,7 +383,7 @@ func addLearner(
 	}
 	members, err := etcd.MemberList(ctx, address, tlsConfig)
 	if err != nil {
-		return "", false, newClusterUnreachableError(err)
+		return "", false, newClusterUnreachableError(actionAdd, err)
 	}
 	entry := findMember(members, status.MemberID, name, peerURL)
 	if entry == nil {
@@ -392,7 +392,7 @@ func addLearner(
 			if etcdclient.IsRefusedForNow(err) {
 				return "", false, newRefusedForNowError(err)
 			}
-			return "", false, newClusterUnreachableError(err)
+			return "", false, newClusterUnreachableError(actionAdd, err)
 		}
 		logger.Info("An etcd member was added to its cluster as a learner.", "member", name, "peerURL", peerURL)
 		entry = findByPeerURL(members, peerURL)
@@ -405,7 +405,7 @@ func addLearner(
 			if etcdclient.IsRefusedForNow(err) {
 				return "", false, newRefusedForNowError(err)
 			}
-			return "", false, newClusterUnreachableError(err)
+			return "", false, newClusterUnreachableError(actionChangePeerURL, err)
 		}
 		logger.Info("The peer URL of an etcd member that has not started was changed to its new address.",
 			"member", name, "peerURL", peerURL)
@@ -449,7 +449,7 @@ func promoteLearner(
 	}
 	members, err := etcd.MemberList(ctx, address, tlsConfig)
 	if err != nil {
-		return newClusterUnreachableError(err)
+		return newClusterUnreachableError(actionPromote, err)
 	}
 	member := findByPeerURL(members, peerURL)
 	if member == nil {
@@ -462,7 +462,7 @@ func promoteLearner(
 		if etcdclient.IsRefusedForNow(err) {
 			return newRefusedForNowError(err)
 		}
-		return newClusterUnreachableError(err)
+		return newClusterUnreachableError(actionPromote, err)
 	}
 	log.FromContext(ctx).Info("An etcd learner was promoted to a voting member.", "member", member.Name)
 	return nil
@@ -559,10 +559,20 @@ func isAPIError(err error) bool {
 // errMemberIsLearner says that a member that answers a health check is a learner, which is not ready.
 var errMemberIsLearner = stderrors.New("the etcd member is a learner, not a voting member")
 
-// newClusterUnreachableError turns a failure to remove a member through the cluster into an error that is tried
-// again.
-func newClusterUnreachableError(err error) *errors.RequeueError {
-	return errors.NewRequeueError("waiting for the etcd cluster to remove the member").
+// What the operator asks of the etcd cluster through the cluster Service, in the words of the message of an error
+// that newClusterUnreachableError returns.
+const (
+	actionAdd           = "add the member"
+	actionPromote       = "promote the member"
+	actionChangePeerURL = "change the peer URL of the member"
+	actionRemove        = "remove the member"
+	actionAnswer        = "answer"
+)
+
+// newClusterUnreachableError turns a failure of the etcd cluster to answer, while the operator asks it for an action,
+// into an error that is tried again and whose message says what the operator was doing.
+func newClusterUnreachableError(action string, err error) *errors.RequeueError {
+	return errors.NewRequeueError("waiting for the etcd cluster to " + action).
 		Wrap(err).
 		WithDelay(5 * time.Second)
 }
@@ -668,7 +678,7 @@ func removeEtcdMember(
 
 	members, err := etcd.MemberList(ctx, address, tlsConfig)
 	if err != nil {
-		return newClusterUnreachableError(err)
+		return newClusterUnreachableError(actionRemove, err)
 	}
 	// A member is named after its peer Service in the member list (ETCD-140), as the members that an earlier version
 	// set up were named, so both are found by that name (ETCD-163).
@@ -688,7 +698,7 @@ func removeEtcdMember(
 			if etcdclient.IsRefusedForNow(err) {
 				return newRefusedForNowError(err)
 			}
-			return newClusterUnreachableError(err)
+			return newClusterUnreachableError(actionRemove, err)
 		}
 		logger.Info("An etcd member was removed from its cluster.", "member", name)
 		return nil
@@ -745,7 +755,7 @@ func removeMemberNotSetUp(
 	}
 	members, err := etcd.MemberList(ctx, cluster, tlsConfig)
 	if err != nil {
-		return newClusterUnreachableError(err)
+		return newClusterUnreachableError(actionRemove, err)
 	}
 	name := newPeerServiceName(obj)
 	for _, member := range members {
@@ -767,7 +777,7 @@ func removeMemberNotSetUp(
 		if etcdclient.IsRefusedForNow(err) {
 			return newRefusedForNowError(err)
 		}
-		return newClusterUnreachableError(err)
+		return newClusterUnreachableError(actionRemove, err)
 	}
 	logger.Info("A learner whose etcd had not started was removed from its cluster.", "peerURL", peerURL)
 	return nil

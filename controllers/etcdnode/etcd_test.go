@@ -189,6 +189,28 @@ type fakeCluster struct {
 	leaderErr error
 	moveErr   error
 	moved     []uint64
+
+	addErr     error
+	updateErr  error
+	promoteErr error
+}
+
+func (c *fakeCluster) MemberAddAsLearner(
+	_ context.Context, _ string, _ *tls.Config, peerURLs []string,
+) ([]etcdclient.Member, error) {
+	if c.addErr != nil {
+		return nil, c.addErr
+	}
+	c.members = append(c.members, etcdclient.Member{ID: 9, PeerURLs: peerURLs, IsLearner: true})
+	return c.members, nil
+}
+
+func (c *fakeCluster) MemberUpdate(_ context.Context, _ string, _ *tls.Config, _ uint64, _ []string) error {
+	return c.updateErr
+}
+
+func (c *fakeCluster) MemberPromote(_ context.Context, _ string, _ *tls.Config, _ uint64) error {
+	return c.promoteErr
 }
 
 func (c *fakeCluster) MemberList(context.Context, string, *tls.Config) ([]etcdclient.Member, error) {
@@ -499,4 +521,93 @@ func TestSSHUsesThePortOfTheService(t *testing.T) {
 			t.Errorf("ran commands at %v, want %v", runner.addresses, want)
 		}
 	})
+}
+
+// The message of an etcd cluster that does not answer says what the operator was asking of it, so that a member that
+// cannot join is not said to be removed (issue #705).
+func TestAClusterThatDoesNotAnswerIsWaitedForWithWhatTheOperatorWasDoing(t *testing.T) {
+	const peerURL = "https://10.244.0.9:2380"
+	timeout := stderrors.New("timeout")
+	for _, tc := range []struct {
+		name    string
+		cluster *fakeCluster
+		run     func(context.Context, client.Client, *fakeCluster) error
+		want    string
+	}{
+		{
+			name:    "adding a member, when the cluster does not list its members",
+			cluster: &fakeCluster{members: []etcdclient.Member{{ID: 7, Name: "other"}}, listErr: timeout},
+			want:    "waiting for the etcd cluster to add the member: timeout",
+		},
+		{
+			name:    "adding a member, when the cluster does not add it",
+			cluster: &fakeCluster{members: []etcdclient.Member{{ID: 7, Name: "other"}}, addErr: timeout},
+			want:    "waiting for the etcd cluster to add the member: timeout",
+		},
+		{
+			name: "changing the peer URL of a member",
+			cluster: &fakeCluster{
+				members: []etcdclient.Member{
+					{ID: 7, Name: "other"},
+					{ID: 9, Name: "node", PeerURLs: []string{"https://10.244.0.8:2380"}},
+				},
+				updateErr: timeout,
+			},
+			want: "waiting for the etcd cluster to change the peer URL of the member: timeout",
+		},
+		{
+			name:    "promoting a learner, when the cluster does not list its members",
+			cluster: &fakeCluster{listErr: timeout},
+			run:     promote(peerURL),
+			want:    "waiting for the etcd cluster to promote the member: timeout",
+		},
+		{
+			name: "promoting a learner, when the cluster does not promote it",
+			cluster: &fakeCluster{
+				members:    []etcdclient.Member{{ID: 9, PeerURLs: []string{peerURL}, IsLearner: true}},
+				promoteErr: timeout,
+			},
+			run:  promote(peerURL),
+			want: "waiting for the etcd cluster to promote the member: timeout",
+		},
+		{
+			name:    "asking whether a member that comes back has started",
+			cluster: &fakeCluster{listErr: timeout},
+			run: func(ctx context.Context, c client.Client, cluster *fakeCluster) error {
+				node, spec, _ := removalNode()
+				status := &kubernetesimalv1alpha1.EtcdNodeStatus{
+					DataDiskRef: &corev1.LocalObjectReference{Name: "data-node"},
+				}
+				_, err := memberStarted(ctx, c, cluster, node, spec, status)
+				return err
+			},
+			want: "waiting for the etcd cluster to answer: timeout",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := removalClient(t, removalObjects(t), "", "", false)
+			run := tc.run
+			if run == nil {
+				run = func(ctx context.Context, c client.Client, cluster *fakeCluster) error {
+					node, spec, _ := removalNode()
+					_, _, err := addLearner(ctx, c, cluster, node, spec, &kubernetesimalv1alpha1.EtcdNodeStatus{},
+						"node", peerURL)
+					return err
+				}
+			}
+			err := run(context.Background(), c, tc.cluster)
+			checkError(t, err, tc.want, true)
+			if err != nil && err.Error() != tc.want {
+				t.Errorf("got the error %q, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// promote returns a run of promoteLearner for the member of removalNode with a peer URL.
+func promote(peerURL string) func(context.Context, client.Client, *fakeCluster) error {
+	return func(ctx context.Context, c client.Client, cluster *fakeCluster) error {
+		node, spec, _ := removalNode()
+		return promoteLearner(ctx, c, cluster, node, spec, peerURL)
+	}
 }

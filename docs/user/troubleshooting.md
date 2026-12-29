@@ -481,7 +481,7 @@ This helps only while most members are still ready. When the only member, or mos
 the cluster has lost its quorum and its data, and the operator cannot bring it back: it makes no backup. Setting
 `spec.dataDisk` then does not finish. `Ready` of the `Etcd` object stays `False`. The new member cannot join, so its
 `EtcdNode` has `Provisioned` `False` with the reason `ProvisioningFailed`, and a message that begins with
-`waiting for the etcd cluster to remove the member` and says which call to etcd failed. The old members are not
+`waiting for the etcd cluster to add the member` and says which call to etcd failed. The old members are not
 removed, because no member is ready. What is left is to create a new `Etcd` object. A control plane cannot be moved to
 another etcd cluster, and the objects of its workload cluster are lost with the data. So delete its `NodePool` objects
 and the `ControlPlane` object, and create them again, naming the new `Etcd` object. The old `Etcd` object can be

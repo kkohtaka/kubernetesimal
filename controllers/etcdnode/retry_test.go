@@ -83,7 +83,7 @@ func TestASetupThatFailedIsTriedAgainWithinFiveMinutes(t *testing.T) {
 			for name, err := range map[string]error{
 				"a machine that does not answer":       newUnreachableError(cause),
 				"a refusal of etcd":                    newRefusedForNowError(cause),
-				"an etcd cluster that does not answer": newClusterUnreachableError(cause),
+				"an etcd cluster that does not answer": newClusterUnreachableError(actionAdd, cause),
 			} {
 				if !controllererrors.ShouldRequeue(err) {
 					t.Errorf("%s is not waited for with a delay of its own", name)
