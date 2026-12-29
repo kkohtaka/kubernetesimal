@@ -19,7 +19,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | In progress |
-| [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
+| [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
 
@@ -115,7 +115,8 @@ Done:
 - TLS certificates and SSH host keys verified: the operator accepts only members whose certificates its authority
   signed (ETCD-016 to ETCD-019), and only the host keys it generated for them (ETCD-090 to ETCD-094).
 - The client certificates and the certificates of members rotate before they expire, without a restart of etcd
-  (ETCD-190 to ETCD-198, and CP-024 for the API server). The certificate authority does not rotate yet; that is M6.
+  (ETCD-190 to ETCD-198, and CP-024 for the API server). The certificate authority does not rotate yet; that is
+  [#724](https://github.com/kkohtaka/kubernetesimal/issues/724), which is not part of M6.
 - etcd data on persistent disks with `spec.dataDisk`: a member whose virtual machine is gone comes back with its data
   (ETCD-170 to ETCD-181).
 - Status with the standard `metav1.Condition` type (ETCD-112).
@@ -274,21 +275,107 @@ All hold:
 
 ## M6. Day-2 operations
 
-**Goal:** Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to
-`v1beta1`.
+**Goal:** The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is
+promoted to `v1beta1`.
+
+M6 starts from the breakdown of [#716](https://github.com/kkohtaka/kubernetesimal/issues/716), whose decisions D1 to
+D4 and D7 the owner made on 2026-12-29. A milestone is one new thing that users can do and one end-to-end test, and M6
+is five of those, so it is split into the parts M6a to M6e (D1). The parts are worked on in this order, and each ends
+when its exit criterion holds. M7 and M8 keep their numbers.
+
+| Part | What a user can do |
+|---|---|
+| [M6a](#m6a-the-in-place-upgrade-of-the-operator) | Upgrade kubernetesimal to the next release in place. |
+| [M6b](#m6b-the-etcd-minor-version) | Update the etcd minor version of a cluster. |
+| [M6c](#m6c-the-kubernetes-minor-version) | Upgrade the Kubernetes version of a cluster by one minor version. |
+| [M6d](#m6d-backup-and-restore) | Back up the etcd of a cluster, and restore the cluster from a backup. |
+| [M6e](#m6e-v1beta1) | Use the API at `v1beta1`, with the objects of `v1alpha1` kept. |
+
+A cluster never has to be created again to move to a newer version of anything that kubernetesimal manages: the
+operator (M6a), etcd (M6b), and Kubernetes (M6c) are each upgraded in place
+([#543](https://github.com/kkohtaka/kubernetesimal/issues/543)).
+
+Three decisions of the breakdown are still open, and the owner is asked after the experiments: where the end-to-end
+tests of M6 run (D5), where backups go and how a cluster is restored (D6), and how `v1alpha1` is converted to `v1beta1`
+(D8).
+
+### M6a. The in-place upgrade of the operator
+
+- Upgrades of the operator are guaranteed from the release that closes M5
+  ([#662](https://github.com/kkohtaka/kubernetesimal/issues/662)) to the next minor release only, one at a time. No
+  release is skipped (D2). After that release, a change of `v1alpha1` is compatible or waits for `v1beta1`.
+- An upgrade of the operator never creates a virtual machine again. The Pods of the control plane may roll. The
+  add-ons (kube-proxy, CoreDNS, Cilium, the tunnel) may be replaced one node at a time, also when only their
+  configuration changed (D3, [#690](https://github.com/kkohtaka/kubernetesimal/issues/690)).
+- A decision record and a specification of upgrades, `docs/specs/upgrade`, come first.
+
+**Exit criterion:** The previous release is installed, a cluster is created, the operator is upgraded to the current
+build, and the cluster is neither stopped nor created again.
+
+**End-to-end test:** `TestOperatorUpgrade` ([#731](https://github.com/kkohtaka/kubernetesimal/issues/731)) applies the
+`install.yaml` of the previous release, creates a `Cluster` from its sample, and applies the manifests of the current
+build. `kubectl` succeeds throughout; no VirtualMachineInstance has a new UID, and the `EtcdNode`, `WorkerNode`, and
+`Node` objects are the same; no Pod of the workload restarts; the `Cluster` is `Ready` again; and a change of
+`spec.replicas` afterwards is carried out.
+
+### M6b. The etcd minor version
+
+- A change of `spec.version` of an `Etcd` already replaces every member, one at a time (ETCD-060). What is missing is
+  the experiment across a minor version, the rejection of downgrades and of skipped versions, and the end-to-end test.
+
+**Exit criterion:** etcd is updated by one minor version without losing data, and conformance still passes.
+
+**End-to-end test:** `TestEtcdMinorUpgrade` ([#736](https://github.com/kkohtaka/kubernetesimal/issues/736)) creates a
+`Cluster` on etcd 3.6 with a key and objects, and changes `spec.etcd.version` to 3.7. Every member is new and runs the
+new version, the data is there, and no request to the API server failed. Then the smoke subset of the conformance
+tests runs.
+
+### M6c. The Kubernetes minor version
 
 - Upgrades of the Kubernetes version, in the order the components require: the control plane, then the node image
   of the new version, which replaces the nodes as in M4 (ADR 0009).
 - A table of the image versions that each release of the operator was tested with.
+
+**Exit criterion:** A cluster is upgraded by one minor version without losing workloads, and conformance still passes.
+
+**End-to-end test:** `TestClusterUpgrade` ([#743](https://github.com/kkohtaka/kubernetesimal/issues/743)) creates a
+`Cluster` at v1.36 with two nodes and a Deployment with a PodDisruptionBudget, and changes the version and the node
+image to v1.37.0 (D4). The control plane is upgraded first, then the nodes one at a time; the Deployment stays within
+its budget; and every `Node` reports v1.37.0. Then the smoke subset of the conformance tests runs. The full suite runs
+once by hand on an upgraded cluster ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)). When the project
+moves to Kubernetes 1.38, the test becomes v1.37 to v1.38.
+
+### M6d. Backup and restore
+
 - Backup and restore of etcd.
-- Rotation of the certificates of the control plane.
+
+**Exit criterion:** A cluster is restored from a backup.
+
+**End-to-end test:** `TestClusterRestore` ([#750](https://github.com/kkohtaka/kubernetesimal/issues/750)) creates
+objects, takes a backup, creates more objects, destroys the data of every member, and restores the cluster. The
+objects from before the backup are there and the later ones are not; the nodes are `Ready` again; and the API server
+serves no state from before the restore.
+
+### M6e. `v1beta1`
+
 - Promotion of the API from `v1alpha1` to `v1beta1`, with conversion.
 
-**Exit criteria:**
+**Exit criterion:** The API is promoted from `v1alpha1` to `v1beta1`, with conversion.
 
-- An end-to-end test upgrades a cluster by one minor version without losing workloads, and conformance still passes
-  after the upgrade.
-- A cluster is restored from a backup in an end-to-end test.
+**End-to-end test:** `TestOperatorUpgrade`, from the last release with `v1alpha1` alone to the build with `v1beta1`:
+the objects are read at `v1beta1`, a manifest of `v1alpha1` still applies, and the stored versions of the definitions
+end as `v1beta1` alone.
+
+### Not part of M6
+
+- The rotation of the certificate authorities and of the certificates of the components of a control plane leaves M6
+  and goes to a milestone before M8 (D7, [#724](https://github.com/kkohtaka/kubernetesimal/issues/724)). It waits for
+  the decision on where the keys of a cluster live once the cluster hosts itself
+  ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403), stage 2).
+
+Not part of an exit criterion: the repair of an etcd member that lost its data
+([#600](https://github.com/kkohtaka/kubernetesimal/issues/600)), an optional task after M6d, and the report of a
+certificate replacement that keeps failing ([#723](https://github.com/kkohtaka/kubernetesimal/issues/723)).
 
 ## M7. Manage an existing cluster
 
