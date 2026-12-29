@@ -205,6 +205,7 @@ func clusterCreateCases() []clusterCreateCase {
 		{"a version of etcd that is not supported", "c", clusterSpecWithChanges([]any{"etcd", "version"}, "3.8.0"),
 			false},
 		{"a version of etcd with a v", "c", clusterSpecWithChanges([]any{"etcd", "version"}, "v3.7.5"), false},
+		{"no version of etcd (CLUSTER-004, ETCD-199)", "c", clusterSpecWithout([]any{"etcd", "version"}), false},
 		{"zero members of etcd", "c", clusterSpecWithChanges([]any{"etcd", "replicas"}, int64(0)), false},
 		{"zero replicas of the control plane", "c",
 			clusterSpecWithChanges([]any{"controlPlane", "replicas"}, int64(0)), false},
@@ -287,8 +288,6 @@ func clusterOnlyCases() []clusterCreateCase {
 		names[i] = fmt.Sprintf("p%d", i)
 	}
 	return []clusterCreateCase{
-		{"no version of etcd, which an Etcd object defaults (CLUSTER-004)", "c",
-			clusterSpecWithout([]any{"etcd", "version"}), false},
 		{"a pool with a name that begins with a hyphen, which makes a valid name of a NodePool object (CLUSTER-009)",
 			"c", clusterSpecWithChanges([]any{"nodePools", 0, "name"}, "-workers"), false},
 		{"33 pools (CLUSTER-008)", "c", clusterSpecWithChanges([]any{"nodePools"}, nodePools(names...)), false},

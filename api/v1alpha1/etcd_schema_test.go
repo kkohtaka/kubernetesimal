@@ -35,7 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// These tests claim ETCD-001 to ETCD-009 of docs/specs/etcd/spec.md. Every one of them also claims ETCD-006, which
+// These tests claim ETCD-002 to ETCD-009 and ETCD-199 of docs/specs/etcd/spec.md. Every one of them also claims ETCD-006, which
 // says that the others hold while the operator is not running: in this suite it never runs.
 //
 // The objects are built as unstructured data, so that a test decides which fields the request contains. The Go type
@@ -122,14 +122,9 @@ func expectRejectedOnCreateAndUpdate(spec map[string]any, field string) {
 }
 
 var _ = Describe("An Etcd object, while the operator is not running", func() {
-	It("[ETCD-001] [ETCD-006] gets the version 3.5.1 when it is created without one", func() {
-		object := newEtcdObject(with("version", nil))
-		Expect(k8sClient.Create(ctx, object)).To(Succeed())
-
-		var stored Etcd
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(object), &stored)).To(Succeed())
-		Expect(stored.Spec.Version).NotTo(BeNil())
-		Expect(*stored.Spec.Version).To(Equal("3.5.1"))
+	It("[ETCD-199] [ETCD-006] is rejected without a version, on create and on an update that removes it, with an "+
+		"error that says that spec.version is required", func() {
+		expectRejectedOnCreateAndUpdate(with("version", nil), "spec.version: Required value")
 	})
 
 	It("[ETCD-002] [ETCD-006] gets one replica when it is created without a number of replicas", func() {
@@ -142,7 +137,7 @@ var _ = Describe("An Etcd object, while the operator is not running", func() {
 		Expect(*stored.Spec.Replicas).To(Equal(int32(1)))
 	})
 
-	It("[ETCD-001] [ETCD-002] [ETCD-006] keeps a version and a number of replicas that it is created with", func() {
+	It("[ETCD-002] [ETCD-006] keeps a version and a number of replicas that it is created with", func() {
 		object := newEtcdObject(validSpec())
 		Expect(k8sClient.Create(ctx, object)).To(Succeed())
 
