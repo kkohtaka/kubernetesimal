@@ -41,8 +41,7 @@ is the cluster that a `Cluster` object describes.
 - **Adopting existing objects.** An `Etcd`, `ControlPlane`, or `NodePool` object that exists is never taken over by a
   `Cluster` object (CLUSTER-100).
 - **Settings that the layers lack.** A `Cluster` object has no setting that an `Etcd`, a `ControlPlane`, or a
-  `NodePool` object does not have. It has fewer: an etcd cluster of a `Cluster` object boots from `bootImage` only,
-  not from `imagePersistentVolumeClaimRef`.
+  `NodePool` object does not have.
 - **A pause, autoscaling, and a scale subresource.** The kind has none.
 - **A copy of the kubeconfig.** The administrator's kubeconfig is the Secret `<cluster>-kubeconfig` of the
   `ControlPlane` object (CP-052). The `Cluster` object makes no other.
@@ -183,7 +182,6 @@ runs and the API server of the management cluster accepts its writes.
   | `Etcd` | `spec.bootImage` | `spec.etcd.bootImage` |
   | `Etcd` | `spec.dataDisk` | `spec.etcd.dataDisk`, or absent |
   | `Etcd` | `spec.loginPasswordSecretKeySelector` | `spec.etcd.loginPasswordSecretKeySelector`, or absent |
-  | `Etcd` | `spec.imagePersistentVolumeClaimRef` | Always absent |
   | `ControlPlane` | `spec.version` | `spec.version` |
   | `ControlPlane` | `spec.replicas` | `spec.controlPlane.replicas` |
   | `ControlPlane` | `spec.etcdRef.name` | `<cluster>` |
@@ -543,8 +541,7 @@ rely on them staying this way.
 - Two `Cluster` objects in one namespace can have the same expected name, such as the pool `b-c` of the cluster `a`
   and the pool `c` of the cluster `a-b`. The second one to come gets a name conflict. The same holds for the objects
   that the layers name after their own names.
-- The `Cluster` object has no setting for `imagePersistentVolumeClaimRef` of `Etcd`, and nothing that the layers
-  cannot set either: the size of the virtual machines, labels and taints of nodes, the settings of the components.
+- The `Cluster` object has nothing that the layers cannot set either: the size of the virtual machines, labels and taints of nodes, the settings of the components.
 - A direct change of a child lasts until the operator sees it, which is less than a minute, and may be acted on by
   the layer meanwhile: a changed `spec.bootImage` of a `NodePool` object may start a replacement that the operator
   then turns back.
@@ -559,6 +556,10 @@ rely on them staying this way.
 
 The `Cluster` kind does not exist in the code. No requirement of this specification is met. The
 [plan](plan.md#order-of-work) gives the order in which issues #650 to #653, #677, and #654 implement them.
+
+The row of CLUSTER-021 for `spec.imagePersistentVolumeClaimRef` of the `Etcd` object, which said that the field is
+always absent, was removed on 2026-12-29 for issue #769, when the field was removed from the `Etcd` kind (see the
+[specification of etcd clusters](../etcd/spec.md)). The `Cluster` object never set it.
 
 ## Open questions
 

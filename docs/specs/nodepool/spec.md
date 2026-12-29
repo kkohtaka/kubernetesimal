@@ -35,9 +35,8 @@ is the cluster that the nodes of a node pool join.
 - **The network plugin.** The user installs it in the workload cluster (#495 D8). Until a network plugin runs there,
   nodes join but do not become ready, see [Known limitations](#known-limitations). kube-proxy, cluster DNS, and the
   tunnel are the control plane's ([specification of control planes](../controlplane/spec.md)).
-- **The `Etcd` object.** It keeps `spec.imagePersistentVolumeClaimRef` for now. That it gets the same boot image
-  field is decided here, and is specified by a revision of the [etcd specification](../etcd/spec.md). See
-  [The boot image of etcd members](#the-boot-image-of-etcd-members).
+- **The `Etcd` object.** That it gets the same boot image field is decided here, and is specified by a revision of
+  the [etcd specification](../etcd/spec.md). See [The boot image of etcd members](#the-boot-image-of-etcd-members).
 - **The reference node image.** The image that this repository builds, signs, and publishes, and its name, are the
   subject of [#477](https://github.com/kkohtaka/kubernetesimal/issues/477). This specification states the contract
   that the reference image and every other node image meet.
@@ -136,7 +135,8 @@ The issue that asked for this specification also asked whether `Etcd` gets the s
 on 2026-12-19 that it does, as a revision of the [etcd specification](../etcd/spec.md) in M2, together with the
 revision that replaces the user `fedora` with a user that the operator creates (ADR 0009,
 [#473](https://github.com/kkohtaka/kubernetesimal/issues/473)). That revision adds `spec.bootImage` of the same type
-to `Etcd`, next to `spec.imagePersistentVolumeClaimRef`, which is kept until the API is promoted to `v1beta1`. The base image that etcd members boot is a containerDisk of
+to `Etcd`, next to `spec.imagePersistentVolumeClaimRef`, which was to be kept until the API is promoted to `v1beta1`;
+the owner decided on 2026-12-29 to remove it before the release that closes M5 instead (issue #769). The base image that etcd members boot is a containerDisk of
 `quay.io/containerdisks` (ADR 0009), which the end-to-end tests and the sample today import into a
 PersistentVolumeClaim first. With a containerDisk as the boot source that step goes away. Doing it in M2, not here,
 keeps this specification free of changes to an implemented specification, and keeps the move of etcd members to the
