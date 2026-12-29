@@ -249,7 +249,7 @@ type clusterUpdateCase struct {
 func clusterUpdateCases() []clusterUpdateCase {
 	pvc := map[string]any{"persistentVolumeClaim": map[string]any{"name": "boot-image"}}
 	return []clusterUpdateCase{
-		{"changes the version of etcd to another supported one", []any{"etcd", "version"}, "3.6.18", true},
+		{"changes the version of etcd to another supported one", []any{"etcd", "version"}, "3.7.4", true},
 		{"changes the number of members of etcd", []any{"etcd", "replicas"}, int64(5), true},
 		{"removes the number of members of etcd", []any{"etcd", "replicas"}, nil, true},
 		{"changes the boot image of etcd", []any{"etcd", "bootImage"}, pvc, true},
