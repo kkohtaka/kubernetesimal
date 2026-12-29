@@ -1058,6 +1058,9 @@ operator came to watch the VirtualMachineInstances of the members. The rows of E
 removed on 2026-12-22, when the operator came to create the login user and to log in as the user that the user data
 of each member records.
 
+The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
+each of the three layers alone in the foreground in the environment of the end-to-end tests.
+
 ## Known limitations
 
 These are true of the operator, are not requirements, and are not changed by this specification. Nobody should rely
@@ -1141,6 +1144,17 @@ on them staying this way.
 - `status.replicas` repeats `spec.replicas` and says nothing about the members that exist.
 - `status.observedGeneration` is never set.
 - The Secret `peer-<name>` and the status fields that name it exist but are not used for anything.
+
+**Deleting**
+
+- **A deletion in the foreground is not supported.** When an `Etcd` object, or an object that owns it, is deleted
+  with `kubectl delete --cascade=foreground`, or with the propagation policy `Foreground` through the API, the
+  garbage collector of Kubernetes deletes the objects that the `Etcd` object owns without waiting for the operator.
+  The Secrets of ETCD-010 to ETCD-012, the Secret `peer-<name>`, the cluster Service, and its EndpointSlice go at
+  once, while the virtual machines of the members still run, and the references in the status name them until the
+  `Etcd` object is gone, against ETCD-072. In a test with one member on 2026-12-29, the `Etcd` object existed for
+  7 more seconds, its virtual machine and data disk were deleted afterwards, nothing was left behind, and the
+  operator logged no error. A plain `kubectl delete` is in the background and keeps the order.
 
 ## Open questions
 

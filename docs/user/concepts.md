@@ -306,6 +306,10 @@ Deleting works layer by layer too, and no layer deletes the one below it:
 - Deleting an `Etcd` object deletes its virtual machines, its Service, and its Secrets, and with them the data of the
   cluster. Nothing stops you from deleting an `Etcd` object that a control plane still uses.
 
+Delete these objects with a plain `kubectl delete`, which deletes in the background. A deletion in the foreground,
+with `--cascade=foreground`, is not supported: Kubernetes then deletes the Secrets and the Services of a layer at once,
+while its virtual machines or Pods still run, instead of in the order of the operator.
+
 ## Read more
 
 - The [API reference](api-reference.md) lists every field of the kinds, generated from the API. It describes the

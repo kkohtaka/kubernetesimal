@@ -920,6 +920,16 @@ should rely on them staying this way.
   tokens of the workload cluster, can neither resolve them nor fetch the keys there, so it cannot verify the tokens by
   OpenID Connect discovery. It can be given the keys from `/openid/v1/jwks` at the endpoint by hand.
 
+**Deleting**
+
+- **A deletion in the foreground is not supported.** When a `ControlPlane` object, or an object that owns it, is
+  deleted with `kubectl delete --cascade=foreground`, or with the propagation policy `Foreground` through the API, the
+  garbage collector of Kubernetes deletes the objects that the `ControlPlane` object owns without waiting for the
+  operator, against CP-091: all Secrets of the control plane go at once, and the Service while the replicas of the
+  API server still run. In a test with two replicas on 2026-12-29, the replicas of the API server kept running for
+  32 seconds without their Secrets, nothing was left behind, and the operator logged no error. A plain
+  `kubectl delete` is in the background and keeps the order.
+
 ## Differences from the current behavior
 
 None. The code meets every requirement above, and each of them is claimed by a test that passes.
@@ -956,6 +966,9 @@ that Services of the type `ExternalName` no longer work for them (decision 80 of
 the same day CP-160 was revised again, when the owner decided that kube-proxy goes back to its default of one second
 between two syncs, since the calls of the API server no longer wait for it (decision 83 of the plan). The same pull
 request implemented both.
+
+The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
+each of the three layers alone in the foreground in the environment of the end-to-end tests.
 
 ## Open questions
 
