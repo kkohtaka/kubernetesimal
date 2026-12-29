@@ -259,8 +259,10 @@ var _ = Describe("The status of a Cluster object", func() {
 		})
 		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(SatisfyAll(
 			HaveField("ControlPlaneEndpoint", BeNil()),
-			available(metav1.ConditionFalse, "ControlPlaneNotAvailable",
-				Equal("The ControlPlane object endpoint exists and is not owned by the Cluster object.")),
+			// The operator created this ControlPlane object, so without its controller reference it is lost
+			// (CLUSTER-061), and the row ControlPlaneLost comes before ControlPlaneNotAvailable (CLUSTER-071).
+			available(metav1.ConditionFalse, "ControlPlaneLost",
+				Equal("The ControlPlane object endpoint is lost: it exists and is not owned by the Cluster object.")),
 		))
 	})
 
