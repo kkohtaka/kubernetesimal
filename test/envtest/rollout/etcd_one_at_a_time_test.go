@@ -280,7 +280,10 @@ var _ = Describe("An etcd cluster that changes one member at a time", func() {
 			// The first member joins and never becomes ready.
 			Eventually(m.Members, harness.Timeout, harness.Interval).Should(HaveLen(1))
 			first := m.Members()[0]
-			Expect(harness.MemberVersion(ctx, namespace, first)).To(Equal("3.5.1"))
+			// The member can be in the list before the status of its EtcdNode names its peer Service: the operator
+			// can set up the machine in the pass that creates the Service, and writes the status at the end of it.
+			Eventually(func() (string, error) { return harness.MemberVersion(ctx, namespace, first) },
+				harness.Timeout, harness.Interval).Should(Equal("3.5.1"))
 			Consistently(harness.EtcdStatus(ctx, e), 3*time.Second, harness.Interval).
 				Should(HaveField("Phase", kubernetesimalv1alpha1.EtcdPhaseCreating))
 
