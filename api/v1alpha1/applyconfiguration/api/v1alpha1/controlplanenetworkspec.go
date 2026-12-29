@@ -25,6 +25,10 @@ SOFTWARE.
 
 package v1alpha1
 
+import (
+	apiv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+)
+
 // ControlPlaneNetworkSpecApplyConfiguration represents a declarative configuration of the ControlPlaneNetworkSpec type for use
 // with apply.
 //
@@ -37,6 +41,9 @@ type ControlPlaneNetworkSpecApplyConfiguration struct {
 	// their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
 	// be changed.
 	PodCIDR *string `json:"podCIDR,omitempty"`
+	// Plugin says which network plugin the operator installs in the workload cluster: Cilium, or None, for a plugin
+	// that the user installs. It cannot be changed.
+	Plugin *apiv1alpha1.NetworkPlugin `json:"plugin,omitempty"`
 }
 
 // ControlPlaneNetworkSpecApplyConfiguration constructs a declarative configuration of the ControlPlaneNetworkSpec type for use with
@@ -58,5 +65,13 @@ func (b *ControlPlaneNetworkSpecApplyConfiguration) WithServiceCIDR(value string
 // If called multiple times, the PodCIDR field is set to the value of the last call.
 func (b *ControlPlaneNetworkSpecApplyConfiguration) WithPodCIDR(value string) *ControlPlaneNetworkSpecApplyConfiguration {
 	b.PodCIDR = &value
+	return b
+}
+
+// WithPlugin sets the Plugin field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Plugin field is set to the value of the last call.
+func (b *ControlPlaneNetworkSpecApplyConfiguration) WithPlugin(value apiv1alpha1.NetworkPlugin) *ControlPlaneNetworkSpecApplyConfiguration {
+	b.Plugin = &value
 	return b
 }

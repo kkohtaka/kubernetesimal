@@ -43,6 +43,9 @@ const (
 	ControlPlaneReasonNoNodes = "NoNodes"
 	// ControlPlaneReasonKubeProxyNotReady is the reason while a node has no ready Pod of the DaemonSet kube-proxy.
 	ControlPlaneReasonKubeProxyNotReady = "KubeProxyNotReady"
+	// ControlPlaneReasonNetworkPluginNotReady is the reason while spec.network.plugin is Cilium and a node has no ready
+	// Pod of the DaemonSet cilium, or no Pod of the Deployment cilium-operator is ready.
+	ControlPlaneReasonNetworkPluginNotReady = "NetworkPluginNotReady"
 	// ControlPlaneReasonClusterDNSNotReady is the reason while no Pod of the Deployment coredns is ready.
 	ControlPlaneReasonClusterDNSNotReady = "ClusterDNSNotReady"
 	// ControlPlaneReasonAddonsReady is the reason of AddonsReady when it is True.

@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path"
+	"slices"
 
 	"go.opentelemetry.io/otel/trace"
 	appsv1 "k8s.io/api/apps/v1"
@@ -135,6 +136,9 @@ type addonParameters struct {
 	endpoint    kubernetesimalv1alpha1.APIEndpoint
 	serviceCIDR string
 	podCIDR     string
+	plugin      kubernetesimalv1alpha1.NetworkPlugin
+	// ciliumManifests replaces the embedded rendering of Cilium when it is not nil.
+	ciliumManifests []byte
 }
 
 // serviceAccountKubeconfig returns a kubeconfig that reaches the endpoint, accepts only a server whose certificate the
@@ -338,8 +342,9 @@ func coreDNSObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) {
 	}, nil
 }
 
-// addonObjects returns the add-on objects of kube-proxy and CoreDNS, each with the fields that the operator sets and
-// no other field, in the order in which they are written.
+// addonObjects returns the add-on objects of kube-proxy and CoreDNS, and those of Cilium when it is the network plugin,
+// each with the fields that the operator sets and no other field, in the order in which they are written (CP-203,
+// CP-204).
 func addonObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) {
 	kubeProxy, err := kubeProxyObjects(p)
 	if err != nil {
@@ -349,7 +354,14 @@ func addonObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(kubeProxy, coreDNS...), nil
+	if p.plugin != kubernetesimalv1alpha1.NetworkPluginCilium {
+		return append(kubeProxy, coreDNS...), nil
+	}
+	cilium, err := ciliumObjects(p.ciliumManifests)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(kubeProxy, coreDNS, cilium), nil
 }
 
 // managementAddressInRanges returns a message that names the first management address that spec.network.serviceCIDR or
@@ -388,11 +400,17 @@ func (r *Reconciler) writeAddonObjects(
 		return errors.New("spec.controlPlaneEndpoint has not been written")
 	}
 	objects, err := addonObjects(&addonParameters{
-		version:     spec.Version,
-		endpoint:    *spec.ControlPlaneEndpoint,
-		serviceCIDR: spec.Network.ServiceCIDR,
-		podCIDR:     spec.Network.PodCIDR,
+		version:         spec.Version,
+		endpoint:        *spec.ControlPlaneEndpoint,
+		serviceCIDR:     spec.Network.ServiceCIDR,
+		podCIDR:         spec.Network.PodCIDR,
+		plugin:          spec.Network.Plugin,
+		ciliumManifests: r.AddonSources.ciliumManifests(),
 	})
+	if err != nil {
+		return err
+	}
+	retired, err := parseRetiredAddons(r.AddonSources.retiredAddons())
 	if err != nil {
 		return err
 	}
@@ -405,7 +423,8 @@ func (r *Reconciler) writeAddonObjects(
 			return err
 		}
 	}
-	return nil
+	// The retired add-on objects go only once every add-on object of this release is written (CP-208).
+	return deleteRetiredAddonObjects(ctx, workload, retired, spec.Network.Plugin)
 }
 
 // workloadClient returns a client of the workload cluster of a control plane with the administrator's kubeconfig.

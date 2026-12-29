@@ -1266,16 +1266,11 @@ claimed by a test that passes.
 
 | Requirement | Current behavior |
 |---|---|
-| CP-200 to CP-202 | The `ControlPlane` kind has no `spec.network.plugin`. |
-| CP-203, CP-205 to CP-207, CP-209 | The operator installs no network plugin. The user installs one, and the tests install flannel `v0.29.0`. |
-| CP-204 | Holds, since the operator writes no object of a network plugin, but no test claims it. |
-| CP-208 | The operator deletes no add-on object that a release no longer writes. |
-| CP-180, CP-181 | `AddonsReady` has no reason `NetworkPluginNotReady`, and the message of `ClusterDNSNotReady` always says that a network plugin may be missing when no node is ready. |
-| CP-191 | Holds, and says nothing of the objects that Cilium creates, since there are none. |
+| CP-205, CP-206 | Not shown: the end-to-end tests of node pools and conformance still set `None` and install flannel `v0.29.0`. |
+| CP-180, CP-191, CP-209 | Claimed by envtests with Pods, nodes, and a CustomResourceDefinition of `cilium.io` that the test writes. No end-to-end test shows them with real nodes and a running Cilium yet. |
 | CP-193, CP-194 | The operator changes no Pod template when only the data of a ConfigMap changes. The Pods of kube-proxy, CoreDNS, and the agents of the tunnel keep running with the old data until someone restarts them (issue #690). |
 | CP-195, CP-196 | The DaemonSets `kube-proxy` and `konnectivity-agent` replace their Pods one node at a time, and `coredns` keeps one Pod, but the operator does not write all the fields that this takes, so a change of them by someone else is not put back. No test claims them. |
 | CP-197 | Holds: issue #690 measured that the operator leaves the annotation of a restart as it is. No test claims it. |
-| CP-208, a Secret or a PersistentVolumeClaim | The operator deletes no add-on object at all yet. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -1322,6 +1317,11 @@ that an upgrade of the operator may replace the add-ons one node at a time, also
 UPG-034). Issue #690 implements them. With `Cilium`, CP-195 needs another value of the rendering than issue #675
 planned (decision 108 of the [plan](plan.md#decisions)). On the same day the line of the scope that said that M6
 specifies the rotation of the authorities was corrected: the owner moved it out of M6 (D7 of issue #716, issue #724).
+
+The rows of CP-180, CP-181, CP-200 to CP-204, CP-207, and CP-208, and the row of CP-208 for a Secret or a
+PersistentVolumeClaim, were removed, and the rows of CP-191 and of CP-203, CP-205 to CP-207, and CP-209 narrowed to
+what the end-to-end tests still have to show, on 2026-12-29, when the operator came to install Cilium and to delete
+retired add-on objects (step 3 of issue #676).
 
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.

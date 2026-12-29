@@ -972,7 +972,8 @@ cluster at a time. It cannot be changed.<br/>
         <td><b><a href="#controlplanespecnetwork">network</a></b></td>
         <td>object</td>
         <td>
-          Network is the network of the workload cluster: the address ranges of its Services and its Pods.<br/>
+          Network is the network of the workload cluster: the address ranges of its Services and its Pods, and its network
+plugin.<br/>
           <br/>
             <i>Validations</i>:<li>!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip())): spec.network.podCIDR overlaps spec.network.serviceCIDR</li>
         </td>
@@ -1049,7 +1050,8 @@ cluster at a time. It cannot be changed.
 
 
 
-Network is the network of the workload cluster: the address ranges of its Services and its Pods.
+Network is the network of the workload cluster: the address ranges of its Services and its Pods, and its network
+plugin.
 
 <table>
     <thead>
@@ -1061,6 +1063,17 @@ Network is the network of the workload cluster: the address ranges of its Servic
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>plugin</b></td>
+        <td>enum</td>
+        <td>
+          Plugin says which network plugin the operator installs in the workload cluster: Cilium, or None, for a plugin
+that the user installs. It cannot be changed.<br/>
+          <br/>
+            <i>Validations</i>:<li>self == oldSelf: spec.network.plugin cannot be changed</li>
+            <i>Enum</i>: Cilium, None<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
         <td><b>podCIDR</b></td>
         <td>string</td>
         <td>

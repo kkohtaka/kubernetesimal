@@ -25,10 +25,6 @@ SOFTWARE.
 package controlplane
 
 import (
-	"bytes"
-	"errors"
-	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -42,14 +38,12 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
 // The tests below check the rendering of Cilium that 'make cilium-manifests' writes, without a cluster, against the
 // objects of Cilium of CP-203, the table of the add-ons, and the table of the permissions of Cilium of the
-// specification (docs/specs/controlplane/spec.md). Nothing reads the file yet, so they claim no requirement: they keep
-// a change of the version or of the values of Cilium from changing the objects or the permissions unnoticed. A change
-// that does fails here until the specification is revised.
+// specification (docs/specs/controlplane/spec.md). They keep a change of the version or of the values of Cilium from
+// changing the objects or the permissions unnoticed. A change that does fails here until the specification is revised.
 
 // ciliumManifestsPath is the rendering of Cilium, relative to this package.
 const ciliumManifestsPath = "cilium/manifests.yaml"
@@ -68,35 +62,6 @@ func readCiliumManifests(t *testing.T) []*unstructured.Unstructured {
 	objs, err := parseManifests(data)
 	require.NoError(t, err)
 	return objs
-}
-
-// parseManifests parses a stream of YAML documents into objects. Documents without content, such as one of comments
-// only, are skipped. Every other document has to be an object with an apiVersion, a kind, and a name.
-func parseManifests(data []byte) ([]*unstructured.Unstructured, error) {
-	var objs []*unstructured.Unstructured
-	decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
-	for {
-		var content map[string]any
-		if err := decoder.Decode(&content); err != nil {
-			if errors.Is(err, io.EOF) {
-				return objs, nil
-			}
-			return nil, err
-		}
-		if len(content) == 0 {
-			continue
-		}
-		obj := &unstructured.Unstructured{Object: content}
-		if obj.GetAPIVersion() == "" || obj.GetKind() == "" || obj.GetName() == "" {
-			return nil, fmt.Errorf("a document is not an object with an apiVersion, a kind, and a name: %v", content)
-		}
-		objs = append(objs, obj)
-	}
-}
-
-// objectKey names an object by kind, namespace, and name, as CP-203 names the objects of Cilium.
-func objectKey(obj *unstructured.Unstructured) string {
-	return obj.GetKind() + " " + obj.GetNamespace() + "/" + obj.GetName()
 }
 
 // findObject returns the object of the rendering in kube-system with the kind and the name, converted into into.

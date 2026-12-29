@@ -21,3 +21,7 @@ spec:
     # serviceCIDR, nor with the Services, the Pods, and the nodes of the management cluster; this range is the one of
     # flannel's default configuration. It cannot be changed after the object is created.
     podCIDR: 10.244.0.0/16
+    # The network plugin that the operator installs in the workload cluster: Cilium, or None for a plugin that you
+    # install yourself. This sample installs none, and the README installs flannel. It cannot be changed after the
+    # object is created.
+    plugin: None

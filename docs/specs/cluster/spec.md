@@ -691,9 +691,15 @@ plugin, which issue #677 implements: the `Cluster` kind has no `spec.network.plu
 plugin field in the table of CLUSTER-021 does not apply. The end-to-end test `TestCluster` of issue #654 does not
 exist yet. The [plan](plan.md#order-of-work) gives the order of the steps that are left.
 
+| Requirement | Current behavior |
+|---|---|
+| CLUSTER-021, the row of the network plugin field | Until #677, the `ControlPlane` kind requires `spec.network.plugin` (CP-200 of the specification of control planes), and the `Cluster` kind has no such field, so the controller writes `None` into the `ControlPlane` object of every cluster: the operator installs no network plugin for it, as before the field existed. A `ControlPlane` cannot change its plugin (CP-201), so a cluster created before #677 keeps `None`, and has to be deleted and created again to get `Cilium`. #677 removes this row. |
+
 The row of CLUSTER-021 for `spec.imagePersistentVolumeClaimRef` of the `Etcd` object, which said that the field is
 always absent, was removed on 2026-12-29 for issue #769, when the field was removed from the `Etcd` kind (see the
 [specification of etcd clusters](../etcd/spec.md)). The `Cluster` object never set it.
+The row of the network plugin field was added on 2026-12-29, when the `ControlPlane` kind came to require
+`spec.network.plugin` before the `Cluster` kind has it (step 3 of issue #676).
 
 CLUSTER-130 to CLUSTER-136, the row `ChildWriteRejected` of CLUSTER-072, and the changed sentences of CLUSTER-011,
 CLUSTER-030, CLUSTER-040, and CLUSTER-073 were added on 2026-12-29 for
