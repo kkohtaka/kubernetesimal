@@ -768,8 +768,8 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      the requirements for single past changes that stay, and the upgrade from v0.1.0 is still what it is about.
 
 103. **A condition, an event when it becomes `False`, and a field with the earliest end of the validity (ETCD-216 to
-     ETCD-221, issue #723).** This replaces decision 67, which reported nothing, and is the owner's to decide (open
-     question 1 of the specification). What each of the three costs and gives:
+     ETCD-221, issue #723).** Decided by the owner on 2026-12-30, as it was recommended: all three. This replaces
+     decision 67, which reported nothing. What each of the three costs and gives:
      - *A Warning event alone.* No change of the API. The API server deletes an event an hour after it was last
        written, so it has to be recorded again for as long as the state lasts, as ETCD-214 does, which is a write
        every 30 minutes for up to four months. It is found only by `kubectl describe` or `kubectl events` on the
@@ -795,8 +795,9 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      that is still in use after it should have been replaced shows all of them, and whether it is so follows from
      the certificate, the validity, and the clock alone, so a restart of the operator, a status that was emptied, and
      a restore from a backup lose nothing. The cost is that the report does not say why (decision 109).
-105. **The grace period is one hour, or a twelfth of the validity when that is less (the terms, open question 3).**
-     A replacement that works takes a minute. The operator's own waits are 30 seconds after a failed installation,
+105. **The grace period is one hour, or a twelfth of the validity when that is less (the terms).** Decided by the
+     owner on 2026-12-30, as it was recommended: one hour after the certificate became due. A replacement that works
+     takes a minute. The operator's own waits are 30 seconds after a failed installation,
      at most five minutes after a failed setup (ETCD-147), and ten minutes for a command in a virtual machine, so
      after an hour a replacement has failed several times over. With the default validity the report then comes
      about 121 days before the expiry. A twelfth of the validity keeps the order due, overdue, expired for the short
@@ -835,20 +836,23 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      the last error into the message, as ETCD-115 does for a member that is not ready, means carrying it from the
      `EtcdNode` reconciler to the prober of the `Etcd` object through one more internal field, in words that do not
      change from attempt to attempt. It can be added later without changing what this revision adds.
-110. **The etcd client certificate of the API server is reported on the `ControlPlane` object (CP-250, CP-251, open
-     question 5).** Its Secret belongs to the `ControlPlane` object, and the `Etcd` controller does not read
-     `ControlPlane` objects: the dependency points the other way (CP-020). The control plane specification gets the
-     same report for the one certificate, with a condition and a field of its own name, because a `ControlPlane`
-     object has other certificates, valid for ten years, that a name such as `CertificatesUpToDate` would seem to
-     cover. The additions to that specification are kept to two requirements, because pull request #797 revises it
-     at the same time.
-111. **The `Cluster` object shows nothing, and this revision does not change that (open question 4).** `Ready` of a
-     `Cluster` object follows `Ready` of the `Etcd` object and `Available` of the `ControlPlane` object
+110. **The etcd client certificate of the API server is reported on the `ControlPlane` object (CP-250, CP-251).** The
+     owner saw this on 2026-12-30 and approved the revision without changing it. Its Secret belongs to the
+     `ControlPlane` object, and the `Etcd` controller does not read `ControlPlane` objects: the dependency points the
+     other way (CP-020). The control plane specification gets the same report for the one certificate, with a condition
+     and a field of its own name, because a `ControlPlane` object has other certificates, valid for ten years, that a
+     name such as `CertificatesUpToDate` would seem to cover. The additions to that specification are kept to two
+     requirements, because pull request #797 revises it at the same time.
+111. **The `Cluster` object shows nothing, and this revision does not change that: it gets a condition of its own in
+     a revision of the specification of the `Cluster` kind of its own.** Decided by the owner on 2026-12-30. `Ready`
+     of a `Cluster` object follows `Ready` of the `Etcd` object and `Available` of the `ControlPlane` object
      (CLUSTER-072), which stay `True` until a certificate has expired. Showing the report there is a change of the
-     specification of the `Cluster` kind, which pull request #797 revises now, and a choice between a new condition
-     type on the main kind and a cluster that works and is not `Ready`. It is left to a revision of its own. Until
-     then the specifications say that the `Cluster` object does not show it.
-112. **The names (open question 2).** `CertificatesUpToDate` follows `VersionUpToDate` and `BootImageUpToDate`, and is
+     specification of the `Cluster` kind, which pull request #797 revises now, and was a choice between a new
+     condition type on the main kind and a cluster that works and is not `Ready`. The owner chose the condition of
+     its own, specified in a revision of its own after pull request #797 is merged. Until that is implemented the
+     specifications say that the `Cluster` object does not show it.
+112. **The names.** The owner saw them on 2026-12-30 and approved the revision without changing one.
+     `CertificatesUpToDate` follows `VersionUpToDate` and `BootImageUpToDate`, and is
      `True` when all is well, as every condition of this kind but `NameConflict`. The field ends in `Time`, as the
      API conventions of Kubernetes ask of a field that holds a time. No printer column is added: the columns of
      `kubectl get` are part of what a user sees, and the owner has not asked for one.
@@ -859,7 +863,7 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      rotation of the authorities. The certificate of `peer-<name>` is used for nothing (decision 70).
 114. **No record under `docs/adr`.** The condition, the field, and the times can each be revised in this
      specification. What cannot be undone after the release that closes M5 is the existence of the field and of the
-     condition type, which the owner decides with open questions 1 and 2.
+     condition type, which the owner decided on 2026-12-30 (decisions 103 and 112).
 115. **The row `ClusterVersionHigher` of ETCD-113 no longer says that etcd cannot go back.** etcd has a procedure
      for a downgrade, which restarts the members in place with the older binary, and it is the operator that does
      not carry one out, as the known limitation that names #804 says since pull request #800. The row now says that
@@ -2547,8 +2551,8 @@ of the specification, which the owner confirms:
    specification of node pools its notes that `Etcd` keeps it. The specification stays `approved`, for issue #735.
 
 Issue #723 revised this specification so that a certificate that is not replaced is reported (decisions 103 to
-115). It is implemented in a second pull request of that issue, once the owner has approved the revision and
-answered its open questions:
+115). The owner answered its questions on 2026-12-30. It is implemented in a second pull request of that issue, once
+the revision is merged:
 
 1. **Tests first.** The unit tests of `pki`, the envtests of ETCD-216 to ETCD-223 and of CP-250 and CP-251, the
    changed test of ETCD-111, and the test of ETCD-113 for the corrected message of `ClusterVersionHigher`, committed
@@ -2562,8 +2566,8 @@ answered its open questions:
 3. **The end-to-end step**, in the same pull request when the environment enforces the NetworkPolicy, and otherwise
    reported as not possible there.
 
-A report on the `Cluster` object, if the owner wants one (decision 111), is a revision of the specification of the
-`Cluster` kind and an implementation of its own, after this.
+The condition of its own on the `Cluster` object (decision 111) is a revision of the specification of the `Cluster`
+kind and an implementation of its own, after pull request #797 is merged.
 
 ## Risks
 

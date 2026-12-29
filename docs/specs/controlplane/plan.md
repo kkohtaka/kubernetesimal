@@ -451,8 +451,8 @@ the API server that is not replaced is seen on the `ControlPlane` object before 
 `ControlPlane` object reports the certificate, because the `Etcd` object does not know the control planes that use
 it. The design and the tests are in
 [Reporting a certificate that is not replaced](../etcd/plan.md#reporting-a-certificate-that-is-not-replaced-etcd-216-to-etcd-223-cp-250-cp-251)
-of that plan. What is reported, the names, and the time are the owner's to decide, as the open questions of the
-etcd specification list them.
+of that plan. The owner decided on 2026-12-30 what is reported and after which time, and approved the names and
+that the `ControlPlane` object reports this certificate, as the etcd specification records it.
 
 ### Decided while drafting the revision of issue #640
 

@@ -1062,8 +1062,9 @@ The etcd client certificate of the API server of a control plane is not a certif
 A `Cluster` object shows neither report: its conditions follow `Ready` of the `Etcd` object and `Available` of the
 `ControlPlane` object, which stay `True` until a certificate has expired. A user who looks only at the `Cluster`
 object does not find an overdue certificate before that, and has to look at the `Etcd` and the `ControlPlane` object
-of the cluster, which have its name (see [Known limitations](#known-limitations) and
-[Open questions](#open-questions)).
+of the cluster, which have its name (see [Known limitations](#known-limitations)). The owner decided on 2026-12-30
+that the `Cluster` object gets a condition of its own for this, in a revision of the specification of the `Cluster`
+kind of its own (see [Open questions](#open-questions)).
 
 The report is made so that it does not fail together with the replacement. It is computed from the certificates and
 the clock, by the part of the operator that checks the health of etcd, not by the part that replaces certificates,
@@ -1203,8 +1204,8 @@ ETCD-190 to ETCD-198 change no field of the `Etcd` kind. The validity is a flag 
 applies. The [configuration specification](../configuration/spec.md) lists it in CONF-003. The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateSerial`, as the plan
 describes, which is not incompatible in the sense of `make api-check`.
 
-ETCD-216 to ETCD-223 change the `Etcd` kind as follows, for issue #723. The names are the owner's to change (see
-[Open questions](#open-questions)).
+ETCD-216 to ETCD-223 change the `Etcd` kind as follows, for issue #723. The owner approved the names on 2026-12-30
+(see [Open questions](#open-questions)).
 
 - The condition type `CertificatesUpToDate` is added to `status.conditions` (ETCD-216), with the reasons `UpToDate`,
   `ClientCertificateOverdue`, and `MemberCertificatesOverdue` (ETCD-113). The schema of the conditions does not
@@ -1389,9 +1390,10 @@ ETCD-216 to ETCD-223 and the terms "certificates that a member uses", "grace per
 certificates" were added, ETCD-111 and the table of ETCD-113 revised, and the known limitation on a replacement that
 keeps failing rewritten, on 2026-12-29 for issue #723, step G1 of the breakdown of M6 (#716), after the owner asked
 on 2026-12-26 in issue #543 to consider a Warning event, a condition, or a status field with the earliest expiry.
-The control plane specification got CP-250 and CP-251 in the same revision. What is reported, the names, and the
-times are the owner's to decide (see [Open questions](#open-questions)); the decisions that were taken while
-drafting are decisions 103 to 114 of the [plan](plan.md#decisions). In the same revision the row
+The control plane specification got CP-250 and CP-251 in the same revision. The owner decided on 2026-12-30 what is
+reported and after which time, and approved the names (see [Open questions](#open-questions)); these and the
+decisions that were taken while drafting are decisions 103 to 114 of the [plan](plan.md#decisions). In the same
+revision the row
 `ClusterVersionHigher` of the table of ETCD-113 was corrected: it said that etcd cannot go back to an earlier minor
 version, while etcd has a procedure for that and it is the operator that does not carry one out, as the known
 limitation that names #804 says (decision 115).
@@ -1548,7 +1550,9 @@ on them staying this way.
 - The report of a certificate that is not replaced (ETCD-216 to ETCD-221) says which certificate and when it
   expires, not why. The cause of a replacement that fails is only in the log of the operator.
 - A `Cluster` object does not show that report, nor the one of its control plane (CP-250): its conditions stay as
-  they are until a certificate has expired. The `Etcd` and the `ControlPlane` object of the cluster show it.
+  they are until a certificate has expired. The `Etcd` and the `ControlPlane` object of the cluster show it. The
+  owner decided on 2026-12-30 that the `Cluster` object gets a condition of its own for it, which a revision of the
+  specification of the `Cluster` kind of its own specifies after pull request #797 is merged.
 - The condition `CertificatesUpToDate` is kept up to date only while the operator runs. While it does not, the
   condition keeps its last value, and only `status.certificatesExpirationTime` still says when a certificate
   expires. Nothing outside the Kubernetes cluster is told: a user or a monitoring system has to read the status.
@@ -1667,41 +1671,45 @@ on them staying this way.
 
 ## Open questions
 
-The revision for issue #723 leaves these to the owner. Each is written into the requirements as the recommendation,
-and the [plan](plan.md#decisions) says what each option costs.
+None.
 
-1. **What is reported** (ETCD-216 to ETCD-221). Recommended: all three of a condition, a Warning event when the
-   condition becomes `False`, and a status field with the earliest end of the validity. The condition is what
-   `kubectl get`, `kubectl wait`, and a monitoring system read, and it stays for as long as the state lasts. The
-   event costs nothing in the API, and is gone after an hour. The field is the only one of the three that stays true
-   while the operator does not run, which is one of the causes of a certificate that is not replaced. The cost is a
-   condition type and a field that can no longer be removed after the release that closes M5. The alternatives: the
+For the revision for issue #723, the owner decided on 2026-12-30, each as it was recommended. The
+[plan](plan.md#decisions) says what each option costs (decisions 103, 105, and 110 to 112).
+
+1. **What is reported: all three** (ETCD-216 to ETCD-221), a condition, a Warning event when the condition becomes
+   `False`, and a status field with the earliest end of the validity. The condition is what `kubectl get`,
+   `kubectl wait`, and a monitoring system read, and it stays for as long as the state lasts. The event costs
+   nothing in the API, and is gone after an hour. The field is the only one of the three that stays true while the
+   operator does not run, which is one of the causes of a certificate that is not replaced. The cost is a condition
+   type and a field that can no longer be removed after the release that closes M5. The alternatives were the
    condition and the event without the field, which says nothing true once the operator is down; a repeated event
    alone, as ETCD-214 has it, which adds nothing to the API and is found only by someone who looks at the events of
-   the `Etcd` object; or the field alone, which leaves the judgement to the user.
-2. **The names**: the condition `CertificatesUpToDate`, as `VersionUpToDate` of this kind and `BootImageUpToDate` of
-   the node pools, with the reasons `ClientCertificateOverdue`, `MemberCertificatesOverdue`, and `UpToDate`; the
-   event reason `CertificatesOverdue`; and the field `status.certificatesExpirationTime`. Alternatives for the
-   field are `certificatesExpiryDate`, the name that Cluster API uses for the same thing on a Machine, and
-   `certificatesNotAfter`.
-3. **The time** (the terms "grace period" and "overdue", ETCD-217). Recommended: a certificate is reported one hour
-   after it became due, which with the default validity is about 121 days before it expires. One hour is longer than
-   every wait that the operator makes by itself, so a member whose virtual machine restarts or an API server that is
-   busy causes no report, and short enough to be seen on the day on which the replacement first fails. The
-   alternatives: at the first failed attempt, which reports within a minute and also reports every failure that the
-   next attempt repairs; or after a day, which is quieter and tells the user a day later of about 121.
-4. **The `Cluster` object shows nothing** (the note after ETCD-223). Recommended: decide it in a revision of the
-   specification of the `Cluster` kind of its own, after pull request #797 is merged, which revises that
-   specification now. The options there: leave it as it is, so that a user of a `Cluster` object has to know to look
-   at its `Etcd` and its `ControlPlane` object; a condition of its own on the `Cluster` object that is `False` while
-   either report is `False`, which adds a condition type to the main kind; or `Ready` `False` with a reason of its
-   own, which is cheap and says that a cluster that works is not ready, some 121 days before anything breaks.
+   the `Etcd` object; and the field alone, which leaves the judgement to the user.
+2. **The names stay as they were drafted**: the condition `CertificatesUpToDate`, as `VersionUpToDate` of this kind
+   and `BootImageUpToDate` of the node pools, with the reasons `ClientCertificateOverdue`,
+   `MemberCertificatesOverdue`, and `UpToDate`; the event reason `CertificatesOverdue`; and the field
+   `status.certificatesExpirationTime`. The owner saw them and approved the revision without changing one. The
+   alternatives for the field were `certificatesExpiryDate`, the name that Cluster API uses for the same thing on a
+   Machine, and `certificatesNotAfter`.
+3. **The time: one hour after the certificate became due** (the terms "grace period" and "overdue", ETCD-217), which
+   with the default validity is about 121 days before it expires. One hour is longer than every wait that the
+   operator makes by itself, so a member whose virtual machine restarts or an API server that is busy causes no
+   report, and short enough to be seen on the day on which the replacement first fails. The alternatives were the
+   first failed attempt, which reports within a minute and also reports every failure that the next attempt
+   repairs, and a day, which is quieter and tells the user a day later of about 121.
+4. **The `Cluster` object gets a condition of its own, in a revision of the specification of the `Cluster` kind of
+   its own, after pull request #797 is merged**, which revises that specification now. Until that revision is
+   implemented, the `Cluster` object shows nothing (the note after ETCD-223), and a user of a `Cluster` object has
+   to look at its `Etcd` and its `ControlPlane` object. The alternatives were to leave it so, and `Ready` `False`
+   with a reason of its own, which is cheap and says that a cluster that works is not ready, some 121 days before
+   anything breaks.
 5. **The etcd client certificate of the API server is reported on the `ControlPlane` object** (CP-250, CP-251), with
-   a condition `EtcdClientCertificateUpToDate` and a field `status.etcdClientCertificateExpirationTime`. The `Etcd`
-   object cannot report it, because it does not know the control planes that use it. The alternative is to report
-   nothing for that certificate until question 4 is decided, which leaves the certificate whose expiry stops the
-   API server of a workload cluster, and of a management cluster that runs on itself, as the one that is only in
-   the log.
+   a condition `EtcdClientCertificateUpToDate` and a field `status.etcdClientCertificateExpirationTime`, as it was
+   drafted: the owner saw it and approved the revision without changing it. The `Etcd` object cannot report it,
+   because it does not know the control planes that use it. The alternative was to report nothing for that
+   certificate until the `Cluster` object reports it, which leaves the certificate whose expiry stops the API
+   server of a workload cluster, and of a management cluster that runs on itself, as the one that is only in the
+   log.
 
 For the revision for issue #734, the owner decided on 2026-12-29:
 
