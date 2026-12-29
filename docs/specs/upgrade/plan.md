@@ -233,7 +233,8 @@ A cluster of three members and two nodes does not fit a virtual machine of the e
 ## How each requirement is tested
 
 "Stored objects" is the test of #729 in envtest. "Roll" is a subtest of `TestControlPlane`, added by #730, that
-changes the Deployment of the API server without an upgrade, once with two replicas and once with one.
+changes the Deployments of the API server, the controller manager, and the scheduler without an upgrade, once with
+two replicas and once with one.
 "Upgrade" is `TestOperatorUpgrade` of #731.
 
 | Requirement | Test | Notes |
@@ -252,7 +253,7 @@ changes the Deployment of the API server without an upgrade, once with two repli
 | UPG-020 | Stored objects, Upgrade | Generations of the three Deployments against the record of UPG-050. |
 | UPG-021 | Roll, Upgrade | Ready Pods of each component, watched. |
 | UPG-022 | Roll, Upgrade | The probe on new connections, ten times a second, which UPG-022 asks five times. "Roll" has one replica and two. |
-| UPG-023 | Roll, envtest of #730 | A watch that is open across the roll ends without an error and starts again from its resource version. envtest reads the Pod template: the time a stopping Pod goes on accepting requests, its grace period, and the `preStop` hook of the konnectivity server. |
+| UPG-023 | Roll, envtest of #730 | A watch that is open across the roll ends without an error and starts again from its resource version. A slow request sent to a Pod that is being deleted completes after the Pod has stopped accepting new ones. envtest reads the Pod template: the time a stopping Pod goes on accepting requests, its grace period, and the `preStop` hook of the konnectivity server. |
 | UPG-024 | Roll | As the test of CP-071, with a roll instead of a loss. |
 | UPG-025 | Stored objects, Upgrade | Secrets compared byte by byte; a kubeconfig and a token from before the upgrade used after it. |
 | UPG-026 | Upgrade | Conditions watched; settled within ten minutes. |
