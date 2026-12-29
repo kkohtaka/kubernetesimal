@@ -42,6 +42,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -103,18 +105,11 @@ func ensureScratchNamespace(t *testing.T) {
 	if _, err := output(kubectl("get", "namespace", scratchNamespace)); err != nil {
 		mustOutput(t, kubectl("create", "namespace", scratchNamespace))
 	}
-	deadline := time.Now().Add(serviceAccountTimeout)
-	for {
+	wait.Poll{What: fmt.Sprintf("the default ServiceAccount of the namespace %s", scratchNamespace),
+		Within: serviceAccountTimeout, Every: time.Second}.Until(t, func() (bool, string) {
 		out, err := output(kubectl("-n", scratchNamespace, "get", "serviceaccount", "default"))
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("namespace %s has no default ServiceAccount after %s: %v\n%s",
-				scratchNamespace, serviceAccountTimeout, err, out)
-		}
-		time.Sleep(time.Second)
-	}
+		return err == nil, fmt.Sprintf("%v\n%s", err, out)
+	})
 }
 
 // operatorLog returns everything the operator has logged, including what a container logged before a restart.
@@ -181,21 +176,15 @@ func TestInstall(t *testing.T) {
 		const lease = "b197ccb6.kkohtaka.org"
 		// The operator takes the Lease a moment after it starts, which may be after its Deployment became
 		// available.
-		var holder, pods string
-		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(5 * time.Second) {
-			holder, _ = output(kubectl("-n", operatorNamespace, "get", "lease", lease,
+		wait.Poll{What: fmt.Sprintf("the Lease %s/%s to be held by a Pod of the operator", operatorNamespace, lease),
+			Within: 2 * time.Minute, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+			holder, _ := output(kubectl("-n", operatorNamespace, "get", "lease", lease,
 				"-o", "jsonpath={.spec.holderIdentity}"))
-			pods = mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
+			pods := mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
 				"-o", "jsonpath={.items[*].metadata.name}"))
-			if heldByPod(holder, pods) {
-				return
-			}
-			if time.Now().After(deadline) {
-				break
-			}
-		}
-		t.Errorf("the Lease %s/%s is held by %q, want a holder identity that begins with the name of one of the "+
-			"operator's Pods %q", operatorNamespace, lease, holder, pods)
+			return heldByPod(holder, pods), fmt.Sprintf("held by %q, want a holder identity that begins with "+
+				"the name of one of the operator's Pods %q", holder, pods)
+		})
 	})
 
 	t.Run("[INST-002] the operator is available in a cluster that has no cert-manager", func(t *testing.T) {
@@ -402,18 +391,13 @@ func TestNoTraces(t *testing.T) {
 		})
 
 		// The status of the object shows that the operator has reconciled it.
-		deadline := time.Now().Add(2 * time.Minute)
-		for {
+		wait.Poll{What: "the operator to reconcile the Etcd object, without which its log shows nothing about traces",
+			Within: 2 * time.Minute, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 			status := mustOutput(t, kubectl("-n", scratchNamespace, "get", "etcd", "traces",
 				"-o", "jsonpath={.status}{.metadata.finalizers}"))
-			if strings.Trim(strings.TrimSpace(status), "{}[]") != "" {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the operator did not reconcile the Etcd object, so its log shows nothing about traces")
-			}
-			time.Sleep(5 * time.Second)
-		}
+			return strings.Trim(strings.TrimSpace(status), "{}[]") != "",
+				fmt.Sprintf("status and finalizers %q", status)
+		})
 		// Traces are sent in batches every few seconds, and a failure is logged when sending times out.
 		time.Sleep(time.Minute)
 

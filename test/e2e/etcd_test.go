@@ -50,6 +50,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -497,13 +499,13 @@ func waitUntilSettledFor(t *testing.T, name string, replicas int, settle time.Du
 func settleRecording(t *testing.T, name string, replicas int, settle time.Duration, record *machineRecord) []machine {
 	t.Helper()
 	start := time.Now()
-	deadline := start.Add(memberReadyTimeout + settle)
 	var (
 		since    time.Time
 		previous string
-		report   time.Time
+		result   []machine
 	)
-	for {
+	wait.Poll{What: fmt.Sprintf("the Etcd object %s to settle with %d ready replicas", name, replicas),
+		Within: memberReadyTimeout + settle, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		status := readEtcdStatus(t, name)
 		current := machines(t)
 		if record != nil {
@@ -530,19 +532,13 @@ func settleRecording(t *testing.T, name string, replicas int, settle time.Durati
 		case time.Since(since) >= settle:
 			t.Logf("the Etcd object %s has settled at %s, %s after the wait started: %s", name,
 				time.Now().UTC().Format(time.TimeOnly), time.Since(start).Round(time.Second), state)
-			return current
+			result = current
+			return true, state
 		}
 		previous = state
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for the Etcd object %s to settle: %s", name, state)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Etcd object %s did not settle with %d ready replicas within %v: %s",
-				name, replicas, memberReadyTimeout+settle, state)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return false, state
+	})
+	return result
 }
 
 // runClient runs a shell script in a Pod of the image etcdClientImage in etcdNamespace, with the given Secrets mounted
@@ -1015,13 +1011,10 @@ func verifySingleCluster(t *testing.T, name string, members []machine, clientSec
 // started (issue #563).
 func watchScaleUp(t *testing.T, name string, replicas int, existing []string, order *memberOrder) []string {
 	t.Helper()
-	var (
-		problems []string
-		report   time.Time
-	)
+	var problems []string
 	seen, noted := map[string]bool{}, map[string]bool{}
-	deadline := time.Now().Add(scaleUpTimeout)
-	for {
+	wait.Poll{What: fmt.Sprintf("the Etcd object %s to have %d ready members", name, replicas),
+		Within: scaleUpTimeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		nodes := etcdNodes(t, name)
 		present := map[string]bool{}
 		var active, notReady []string
@@ -1058,18 +1051,11 @@ func watchScaleUp(t *testing.T, name string, replicas int, existing []string, or
 			problems = append(problems, order.stop(active)...)
 			t.Logf("the watch of the EtcdNode objects of the Etcd object %s saw %d events, and was resumed %d times",
 				name, order.events, order.resumed)
-			return problems
+			return true, state
 		}
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for the Etcd object %s to have %d ready members: %s", name, replicas, state)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Etcd object %s did not get %d ready members within %v: %s\nwhat went wrong before: %v",
-				name, replicas, scaleUpTimeout, state, problems)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return false, fmt.Sprintf("%s\nwhat went wrong before: %v", state, problems)
+	})
+	return problems
 }
 
 // logResourceUsage logs how much memory and CPU each node of the cluster uses, as its kubelet reports them. The nodes
@@ -1178,24 +1164,18 @@ func verifyDeletion(t *testing.T, name string) {
 
 	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "etcd", name, "--wait=false"))
 
-	deadline := time.Now().Add(deletionTimeout)
-	for {
+	deleted := time.Now()
+	wait.Poll{What: fmt.Sprintf("the Etcd object %s to be gone after it was deleted", name),
+		Within: deletionTimeout, Every: 5 * time.Second, Since: deleted}.Until(t, func() (bool, string) {
 		// The Etcd object is looked at first: a machine that is still there afterwards shows that the object went
 		// first.
 		exists := present(t, "etcd", name)
 		remaining := machines(t)
-		if !exists {
-			if len(remaining) > 0 {
-				t.Fatalf("the Etcd object %s was gone while virtual machines still existed: %v", name, remaining)
-			}
-			break
+		if !exists && len(remaining) > 0 {
+			t.Fatalf("the Etcd object %s was gone while virtual machines still existed: %v", name, remaining)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Etcd object %s still exists %v after it was deleted, with the virtual machines %v",
-				name, deletionTimeout, remaining)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return !exists, fmt.Sprintf("the Etcd object still exists, with the virtual machines %v", remaining)
+	})
 
 	for _, object := range [][2]string{
 		{"service", name},
@@ -1203,13 +1183,10 @@ func verifyDeletion(t *testing.T, name string) {
 		{"secret", "api-client-" + name},
 		{"secret", "peer-" + name},
 	} {
-		for present(t, object[0], object[1]) {
-			if time.Now().After(deadline) {
-				t.Fatalf("the %s %s still exists %v after the Etcd object was deleted",
-					object[0], object[1], deletionTimeout)
-			}
-			time.Sleep(5 * time.Second)
-		}
+		wait.Poll{What: fmt.Sprintf("the %s %s to be gone after the Etcd object was deleted", object[0], object[1]),
+			Within: deletionTimeout, Every: 5 * time.Second, Since: deleted}.Until(t, func() (bool, string) {
+			return !present(t, object[0], object[1]), "it still exists"
+		})
 	}
 }
 
@@ -1622,21 +1599,15 @@ func stopMember(t *testing.T, name, node string) {
 	mustOutput(t, pause)
 	mustOutput(t, kubectl("-n", etcdNamespace, "wait", "virtualmachineinstance", node,
 		"--for=condition=Paused", "--timeout=2m"))
-	deadline := time.Now().Add(memberReadyTimeout)
-	for {
-		notReady := false
+	wait.Poll{What: fmt.Sprintf("the paused member %s of the Etcd object %s to become not ready", node, name),
+		Within: memberReadyTimeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		for _, n := range etcdNodes(t, name) {
-			notReady = notReady || (n.Name == node && !n.Ready)
+			if n.Name == node && !n.Ready {
+				return true, ""
+			}
 		}
-		if notReady {
-			t.Logf("the virtual machine of the member %s of the Etcd object %s is paused, and the member is not ready",
-				node, name)
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the member %s of the Etcd object %s did not become not ready within %v after its virtual "+
-				"machine was paused", node, name, memberReadyTimeout)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return false, "the member is ready, or has no EtcdNode object"
+	})
+	t.Logf("the virtual machine of the member %s of the Etcd object %s is paused, and the member is not ready",
+		node, name)
 }

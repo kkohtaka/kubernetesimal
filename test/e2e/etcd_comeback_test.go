@@ -37,6 +37,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // comebackValue is the value that the test of ETCD-174 writes before it deletes the virtual machine of a member.
@@ -196,8 +198,8 @@ func comeBack(t *testing.T, name string, replicas int, member machine, clientSec
 	start := time.Now()
 	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "virtualmachineinstance", member.Name, "--wait=false"))
 
-	deadline := start.Add(memberReadyTimeout)
-	for {
+	wait.Poll{What: fmt.Sprintf("the member %s of the Etcd object %s to come back", member.Name, name),
+		Within: memberReadyTimeout, Every: 2 * time.Second, Since: start}.Until(t, func() (bool, string) {
 		if list, err := readPeerMemberList(p, name, clientSecret); err == nil {
 			result.lists++
 			if len(list) != len(before) || !slices.Equal(idsOf(list), idsOf(before)) {
@@ -212,17 +214,12 @@ func comeBack(t *testing.T, name string, replicas int, member machine, clientSec
 			ready = ready || (n.Name == member.Name && n.Ready)
 		}
 		status := readEtcdStatus(t, name)
-		if current != "" && current != old && ready && status.ReadyReplicas == replicas {
-			t.Logf("the member %s of the Etcd object %s was ready again in a new virtual machine %v after its "+
-				"virtual machine was deleted", member.Name, name, time.Since(start).Round(time.Second))
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the member %s of the Etcd object %s did not come back within %v", member.Name, name,
-				memberReadyTimeout)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return current != "" && current != old && ready && status.ReadyReplicas == replicas,
+			fmt.Sprintf("virtual machine %q (deleted %q), member ready %v, %d ready replicas",
+				current, old, ready, status.ReadyReplicas)
+	})
+	t.Logf("the member %s of the Etcd object %s was ready again in a new virtual machine %v after its virtual "+
+		"machine was deleted", member.Name, name, time.Since(start).Round(time.Second))
 	result.members = waitUntilSettledFor(t, name, replicas, changeSettleTime)
 	for _, m := range result.members {
 		if m.Name == member.Name {
