@@ -120,19 +120,56 @@ The findings of #718, as #730 lists them, and what this specification does with 
 
 ### Stopping a Pod of the API server (UPG-022, UPG-023)
 
-`controllers/controlplane/apiserver.go` writes the Deployment `<name>-apiserver`. The container has no `preStop`
-hook, and `kube-apiserver` gets no `--shutdown-delay-duration`, so it closes its port at once when it is asked to
-stop, while the Service of the management cluster still sends connections to it.
+`controllers/controlplane/apiserver.go` writes the Deployment `<name>-apiserver`. Before #730 the container had no
+`preStop` hook, and `kube-apiserver` got no `--shutdown-delay-duration`, so it closed its port at once when it was
+asked to stop, while the Service of the management cluster still sent connections to it.
 
-#730 changes the Pod template:
+#730 changed the Pod template, chosen by measuring (below):
 
-- `kube-apiserver` gets `--shutdown-delay-duration`, so that it keeps serving for that time after it is asked to stop
-  while its readiness fails, and the endpoint leaves the Service first. The value starts at 10 seconds and is fixed
-  by the test of UPG-022 on a hosted runner; the time an endpoint takes to leave depends on the management cluster,
-  and a `preStop` sleep is the alternative if the flag does not behave as expected.
-- `terminationGracePeriodSeconds` of the Pod is the delay plus the time that `kube-apiserver` gives requests to end.
-- The konnectivity server is a container of the same Pod. It has to stay for as long as the API server serves, or the
-  calls of the last seconds into the workload cluster fail. #730 checks the order in which the two containers stop.
+- `kube-apiserver` gets `--shutdown-delay-duration=10s`. It keeps accepting requests for that time after it is asked
+  to stop, while the endpoint of the Pod leaves the Service. In the kind cluster of the end-to-end tests kube-proxy
+  removed the endpoint 1.0 to 1.1 seconds after the Pod was deleted, because it writes its rules at most once a
+  second; the rest of the 10 seconds is a margin for a management cluster whose kube-proxy is slower. A longer delay
+  does not make a roll slower: the Deployment starts the next Pod as soon as the old one is being deleted.
+- `terminationGracePeriodSeconds` of the Pod is 75: the delay, the 60 seconds in which `kube-apiserver` completes the
+  requests that it accepted (its `--request-timeout`, which it also uses as the time to shut down), and five seconds
+  to exit. `kube-apiserver` uses those 60 seconds every time, because the connections of the controllers and of the
+  watches stay open until then, so a Pod that is asked to stop goes away after about 71 seconds. Before, it was
+  killed after the 30 seconds of the default grace period, with requests possibly still open.
+- The konnectivity server exits at once when it is asked to stop, while the API server goes on accepting requests,
+  which would fail the calls of those seconds into the workload cluster. It gets a `preStop` hook that sleeps for the
+  delay (the sleep action of the kubelet: the image has no shell). It ends with the delay, before the API server stops
+  accepting requests that are in flight; calls that are in flight through the tunnel then can fail, as a Known
+  limitation of the specification says.
+- An open watch stays on the Pod until `kube-apiserver` has shut down, about 70 seconds after the Pod is deleted, and
+  then ends with the end of the stream (curl exits with 0 over HTTP/2). Before, it was cut when the Pod was killed
+  (curl exited with 56). A new watch from the resource version that the watch last saw is accepted when the watch
+  asked for bookmarks, as the watches of client-go do: bookmarks come about once a minute, and the watch is open for
+  longer than that. A watch without bookmarks that saw no event still has the version of the list it started from,
+  which a new Pod of the API server, whose cache starts later, answers with 410 Gone; such a client lists again, as it
+  does after a compaction of etcd.
+
+**Why the flag and not a `preStop` sleep.** Both close the window, as the measurements show. The flag is the way that
+`kube-apiserver` documents, needs no feature of the kubelet, and lets `kube-apiserver` report the shutdown on
+`/readyz` at once. A `preStop` sleep on its container would do the same with the process unaware of it.
+
+**Measurements** (2026-12-29), in a throwaway virtual machine with the kind cluster of the end-to-end tests: an `Etcd`
+object of one member and a `ControlPlane` object; a client in a Pod of the management cluster that opens a new
+connection to the endpoint every 0.1 seconds and asks for the list of Namespaces with the administrator's
+credentials, waiting at most five seconds; the Deployment rolled with `kubectl rollout restart` again and again, each
+time until no old Pod was left. A request counts as failed unless it got the HTTP status 200.
+
+| Build | Replicas | Rolls | Requests during the rolls | Rate | Failed |
+|---|---|---|---|---|---|
+| Before #730 | 1 | 10 | 4388 | 9.9/s | 56 (connection refused, and 2 answers 503) |
+| Before #730 | 2 | 10 | 5323 | 9.9/s | 65 (connection refused, and 1 answer 503) |
+| `preStop` sleep of 10 s, grace period 75 s | 2 | 5 | 4624 | 9.8/s | 0 |
+| `preStop` sleep of 10 s, grace period 75 s | 1 | 5 | 4343 | 9.4/s | 0 |
+| `--shutdown-delay-duration=10s`, grace period 75 s (#730) | 1 | 10 | 8330 | 9.6/s | 0 |
+| `--shutdown-delay-duration=10s`, grace period 75 s (#730) | 2 | 10 | 9669 | 9.1/s | 0 |
+
+Before #730 every roll failed requests, in the second after a Pod was deleted. The `preStop` variant was applied by
+hand with the operator stopped; both variants had the `preStop` sleep of the konnectivity server.
 
 This changes the Pod template, so the release that brings it rolls the API server of every control plane once, by
 UPG-020, and the record of UPG-050 says so.
@@ -195,8 +232,8 @@ A cluster of three members and two nodes does not fit a virtual machine of the e
 
 ## How each requirement is tested
 
-"Stored objects" is the test of #729 in envtest. "Roll" is an end-to-end test of #730 in the shard of control planes
-that changes the Deployment of the API server without an upgrade, once with one replica and once with two.
+"Stored objects" is the test of #729 in envtest. "Roll" is a subtest of `TestControlPlane`, added by #730, that
+changes the Deployment of the API server without an upgrade, once with two replicas and once with one.
 "Upgrade" is `TestOperatorUpgrade` of #731.
 
 | Requirement | Test | Notes |
@@ -214,8 +251,8 @@ that changes the Deployment of the API server without an upgrade, once with one 
 | UPG-016 | Stored objects | A change of ETCD-060 and of the node image after the upgrade creates machines of the new shape; before it, scaling, replacement of a lost machine, and deletion work on the stored shape. |
 | UPG-020 | Stored objects, Upgrade | Generations of the three Deployments against the record of UPG-050. |
 | UPG-021 | Roll, Upgrade | Ready Pods of each component, watched. |
-| UPG-022 | Roll, Upgrade | The probe on new connections, five times a second. "Roll" has one replica and two. |
-| UPG-023 | Roll | A watch that is open across the roll ends without an error and starts again from its resource version. |
+| UPG-022 | Roll, Upgrade | The probe on new connections, ten times a second, which UPG-022 asks five times. "Roll" has one replica and two. |
+| UPG-023 | Roll, envtest of #730 | A watch that is open across the roll ends without an error and starts again from its resource version. envtest reads the Pod template: the time a stopping Pod goes on accepting requests, its grace period, and the `preStop` hook of the konnectivity server. |
 | UPG-024 | Roll | As the test of CP-071, with a roll instead of a loss. |
 | UPG-025 | Stored objects, Upgrade | Secrets compared byte by byte; a kubeconfig and a token from before the upgrade used after it. |
 | UPG-026 | Upgrade | Conditions watched; settled within ten minutes. |
@@ -251,11 +288,10 @@ Each step is a pull request of its own and leaves the tests passing.
 
 ## Not verified
 
-- **A control plane of one replica.** #718 measured two. UPG-022 for one replica rests on how a Deployment replaces
-  Pods, and is shown for the first time by step 4.
-- **That `--shutdown-delay-duration` closes the window.** It is the documented way; nobody tried it here.
-- **Calls through the tunnel while the API server rolls,** and how the konnectivity server and its agents behave when
-  the Pod stops with a delay. A Known limitation says that such calls can fail.
+- **Calls through the tunnel while the API server rolls,** and how the agents behave when the Pod stops with a delay.
+  The measurements of #730 had no node. A Known limitation says that such calls can fail.
+- **The delay on a management cluster other than kind,** whose kube-proxy may take longer than a second to remove an
+  endpoint. 10 seconds leaves a margin of about nine.
 - **A roll of all three Deployments at once,** and a long-lived connection across a roll.
 - **Whether etcd restarted when the certificates of run 2 were replaced.** ETCD-194 requires that it does not, and
   its end-to-end test shows it for a replacement that the validity alone causes.
