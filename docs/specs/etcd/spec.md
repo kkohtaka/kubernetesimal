@@ -879,10 +879,11 @@ ETCD-090 to ETCD-094 change no API: the Secret of ETCD-091 has a name that is de
 no status field names it.
 
 - `spec.version` of the `Etcd` kind accepts only the supported versions (ETCD-130): every release of etcd from 3.5.0 to
-  3.5.37, from 3.6.0 to 3.6.18, and from 3.7.0 to 3.7.5, as an enumeration in the schema. The pattern of ETCD-003 and
-  the default of ETCD-001 stay. Versions of the form `MAJOR.MINOR.PATCH` outside that list, such as `3.4.20` or
-  `3.8.0`, were accepted and no longer are, except in an update that leaves `spec.version` as it is, which the API
-  server lets through because the value did not change. This is an incompatible change, recorded in
+  3.5.37, from 3.6.0 to 3.6.18, and from 3.7.0 to 3.7.5, as an enumeration in the schema. The pattern of ETCD-003
+  stays. The default of ETCD-001 stayed as well, until issue #756 removed it and made the field required (ETCD-199).
+  Versions of the form `MAJOR.MINOR.PATCH` outside that list, such as `3.4.20` or `3.8.0`, were accepted and no
+  longer are, except in an update that leaves `spec.version` as it is, which the API server lets through because the
+  value did not change. This is an incompatible change, recorded in
   `docs/api-breaking-changes.md`.
 - The `spec.version` of the internal kinds is not restricted.
 
