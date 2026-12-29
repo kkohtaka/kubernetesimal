@@ -46,7 +46,7 @@ shows the conditions too, together with the events of the object.
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
 | `ControlPlane` | `Available` | The API server answers that it is ready. |
-| | `AddonsReady` | kube-proxy runs on every node of the workload cluster, and cluster DNS answers. It exists once `Available` has been `True`. |
+| | `AddonsReady` | kube-proxy runs on every node of the workload cluster, and so does Cilium with `spec.network.plugin: Cilium`, and cluster DNS answers. It exists once `Available` has been `True`. |
 | | `TunnelReady` | The konnectivity agent runs on every node. It exists once `Available` has been `True`. |
 | | `NameConflict` | As for `Etcd`. |
 | `NodePool` | `Ready` | The pool has the number of nodes that you asked for, all of them ready, and none is being removed. |
@@ -188,8 +188,9 @@ and `kube-scheduler` from `registry.k8s.io`, with the tag of `spec.version`. Whe
 `ImagePullBackOff`.
 
 **The images of the add-ons.** The nodes of the workload cluster pull the images of kube-proxy, CoreDNS, and the
-konnectivity agent. When they cannot, `AddonsReady` or `TunnelReady` of the `ControlPlane` object is `False`, and
-the message names the nodes and the reason of the container, for example, with the reason `KubeProxyNotReady`:
+konnectivity agent, and with `spec.network.plugin: Cilium` those of Cilium from `quay.io`. When they cannot,
+`AddonsReady` or `TunnelReady` of the `ControlPlane` object is `False`, and the message names the nodes and the reason
+of the container, for example, with the reason `KubeProxyNotReady`:
 
 ```text
 1 of 2 nodes have no ready Pod of the DaemonSet kube-proxy: nodepool-sample-6b7c9d8f5-x2k4q: the container kube-proxy waits with the reason ImagePullBackOff
@@ -317,43 +318,51 @@ same message comes back:
    operator logs in as the user `kubernetesimal`, with the private key in the Secret `<pool>-ssh-keypair`. The virtual
    machine is on the Pod network of the management cluster.
 
-### Nodes do not become ready: no network plugin
+### Nodes do not become ready: the network plugin
 
-**What you see.** The nodes join, but none becomes ready:
+**What you see.** The nodes join, but they do not become ready:
 
 - `Ready` of the `NodePool` object is `False` with the reason `NodeNotReady`, for example
   `2 nodes are not ready: nodepool-sample-6b7c9d8f5-x2k4q, nodepool-sample-6b7c9d8f5-z7m2p`, and the `WorkerNode`
   objects have `Ready` `False` with the message `the Node is not ready`;
-- `AddonsReady` of the `ControlPlane` object is `False` with the reason `ClusterDNSNotReady`, and its message ends with
-  `No node is ready, so a network plugin may be missing`;
 - in the workload cluster, `wk get nodes` shows the nodes as `NotReady`, and the condition `Ready` of a node names
-  `NetworkPluginNotReady`.
+  `NetworkPluginNotReady`;
+- with `spec.network.plugin: Cilium`, `AddonsReady` of the `ControlPlane` object is `False` with the reason
+  `NetworkPluginNotReady`, and its message names the nodes without a ready Pod of the DaemonSet `cilium`, or says
+  that no Pod of the Deployment `cilium-operator` is ready, and why, for example:
+
+  ```text
+  1 of 2 nodes have no ready Pod of the DaemonSet cilium: nodepool-sample-6b7c9d8f5-x2k4q: the container cilium-agent waits with the reason ImagePullBackOff
+  ```
+
+- with `spec.network.plugin: None`, `AddonsReady` is `False` with the reason `ClusterDNSNotReady`, and its message
+  ends with `No node is ready, so a network plugin may be missing`.
 
 When you change `spec.bootImage`, the replacement stops at the first new node, because it waits for that node to be
 ready.
 
-**Why.** The operator does not install a network plugin in the workload cluster. You install it.
+**Why.** With `Cilium`, the agent of Cilium does not run or is not ready on the node. The usual causes are an image
+that the nodes cannot pull from `quay.io`, a node without the memory or the disk that Cilium needs, and a network
+between the nodes that does not carry the tunnel of Cilium, UDP port 8472, or its health checks, TCP port 4240 and
+ICMP. The Cilium operator has one replica: while it does not run, a new node gets no network. With `None`, no network
+plugin runs, because the operator installs none: you install it.
 
-**What to do.** Install a network plugin in the workload cluster with the administrator's kubeconfig. The operator is
-tested with [flannel](https://github.com/flannel-io/flannel) `v0.29.0` with the backend `vxlan`; flannel's backend
-`host-gw` does not work on the network of the virtual machines. flannel's network has to be the
-`spec.network.podCIDR` of the control plane. The manifest of flannel uses `10.244.0.0/16`, which is the range of the
-sample, so with the sample you can apply it as it is:
-
-```sh
-wk apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml
-```
-
-With another `spec.network.podCIDR`, replace the range in the manifest first:
+**What to do.** With `Cilium`, look at the Pods of Cilium and their events:
 
 ```sh
-POD_CIDR="$(kubectl -n "$NS" get controlplane "$CP" -o jsonpath='{.spec.network.podCIDR}')"
-curl -fsSL https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml \
-  | sed "s#10.244.0.0/16#${POD_CIDR}#" > kube-flannel.yml
-wk apply -f kube-flannel.yml
+wk -n kube-system get pods -l k8s-app=cilium -o wide
+wk -n kube-system get pods -l io.cilium/app=operator -o wide
+wk -n kube-system describe pods -l k8s-app=cilium
 ```
 
-The nodes become ready within a few minutes once flannel runs on them, and the conditions follow within a minute.
+When an image cannot be pulled, see [An image cannot be pulled](#an-image-cannot-be-pulled). Do not change the
+objects of Cilium: the operator writes them again within a minute.
+
+With `None`, install a network plugin in the workload cluster with the administrator's kubeconfig. It has to give
+each Pod an address from the range of its node (`spec.podCIDR` of the `Node`, a /24 of `spec.network.podCIDR`), and
+connect Pods across nodes over a network that routes only the addresses of the nodes, for example with a VXLAN
+tunnel. No plugin of your own is tested. The nodes become ready once it runs on them, and the conditions follow within
+a minute. `spec.network.plugin` cannot be changed: to get Cilium instead, create the cluster again.
 
 ### A drain does not finish: `DrainBlocked`
 
@@ -603,7 +612,8 @@ cluster records an event with the reason `CIDRNotAvailable` for it:
 wk get events --all-namespaces --field-selector reason=CIDRNotAvailable
 ```
 
-A network plugin that uses the ranges of the nodes, such as flannel, then does not work on that node.
+A network plugin that uses the ranges of the nodes, such as Cilium as the operator installs it, then does not work on
+that node.
 
 **Why.** Each node gets a range with the prefix length 24 from
 [`spec.network.podCIDR`](api-reference.md#controlplanespecnetwork) of the control plane. A `spec.network.podCIDR` with
@@ -613,10 +623,10 @@ the prefix length `n` has room for 2^(24−n) nodes at a time: 4 for a /22, 256 
 changed: for more nodes, create the control plane again with a larger range, as
 [Address ranges overlap](#address-ranges-overlap) says.
 
-### Changes to CoreDNS and kube-proxy are undone
+### Changes to CoreDNS, kube-proxy, and Cilium are undone
 
-**What you see.** A change that you made to the ConfigMap `coredns` or `kube-proxy` in the namespace `kube-system` of
-the workload cluster, or to another object of these add-ons or of the tunnel, is gone after a minute.
+**What you see.** A change that you made to the ConfigMap `coredns`, `kube-proxy`, or `cilium-config` in the namespace
+`kube-system` of the workload cluster, or to another object of these add-ons or of the tunnel, is gone after a minute.
 
 **Why.** The operator writes the fields of the add-ons that it manages again within a minute after they change. Their
 configuration cannot be set.

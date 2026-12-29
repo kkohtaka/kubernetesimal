@@ -158,7 +158,7 @@ create or change them. You may read them to find out what is happening, for exam
 | kube-scheduler | Pods, one for each replica | Management cluster |
 | Worker nodes (kubelet, containerd) | KubeVirt virtual machines, one for each node | Management cluster |
 | kube-proxy, CoreDNS, konnectivity agents | Pods that the operator writes into the workload cluster | On the worker nodes |
-| The network plugin | Whatever you install | On the worker nodes |
+| The network plugin | Cilium, which the operator writes into the workload cluster, or whatever you install with `None` | On the worker nodes |
 | Your applications | Pods | On the worker nodes |
 
 The control plane runs as Pods because it needs no operating system of its own, starts in seconds, and keeps every
@@ -198,21 +198,30 @@ Once the API server answers, the operator writes these into the workload cluster
 - what `kubeadm join` needs, so that nodes can join;
 - kube-proxy, at the Kubernetes version of the control plane;
 - CoreDNS, as cluster DNS;
-- the konnectivity agents.
+- the konnectivity agents;
+- with `spec.network.plugin: Cilium`, the network plugin [Cilium](https://cilium.io) `v1.20.6`.
 
 Their versions and settings are fixed by the release of the operator. If you change or delete them, the operator
 writes them again within about a minute.
 
-**You install the network plugin.** The operator does not install one. Until a network plugin runs in the workload
-cluster, nodes join but do not become ready, CoreDNS is not ready, and Pods other than those on the network of the
-node do not run. The operator is tested with [flannel](https://github.com/flannel-io/flannel) `v0.29.0`, with the
-backend `vxlan` and its network set to the Pod range of the control plane (`spec.network.podCIDR`). flannel's backend
-`host-gw` does not work on the network of the virtual machines. Install the plugin with the administrator's
-kubeconfig, as you would on any cluster. The [README](../../README.md#try-a-control-plane) shows how.
+**The network plugin is a setting of the control plane,** `spec.network.plugin`, and cannot be changed after the
+`ControlPlane` object is created
+([ADR 0017](../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)). With `Cilium`, the operator
+installs Cilium and you install nothing: nodes become ready once the agent of Cilium runs on them, Pods on different
+nodes reach each other through a VXLAN tunnel between the nodes, traffic from a Pod to an address outside the cluster
+leaves with the address of its node, and NetworkPolicies are enforced. The nodes pull the images of Cilium from
+`quay.io`. Cilium runs as the DaemonSet `cilium` and the Deployment `cilium-operator` of `kube-system`, and costs each
+node about 180 to 260 MiB of memory and 1.2 GB of disk more than flannel, which the operator was tested with before.
+Hubble, the proxy of layer 7, the replacement of kube-proxy, encryption, and BGP are switched off, and the
+configuration in the ConfigMap `cilium-config` cannot be changed. The condition `AddonsReady` of the control plane has
+the reason `NetworkPluginNotReady` while a node has no ready agent of Cilium or the Cilium operator is not ready, and
+its message names the nodes and why.
 
-This is going to change. [ADR 0017](../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md) decides
-that a control plane will say which network plugin its cluster gets, Cilium, which the operator then installs, or
-none, and you install your own. No version of the operator does that yet.
+With `None`, the operator installs no network plugin and you install one with the administrator's kubeconfig, as you
+would on any cluster. Until it runs, nodes join but do not become ready, CoreDNS is not ready, and Pods other than
+those on the network of the node do not run. The plugin has to give each Pod an address from the range of its node,
+and connect Pods across nodes over a network that routes only the addresses of the nodes, for example with a VXLAN
+tunnel. No plugin of your own is tested.
 
 ## Boot images
 
