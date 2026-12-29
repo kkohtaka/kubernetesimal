@@ -131,20 +131,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	ctx, span := tracing.FromContext(ctx).Start(ctx, "Reconcile")
 	defer span.End()
 
+	// The node is read from the API server, not from the cache. The cache may not show yet the status write of the
+	// last reconciliation, and the reconciler acts on its status: without status.virtualMachineInstanceRef, a
+	// virtual machine that is lost right after it was created looks like one that was never created, and would be
+	// created again (NP-100); without the last attempt to join, the node would be joined again before the delay
+	// after it (NP-085). The status is applied with ForceOwnership, so the older values of a cached copy would also
+	// be written back. The reconciliations of one node do not overlap, so this read shows the last one.
 	var node kubernetesimalv1alpha1.WorkerNode
-	if err := r.Get(ctx, req.NamespacedName, &node); err != nil {
+	if err := r.APIReader.Get(ctx, req.NamespacedName, &node); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
-	}
-	// The cache may not show yet the status write of the reconciliation that created the virtual machine. Without
-	// status.virtualMachineInstanceRef, a virtual machine that is lost right after looks like one that was never
-	// created, and would be created again (NP-100). So a node without it is read from the API server, into an
-	// object of its own, so that nothing of the cached copy is left in it.
-	if node.Status.VirtualMachineInstanceRef == nil {
-		var stored kubernetesimalv1alpha1.WorkerNode
-		if err := r.APIReader.Get(ctx, req.NamespacedName, &stored); err != nil {
-			return ctrl.Result{}, client.IgnoreNotFound(err)
-		}
-		node = stored
 	}
 
 	status, err := r.doReconcile(ctx, &node)
