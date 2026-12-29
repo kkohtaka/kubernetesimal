@@ -1788,9 +1788,6 @@ claimed by a test that passes.
 
 | Requirement | Current behavior |
 |---|---|
-| CP-193, CP-194 | The operator changes no Pod template when only the data of a ConfigMap changes. The Pods of kube-proxy, CoreDNS, and the agents of the tunnel keep running with the old data until someone restarts them (issue #690). |
-| CP-195, CP-196 | The DaemonSets `kube-proxy` and `konnectivity-agent` replace their Pods one node at a time, and `coredns` keeps one Pod, but the operator does not write all the fields that this takes, so a change of them by someone else is not put back. No test claims them. |
-| CP-197 | Holds: issue #690 measured that the operator leaves the annotation of a restart as it is. No test claims it. |
 | CP-210 to CP-249 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `encryption-config-<etcd>`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, the operator reads no value of an etcd cluster, and no key is rotated. |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
 | CP-206, while the agent of a node is replaced | Holds as far as the experiment of issue #728 saw it: a NetworkPolicy that existed stayed enforced, and one that was created meanwhile was enforced 17 to 28 seconds after the new agent was ready. The test that claims CP-206 replaces no agent, so no test shows this part. |
@@ -1859,6 +1856,10 @@ tests of node pools and conformance came to set `Cilium` and to install no plugi
 pools came to claim them with real nodes and a running Cilium (step 4 of issue #676). On the same day the known
 limitation about retired add-on objects without an entry of the field manager was added, as the owner had decided in
 the review of the pull request of step 3 (#801) that CP-208 stays as it is.
+
+The rows of CP-193 to CP-197 were removed on 2026-12-29, when the operator came to put the checksum of the data of
+the ConfigMap of kube-proxy, CoreDNS, and the agents of the tunnel into their Pod templates, and to write the fields of
+one node at a time into their DaemonSets and into the DaemonSet `cilium` (issue #690).
 
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.
