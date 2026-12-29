@@ -121,9 +121,11 @@ api-reference: manifests crdoc ## Generate the API reference docs/user/api-refer
 # cilium-manifests renders the pinned chart of Cilium with hack/cilium/values.yaml into
 # controllers/controlplane/cilium/manifests.yaml, the objects of Cilium that the operator writes into a workload
 # cluster, and appends the objects that the new rendering lacks to controllers/controlplane/retired-addons.yaml. It
-# needs the network for the chart, so it is not part of 'make manifests generate', and no check in CI runs it: run it
-# after a change of CILIUM_VERSION, CILIUM_CHART_SHA256, or the values, and commit the result. See "The objects of
-# Cilium" in docs/specs/controlplane/plan.md and hack/cilium/manifests.sh.
+# needs the network for the chart, so it is not part of 'make manifests generate'. Run it after a change of
+# CILIUM_VERSION, CILIUM_CHART_SHA256, or the values, starting from the rendering of the base branch so that it finds
+# the objects that are gone, and commit the result. The workflow cilium-manifests runs it on a pull request that
+# changes these files, and fails when the result differs from the pull request. See "The objects of Cilium" in
+# docs/specs/controlplane/plan.md and hack/cilium/manifests.sh.
 .PHONY: cilium-manifests
 cilium-manifests: helm ## Render the pinned chart of Cilium into controllers/controlplane/cilium/manifests.yaml.
 	@HELM=$(HELM) CILIUM_VERSION=$(CILIUM_VERSION) CILIUM_CHART_SHA256=$(CILIUM_CHART_SHA256) \
