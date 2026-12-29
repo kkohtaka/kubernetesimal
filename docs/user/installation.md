@@ -258,7 +258,14 @@ run to delete the virtual machines, Secrets, and volumes of an object.
 > Deleting an `Etcd` object deletes its etcd cluster and its data, and deleting a `ControlPlane` object stops the
 > workload cluster of that control plane. Nothing of them can be brought back.
 
-1. Delete every object of the kinds that you created, in all namespaces, and wait until they are gone:
+1. If you run an operator built from the `main` branch and created `Cluster` objects, delete them first, and wait
+   until they are gone. A `Cluster` object is gone only after its parts:
+
+   ```sh
+   kubectl delete clusters --all --all-namespaces --wait --timeout=30m
+   ```
+
+   Then delete every object of the kinds that you created, in all namespaces, and wait until they are gone:
 
    ```sh
    kubectl delete nodepools,controlplanes,etcds --all --all-namespaces --wait --timeout=30m
