@@ -47,16 +47,31 @@ func HasFinalizer(o client.Object) bool {
 	return controllerutil.ContainsFinalizer(o, finalizerName)
 }
 
+// SetFinalizer adds the finalizer of the operator to o, as patchFinalizers writes it.
 func SetFinalizer(ctx context.Context, c client.Client, o client.Object) error {
 	newO := o.DeepCopyObject().(client.Object)
 	controllerutil.AddFinalizer(newO, finalizerName)
-	return c.Patch(ctx, newO, client.MergeFrom(o))
+	return patchFinalizers(ctx, c, o, newO)
 }
 
+// UnsetFinalizer removes the finalizer of the operator from o, as patchFinalizers writes it.
 func UnsetFinalizer(ctx context.Context, c client.Client, o client.Object) error {
 	newO := o.DeepCopyObject().(client.Object)
 	controllerutil.RemoveFinalizer(newO, finalizerName)
-	return c.Patch(ctx, newO, client.MergeFrom(o))
+	return patchFinalizers(ctx, c, o, newO)
+}
+
+// patchFinalizers writes the finalizers of newO over those of o. A merge patch replaces the whole list, so it is sent
+// only if the object is still the one that o was read as. Otherwise it would drop a finalizer that someone else added
+// since. Such a conflict returns a RequeueError, which the next pass, with the object read again, does not meet.
+func patchFinalizers(ctx context.Context, c client.Client, o, newO client.Object) error {
+	err := c.Patch(ctx, newO, client.MergeFromWithOptions(o, client.MergeFromWithOptimisticLock{}))
+	if apierrors.IsConflict(err) {
+		return errors.NewRequeueError("waiting to read the object again, since it changed").
+			Wrap(err).
+			WithDelay(time.Second)
+	}
+	return err
 }
 
 // FinalizeSecret deletes the Secret of a name that owner controls, as FinalizeObject does.
