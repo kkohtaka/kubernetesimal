@@ -160,7 +160,12 @@ release accepts.
 - **UPG-023**: A Pod of the API server that is asked to stop keeps answering new requests until the Service of the
   control plane no longer sends connections to it, and completes the requests that it has accepted, apart from
   requests that do not end by themselves, such as a watch. A client whose watch ends this way gets no error other than
-  the end of the stream, and a new watch from the resource version that it last saw succeeds.
+  the end of the stream. A new watch from the resource version that it last saw either starts from that version, so
+  that it delivers every change after it, or is refused with `410` and the reason `Expired` ("too old resource
+  version") by a Pod of the API server whose cache begins at a later version than the one the watch last saw. No other
+  refusal is allowed. After that refusal, a list and a new watch from the resource version of the list succeed, as
+  after a compaction of etcd: the [API concepts of Kubernetes](https://kubernetes.io/docs/reference/using-api/api-concepts/#410-gone-responses)
+  say that every client has to tolerate `410 Gone` and list again, and the watches of client-go do so.
 - **UPG-024**: While the Pods of the controller manager or of the scheduler are replaced, another Pod of the component
   holds the Lease of CP-042 within one minute after the Pod that held it stops.
 - **UPG-025**: The upgrade changes neither the endpoint of a control plane nor the contents of a Secret that

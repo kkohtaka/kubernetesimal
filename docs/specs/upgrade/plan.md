@@ -102,6 +102,17 @@ The owner answered four questions of the draft on 2026-12-29. Each answer is the
     end-to-end test claims them.
 19. **One line of the installation specification changes.** Its "Out of scope" said that upgrading is not covered; it
     now points here, as #726 asks. No requirement of it changes.
+20. **A new watch may be refused with `410 Expired` by a Pod whose cache begins later (#811, UPG-023).** UPG-023 said
+    that a new watch from the version that the old one last saw succeeds, and a run of the end-to-end test showed that
+    it does not always: "too old resource version: 1835 (1836)". `kube-apiserver` refuses a watch from a version older
+    than the one at which it filled its watch cache, and does not pass it on to etcd. The version in the bookmarks of
+    a Pod that is stopping stays where it was when the Pod left the Service, because `kube-apiserver` asks etcd for
+    progress only while a list waits for its cache, and etcd sends progress by itself every ten minutes. A Pod that
+    starts after that refuses the version. The requirement now allows exactly this refusal, which every client has to
+    tolerate and which client-go answers by listing again, and still fails any other refusal or a watch that starts
+    somewhere else. Not taken: `--watch-cache=false` on `kube-apiserver`, which would meet the old wording but sends
+    every list and watch of every cluster to etcd; and `watch-progress-notify-interval` on etcd, which makes the
+    refusal rarer but cannot rule it out, since the last bookmark of the old Pod can come before the new Pod starts.
 
 ## What the experiment found
 
@@ -144,10 +155,14 @@ asked to stop, while the Service of the management cluster still sent connection
 - An open watch stays on the Pod until `kube-apiserver` has shut down, about 70 seconds after the Pod is deleted, and
   then ends with the end of the stream (curl exits with 0 over HTTP/2). Before, it was cut when the Pod was killed
   (curl exited with 56). A new watch from the resource version that the watch last saw is accepted when the watch
-  asked for bookmarks, as the watches of client-go do: bookmarks come about once a minute, and the watch is open for
-  longer than that. A watch without bookmarks that saw no event still has the version of the list it started from,
-  which a new Pod of the API server, whose cache starts later, answers with 410 Gone; such a client lists again, as it
-  does after a compaction of etcd.
+  asked for bookmarks, as the watches of client-go do, and its last bookmark carries a version at least that of the
+  list with which the Pod that answers filled its cache. Bookmarks come about once a minute, but they carry the
+  version of the cache of the old Pod, which stops moving once no list reaches the Pod (decision 20). A Pod of the API
+  server whose cache starts later answers with `410 Expired`, as it does a watch without bookmarks that saw no event;
+  such a client lists again, as it does after a compaction of etcd. Two `kube-apiserver` 1.37.0 on one etcd 3.7.0
+  showed this for #811: a watch on the first, whose lists stopped before the second started, was refused by the
+  second with "too old resource version: 364 (367)"; with lists going on, or with progress from etcd every five
+  seconds, it was accepted.
 
 **Why the flag and not a `preStop` sleep.** Both close the window, as the measurements show. The flag is the way that
 `kube-apiserver` documents, needs no feature of the kubelet, and lets `kube-apiserver` report the shutdown on
@@ -253,7 +268,7 @@ two replicas and once with one.
 | UPG-020 | Stored objects, Upgrade | Generations of the three Deployments against the record of UPG-050. |
 | UPG-021 | Roll, Upgrade | Ready Pods of each component, watched. |
 | UPG-022 | Roll, Upgrade | The probe on new connections, ten times a second, which UPG-022 asks five times. "Roll" has one replica and two. |
-| UPG-023 | Roll, envtest of #730 | A watch that is open across the roll ends without an error and starts again from its resource version. A slow request sent to a Pod that is being deleted completes after the Pod has stopped accepting new ones. envtest reads the Pod template: the time a stopping Pod goes on accepting requests, its grace period, and the `preStop` hook of the konnectivity server. |
+| UPG-023 | Roll, envtest of #730 | A watch that is open across the roll ends without an error. A Namespace is created after it ends, and a new watch from its last resource version has to deliver it, or be refused with `410 Expired` and a version of the cache later than its own, after which a list has the Namespace and a watch from the version of the list is accepted. A slow request sent to a Pod that is being deleted completes after the Pod has stopped accepting new ones. envtest reads the Pod template: the time a stopping Pod goes on accepting requests, its grace period, and the `preStop` hook of the konnectivity server. |
 | UPG-024 | Roll | As the test of CP-071, with a roll instead of a loss. |
 | UPG-025 | Stored objects, Upgrade | Secrets compared byte by byte; a kubeconfig and a token from before the upgrade used after it. |
 | UPG-026 | Upgrade | Conditions watched; settled within ten minutes. |
