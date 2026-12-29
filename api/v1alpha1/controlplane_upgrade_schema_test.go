@@ -34,19 +34,34 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// These tests claim no requirement. They check what the change file of issue #516 tells users of builds of main:
-// what happens to a ControlPlane object that was created before spec.podCIDR existed, once the definition that
-// requires the field is installed (the risk "Objects that lack spec.podCIDR" of docs/specs/controlplane/plan.md). Its
-// spec cannot be updated without the field, it can be given the field, and it can be deleted.
+// These tests claim no requirement. They check what the change file of the move of the ranges to spec.network tells
+// users of builds of main: what happens to a ControlPlane object that was created with spec.serviceCIDR and
+// spec.podCIDR at the top level of spec, once the definition that requires spec.network is installed (the risk "It
+// breaks existing ControlPlane objects and manifests" of docs/specs/controlplane/spec.md). Its spec cannot be updated
+// without spec.network, and it can be deleted. They also record what the API server does when such an object is given
+// spec.network, which the change file does not ask users to do.
 //
-// The object is created while the definition is installed without the field, and the definition of this commit is
+// They replace the tests of the change file of issue #516, about objects without spec.podCIDR: since the move, an
+// object without spec.network.podCIDR is one without spec.network, which these tests cover.
+//
+// The object is created while the definition before the move is installed, and the definition of this commit is
 // installed again before the object is changed. The definition is shared by the whole suite, so the tests are
 // serial and restore it in any case.
 
 // testFinalizer stands for the finalizer that the operator puts on a ControlPlane object.
 const testFinalizer = "kubernetesimal.kkohtaka.org/test"
 
-var _ = Describe("A ControlPlane object created before spec.podCIDR existed", Serial, func() {
+// controlPlaneSpecBeforeTheMove returns a valid spec of the definition before the move, with the ranges at the top
+// level of spec.
+func controlPlaneSpecBeforeTheMove() map[string]any {
+	spec := validControlPlaneSpec()
+	delete(spec, "network")
+	spec["serviceCIDR"] = "10.96.0.0/16"
+	spec["podCIDR"] = "10.244.0.0/16"
+	return spec
+}
+
+var _ = Describe("A ControlPlane object created before the ranges moved to spec.network", Serial, func() {
 	var (
 		crdClient client.Client
 		current   *apiextensionsv1.CustomResourceDefinition
@@ -54,17 +69,17 @@ var _ = Describe("A ControlPlane object created before spec.podCIDR existed", Se
 	)
 
 	// installDefinition replaces the definition of the kind and waits until the API server applies it to new objects,
-	// which it shows by accepting or rejecting a probe without spec.podCIDR.
-	installDefinition := func(crd *apiextensionsv1.CustomResourceDefinition, acceptsWithoutPodCIDR bool) {
+	// which it shows by accepting or rejecting a probe with the ranges at the top level of spec.
+	installDefinition := func(crd *apiextensionsv1.CustomResourceDefinition, acceptsBeforeTheMove bool) {
 		stored := &apiextensionsv1.CustomResourceDefinition{}
 		ExpectWithOffset(1, crdClient.Get(ctx, client.ObjectKeyFromObject(crd), stored)).To(Succeed())
 		stored.Spec = *crd.Spec.DeepCopy()
 		ExpectWithOffset(1, crdClient.Update(ctx, stored)).To(Succeed())
 		EventuallyWithOffset(1, func() bool {
-			probe := newControlPlaneObject(controlPlaneSpecWith("podCIDR", nil))
+			probe := newControlPlaneObject(controlPlaneSpecBeforeTheMove())
 			err := k8sClient.Create(ctx, probe, client.DryRunAll)
 			return err == nil
-		}, "10s", "100ms").Should(Equal(acceptsWithoutPodCIDR))
+		}, "10s", "100ms").Should(Equal(acceptsBeforeTheMove))
 	}
 
 	BeforeEach(func() {
@@ -79,24 +94,31 @@ var _ = Describe("A ControlPlane object created before spec.podCIDR existed", Se
 			To(Succeed())
 		DeferCleanup(func() { installDefinition(current, false) })
 
-		By("installing the definition without spec.podCIDR")
+		By("installing the definition before the move, with the ranges at the top level of spec")
 		previous := current.DeepCopy()
 		version := &previous.Spec.Versions[0]
 		spec := version.Schema.OpenAPIV3Schema.Properties["spec"]
-		delete(spec.Properties, "podCIDR")
-		var required []string
+		network, ok := spec.Properties["network"]
+		Expect(ok).To(BeTrue(), "the definition has no spec.network")
+		delete(spec.Properties, "network")
+		for _, field := range []string{"serviceCIDR", "podCIDR"} {
+			property, ok := network.Properties[field]
+			Expect(ok).To(BeTrue(), "the definition has no spec.network.%s", field)
+			property.XValidations = nil
+			spec.Properties[field] = property
+		}
+		required := []string{"serviceCIDR", "podCIDR"}
 		for _, field := range spec.Required {
-			if field != "podCIDR" {
+			if field != "network" {
 				required = append(required, field)
 			}
 		}
 		spec.Required = required
-		spec.XValidations = nil
 		version.Schema.OpenAPIV3Schema.Properties["spec"] = spec
 		installDefinition(previous, true)
 
-		By("creating the object without spec.podCIDR, with a finalizer")
-		object = newControlPlaneObject(controlPlaneSpecWith("podCIDR", nil))
+		By("creating the object with the ranges at the top level of spec, with a finalizer")
+		object = newControlPlaneObject(controlPlaneSpecBeforeTheMove())
 		object.SetFinalizers([]string{testFinalizer})
 		Expect(k8sClient.Create(ctx, object)).To(Succeed())
 		DeferCleanup(func() {
@@ -120,33 +142,39 @@ var _ = Describe("A ControlPlane object created before spec.podCIDR existed", Se
 		return stored
 	}
 
-	It("cannot have its spec updated without spec.podCIDR", func() {
+	It("cannot have its spec updated without spec.network", func() {
 		stored := getObject()
 		Expect(unstructured.SetNestedField(stored.Object, int64(2), "spec", "replicas")).To(Succeed())
 		err := k8sClient.Update(ctx, stored)
 		Expect(err).To(HaveOccurred())
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "the request failed for another reason: %v", err)
-		Expect(err.Error()).To(ContainSubstring("spec.podCIDR"))
+		Expect(err.Error()).To(ContainSubstring("spec.network"))
 	})
 
-	It("can be given spec.podCIDR, which cannot be changed afterwards", func() {
-		// The rule of CP-112 compares the new value with the old one, and the API server evaluates it only when both
-		// exist. So an object without the field can be given one, once.
+	It("can be given spec.network, whose ranges cannot be changed afterwards", func() {
+		// The rules of CP-006 and CP-112 compare the new value with the old one, and the API server evaluates them only
+		// when both exist. So an object without the fields can be given them, once.
 		stored := getObject()
-		Expect(unstructured.SetNestedField(stored.Object, "10.244.0.0/16", "spec", "podCIDR")).To(Succeed())
+		Expect(unstructured.SetNestedMap(stored.Object, map[string]any{
+			"serviceCIDR": "10.96.0.0/16",
+			"podCIDR":     "10.244.0.0/16",
+		}, "spec", "network")).To(Succeed())
 		Expect(k8sClient.Update(ctx, stored)).To(Succeed())
-		Expect(getControlPlaneSpec(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
+		Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
 
 		stored = getObject()
-		Expect(unstructured.SetNestedField(stored.Object, "10.245.0.0/16", "spec", "podCIDR")).To(Succeed())
+		Expect(unstructured.SetNestedField(stored.Object, "10.245.0.0/16", "spec", "network", "podCIDR")).To(Succeed())
 		err := k8sClient.Update(ctx, stored)
-		expectRejected(err, "spec.podCIDR")
-		Expect(err.Error()).To(ContainSubstring("spec.podCIDR " + immutableFieldMessage))
+		expectRejected(err, "spec.network.podCIDR")
+		Expect(err.Error()).To(ContainSubstring("spec.network.podCIDR " + immutableFieldMessage))
 	})
 
-	It("cannot be given a spec.podCIDR that overlaps spec.serviceCIDR", func() {
+	It("cannot be given a spec.network whose ranges overlap", func() {
 		stored := getObject()
-		Expect(unstructured.SetNestedField(stored.Object, "10.96.0.0/16", "spec", "podCIDR")).To(Succeed())
+		Expect(unstructured.SetNestedMap(stored.Object, map[string]any{
+			"serviceCIDR": "10.96.0.0/16",
+			"podCIDR":     "10.96.0.0/16",
+		}, "spec", "network")).To(Succeed())
 		expectOverlapRejected(k8sClient.Update(ctx, stored))
 	})
 
