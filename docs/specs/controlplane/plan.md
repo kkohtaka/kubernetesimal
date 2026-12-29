@@ -670,11 +670,13 @@ they would have cost, the cost that a user notices first.
     (see [The objects of Cilium](#the-objects-of-cilium-cp-203-cp-207)). A change of version or of a value is a pull
     request whose diff is the diff of the manifests. A test checks that the file parses into the objects of CP-203.
     The workflow `cilium-manifests` checks that the file is what the target renders: on a pull request that changes
-    the rendering, `hack/cilium/`, the list of retired add-on objects, the `Makefile`, or `go.mod`, it puts back the
-    rendering of the base branch, runs the target, and fails when the rendering or the list differs from the pull
-    request, so that it also finds a retired object that the pull request did not list. It fails too when the pull
-    request removes a line of the list. It is not a required check, because a filter on paths would leave it pending
-    on every other pull request. The owner decided it on 2026-12-29, after #676 proposed it. Not taken:
+    the rendering, `hack/cilium/`, the list of retired add-on objects, the `Makefile`, `go.mod`, `go.sum`, or the
+    workflow itself, it puts back the rendering of the base branch, runs the target, and fails when the rendering or
+    the list differs from the pull request, so that it also finds a retired object of Cilium that the pull request did
+    not list. It fails too when the pull request removes a line of the list. It does not find a line that the list
+    does not need, nor a missing line for an add-on object built in Go, which is added by hand. It is not a required
+    check, because a filter on paths would leave it pending on every other pull request. The owner decided it on
+    2026-12-29, after #676 proposed it. Not taken:
     - **The Helm SDK in the operator** (option B of ADR 0017): rejected by that record.
     - **Rendering at build time** (`go generate` in the image build): the reviewed manifests would not be in the
       repository.
