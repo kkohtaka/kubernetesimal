@@ -216,6 +216,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneNetworkSpec
   map:
     fields:
+    - name: plugin
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NetworkPlugin
     - name: podCIDR
       type:
         scalar: string
@@ -621,6 +624,8 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
     elementRelationship: atomic
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NetworkPlugin
+  scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NodePool
   map:
     fields:

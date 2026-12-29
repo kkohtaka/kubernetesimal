@@ -99,9 +99,21 @@ spec:
                 - message: spec.etcdRef cannot be changed
                   rule: self == oldSelf
               network:
-                description: 'Network is the network of the workload cluster: the
-                  address ranges of its Services and its Pods.'
+                description: |-
+                  Network is the network of the workload cluster: the address ranges of its Services and its Pods, and its network
+                  plugin.
                 properties:
+                  plugin:
+                    description: |-
+                      Plugin says which network plugin the operator installs in the workload cluster: Cilium, or None, for a plugin
+                      that the user installs. It cannot be changed.
+                    enum:
+                    - Cilium
+                    - None
+                    type: string
+                    x-kubernetes-validations:
+                    - message: spec.network.plugin cannot be changed
+                      rule: self == oldSelf
                   podCIDR:
                     description: |-
                       PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
@@ -134,6 +146,7 @@ spec:
                     - message: spec.network.serviceCIDR cannot be changed
                       rule: self == oldSelf
                 required:
+                - plugin
                 - podCIDR
                 - serviceCIDR
                 type: object

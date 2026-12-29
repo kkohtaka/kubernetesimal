@@ -69,6 +69,7 @@ func setAddonsReady(
 func (r *Reconciler) observeAddons(
 	ctx context.Context,
 	obj client.Object,
+	plugin kubernetesimalv1alpha1.NetworkPlugin,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
 ) error {
 	workload, err := r.workloadClient(ctx, obj)
@@ -83,7 +84,7 @@ func (r *Reconciler) observeAddons(
 	if err := workload.List(ctx, &pods, client.InNamespace(addonNamespace)); err != nil {
 		return fmt.Errorf("unable to list the Pods of %s of the workload cluster: %w", addonNamespace, err)
 	}
-	conditionStatus, reason, message := addonsReady(nodes.Items, pods.Items)
+	conditionStatus, reason, message := addonsReady(nodes.Items, pods.Items, plugin)
 	setAddonsReady(status, obj.GetGeneration(), conditionStatus, reason, message)
 	conditionStatus, reason, message = tunnelReady(nodes.Items, pods.Items)
 	setTunnelReady(status, obj.GetGeneration(), conditionStatus, reason, message)
@@ -91,8 +92,10 @@ func (r *Reconciler) observeAddons(
 }
 
 // addonsReady returns the status, the reason, and the message of AddonsReady for the nodes and the Pods of kube-system
-// of a workload cluster, from the rows of the table of CP-180 that need the workload cluster.
-func addonsReady(nodes []corev1.Node, pods []corev1.Pod) (metav1.ConditionStatus, string, string) {
+// of a workload cluster with a network plugin, from the rows of the table of CP-180 that need the workload cluster.
+func addonsReady(
+	nodes []corev1.Node, pods []corev1.Pod, plugin kubernetesimalv1alpha1.NetworkPlugin,
+) (metav1.ConditionStatus, string, string) {
 	if len(nodes) == 0 {
 		return metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonNoNodes,
 			"the workload cluster has no node"
@@ -102,26 +105,28 @@ func addonsReady(nodes []corev1.Node, pods []corev1.Pod) (metav1.ConditionStatus
 	kubeProxy := labels.SelectorFromSet(kubeProxyLabels)
 	coreDNS := labels.SelectorFromSet(coreDNSLabels)
 
-	var notReadyNodes []string
-	anyNodeReady := false
-	for _, node := range nodes {
-		if nodeReady(&node) {
-			anyNodeReady = true
-		}
-		var own []corev1.Pod
-		for _, pod := range pods {
-			if pod.Spec.NodeName == node.Name && kubeProxy.Matches(labels.Set(pod.Labels)) {
-				own = append(own, pod)
-			}
-		}
-		if why := whyNoneReady(own, "it has no Pod of the DaemonSet "+kubeProxyName); why != "" {
-			notReadyNodes = append(notReadyNodes, node.Name+": "+why)
-		}
+	anyNodeReady := slices.ContainsFunc(nodes, func(node corev1.Node) bool { return nodeReady(&node) })
+	if message := nodesWithoutReadyPod(nodes, pods, kubeProxy, kubeProxyName); message != "" {
+		return metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonKubeProxyNotReady, message
 	}
-	if len(notReadyNodes) > 0 {
-		return metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonKubeProxyNotReady,
-			listed(fmt.Sprintf("%d of %d nodes have no ready Pod of the DaemonSet %s", len(notReadyNodes), len(nodes),
-				kubeProxyName), notReadyNodes)
+
+	readyMessage := fmt.Sprintf("every node has a ready Pod of the DaemonSet %s", kubeProxyName)
+	if plugin == kubernetesimalv1alpha1.NetworkPluginCilium {
+		var problems []string
+		if message := nodesWithoutReadyPod(nodes, pods, labels.SelectorFromSet(ciliumAgentLabels),
+			ciliumAgentName); message != "" {
+			problems = append(problems, message)
+		}
+		if message := noReadyPod(pods, labels.SelectorFromSet(ciliumOperatorLabels),
+			ciliumOperatorName); message != "" {
+			problems = append(problems, message)
+		}
+		if len(problems) > 0 {
+			return metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonNetworkPluginNotReady,
+				strings.Join(problems, ". ")
+		}
+		readyMessage = fmt.Sprintf("every node has a ready Pod of the DaemonSet %s and of the DaemonSet %s, a Pod "+
+			"of the Deployment %s is ready", kubeProxyName, ciliumAgentName, ciliumOperatorName)
 	}
 
 	var dnsPods []corev1.Pod
@@ -137,24 +142,59 @@ func addonsReady(nodes []corev1.Node, pods []corev1.Pod) (metav1.ConditionStatus
 		}
 	}
 	if ready == 0 {
-		var message string
-		if len(dnsPods) == 0 {
-			message = fmt.Sprintf("no Pod of the Deployment %s exists", coreDNSName)
-		} else {
-			var why []string
-			for _, pod := range dnsPods {
-				why = append(why, pod.Name+": "+whyNotReady(&pod))
-			}
-			message = listed(fmt.Sprintf("no Pod of the Deployment %s is ready", coreDNSName), why)
-		}
-		if !anyNodeReady {
+		message := noReadyPod(dnsPods, labels.Everything(), coreDNSName)
+		if !anyNodeReady && plugin != kubernetesimalv1alpha1.NetworkPluginCilium {
 			message += ". No node is ready, so a network plugin may be missing"
 		}
 		return metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonClusterDNSNotReady, message
 	}
 	return metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAddonsReady,
-		fmt.Sprintf("every node has a ready Pod of the DaemonSet %s, and %d of %d Pods of the Deployment %s are ready",
-			kubeProxyName, ready, len(dnsPods), coreDNSName)
+		fmt.Sprintf("%s, and %d of %d Pods of the Deployment %s are ready", readyMessage, ready, len(dnsPods),
+			coreDNSName)
+}
+
+// nodesWithoutReadyPod returns "" when every node has a ready Pod of the DaemonSet whose Pods the selector matches,
+// and otherwise a message that names the nodes that have none and says why (CP-181).
+func nodesWithoutReadyPod(nodes []corev1.Node, pods []corev1.Pod, selector labels.Selector, daemonSet string) string {
+	var notReadyNodes []string
+	for _, node := range nodes {
+		var own []corev1.Pod
+		for _, pod := range pods {
+			if pod.Spec.NodeName == node.Name && selector.Matches(labels.Set(pod.Labels)) {
+				own = append(own, pod)
+			}
+		}
+		if why := whyNoneReady(own, "it has no Pod of the DaemonSet "+daemonSet); why != "" {
+			notReadyNodes = append(notReadyNodes, node.Name+": "+why)
+		}
+	}
+	if len(notReadyNodes) == 0 {
+		return ""
+	}
+	return listed(fmt.Sprintf("%d of %d nodes have no ready Pod of the DaemonSet %s", len(notReadyNodes), len(nodes),
+		daemonSet), notReadyNodes)
+}
+
+// noReadyPod returns "" when a Pod of the Deployment whose Pods the selector matches is ready, and otherwise a
+// message that says that none is, and why (CP-181).
+func noReadyPod(pods []corev1.Pod, selector labels.Selector, deployment string) string {
+	var own []corev1.Pod
+	for _, pod := range pods {
+		if selector.Matches(labels.Set(pod.Labels)) {
+			if podReady(&pod) {
+				return ""
+			}
+			own = append(own, pod)
+		}
+	}
+	if len(own) == 0 {
+		return fmt.Sprintf("no Pod of the Deployment %s exists", deployment)
+	}
+	var why []string
+	for _, pod := range own {
+		why = append(why, pod.Name+": "+whyNotReady(&pod))
+	}
+	return listed(fmt.Sprintf("no Pod of the Deployment %s is ready", deployment), why)
 }
 
 // listed returns a summary followed by at most maxNamedInMessage entries.

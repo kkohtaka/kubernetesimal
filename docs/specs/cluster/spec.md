@@ -557,9 +557,15 @@ rely on them staying this way.
 The `Cluster` kind does not exist in the code. No requirement of this specification is met. The
 [plan](plan.md#order-of-work) gives the order in which issues #650 to #653, #677, and #654 implement them.
 
+| Requirement | Current behavior |
+|---|---|
+| CLUSTER-021, the row of the network plugin field | Until #677, the `ControlPlane` kind requires `spec.network.plugin` (CP-200 of the specification of control planes), and the `Cluster` kind has no such field, so the controller writes `None` into the `ControlPlane` object of every cluster: the operator installs no network plugin for it, as before the field existed. A `ControlPlane` cannot change its plugin (CP-201), so a cluster created before #677 keeps `None`, and has to be deleted and created again to get `Cilium`. #677 removes this row. |
+
 The row of CLUSTER-021 for `spec.imagePersistentVolumeClaimRef` of the `Etcd` object, which said that the field is
 always absent, was removed on 2026-12-29 for issue #769, when the field was removed from the `Etcd` kind (see the
 [specification of etcd clusters](../etcd/spec.md)). The `Cluster` object never set it.
+The row of the network plugin field was added on 2026-12-29, when the `ControlPlane` kind came to require
+`spec.network.plugin` before the `Cluster` kind has it (step 3 of issue #676).
 
 ## Open questions
 

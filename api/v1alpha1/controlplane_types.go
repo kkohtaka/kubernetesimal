@@ -66,7 +66,23 @@ type ControlPlaneNetworkSpec struct {
 	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self)",message="spec.network.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix"
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.podCIDR cannot be changed"
 	PodCIDR string `json:"podCIDR"`
+
+	// Plugin says which network plugin the operator installs in the workload cluster: Cilium, or None, for a plugin
+	// that the user installs. It cannot be changed.
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.plugin cannot be changed"
+	Plugin NetworkPlugin `json:"plugin"`
 }
+
+// NetworkPlugin is the network plugin that the operator installs in a workload cluster.
+// +kubebuilder:validation:Enum=Cilium;None
+type NetworkPlugin string
+
+const (
+	// NetworkPluginCilium makes the operator install Cilium in the workload cluster.
+	NetworkPluginCilium NetworkPlugin = "Cilium"
+	// NetworkPluginNone makes the operator install no network plugin: the user installs one.
+	NetworkPluginNone NetworkPlugin = "None"
+)
 
 // ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
 // cluster, and the address ranges of its workload cluster.
@@ -90,7 +106,8 @@ type ControlPlaneSpec struct {
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.etcdRef cannot be changed"
 	EtcdRef LocalEtcdReference `json:"etcdRef"`
 
-	// Network is the network of the workload cluster: the address ranges of its Services and its Pods.
+	// Network is the network of the workload cluster: the address ranges of its Services and its Pods, and its network
+	// plugin.
 	Network ControlPlaneNetworkSpec `json:"network"`
 
 	// ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where

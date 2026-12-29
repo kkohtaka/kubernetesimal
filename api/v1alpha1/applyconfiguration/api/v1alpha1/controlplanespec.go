@@ -41,7 +41,8 @@ type ControlPlaneSpecApplyConfiguration struct {
 	// The operator starts the API server once that etcd cluster is ready, and only one control plane uses an etcd
 	// cluster at a time. It cannot be changed.
 	EtcdRef *LocalEtcdReferenceApplyConfiguration `json:"etcdRef,omitempty"`
-	// Network is the network of the workload cluster: the address ranges of its Services and its Pods.
+	// Network is the network of the workload cluster: the address ranges of its Services and its Pods, and its network
+	// plugin.
 	Network *ControlPlaneNetworkSpecApplyConfiguration `json:"network,omitempty"`
 	// ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
 	// NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes

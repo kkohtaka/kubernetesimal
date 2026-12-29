@@ -69,6 +69,9 @@ type Dependencies struct {
 	// ManagementAddresses are the addresses of the management cluster. No add-on is installed while a range of a
 	// control plane contains one of them (CP-163).
 	ManagementAddresses managementaddress.Interface
+	// ControlPlaneAddonSources replace the rendering of Cilium and the list of retired add-on objects that the
+	// controller of ControlPlane objects embeds. Only tests set it: main.go leaves it nil.
+	ControlPlaneAddonSources *controlplane.AddonSources
 	// Clock is the clock of the controller of ControlPlane objects.
 	Clock clock.PassiveClock
 
@@ -151,6 +154,7 @@ func Register(mgr ctrl.Manager, deps Dependencies) (role, kind string, err error
 			Clock:               deps.Clock,
 			ManagementAddresses: deps.ManagementAddresses,
 			CertificateValidity: deps.CertificateValidity,
+			AddonSources:        deps.ControlPlaneAddonSources,
 		}},
 		{"controller", "NodePool", &nodepool.Reconciler{
 			Client:   mgr.GetClient(),

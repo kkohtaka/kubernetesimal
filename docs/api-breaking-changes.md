@@ -22,6 +22,20 @@ This file is also the history of how the API broke, so entries are never removed
 
 ### 2026-12-29
 
+For the kind `ControlPlane`, which now says which network plugin the operator installs in its workload cluster
+(CP-200 to CP-204 of the [specification of control planes](specs/controlplane/spec.md), step 3 of the order of work
+for issue #676 in its [plan](specs/controlplane/plan.md), decided by the owner in issue #656, ADR 0017):
+
+- `controlplanes.kubernetesimal.kkohtaka.org/v1alpha1: .spec.network.plugin: became required`: The field has no
+  default, so that nobody gets a network plugin, or loses one, without asking: `Cilium` makes the operator install
+  Cilium, and `None` keeps what the operator did before, a workload cluster in which you install the plugin. A
+  manifest without it is rejected: add `plugin: None` to keep the old behavior, or `plugin: Cilium`. The field cannot
+  be changed, so a `ControlPlane` object that an earlier build created has no plugin, and the API server rejects
+  every update of its spec. Delete it and create it again with `spec.network.plugin`; deleting it works without the
+  field. A `Cluster` object has no network plugin field until issue #677: its controller writes `None` into its
+  `ControlPlane`, so a `Cluster` that a build of `main` created before #677 keeps `None`, and has to be deleted and
+  created again to get `Cilium`.
+
 For the kind `Etcd`, which names its boot image with `spec.bootImage` only (ETCD-007, ETCD-068, and ETCD-213 to
 ETCD-215 of the [specification of etcd clusters](specs/etcd/spec.md), decisions 100 to 102 of its
 [plan](specs/etcd/plan.md), issue #769):

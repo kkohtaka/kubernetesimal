@@ -89,6 +89,10 @@ type Reconciler struct {
 	// written while spec.network.serviceCIDR or spec.network.podCIDR contains one of them (CP-163).
 	ManagementAddresses managementaddress.Interface
 
+	// AddonSources replace the rendering of Cilium and the list of retired add-on objects that the package embeds. Nil,
+	// as main.go leaves it, means the embedded ones. Only tests set it.
+	AddonSources *AddonSources
+
 	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still
 	// valid, and that it issues a new one from. nil means the real clock.
 	Clock clock.PassiveClock
@@ -255,7 +259,7 @@ func (r *Reconciler) reconcileWorkloadCluster(
 	if err := r.writeTunnelObjects(ctx, obj, spec); err != nil {
 		logger.Error(err, "The objects of the tunnel could not be written to the workload cluster.")
 	}
-	if err := r.observeAddons(ctx, obj, status); err != nil {
+	if err := r.observeAddons(ctx, obj, spec.Network.Plugin, status); err != nil {
 		logger.V(2).Info("The add-ons of the workload cluster could not be read.", "reason", err)
 	}
 }
