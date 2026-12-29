@@ -651,6 +651,13 @@ rely on them staying this way.
 - A direct change of a child lasts until the operator sees it, which is less than a minute, and may be acted on by
   the layer meanwhile: a changed `spec.bootImage` of a `NodePool` object may start a replacement that the operator
   then turns back.
+- The `Cluster` kind accepts a change of `spec.etcd.version` that the `Etcd` kind rejects (ETCD-201 to ETCD-203,
+  ETCD-212 of the [etcd specification](../etcd/spec.md)), and the `Etcd` object then keeps its version, until the
+  revision of decision 99 of the [etcd plan](../etcd/plan.md#decisions). Only the log of the operator shows it, as a
+  `Reconciler error` that names the `Etcd` object and the rule: the `Cluster` object gets no condition and no event
+  for it. Every other change of `spec.etcd` is held up with it, because the `Etcd` object is written as a whole, while
+  the other children are still written (CLUSTER-120). Changing `spec.etcd.version` back to a version that the `Etcd`
+  kind accepts lets the held-up changes through. So CLUSTER-011 does not hold for such a change.
 
 **A rejected write**
 
