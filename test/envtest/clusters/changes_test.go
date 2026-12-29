@@ -198,7 +198,7 @@ var _ = Describe("A Cluster object that does not change", Serial, func() {
 		Expect(clusterWrites(ctx, cluster)()).To(Equal(writes))
 	})
 
-	It("leads to no write and no round when the status of a child changes", func() {
+	It("leads to no write when the status of a child changes, and its rounds come to rest", func() {
 		// The count of rounds is shared by every Cluster object of the suite, and a Cluster object of another test
 		// that waits for a name conflict to go is looked at again every 30 seconds. The test runs alone, so it
 		// deletes the Cluster objects of the other tests, and waits until no round is made.
@@ -214,6 +214,8 @@ var _ = Describe("A Cluster object that does not change", Serial, func() {
 		writes, err := clusterWrites(ctx, cluster)()
 		Expect(err).NotTo(HaveOccurred())
 		rounds := quietRounds()
+		version, err := resourceVersionOf(ctx, cluster)()
+		Expect(err).NotTo(HaveOccurred())
 
 		// Conditions of a type that no controller writes, so that each write changes the status.
 		for i := range 5 {
@@ -228,7 +230,12 @@ var _ = Describe("A Cluster object that does not change", Serial, func() {
 			time.Sleep(time.Second)
 		}
 
-		Consistently(clusterRounds, noProgressFor, harness.Interval).Should(Equal(rounds))
+		// The conditions of a Cluster object follow the status of its children (CLUSTER-075), so a change of the status
+		// of a child starts a round. The round changes nothing here, so it writes nothing, and the rounds come to rest.
+		Eventually(clusterRounds, within, harness.Interval).Should(BeNumerically(">", rounds),
+			"the status of a child starts a round")
+		quietRounds()
 		Expect(clusterWrites(ctx, cluster)()).To(Equal(writes))
+		Expect(resourceVersionOf(ctx, cluster)()).To(Equal(version), "a round that changes nothing wrote the Cluster object")
 	})
 })
