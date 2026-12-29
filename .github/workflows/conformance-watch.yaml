@@ -1,0 +1,86 @@
+name: conformance-watch
+
+# Checks every day that the full conformance run of the workflow conformance has succeeded on main within the last
+# eight days. That run is started by a timer on the local dev machine, so when the machine is off, the timer is
+# broken, or the virtual machine does not start, there is no run that could fail and report it. This workflow runs on
+# a GitHub-hosted runner and opens the issue then. See ADR 0011, ADR 0018, and issue #532.
+#
+# It only opens the issue, and adds nothing to one that is open: the workflow conformance comments on it for every
+# run that does not succeed. Whoever fixes the cause closes the issue.
+#
+# GitHub disables a scheduled workflow of a public repository after 60 days without activity in the repository, and
+# then this check reports nothing until the owner enables it again.
+
+on:
+  schedule:
+    # Every day at 00:41 UTC, which is 09:41 in Japan. Off the full hour, when GitHub delays or drops scheduled runs
+    # most often.
+    - cron: '41 0 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  watch:
+    name: Check that the conformance run succeeded lately
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 10
+
+    # This job checks out nothing and runs no code of the repository.
+    permissions:
+      actions: read
+      issues: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      # The same issue as the job report of the workflow conformance opens. The tests of hack/conformance check it.
+      TITLE: The scheduled full conformance run fails or does not run
+      MAX_AGE_DAYS: 8
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    steps:
+      - name: Open the issue when no run has succeeded lately
+        run: |
+          # A run counts from the time it was created. The timer starts one a week, at 02:30 JST, or in the next
+          # night when it cannot, and a run takes about two and a half hours. So this check finds more than eight
+          # days first after two nights without a successful run, and a run that the timer moved by one night does
+          # not open the issue.
+          last=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/conformance.yaml/runs" \
+            -f branch=main -f event=workflow_dispatch -f status=success -F per_page=1 \
+            --jq '.workflow_runs[0].created_at // empty')
+          if [ -n "${last}" ]; then
+            seconds=$(( $(date -u +%s) - $(date -u -d "${last}" +%s) ))
+            age=$(( seconds / 86400 ))
+            echo "The last successful conformance run of main started at ${last}, ${age} days ago."
+            if [ "${seconds}" -le $(( MAX_AGE_DAYS * 86400 )) ]; then
+              exit 0
+            fi
+            found="The last successful run started at ${last}, ${age} days ago."
+          else
+            echo "No conformance run of main has succeeded yet."
+            found="No run has succeeded yet."
+          fi
+          number=$(gh issue list --state open --search "in:title \"${TITLE}\"" --json number,title \
+            --jq "map(select(.title == \"${TITLE}\")) | .[0].number // empty")
+          if [ -n "${number}" ]; then
+            echo "The issue #${number} is open already."
+            exit 0
+          fi
+          # The first paragraph is that of the issue that the workflow conformance opens.
+          {
+            echo "The full Kubernetes conformance suite runs every week against a cluster that the operator"
+            echo "created, on the local dev machine (ADR 0011, ADR 0018, issue #532). This issue is open because a"
+            echo "run did not succeed, or because none has succeeded for more than eight days. The JUnit file and"
+            echo "the logs of a run are in its artifact conformance-full. Open an issue for each cause, as issue"
+            echo "#533 describes, and close this issue when a run passes again."
+            echo
+            echo "The run ${RUN_URL} of the workflow conformance-watch found that no run of the workflow"
+            echo "conformance has succeeded on main for more than ${MAX_AGE_DAYS} days. ${found} The workflow"
+            echo "conformance reports every run that does not succeed, so most likely none has started: the local"
+            echo "dev machine is off, the timer is broken or its credential has expired, or the virtual machine does"
+            echo "not start."
+          } >body.md
+          gh issue create --title "${TITLE}" --body-file body.md --assignee kkohtaka

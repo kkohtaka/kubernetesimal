@@ -13,8 +13,8 @@ name: conformance
 # dispatched, of this workflow on main. The tests of hack/conformance check these rules for every workflow.
 #
 # A run of main that does not succeed opens an issue assigned to the owner, or comments on the one that is still
-# open. A later workflow, conformance-watch, is to open the same issue when no run has succeeded for more than eight
-# days. Whoever fixes the failure closes the issue.
+# open. The workflow conformance-watch opens the same issue when no run has succeeded for more than eight days.
+# Whoever fixes the failure closes the issue.
 
 on:
   workflow_dispatch:
