@@ -1266,7 +1266,6 @@ claimed by a test that passes.
 
 | Requirement | Current behavior |
 |---|---|
-| CP-005, CP-006, CP-110 to CP-113, and every requirement that names `spec.network.serviceCIDR` or `spec.network.podCIDR` | The fields are `spec.serviceCIDR` and `spec.podCIDR`, at the top level of `spec`, with the same rules and the same behavior. |
 | CP-200 to CP-202 | The `ControlPlane` kind has no `spec.network.plugin`. |
 | CP-203, CP-205 to CP-207, CP-209 | The operator installs no network plugin. The user installs one, and the tests install flannel `v0.29.0`. |
 | CP-204 | Holds, since the operator writes no object of a network plugin, but no test claims it. |
@@ -1314,7 +1313,8 @@ The rows of CP-180, CP-181, CP-191, and CP-200 to CP-209 were added on 2026-12-2
 decided that a `ControlPlane` says which network plugin its workload cluster gets and that the operator installs
 Cilium (D2 of issue #656, ADR 0017). Issue #676 implements them. The row of the fields under `spec.network` was added
 on the same day, when the owner decided for issue #717 that the network settings of a `ControlPlane` are grouped as
-those of a `Cluster`; the pull request that moves them implements it, before #676.
+those of a `Cluster`; the pull request that moves them implements it, before #676. That row was removed on the same
+day, when the fields moved under `spec.network`.
 CP-193 to CP-197 were added, CP-208 and the term of a retired add-on object revised, and the known limitation about
 the Cilium agents changed from two nodes at a time to one, on 2026-12-29 for issue #727, when the owner had decided
 that an upgrade of the operator may replace the add-ons one node at a time, also when only their configuration changed

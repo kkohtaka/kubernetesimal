@@ -86,7 +86,7 @@ type Reconciler struct {
 	WorkloadClients workloadclient.Interface
 
 	// ManagementAddresses gives the addresses of the management cluster that the operator sees. No add-on object is
-	// written while spec.serviceCIDR or spec.podCIDR contains one of them (CP-163).
+	// written while spec.network.serviceCIDR or spec.network.podCIDR contains one of them (CP-163).
 	ManagementAddresses managementaddress.Interface
 
 	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still

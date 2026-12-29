@@ -98,21 +98,51 @@ spec:
                 x-kubernetes-validations:
                 - message: spec.etcdRef cannot be changed
                   rule: self == oldSelf
-              podCIDR:
-                description: |-
-                  PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-                  their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
-                  be changed.
-                maxLength: 18
-                type: string
+              network:
+                description: 'Network is the network of the workload cluster: the
+                  address ranges of its Services and its Pods.'
+                properties:
+                  podCIDR:
+                    description: |-
+                      PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
+                      their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
+                      be changed.
+                    maxLength: 18
+                    type: string
+                    x-kubernetes-validations:
+                    - message: spec.network.podCIDR must be an IPv4 network in CIDR
+                        notation with a prefix length from 8 to 22 and no bits set
+                        after the prefix
+                      rule: isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength()
+                        >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked()
+                        == cidr(self)
+                    - message: spec.network.podCIDR cannot be changed
+                      rule: self == oldSelf
+                  serviceCIDR:
+                    description: |-
+                      ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
+                      cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
+                    maxLength: 18
+                    type: string
+                    x-kubernetes-validations:
+                    - message: spec.network.serviceCIDR must be an IPv4 network in
+                        CIDR notation with a prefix length from 12 to 28 and no bits
+                        set after the prefix
+                      rule: isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength()
+                        >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked()
+                        == cidr(self)
+                    - message: spec.network.serviceCIDR cannot be changed
+                      rule: self == oldSelf
+                required:
+                - podCIDR
+                - serviceCIDR
+                type: object
                 x-kubernetes-validations:
-                - message: spec.podCIDR must be an IPv4 network in CIDR notation with
-                    a prefix length from 8 to 22 and no bits set after the prefix
-                  rule: isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength()
-                    >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked()
-                    == cidr(self)
-                - message: spec.podCIDR cannot be changed
-                  rule: self == oldSelf
+                - fieldPath: .podCIDR
+                  message: spec.network.podCIDR overlaps spec.network.serviceCIDR
+                  rule: '!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR)
+                    || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip())
+                    || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))'
               replicas:
                 default: 1
                 description: |-
@@ -122,20 +152,6 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              serviceCIDR:
-                description: |-
-                  ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-                  cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
-                maxLength: 18
-                type: string
-                x-kubernetes-validations:
-                - message: spec.serviceCIDR must be an IPv4 network in CIDR notation
-                    with a prefix length from 12 to 28 and no bits set after the prefix
-                  rule: isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength()
-                    >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked()
-                    == cidr(self)
-                - message: spec.serviceCIDR cannot be changed
-                  rule: self == oldSelf
               version:
                 description: Version is the Kubernetes version of the control plane,
                   in the form vMAJOR.MINOR.PATCH. It cannot be changed.
@@ -146,16 +162,9 @@ spec:
                   rule: self == oldSelf
             required:
             - etcdRef
-            - podCIDR
-            - serviceCIDR
+            - network
             - version
             type: object
-            x-kubernetes-validations:
-            - fieldPath: .podCIDR
-              message: spec.podCIDR overlaps spec.serviceCIDR
-              rule: '!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR)
-                || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) ||
-                cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))'
           status:
             description: ControlPlaneStatus is the state of the control plane as the
               operator last saw it. The operator writes it.

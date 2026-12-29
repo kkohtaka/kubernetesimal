@@ -130,7 +130,7 @@ type joiningParameters struct {
 func clusterDNSAddress(serviceCIDR string) (string, error) {
 	prefix, err := netip.ParsePrefix(serviceCIDR)
 	if err != nil {
-		return "", fmt.Errorf("unable to read spec.serviceCIDR %q: %w", serviceCIDR, err)
+		return "", fmt.Errorf("unable to read spec.network.serviceCIDR %q: %w", serviceCIDR, err)
 	}
 	prefix = prefix.Masked()
 	address := prefix.Addr()
@@ -138,7 +138,7 @@ func clusterDNSAddress(serviceCIDR string) (string, error) {
 		address = address.Next()
 	}
 	if !prefix.Contains(address) {
-		return "", fmt.Errorf("spec.serviceCIDR %q has no address %d", serviceCIDR, clusterDNSIndex)
+		return "", fmt.Errorf("spec.network.serviceCIDR %q has no address %d", serviceCIDR, clusterDNSIndex)
 	}
 	return address.String(), nil
 }
@@ -283,8 +283,8 @@ func (r *Reconciler) writeObjectsForJoining(
 		name:             obj.GetName(),
 		version:          spec.Version,
 		endpoint:         *spec.ControlPlaneEndpoint,
-		serviceCIDR:      spec.ServiceCIDR,
-		podCIDR:          spec.PodCIDR,
+		serviceCIDR:      spec.Network.ServiceCIDR,
+		podCIDR:          spec.Network.PodCIDR,
 		clusterAuthority: clusterAuthority.Data[corev1.TLSCertKey],
 	})
 	if err != nil {

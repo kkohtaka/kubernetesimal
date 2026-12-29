@@ -111,7 +111,7 @@ func apiServerDNSNames(obj client.Object) []string {
 func firstServiceAddress(serviceCIDR string) (net.IP, error) {
 	prefix, err := netip.ParsePrefix(serviceCIDR)
 	if err != nil {
-		return nil, fmt.Errorf("unable to parse spec.serviceCIDR: %w", err)
+		return nil, fmt.Errorf("unable to parse spec.network.serviceCIDR: %w", err)
 	}
 	return net.IP(prefix.Masked().Addr().Next().AsSlice()), nil
 }
@@ -159,7 +159,7 @@ func (r *Reconciler) reconcileSecrets(
 		return err
 	}
 
-	address, err := firstServiceAddress(spec.ServiceCIDR)
+	address, err := firstServiceAddress(spec.Network.ServiceCIDR)
 	if err != nil {
 		return err
 	}

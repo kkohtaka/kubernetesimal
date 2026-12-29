@@ -417,7 +417,7 @@ func existingObjectsForJoining(ctx context.Context) func() (map[string]types.UID
 const (
 	// joiningFieldManager is the field manager under which the operator writes into a workload cluster.
 	joiningFieldManager = "kubernetesimal-controlplane-reconciler"
-	// joiningServiceCIDR is spec.serviceCIDR of the control planes of these tests.
+	// joiningServiceCIDR is spec.network.serviceCIDR of the control planes of these tests.
 	joiningServiceCIDR = harness.WorkloadServiceCIDR
 	// writtenWithin is the time within which CP-154 says that the objects for joining are written.
 	writtenWithin = time.Minute

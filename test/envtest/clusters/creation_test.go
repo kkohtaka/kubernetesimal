@@ -102,11 +102,13 @@ func expectSpecsOfTheTable(ctx context.Context, cluster *kubernetesimalv1alpha1.
 		Should(Equal(etcd), "the spec of the Etcd object")
 
 	controlPlane := map[string]any{
-		"version":     s.Version,
-		"replicas":    jsonValue(s.ControlPlane.Replicas),
-		"etcdRef":     map[string]any{"name": cluster.Name},
-		"serviceCIDR": s.Network.ServiceCIDR,
-		"podCIDR":     s.Network.PodCIDR,
+		"version":  s.Version,
+		"replicas": jsonValue(s.ControlPlane.Replicas),
+		"etcdRef":  map[string]any{"name": cluster.Name},
+		"network": map[string]any{
+			"serviceCIDR": s.Network.ServiceCIDR,
+			"podCIDR":     s.Network.PodCIDR,
+		},
 	}
 	EventuallyWithOffset(1, func() (map[string]any, error) {
 		spec, err := specOf(ctx, cluster.Namespace, child{"ControlPlane", cluster.Name})()

@@ -213,6 +213,15 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: controlPlaneInitialized
       type:
         scalar: boolean
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneNetworkSpec
+  map:
+    fields:
+    - name: podCIDR
+      type:
+        scalar: string
+    - name: serviceCIDR
+      type:
+        scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneSpec
   map:
     fields:
@@ -222,16 +231,13 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: etcdRef
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalEtcdReference
-    - name: podCIDR
+    - name: network
       type:
-        scalar: string
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneNetworkSpec
     - name: replicas
       type:
         scalar: numeric
       default: 1
-    - name: serviceCIDR
-      type:
-        scalar: string
     - name: version
       type:
         scalar: string

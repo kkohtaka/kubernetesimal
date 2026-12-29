@@ -22,6 +22,22 @@ This file is also the history of how the API broke, so entries are never removed
 
 ### 2026-12-29
 
+For the kind `ControlPlane`, whose address ranges move under `spec.network`, as those of a `Cluster` are (CP-005,
+CP-006, and CP-110 to CP-113 of the [specification of control planes](specs/controlplane/spec.md), the order of work
+for issue #676 in its [plan](specs/controlplane/plan.md), decided by the owner in issue #717):
+
+- `controlplanes.kubernetesimal.kkohtaka.org/v1alpha1: .spec.serviceCIDR: removed`: The field is now
+  `spec.network.serviceCIDR`, with the same rules.
+- `controlplanes.kubernetesimal.kkohtaka.org/v1alpha1: .spec.podCIDR: removed`: The field is now
+  `spec.network.podCIDR`, with the same rules.
+- `controlplanes.kubernetesimal.kkohtaka.org/v1alpha1: .spec.network: became required`: It holds the two ranges,
+  which are required, and the network plugin of issue #676 joins them there. A manifest with `spec.serviceCIDR` or
+  `spec.podCIDR` has to move them to `spec.network.serviceCIDR` and `spec.network.podCIDR`. A `ControlPlane` object
+  that an earlier build created has no `spec.network`, and the API server rejects every update of its spec without
+  it. Delete it and create it again with `spec.network`; deleting it works without the field.
+
+No release contains the `ControlPlane` kind yet, so only clusters that run a build of `main` can have such objects.
+
 For the kind `Etcd`, whose `spec.version` no longer has a default (ETCD-199 and ETCD-200 of the
 [specification of etcd clusters](specs/etcd/spec.md), decision 86 of its [plan](specs/etcd/plan.md), issue #756):
 

@@ -589,9 +589,9 @@ type tunnelRequest struct {
 //
 // The webhook and the aggregated API server are reached through Services of the type ClusterIP without a selector,
 // whose EndpointSlices name the address of their Pod (tunnelEndpointSlice). Nothing answers the address of such a
-// Service in spec.serviceCIDR, since the workload cluster has no node and so no kube-proxy, so a request that reaches
-// them connected to the address of the endpoint (CP-176), which only the agent can open a connection to. The API
-// server verifies their certificates under the names of those Services.
+// Service in spec.network.serviceCIDR, since the workload cluster has no node and so no kube-proxy, so a request that
+// reaches them connected to the address of the endpoint (CP-176), which only the agent can open a connection to. The
+// API server verifies their certificates under the names of those Services.
 func startTunnelServers(t *testing.T, webhookService, apiService string) (caPEM, httpAddress, webhookAddress,
 	apiAddress string) {
 	t.Helper()

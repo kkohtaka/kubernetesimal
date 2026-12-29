@@ -637,9 +637,9 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 		Expect(service.Labels).To(HaveKeyWithValue("example.com/created", "first"))
 	})
 
-	It("[CP-163] [CP-180] writes no add-on object while spec.serviceCIDR or spec.podCIDR contains a management "+
-		"address, says which, writes the objects for joining, and writes the add-on objects within one minute "+
-		"after no management address is contained any more", func() {
+	It("[CP-163] [CP-180] writes no add-on object while spec.network.serviceCIDR or spec.network.podCIDR contains a "+
+		"management address, says which, writes the objects for joining, and writes the add-on objects within "+
+		"one minute after no management address is contained any more", func() {
 		By("creating an add-on object before the control plane is Available")
 		corefile := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "coredns"},
@@ -648,25 +648,25 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 		Expect(workload().Create(ctx, corefile)).To(Succeed())
 		resourceVersion := corefile.ResourceVersion
 
-		By("seeing a management address inside spec.serviceCIDR")
+		By("seeing a management address inside spec.network.serviceCIDR")
 		harness.ManagementAddresses.Set(outsideRanges, insideServiceCIDR)
 		servedControlPlane(ctx, namespace)
 		since := makeAvailable(ctx, namespace)
 		waitForAllObjectsForJoining(ctx, since.Add(writtenWithin))
 		Eventually(addonsReadyOf(ctx, namespace), writtenWithin, harness.Interval).Should(
 			haveAddonsReady(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap,
-				And(ContainSubstring(insideServiceCIDR), ContainSubstring("spec.serviceCIDR"))))
+				And(ContainSubstring(insideServiceCIDR), ContainSubstring("spec.network.serviceCIDR"))))
 		waitForPass(namespace)
 		Consistently(existingAddonObjects(ctx), passInterval, harness.Interval).Should(
 			Equal(map[string]types.UID{"ConfigMap kube-system/coredns": corefile.UID}))
 		Expect(getWorkload(ctx, corefile)).To(Succeed())
 		Expect(corefile.ResourceVersion).To(Equal(resourceVersion), "the add-on object was left as it was")
 
-		By("seeing a management address inside spec.podCIDR")
+		By("seeing a management address inside spec.network.podCIDR")
 		harness.ManagementAddresses.Set(insidePodCIDR, outsideRanges)
 		Eventually(addonsReadyOf(ctx, namespace), writtenWithin, harness.Interval).Should(
 			haveAddonsReady(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap,
-				And(ContainSubstring(insidePodCIDR), ContainSubstring("spec.podCIDR"))))
+				And(ContainSubstring(insidePodCIDR), ContainSubstring("spec.network.podCIDR"))))
 		waitForPass(namespace)
 		Expect(existingAddonObjects(ctx)()).To(HaveLen(1))
 		Expect(getWorkload(ctx, corefile)).To(Succeed())

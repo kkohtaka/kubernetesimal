@@ -38,7 +38,7 @@ import (
 // ControlPlaneVersion is the Kubernetes version of the ControlPlane objects of the tests.
 const ControlPlaneVersion = "v1.37.0"
 
-// ControlPlanePodCIDR is spec.podCIDR of the ControlPlane objects of the tests. It overlaps none of the service
+// ControlPlanePodCIDR is spec.network.podCIDR of the ControlPlane objects of the tests. It overlaps none of the service
 // networks that the tests use.
 const ControlPlanePodCIDR = "10.244.0.0/16"
 
@@ -51,10 +51,12 @@ func NewControlPlane(
 	cp := kubernetesimalv1alpha1.ControlPlane{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 		Spec: kubernetesimalv1alpha1.ControlPlaneSpec{
-			Version:     ControlPlaneVersion,
-			EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: etcdName},
-			ServiceCIDR: serviceCIDR,
-			PodCIDR:     ControlPlanePodCIDR,
+			Version: ControlPlaneVersion,
+			EtcdRef: kubernetesimalv1alpha1.LocalEtcdReference{Name: etcdName},
+			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
+				ServiceCIDR: serviceCIDR,
+				PodCIDR:     ControlPlanePodCIDR,
+			},
 		},
 	}
 	gomega.ExpectWithOffset(1, K8sClient.Create(ctx, &cp)).To(gomega.Succeed())

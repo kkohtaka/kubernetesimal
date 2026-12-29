@@ -66,7 +66,7 @@ const (
 	nodesGroup = "system:nodes"
 	// joiningFieldManager is the field manager under which the operator writes into a workload cluster.
 	joiningFieldManager = "kubernetesimal-controlplane-reconciler"
-	// joiningServiceCIDR is spec.serviceCIDR of the control planes of these tests. Its tenth address after the
+	// joiningServiceCIDR is spec.network.serviceCIDR of the control planes of these tests. Its tenth address after the
 	// network address is joiningClusterDNS.
 	joiningServiceCIDR = harness.WorkloadServiceCIDR
 	// joiningClusterDNS is the tenth address of joiningServiceCIDR after the network address.

@@ -103,10 +103,10 @@ func controlPlaneSpecWithNetwork(field string, value any) map[string]any {
 // immutableFieldMessage is the end of the message of the rules of CP-006.
 const immutableFieldMessage = "cannot be changed"
 
-// expectRejectedByValueRule expects that a request was refused as invalid, with a cause on the given field that is
-// not the rule of CP-006 or CP-112. An update that changes spec.version, spec.etcdRef,
-// spec.network.serviceCIDR, or spec.network.podCIDR is rejected by that rule whatever the new value is, so only such a cause shows that the value itself
-// was rejected.
+// expectRejectedByValueRule expects that a request was refused as invalid, with a cause on the given field that is not
+// the rule of CP-006 or CP-112. An update that changes spec.version, spec.etcdRef, spec.network.serviceCIDR, or
+// spec.network.podCIDR is rejected by that rule whatever the new value is, so only such a cause shows that the value
+// itself was rejected.
 func expectRejectedByValueRule(err error, field string) {
 	ExpectWithOffset(1, err).To(HaveOccurred(), "the request was accepted")
 	ExpectWithOffset(1, apierrors.IsInvalid(err)).To(BeTrue(), "the request failed for another reason: %v", err)

@@ -210,11 +210,13 @@ var _ = Describe("A Cluster object whose children do not come", func() {
 			alone := &kubernetesimalv1alpha1.ControlPlane{}
 			alone.Namespace, alone.Name = other, "alone"
 			alone.Spec = kubernetesimalv1alpha1.ControlPlaneSpec{
-				Version:     "v1.37.0",
-				Replicas:    ptr.To[int32](1),
-				EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: "alone"},
-				ServiceCIDR: "10.112.48.0/20",
-				PodCIDR:     "10.246.0.0/16",
+				Version:  "v1.37.0",
+				Replicas: ptr.To[int32](1),
+				EtcdRef:  kubernetesimalv1alpha1.LocalEtcdReference{Name: "alone"},
+				Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
+					ServiceCIDR: "10.112.48.0/20",
+					PodCIDR:     "10.246.0.0/16",
+				},
 			}
 			Expect(harness.K8sClient.Create(ctx, alone)).To(Succeed())
 

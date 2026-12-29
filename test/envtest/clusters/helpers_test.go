@@ -325,10 +325,12 @@ func foreignChild(ctx context.Context, namespace string, c child) client.Object 
 		}}
 	case "ControlPlane":
 		obj = &kubernetesimalv1alpha1.ControlPlane{Spec: kubernetesimalv1alpha1.ControlPlaneSpec{
-			Version:     "v1.37.0",
-			EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: "someone-elses"},
-			ServiceCIDR: "10.112.32.0/20",
-			PodCIDR:     "10.245.0.0/16",
+			Version: "v1.37.0",
+			EtcdRef: kubernetesimalv1alpha1.LocalEtcdReference{Name: "someone-elses"},
+			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
+				ServiceCIDR: "10.112.32.0/20",
+				PodCIDR:     "10.245.0.0/16",
+			},
 		}}
 	case "NodePool":
 		obj = &kubernetesimalv1alpha1.NodePool{Spec: kubernetesimalv1alpha1.NodePoolSpec{

@@ -233,7 +233,7 @@ var _ = Describe("The authorities and keys of a control plane", func() {
 		})
 
 	It("[CP-013] creates the serving certificate of the API server in the Secret <name>-apiserver-tls", func() {
-		// A network other than the usual one, so that the address follows from spec.serviceCIDR.
+		// A network other than the usual one, so that the address follows from spec.network.serviceCIDR.
 		const network, address = "172.20.32.0/20", "172.20.32.1"
 		from := time.Now()
 		harness.NewControlPlane(ctx, namespace, "first", "etcd", network)

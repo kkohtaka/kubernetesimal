@@ -145,8 +145,8 @@ var _ = Describe("The controller manager and the scheduler of a control plane", 
 			Expect(flags).NotTo(HaveKey("leader-elect-resource-namespace"))
 		})
 
-		It("[CP-114] runs the controller manager so that it gives every node a /24 of spec.podCIDR, outside "+
-			"spec.serviceCIDR", func() {
+		It("[CP-114] runs the controller manager so that it gives every node a /24 of spec.network.podCIDR, outside "+
+			"spec.network.serviceCIDR", func() {
 			deployment := componentDeployment(ctx, namespace, "-controller-manager")
 			flags := cptest.FlagsOf(containerNamed(&deployment.Spec.Template, "kube-controller-manager"))
 			Expect(flags).To(HaveKeyWithValue("allocate-node-cidrs", "true"))

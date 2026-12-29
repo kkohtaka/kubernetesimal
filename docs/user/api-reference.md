@@ -927,8 +927,6 @@ objects add nodes to it.
         <td>
           ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
 cluster, and the address ranges of its workload cluster.<br/>
-          <br/>
-            <i>Validations</i>:<li>!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip())): spec.podCIDR overlaps spec.serviceCIDR</li>
         </td>
         <td>false</td>
       </tr><tr>
@@ -971,26 +969,12 @@ cluster at a time. It cannot be changed.<br/>
         </td>
         <td>true</td>
       </tr><tr>
-        <td><b>podCIDR</b></td>
-        <td>string</td>
+        <td><b><a href="#controlplanespecnetwork">network</a></b></td>
+        <td>object</td>
         <td>
-          PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
-be changed.<br/>
+          Network is the network of the workload cluster: the address ranges of its Services and its Pods.<br/>
           <br/>
-            <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self): spec.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix</li><li>self == oldSelf: spec.podCIDR cannot be changed</li>
-            <i>MaxLength</i>: 18<br/>
-        </td>
-        <td>true</td>
-      </tr><tr>
-        <td><b>serviceCIDR</b></td>
-        <td>string</td>
-        <td>
-          ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.<br/>
-          <br/>
-            <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self): spec.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix</li><li>self == oldSelf: spec.serviceCIDR cannot be changed</li>
-            <i>MaxLength</i>: 18<br/>
+            <i>Validations</i>:<li>!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip())): spec.network.podCIDR overlaps spec.network.serviceCIDR</li>
         </td>
         <td>true</td>
       </tr><tr>
@@ -1054,6 +1038,49 @@ cluster at a time. It cannot be changed.
           Name is the name of the Etcd object.<br/>
           <br/>
             <i>MinLength</i>: 1<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### ControlPlane.spec.network
+<sup><sup>[↩ Parent](#controlplanespec)</sup></sup>
+
+
+
+Network is the network of the workload cluster: the address ranges of its Services and its Pods.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>podCIDR</b></td>
+        <td>string</td>
+        <td>
+          PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
+their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
+be changed.<br/>
+          <br/>
+            <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self): spec.network.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix</li><li>self == oldSelf: spec.network.podCIDR cannot be changed</li>
+            <i>MaxLength</i>: 18<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>serviceCIDR</b></td>
+        <td>string</td>
+        <td>
+          ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
+cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.<br/>
+          <br/>
+            <i>Validations</i>:<li>isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self): spec.network.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix</li><li>self == oldSelf: spec.network.serviceCIDR cannot be changed</li>
+            <i>MaxLength</i>: 18<br/>
         </td>
         <td>true</td>
       </tr></tbody>
