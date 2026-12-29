@@ -135,6 +135,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.Get(ctx, req.NamespacedName, &node); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	// The cache may not show yet the status write of the reconciliation that created the virtual machine. Without
+	// status.virtualMachineInstanceRef, a virtual machine that is lost right after looks like one that was never
+	// created, and would be created again (NP-100). So a node without it is read from the API server.
+	if node.Status.VirtualMachineInstanceRef == nil {
+		if err := r.APIReader.Get(ctx, req.NamespacedName, &node); err != nil {
+			return ctrl.Result{}, client.IgnoreNotFound(err)
+		}
+	}
 
 	status, err := r.doReconcile(ctx, &node)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
