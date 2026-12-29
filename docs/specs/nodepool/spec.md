@@ -590,6 +590,17 @@ on them staying this way.
 - The virtual machines are on the Pod network of the management cluster, so every Pod there can reach their SSH
   server and their kubelet, not only through the tunnel of CP-175.
 
+**Deleting**
+
+- **A deletion in the foreground is not supported.** When a `NodePool` object, or an object that owns it, is deleted
+  with `kubectl delete --cascade=foreground`, or with the propagation policy `Foreground` through the API, the garbage
+  collector of Kubernetes deletes the objects that the `NodePool` object owns without waiting for the operator. The
+  Secret `<name>-ssh-keypair`, which the operator deletes only after the virtual machines of all nodes are gone, goes
+  at once, while the nodes are still being drained, so the order of NP-110 does not hold. In a test with two nodes on
+  2026-12-29, the nodes were still drained and removed, the `NodePool` object went only after their virtual
+  machines, nothing was left behind, and the operator logged no error. The nodes had no Pods to evict. A plain
+  `kubectl delete` is in the background and keeps the order.
+
 ## Differences from the current behavior
 
 None. The code meets every requirement above, and each of them is claimed by a test that passes.
@@ -609,6 +620,9 @@ removed.
 NP-050 was revised on 2026-12-28 after the hand check of pull request #630, when the owner decided that the desired
 number of a `NodePool` object that is being deleted is zero for `BootImageUpToDate` too, as for `Ready`, so that the
 condition does not keep the value it had before the deletion while the nodes are removed.
+
+The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
+each of the three layers alone in the foreground in the environment of the end-to-end tests.
 
 ## Open questions
 
