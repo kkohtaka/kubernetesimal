@@ -208,23 +208,32 @@ func MachineState(ctx context.Context, namespace, name string) func() (string, e
 }
 
 // HoldMachine keeps the VirtualMachineInstance of a name while it is being deleted, as KubeVirt keeps one until its
-// virtual machine has stopped, until release is called. release is also called when the spec ends.
+// virtual machine has stopped, until release is called. release is also called when the spec ends. The operator
+// creates the VirtualMachineInstance of a WorkerNode after the WorkerNode, so HoldMachine waits for it to exist: a
+// machine that is not there yet would otherwise not be held at all.
 func HoldMachine(ctx context.Context, namespace, name string) (release func()) {
-	change := func(change func(client.Object) bool) {
+	change := func(change func(client.Object) bool, mustExist bool) {
 		gomega.EventuallyWithOffset(2, func() error {
 			var vmi kubevirtv1.VirtualMachineInstance
 			if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &vmi); err != nil {
+				if mustExist {
+					return err
+				}
 				return client.IgnoreNotFound(err)
 			}
 			if !change(&vmi) {
 				return nil
 			}
-			return client.IgnoreNotFound(harness.K8sClient.Update(ctx, &vmi))
+			err := harness.K8sClient.Update(ctx, &vmi)
+			if mustExist {
+				return err
+			}
+			return client.IgnoreNotFound(err)
 		}, harness.Timeout, harness.Interval).Should(gomega.Succeed())
 	}
-	change(func(o client.Object) bool { return controllerutil.AddFinalizer(o, HoldFinalizer) })
+	change(func(o client.Object) bool { return controllerutil.AddFinalizer(o, HoldFinalizer) }, true)
 	release = func() {
-		change(func(o client.Object) bool { return controllerutil.RemoveFinalizer(o, HoldFinalizer) })
+		change(func(o client.Object) bool { return controllerutil.RemoveFinalizer(o, HoldFinalizer) }, false)
 	}
 	ginkgo.DeferCleanup(release)
 	return release
