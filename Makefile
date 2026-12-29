@@ -118,6 +118,17 @@ api-reference: manifests crdoc ## Generate the API reference docs/user/api-refer
 	sed 's/@KUBERNETES_VERSION@/$(KUBERNETES_API_VERSION)/g' hack/api-reference/markdown.tmpl > "$$tmp/markdown.tmpl"; \
 	$(CRDOC) --resources config/crd/bases --template "$$tmp/markdown.tmpl" --output docs/user/api-reference.md
 
+# cilium-manifests renders the pinned chart of Cilium with hack/cilium/values.yaml into
+# controllers/controlplane/cilium/manifests.yaml, the objects of Cilium that the operator writes into a workload
+# cluster, and appends the objects that the new rendering lacks to controllers/controlplane/retired-addons.yaml. It
+# needs the network for the chart, so it is not part of 'make manifests generate', and no check in CI runs it: run it
+# after a change of CILIUM_VERSION, CILIUM_CHART_SHA256, or the values, and commit the result. See "The objects of
+# Cilium" in docs/specs/controlplane/plan.md and hack/cilium/manifests.sh.
+.PHONY: cilium-manifests
+cilium-manifests: helm ## Render the pinned chart of Cilium into controllers/controlplane/cilium/manifests.yaml.
+	@HELM=$(HELM) CILIUM_VERSION=$(CILIUM_VERSION) CILIUM_CHART_SHA256=$(CILIUM_CHART_SHA256) \
+		CILIUM_KUBE_VERSION=$(CILIUM_KUBE_VERSION) CILIUM_CHART_DIR=$(LOCALBIN)/cilium-chart hack/cilium/manifests.sh
+
 # ci-local is an optional helper that runs what the "main" workflow runs on a pull request, except the end-to-end
 # tests.
 .PHONY: ci-local
@@ -314,6 +325,14 @@ GOLANGCI_LINT_VERSION ?= v2.15.0
 GOVULNCHECK_VERSION ?= v1.10.0
 CHANGIE_VERSION ?= v1.26.0
 CRDOC_VERSION ?= v0.6.4
+HELM_VERSION ?= v3.22.2
+# CILIUM_VERSION is the version of Cilium that the operator installs, and CILIUM_CHART_SHA256 the SHA-256 checksum of
+# its chart cilium-$(CILIUM_VERSION).tgz, as the index of https://helm.cilium.io/ lists it. CILIUM_KUBE_VERSION is the
+# Kubernetes version that 'make cilium-manifests' renders the chart for: the tested version of the specification of
+# control planes.
+CILIUM_VERSION ?= 1.20.6
+CILIUM_CHART_SHA256 ?= f7039072dc5b78e038aa6327deb37f6e74f9a0a659b9a2113e9616aab750d46a
+CILIUM_KUBE_VERSION ?= 1.37.0
 # GO_VERSION is the Go version of go.mod. golangci-lint refuses code for a newer Go than the one it was built with.
 GO_VERSION := $(shell go list -m -f '{{.GoVersion}}')
 
@@ -327,6 +346,7 @@ ENVTEST ?= $(LOCALBIN)/setup-envtest-$(ENVTEST_VERSION)/setup-envtest
 GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)-go$(GO_VERSION)/golangci-lint
 CHANGIE ?= $(LOCALBIN)/changie-$(CHANGIE_VERSION)/changie
 CRDOC ?= $(LOCALBIN)/crdoc-$(CRDOC_VERSION)/crdoc
+HELM ?= $(LOCALBIN)/helm-$(HELM_VERSION)/helm
 
 # install-tool runs the command $(2) with the variable dir set to a new, empty directory in bin/, and moves the file
 # that the command leaves there, named as $(1), to $(1). The rename is atomic, so that a worktree never runs a binary
@@ -373,3 +393,25 @@ $(CHANGIE): | $(LOCALBIN)
 crdoc: $(CRDOC) ## Download crdoc locally if necessary.
 $(CRDOC): | $(LOCALBIN)
 	$(call install-tool,$@,GOBIN="$$dir" GOTOOLCHAIN=go$(GO_VERSION) go install fybrik.io/crdoc@$(CRDOC_VERSION))
+
+# helm is installed from the archive of its release for this machine, whose SHA-256 checksum is pinned here, as the
+# file helm-<version>-<os>-<arch>.tar.gz.sha256sum next to the archive on https://get.helm.sh/ gives it. Version 3,
+# because the plan of control planes rendered Cilium with it: version 4 drops the keys of cilium-config whose value is
+# empty, and so renders another checksum of cilium-config.
+HELM_OS := $(shell go env GOOS)
+HELM_ARCH := $(shell go env GOARCH)
+HELM_SHA256_linux_amd64 = ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
+HELM_SHA256_linux_arm64 = 1206981b10ab2ec836a94c9b9041712baf465d58bf89841d57366d4e04c80e7d
+HELM_SHA256_darwin_amd64 = 207f2af3587941c4556e78ed8ef00ec6cefd0c4bb9e467aed7e468c2038b7896
+HELM_SHA256_darwin_arm64 = b27f240a5dd58a5a13173b90427fcd6a231f99dc8f3a5ae0246bac3766d0f189
+HELM_SHA256 = $(HELM_SHA256_$(HELM_OS)_$(HELM_ARCH))
+HELM_ARCHIVE = helm-$(HELM_VERSION)-$(HELM_OS)-$(HELM_ARCH).tar.gz
+
+.PHONY: helm
+helm: $(HELM) ## Download helm locally if necessary.
+$(HELM): | $(LOCALBIN)
+	$(call install-tool,$@,test -n '$(HELM_SHA256)' || { echo 'No checksum of helm for $(HELM_OS)/$(HELM_ARCH) in the Makefile' >&2; exit 1; }; \
+		curl -fsSL --connect-timeout 10 --max-time 300 -o "$$dir/$(HELM_ARCHIVE)" https://get.helm.sh/$(HELM_ARCHIVE); \
+		if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi; \
+		echo '$(HELM_SHA256)  '"$$dir/$(HELM_ARCHIVE)" | $$sum -c -; \
+		tar -xzf "$$dir/$(HELM_ARCHIVE)" -C "$$dir" --strip-components 1 $(HELM_OS)-$(HELM_ARCH)/helm)

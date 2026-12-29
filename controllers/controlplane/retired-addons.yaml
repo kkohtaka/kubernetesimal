@@ -1,0 +1,13 @@
+# Retired add-on objects (CP-208): objects that an earlier release of the operator wrote into workload clusters as
+# add-on objects, and that this release no longer writes. The operator deletes each of them that exists and has an
+# entry of its field manager kubernetesimal-controlplane-reconciler (see "Retired add-on objects (CP-208)" in
+# docs/specs/controlplane/plan.md). It never deletes an object of the kind Secret or PersistentVolumeClaim this way: such
+# an entry stays in the list as a record of an object that is left behind (CP-208, UPG-034).
+#
+# One line per object, with its apiVersion, kind, namespace ("" for an object without one), name, and the network
+# plugin it belongs to ("" for the add-ons of every control plane):
+#
+# - {apiVersion: "v1", kind: "ConfigMap", namespace: "kube-system", name: "example", plugin: "Cilium"}
+#
+# 'make cilium-manifests' appends the objects of Cilium that a new rendering lacks against the one it replaces. A pull
+# request that drops an add-on object built in Go adds its line by hand. No line is ever removed.
