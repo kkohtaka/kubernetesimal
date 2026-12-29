@@ -54,7 +54,7 @@ import (
 //     spec.bootImage.containerDisk. Server-side
 //     apply does not remove a field that another manager owns, such as one that a user set or that the Create of the
 //     child set. The patch sets the other fields of CLUSTER-021 in the same request, because a child needs exactly one
-//     member of a union, and an Etcd object exactly one of spec.bootImage and spec.imagePersistentVolumeClaimRef.
+//     member of a union.
 //
 // Both carry what was read of the child, so that an object that was replaced since is never written: the apply its
 // UID, the merge patch its resourceVersion.

@@ -60,8 +60,11 @@ spec:
               bootImage:
                 description: |-
                   BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
-                  PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
-                  every member with a new one, one at a time.
+                  PersistentVolumeClaim. It is required. A change of the image replaces every member with a new one, one at a time.
+                  An object that an earlier release created with imagePersistentVolumeClaimRef, the field that came before it and
+                  is gone, has no boot image after the upgrade: the operator keeps its members as they are until this field is
+                  set. Setting persistentVolumeClaim to the name of the claim that imagePersistentVolumeClaimRef named replaces no
+                  member.
                 properties:
                   containerDisk:
                     description: ContainerDisk is a container image that holds the
@@ -128,21 +131,6 @@ spec:
                   message: spec.dataDisk.size must be at least 1Gi
                   rule: quantity(string(self.size)).compareTo(quantity('1Gi')) >=
                     0
-              imagePersistentVolumeClaimRef:
-                description: |-
-                  ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
-                  the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
-                  only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
-                  bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.
-                properties:
-                  name:
-                    description: Name is the name of the PersistentVolumeClaim.
-                    minLength: 1
-                    type: string
-                required:
-                - name
-                type: object
-                x-kubernetes-map-type: atomic
               loginPasswordSecretKeySelector:
                 description: |-
                   LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
@@ -253,12 +241,9 @@ spec:
                 pattern: ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
                 type: string
             required:
+            - bootImage
             - version
             type: object
-            x-kubernetes-validations:
-            - message: exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage
-                must be set
-              rule: has(self.imagePersistentVolumeClaimRef) != has(self.bootImage)
           status:
             description: EtcdStatus is the state of the etcd cluster as the operator
               last saw it. The operator writes it.

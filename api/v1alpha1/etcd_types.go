@@ -51,7 +51,6 @@ type LocalPersistentVolumeClaimReference struct {
 
 // EtcdSpec is the etcd cluster that you want: its version, its number of members, and the virtual machines that run
 // them.
-// +kubebuilder:validation:XValidation:rule="has(self.imagePersistentVolumeClaimRef) != has(self.bootImage)",message="exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage must be set"
 type EtcdSpec struct {
 	// Version is the version of etcd that the members run, in the form MAJOR.MINOR.PATCH. It must be one of the
 	// versions listed here: the operator knows the checksum of their release archives and installs no other. An object
@@ -70,17 +69,13 @@ type EtcdSpec struct {
 	//+kubebuilder:validation:Minimum=1
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
-	// the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
-	// only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
-	// bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.
-	// +optional
-	ImagePersistentVolumeClaimRef *LocalPersistentVolumeClaimReference `json:"imagePersistentVolumeClaimRef,omitempty"`
-
 	// BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
-	// PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
-	// every member with a new one, one at a time.
-	// +optional
+	// PersistentVolumeClaim. It is required. A change of the image replaces every member with a new one, one at a time.
+	// An object that an earlier release created with imagePersistentVolumeClaimRef, the field that came before it and
+	// is gone, has no boot image after the upgrade: the operator keeps its members as they are until this field is
+	// set. Setting persistentVolumeClaim to the name of the claim that imagePersistentVolumeClaimRef named replaces no
+	// member.
+	//+kubebuilder:validation:Required
 	BootImage *BootImage `json:"bootImage,omitempty"`
 
 	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
@@ -274,13 +269,9 @@ func (spec *EtcdSpec) ReplicasOrDefault() int32 {
 	return *spec.Replicas
 }
 
-// ImageClaimName returns the name of the PersistentVolumeClaim of the boot image, from whichever of
-// ImagePersistentVolumeClaimRef and BootImage names it, or an empty string when the boot image is a containerDisk. The
-// two fields name the same image, so the members built from either are the same (ETCD-067).
+// ImageClaimName returns the name of the PersistentVolumeClaim of the boot image, or an empty string when the boot
+// image is a containerDisk or not set.
 func (spec *EtcdSpec) ImageClaimName() string {
-	if spec.ImagePersistentVolumeClaimRef != nil {
-		return spec.ImagePersistentVolumeClaimRef.Name
-	}
 	if spec.BootImage != nil && spec.BootImage.PersistentVolumeClaim != nil {
 		return spec.BootImage.PersistentVolumeClaim.Name
 	}
