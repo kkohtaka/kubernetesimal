@@ -435,6 +435,14 @@ an election of a new leader of the etcd cluster that the replacement did not cau
 server. The end-to-end client of CP-024 creates a Namespace every three seconds and waits ten seconds for each answer,
 so its failed requests must lie within twelve seconds. The test decides it with the same function as for ETCD-195.
 
+### Decided by the owner for issue #627
+
+CP-024 was revised again on 2026-12-29 together with ETCD-195, by the revised decision 76 of the
+[etcd plan](../etcd/plan.md#decisions): a request to the API server may fail while a member of the etcd cluster cannot
+write to its disk or while the etcd cluster has no leader, and for no other reason. The limit of twelve seconds and the
+changed raft term of issue #637 are gone. The test decides each failed request of the client of CP-024 with the same
+function and the same journals of etcd as for ETCD-195, for the ten seconds that the client waits for an answer.
+
 ### Decided while drafting the revision of issue #640
 
 CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012, issue #533) found that
@@ -1465,7 +1473,7 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-021 | envtest and end-to-end | envtest checks the arguments and the mounted Secrets of the API server, and that the mounted authority has no private key. End to end, the control plane works at all only through that etcd cluster. |
 | CP-022 | end-to-end | Creates a Namespace, reads its key from etcd with the client certificate of the `Etcd` object, deletes every Pod of the control plane, and reads the Namespace through the API server again. |
 | CP-023 | envtest | Two `ControlPlane` objects on one `Etcd` object: the condition and its message, no Secret of CP-015 and no Deployment for the second, then deletes the first. A case with equal creation times uses the names. |
-| CP-024 | envtest and end-to-end | envtest, with a validity of one minute: within one minute after the certificate becomes due, the Secret `<name>-apiserver-etcd-client` holds another certificate and key, signed by the etcd authority; also while the fake etcd reports the `Etcd` object not ready; and the Deployment of the API server keeps its `metadata.generation` and its Pod template. End to end, with `--etcd-certificate-validity=10m`: the Pods of the API server keep their UIDs and restart counts throughout, a Namespace is created in the workload cluster every few seconds without a failure, except for failures that `test/e2e/election` excuses as an election that the replacement did not cause, with a period of twelve seconds (ten seconds of wait plus two), and once the replaced certificate has expired, etcd is restarted in every member and the API server still creates and reads an object. |
+| CP-024 | envtest and end-to-end | envtest, with a validity of one minute: within one minute after the certificate becomes due, the Secret `<name>-apiserver-etcd-client` holds another certificate and key, signed by the etcd authority; also while the fake etcd reports the `Etcd` object not ready; and the Deployment of the API server keeps its `metadata.generation` and its Pod template. End to end, with `--etcd-certificate-validity=10m`: the Pods of the API server keep their UIDs and restart counts throughout, a Namespace is created in the workload cluster every few seconds without a failure, except for failures that `test/e2e/election` excuses as decision 76 of the etcd plan says, with the journals of etcd of the test of ETCD-195 and the ten seconds that the client waits, and once the replaced certificate has expired, etcd is restarted in every member and the API server still creates and reads an object. |
 | CP-030 | envtest and end-to-end | envtest checks the image. End to end reads `/version`. |
 | CP-031 | envtest and end-to-end | envtest checks that the API server is given the Secret of CP-013. End to end connects from a Pod with only the cluster authority. |
 | CP-032 to CP-034 | end-to-end | Requests with `curl` and `kubectl` from a Pod of the management cluster. The certificate of another authority is made in the test. |

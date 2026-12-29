@@ -930,11 +930,9 @@ plane specification replaces the etcd client certificate of the API server in th
   cluster that runs `etcdctl` of the version of `spec.version` against the cluster Service once a second, each time
   writing a new key and reading it back and waiting at most five seconds for each answer, with the client certificate
   that it read from the Secret `api-client-<name>` when it started, succeeds every time, also after that certificate
-  has been replaced and until it expires. The one exception is the election of a new leader that the replacement did
-  not cause: requests of the client may fail during it, as long as the raft term of the cluster has changed while the
-  certificates were replaced, all the failed requests were sent within one period of at most seven seconds, a request
-  that was sent after them succeeds, and none of them fails with an error that names a certificate or TLS. Every key
-  that was written to the cluster before can be read from it afterwards.
+  has been replaced and until it expires, except that a request may fail while a member of the cluster cannot write to
+  its disk or while the cluster has no leader, and for no other reason. Every key that was written to the cluster
+  before can be read from it afterwards.
 - **ETCD-196**: Once the certificates that the operator replaced have expired, and without a restart of etcd since the
   replacement, every member answers a client that verifies its certificate as ETCD-016 says and presents the new
   client certificate, and the condition `MembersHealthy` stays `True`. When etcd in the virtual machine of one member
@@ -948,20 +946,18 @@ plane specification replaces the etcd client certificate of the API server in th
   certificate of an `Etcd` object that is being deleted. It runs no command in the virtual machine of such a member
   for it, as ETCD-154 says for a member that is removed.
 
-The exception of ETCD-195 exists because etcd has no leader for a moment whenever its leader changes, and a request
-that needs the leader can fail then, whatever the operator does. On 2026-12-28 (issue #637) the cluster of the
-end-to-end test had no leader for about six seconds, 16 seconds after the operator had installed the last
-certificates and with no command of the operator in that time, most likely because the machine that ran the test
-stalled, and one request of the client failed. A request that fails because the leader was lost was still waiting for
-its answer at that moment, so it was sent at most five seconds before, the time that the client waits; and the members
-start an election at most two seconds after they last heard from the leader, twice the election timeout of one second
-that they run with (see the note under ETCD-061). So the requests that one election fails were sent within seven
-seconds. The period bounds when the failed requests were sent, not how long the cluster has no leader, which the
-client cannot see: a stall of the machines can make that longer than two seconds, as on 2026-12-28, and is covered
-only as long as the failed requests lie within the seven seconds, as a single failed request always does. The
-exception does not cover the replacement itself: a failure that names a certificate or TLS, a failure while the raft term stays the same, and
-failures that are spread over more than seven seconds break ETCD-195 as before. CP-024 has the same exception for
-the API server.
+The exception of ETCD-195 exists because etcd cannot answer a write, or a read that must see the latest write, while
+it has no leader or while its members cannot write to their disks, whatever the operator does. A replacement causes
+neither: it changes files that etcd reads only for a new connection, and restarts nothing (ETCD-194). Both have been
+seen in the end-to-end test, on machines that stalled. On 2026-12-28 (issue #637) the cluster had no leader for about
+six seconds, 16 seconds after the operator had installed the last certificates, and one request failed. On 2026-12-29
+(issue #627), before the operator had installed any certificate in a member, the disk under the virtual machines
+stalled three times within 75 seconds: two members could not write for seven seconds, which failed one request while
+the leader stayed the same, and two elections of a new leader failed one request each. How long such a stall lasts,
+and how many come one after the other, depends on the machines, not on the operator, so the exception has no limit
+of time. A request that fails at any other time breaks ETCD-195 as before, and so does a request that fails because
+a member or the client rejects a certificate, which is what a faulty replacement would cause. CP-024 has the same
+exception for the API server.
 
 Certificates that a version before this one issued were valid for ten years. They are due by the term "due", so after
 the upgrade the operator replaces each of them once, as ETCD-192 and ETCD-193 say, and ETCD-194 holds for that too.
@@ -1252,6 +1248,13 @@ specification in these points:
 - ETCD-211 is about the upgrade to the version that implements this revision.
 
 Every other requirement is met by the code and claimed by a test that passes.
+
+ETCD-195 was revised again on 2026-12-29 for issue #627, when the owner decided, by option B of the investigation
+there, that a request of its client may fail while a member cannot write to its disk or while the cluster has no
+leader, and for no other reason, and the note under it was revised. That replaces the limits of the revision for
+issue #637: one period of at most seven seconds in which the failed requests were sent, and a raft term that changed
+while the certificates were replaced. On 2026-12-29 a stall of the disk failed a request without a change of the
+term, and three stalls within 75 seconds failed requests over more than seven seconds.
 
 ETCD-004 and ETCD-067 were removed, ETCD-006, ETCD-007, ETCD-009, ETCD-022, ETCD-068, and the term "boot image"
 revised, and ETCD-213 to ETCD-215 and the terms "object without a boot image" and "boot image that the members boot
