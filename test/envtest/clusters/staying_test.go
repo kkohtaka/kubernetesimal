@@ -47,8 +47,11 @@ const failingFor = 4 * time.Second
 
 // settledIdentities waits until the identity of every child of a Cluster object has stayed the same for a while, and
 // returns it. The layers write the spec of their own objects once after they are created, such as
-// spec.controlPlaneEndpoint of a ControlPlane object (CP-051), which changes its generation.
+// spec.controlPlaneEndpoint of a ControlPlane object (CP-051), which changes its generation. That write waits for the
+// Secrets of the control plane, which can take longer than the quiet time below on a busy machine, so it is waited
+// for first.
 func settledIdentities(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) map[string]identity {
+	waitForEndpoint(ctx, cluster)
 	var last map[string]identity
 	stableSince := time.Now()
 	EventuallyWithOffset(1, func() (time.Duration, error) {
