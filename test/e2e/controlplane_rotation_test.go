@@ -314,6 +314,12 @@ func TestControlPlaneCertificateRotation(t *testing.T) {
 		"the replaced certificates have expired and etcd was restarted in every member", func(t *testing.T) {
 		verifyEtcdClientRotation(t, c)
 	})
+
+	t.Run("[ETCD-217] [ETCD-220] [ETCD-221] the certificates of a member whose SSH server cannot be reached are "+
+		"reported within one minute after they become overdue and before they expire, and the report clears once "+
+		"they are replaced", func(t *testing.T) {
+		verifyOverdueReport(t, controlPlaneEtcd)
+	})
 }
 
 // verifyEtcdClientRotation verifies CP-024.
