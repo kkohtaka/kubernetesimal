@@ -170,6 +170,27 @@ var _ = Describe("The node pools of a Cluster object", func() {
 			To(Equal(before["NodePool renamed-other"]))
 	})
 
+	It("[CLUSTER-033] deletes the NodePool object of an entry that is removed also while the ControlPlane object is "+
+		"not owned", func() {
+		cluster := newCluster(ctx, namespace, "gated", withPools(pool("workers", 0), pool("old", 0)))
+		waitForChildren(ctx, cluster)
+		old, err := child{"NodePool", "gated-old"}.get(ctx, namespace)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("taking the controller reference away from the ControlPlane object, which makes it an object in the way")
+		// Taking the reference away changes no generation, so the controller sees it with the next change of the
+		// Cluster object, which removes the entry.
+		changeChild(ctx, namespace, child{"ControlPlane", cluster.Name}, func(o client.Object) {
+			o.SetOwnerReferences(nil)
+		})
+		changeCluster(ctx, cluster, withoutPool("old"))
+
+		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).
+			Should(haveNameConflict(metav1.ConditionTrue, naming(child{"ControlPlane", cluster.Name})))
+		Eventually(gone(ctx, old), within, harness.Interval).Should(BeTrue())
+		Expect(nodePoolsOf(ctx, cluster)()).To(Equal([]string{"gated-workers"}))
+	})
+
 	It("[CLUSTER-034] creates the NodePool object of an added entry only after the old one of its name is gone, "+
 		"and does not stop the deletion of the old one", func() {
 		cluster := newCluster(ctx, namespace, "again", withPools(pool("workers", 0), pool("back", 0)))
