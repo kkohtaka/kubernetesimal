@@ -1,0 +1,3 @@
+kind: Fixed
+body: The operator no longer drops a finalizer that another controller or a user added to one of its objects at about the time the operator added or removed its own finalizer, which let such an object be deleted without waiting for that finalizer.
+time: 2026-12-29T23:25:48.313213005Z

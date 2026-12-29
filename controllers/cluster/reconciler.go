@@ -174,7 +174,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// A Cluster object gets the finalizer before it gets a child, also one that a build of main created without it.
 	if !finalizer.HasFinalizer(&cluster) {
 		if err := finalizer.SetFinalizer(ctx, r.Client, &cluster); err != nil {
-			return ctrl.Result{}, fmt.Errorf("unable to set the finalizer: %w", err)
+			return result(ctx, fmt.Errorf("unable to set the finalizer: %w", err))
 		}
 		return ctrl.Result{}, nil
 	}
