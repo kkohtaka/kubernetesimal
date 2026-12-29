@@ -38,8 +38,10 @@ import (
 )
 
 // This file verifies UPG-021, UPG-022, and UPG-023 of docs/specs/upgrade/spec.md on the control plane of
-// TestControlPlane: the Pods of the API server are replaced by a change of their Deployment, once with two replicas
-// and once with one, while a client opens new connections five times a second and more, and while a watch is open.
+// TestControlPlane: the Pods of the API server, the controller manager, and the scheduler are replaced by a change of
+// their Deployments, once with two replicas and once with one, while a client opens new connections five times a
+// second and more, while a watch is open, and while a slow request to a Pod of the API server that is being stopped is
+// in flight.
 
 const (
 	// rollProbeInterval is the time between two requests of the probe of UPG-022, each on a new connection: ten a
@@ -51,6 +53,17 @@ const (
 	rollProbeTimeout = 5 * time.Second
 	// rollWatchRestartTimeout is how long the new watch of UPG-023 is kept open to see that it is accepted.
 	rollWatchRestartTimeout = 3 * time.Second
+	// slowRequestPadding and slowRequestRate make the slow request of UPG-023: a body of about 20 kB sent at 500
+	// bytes a second, so that the request takes about 40 seconds, longer than the Pod goes on accepting new requests
+	// after it is asked to stop (10 seconds), and shorter than the time that kube-apiserver gives a request (60
+	// seconds).
+	slowRequestPadding = 20000
+	slowRequestRate    = 500
+	// slowRequestMinimum is how long the slow request has to have taken, so that it was still in flight when the Pod
+	// stopped accepting new requests.
+	slowRequestMinimum = 20 * time.Second
+	// rollComponents are the components of the control plane whose Deployments the test changes.
+	rollComponents = "apiserver controller-manager scheduler"
 )
 
 // rollProbe is the client of UPG-022: a loop in the client with the administrator's kubeconfig that opens a new
@@ -236,7 +249,7 @@ func (w *rollWatch) verifyEnded(t *testing.T, timeout time.Duration) {
 	}
 }
 
-// podState is the state of the Pods of the API server at one time of the roll, by the clock of the client.
+// podState is the state of the Pods of the control plane at one time, by the clock of the client.
 type podState struct {
 	at   int64
 	pods []componentPod
@@ -250,45 +263,123 @@ func (s podState) String() string {
 	return fmt.Sprintf("%d: %s", s.at, strings.Join(parts, " "))
 }
 
-// rollAPIServer changes the Deployment of the API server so that every Pod is replaced, the way that kubectl
-// rollout restart does, and waits until every Pod that was there before is gone and replicas new ones are ready. It
-// returns the state of the Pods as it was seen every second, by the clock of the client, and the times at which the
-// roll began and ended by that clock. It fails when fewer ready Pods than replicas were seen at any time (UPG-021).
-func rollAPIServer(t *testing.T, admin clientPod, replicas int) (int64, int64, []podState) {
+// slowRequest is the request of UPG-023 that is in flight while a Pod of the API server stops: a SelfSubjectReview
+// whose body the client sends slowly, to the address of the Pod, which it starts once the Pod is being deleted.
+type slowRequest struct {
+	pod  string
+	done chan string
+}
+
+// startSlowRequest starts the slow request to a Pod of the API server in the client, and returns at once. The client
+// prints the times it was sent and answered, by its clock, the exit code of curl, and the HTTP status.
+func startSlowRequest(admin clientPod, p componentPod) *slowRequest {
+	script := fmt.Sprintf(`{ printf '{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"'
+  head -c %[1]d /dev/zero | tr '\0' ' '; printf '}'; } >/tmp/slow-body-%[2]s
+sent=$(date +%%s)
+code=$(curl -sS --max-time 90 --limit-rate %[3]d %[4]s--cacert /tmp/ca.crt --cert /tmp/admin.crt --key /tmp/admin.key \
+  -H 'Content-Type: application/json' --data-binary @/tmp/slow-body-%[2]s -o /dev/null -w '%%{http_code}' \
+  "https://%[5]s:6443%[6]s" 2>&1)
+exit=$?
+echo "${sent} $(date +%%s) ${exit} $(echo "${code}" | tr '\n' ' ')"`,
+		slowRequestPadding, p.Name, slowRequestRate, resolveTo(p), controlPlaneHost, selfSubjectReviewPath)
+	r := &slowRequest{pod: p.Name, done: make(chan string, 1)}
+	go func() {
+		out, err := admin.run(script)
+		if err != nil {
+			out = fmt.Sprintf("%s (kubectl exec: %v)", out, err)
+		}
+		r.done <- out
+	}()
+	return r
+}
+
+// verify checks that the slow request was answered with 201, and that it took long enough to have been in flight when
+// the Pod stopped accepting new requests.
+func (r *slowRequest) verify(t *testing.T) {
 	t.Helper()
-	offset := podClock(t, admin) - time.Now().Unix()
-	clock := func() int64 { return time.Now().Unix() + offset }
+	var out string
+	select {
+	case out = <-r.done:
+	case <-time.After(2 * time.Minute):
+		t.Errorf("the slow request to the Pod %s of the API server, which was being deleted, did not end", r.pod)
+		return
+	}
+	fields := strings.Fields(out)
+	if len(fields) < 4 {
+		t.Errorf("the slow request to the Pod %s printed something that cannot be read: %q", r.pod, out)
+		return
+	}
+	sent, _ := strconv.ParseInt(fields[0], 10, 64)
+	answered, _ := strconv.ParseInt(fields[1], 10, 64)
+	took := time.Duration(answered-sent) * time.Second
+	t.Logf("the slow request to the Pod %s, sent after it was asked to stop, took %v: %s", r.pod, took, out)
+	if fields[2] != "0" || fields[len(fields)-1] != "201" {
+		t.Errorf("the slow request to the Pod %s of the API server, which it accepted while it was being deleted, "+
+			"did not complete: %s", r.pod, out)
+	}
+	if took < slowRequestMinimum {
+		t.Errorf("the slow request to the Pod %s took %v, less than %v, so it may have ended before the Pod stopped "+
+			"accepting new requests", r.pod, took, slowRequestMinimum)
+	}
+}
+
+// rollControlPlane changes the Deployments of the API server, the controller manager, and the scheduler so that every
+// Pod is replaced, the way that kubectl rollout restart does, and waits until every Pod that was there before is gone
+// and replicas new ones of each component are ready. It fails when fewer ready Pods of a component than replicas were
+// seen at any time (UPG-021), looking once a second. When the first Pod of the API server is being deleted, it sends
+// the slow request to it. It returns the state of the Pods as it was seen, by the clock of the client, and the slow
+// request.
+func rollControlPlane(t *testing.T, admin clientPod, replicas int, clock func() int64) ([]podState, *slowRequest) {
+	t.Helper()
 	before := map[string]bool{}
-	for _, p := range componentPods(t, "apiserver") {
+	for _, p := range componentPods(t, "") {
 		before[p.Name] = true
 	}
 	began := clock()
-	mustOutput(t, kubectl("-n", etcdNamespace, "rollout", "restart", "deployment", controlPlaneName+"-apiserver"))
+	for _, component := range strings.Fields(rollComponents) {
+		mustOutput(t, kubectl("-n", etcdNamespace, "rollout", "restart", "deployment",
+			controlPlaneName+"-"+component))
+	}
 	deadline := time.Now().Add(controlPlaneReplaceTimeout)
 	var states []podState
+	var slow *slowRequest
 	for {
-		pods := componentPods(t, "apiserver")
+		pods := componentPods(t, "")
 		states = append(states, podState{at: clock(), pods: pods})
-		var ready, old int
+		ready := map[string]int{}
+		var old, all int
 		for _, p := range pods {
 			if p.Ready && !p.Deleting {
-				ready++
+				ready[p.Component]++
 			}
 			if before[p.Name] {
 				old++
 			}
+			if slow == nil && p.Component == "apiserver" && p.Deleting && p.Address != "" {
+				slow = startSlowRequest(admin, p)
+			}
+			all++
 		}
-		if ready < replicas {
-			t.Errorf("only %d Pods of the API server were ready while they were replaced, want at least %d: %v",
-				ready, replicas, states[len(states)-1])
+		done := old == 0 && all == replicas*len(strings.Fields(rollComponents))
+		for _, component := range strings.Fields(rollComponents) {
+			if ready[component] < replicas {
+				t.Errorf("only %d Pods of the %s were ready while they were replaced, want at least %d: %v",
+					ready[component], component, replicas, states[len(states)-1])
+			}
+			if ready[component] != replicas {
+				done = false
+			}
 		}
-		if old == 0 && ready == replicas && len(pods) == replicas {
-			ended := clock()
-			t.Logf("the %d Pods of the API server were replaced in %ds", replicas, ended-began)
-			return began, ended, states
+		if done {
+			t.Logf("the Pods of the control plane, %d of each component, were replaced in %ds", replicas,
+				clock()-began)
+			if slow == nil {
+				t.Errorf("no Pod of the API server was seen being deleted, so no slow request was sent")
+			}
+			return states, slow
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the Pods of the API server were not replaced within %v: %v", controlPlaneReplaceTimeout,
+			t.Fatalf("the Pods of the control plane were not replaced within %v: %v", controlPlaneReplaceTimeout,
 				states[len(states)-1])
 		}
 		time.Sleep(time.Second)
@@ -297,7 +388,7 @@ func rollAPIServer(t *testing.T, admin clientPod, replicas int) (int64, int64, [
 
 // verifyRollProbe checks UPG-022 for the requests of the probe that were sent from began to ended by the clock of the
 // client: at least rollProbeMinimumRate a second, and none failed. A failed request is reported with the state of the
-// Pods of the API server around the time it was sent.
+// Pods of the control plane around the time it was sent.
 func verifyRollProbe(t *testing.T, p *rollProbe, began, ended int64, states []podState) {
 	t.Helper()
 	var sent, failed int
@@ -316,34 +407,41 @@ func verifyRollProbe(t *testing.T, p *rollProbe, began, ended int64, states []po
 				around = append(around, s.String())
 			}
 		}
-		t.Errorf("a request sent at %d failed: %s; the Pods of the API server around it:\n%s", r.sent, r.error,
+		t.Errorf("a request sent at %d failed: %s; the Pods of the control plane around it:\n%s", r.sent, r.error,
 			strings.Join(around, "\n"))
 	}
 	seconds := ended - began + 1
 	rate := float64(sent) / float64(seconds)
-	t.Logf("the probe sent %d requests in %ds, %.1f a second, while the Pods of the API server were replaced; %d "+
-		"failed", sent, seconds, rate, failed)
+	t.Logf("the probe sent %d requests in %ds, %.1f a second, from before the first change until the control plane "+
+		"was available again after the last; %d failed", sent, seconds, rate, failed)
 	if rate < rollProbeMinimumRate {
-		t.Errorf("the probe sent %.1f requests a second while the Pods of the API server were replaced, want at "+
-			"least %.0f", rate, rollProbeMinimumRate)
+		t.Errorf("the probe sent %.1f requests a second, want at least %.0f", rate, rollProbeMinimumRate)
 	}
 }
 
-// verifyRoll verifies UPG-021, UPG-022, and UPG-023: the Pods of the API server are replaced by a change of their
-// Deployment with two replicas, and then with one, while the probe of UPG-022 runs and a watch is open, and spec.replicas
-// is set back to two in the end.
+// verifyRoll verifies UPG-021, UPG-022, and UPG-023: the Pods of the control plane are replaced by a change of their
+// Deployments with two replicas, and then with one, while the probe of UPG-022 runs, a watch is open, and a slow
+// request is in flight to a Pod of the API server that is being stopped. The probe counts every request from before
+// the first change until the control plane is available again after the last, and spec.replicas is set back to two in
+// the end.
 func verifyRoll(t *testing.T, c controlPlaneClients) {
 	t.Helper()
 	waitForReadyAPIServers(t, controlPlaneReplicas, controlPlaneReplaceTimeout)
+	offset := podClock(t, c.admin) - time.Now().Unix()
+	clock := func() int64 { return time.Now().Unix() + offset }
 	probe := startRollProbe(t, c.admin)
+	began := clock()
 
-	t.Logf("the %d Pods of the API server are replaced while a watch is open", controlPlaneReplicas)
+	t.Logf("the Pods of the control plane, %d of each component, are replaced while a watch is open",
+		controlPlaneReplicas)
 	watch := startRollWatch(t, c.admin)
-	began, ended, states := rollAPIServer(t, c.admin, controlPlaneReplicas)
-	verifyRollProbe(t, probe, began, ended, states)
+	states, slow := rollControlPlane(t, c.admin, controlPlaneReplicas, clock)
 	watch.verifyEnded(t, controlPlaneReplaceTimeout)
+	if slow != nil {
+		slow.verify(t)
+	}
 
-	t.Log("spec.replicas becomes one, and the Pod of the API server is replaced while a watch is open")
+	t.Log("spec.replicas becomes one, and the Pods of the control plane are replaced while a watch is open")
 	setControlPlaneReplicas(t, 1)
 	t.Cleanup(func() {
 		setControlPlaneReplicas(t, controlPlaneReplicas)
@@ -352,8 +450,35 @@ func verifyRoll(t *testing.T, c controlPlaneClients) {
 	})
 	waitForReadyAPIServers(t, 1, controlPlaneReplaceTimeout)
 	watch = startRollWatch(t, c.admin)
-	began, ended, states = rollAPIServer(t, c.admin, 1)
-	verifyRollProbe(t, probe, began, ended, states)
+	more, slow := rollControlPlane(t, c.admin, 1, clock)
+	states = append(states, more...)
 	watch.verifyEnded(t, controlPlaneReplaceTimeout)
+	if slow != nil {
+		slow.verify(t)
+	}
+
+	waitUntilAvailableWith(t, 1, controlPlaneReplaceTimeout)
+	ended := clock()
+	verifyRollProbe(t, probe, began, ended, states)
 	probe.stop()
+}
+
+// waitUntilAvailableWith waits until the ControlPlane object of the test has the condition Available True and
+// status.readyReplicas equals replicas, as waitUntilAvailable does for controlPlaneReplicas.
+func waitUntilAvailableWith(t *testing.T, replicas int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		status := readControlPlaneStatus(t)
+		available, reason, _ := status.available()
+		if available == "True" && status.ReadyReplicas == replicas {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the ControlPlane object %s did not become available with %d ready replicas within %v: "+
+				"condition Available %q (%s), %d ready replicas", controlPlaneName, replicas, timeout, available,
+				reason, status.ReadyReplicas)
+		}
+		time.Sleep(time.Second)
+	}
 }
