@@ -556,33 +556,33 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 			Eventually(objectsForJoiningAsSpecified(ctx, namespace), time.Until(deadline), harness.Interval).Should(Succeed())
 
 			By("changing fields for joining, and adding keys, labels, and annotations")
-			clusterInfo, err := configMap(ctx, "kube-public", "cluster-info")
-			Expect(err).NotTo(HaveOccurred())
-			clusterInfo.Data["kubeconfig"] = "changed"
-			clusterInfo.Data["jws-kubeconfig-abcdef"] = "a signature"
-			clusterInfo.Labels = map[string]string{"example.com/added": "label"}
-			Expect(workload().Update(ctx, clusterInfo)).To(Succeed())
+			clusterInfo := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-public", Name: "cluster-info"}}
+			harness.Change(ctx, workload(), clusterInfo, func() {
+				clusterInfo.Data["kubeconfig"] = "changed"
+				clusterInfo.Data["jws-kubeconfig-abcdef"] = "a signature"
+				clusterInfo.Labels = map[string]string{"example.com/added": "label"}
+			})
 
-			kubeadmConfig, err := configMap(ctx, "kube-system", "kubeadm-config")
-			Expect(err).NotTo(HaveOccurred())
-			kubeadmConfig.Data["ClusterConfiguration"] = "kind: ClusterConfiguration\nclusterName: changed\n"
-			kubeadmConfig.Annotations = map[string]string{"example.com/added": "annotation"}
-			Expect(workload().Update(ctx, kubeadmConfig)).To(Succeed())
+			kubeadmConfig := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "kubeadm-config"}}
+			harness.Change(ctx, workload(), kubeadmConfig, func() {
+				kubeadmConfig.Data["ClusterConfiguration"] = "kind: ClusterConfiguration\nclusterName: changed\n"
+				kubeadmConfig.Annotations = map[string]string{"example.com/added": "annotation"}
+			})
 
 			role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "kubeadm:kubelet-config"}}
-			Expect(getWorkload(ctx, role)).To(Succeed())
-			role.Rules = append(role.Rules, rbacv1.PolicyRule{
-				Verbs: []string{"list"}, APIGroups: []string{""}, Resources: []string{"secrets"},
+			harness.Change(ctx, workload(), role, func() {
+				role.Rules = append(role.Rules, rbacv1.PolicyRule{
+					Verbs: []string{"list"}, APIGroups: []string{""}, Resources: []string{"secrets"},
+				})
+				role.Labels = map[string]string{"example.com/added": "label"}
 			})
-			role.Labels = map[string]string{"example.com/added": "label"}
-			Expect(workload().Update(ctx, role)).To(Succeed())
 
 			binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{
 				Name: "kubernetesimal:apiserver-kubelet-client",
 			}}
-			Expect(getWorkload(ctx, binding)).To(Succeed())
-			binding.Subjects = append(binding.Subjects, groupSubject("system:authenticated"))
-			Expect(workload().Update(ctx, binding)).To(Succeed())
+			harness.Change(ctx, workload(), binding, func() {
+				binding.Subjects = append(binding.Subjects, groupSubject("system:authenticated"))
+			})
 
 			deadline = time.Now().Add(writtenWithin)
 			Eventually(objectsForJoiningAsSpecified(ctx, namespace), time.Until(deadline), harness.Interval).Should(Succeed())
