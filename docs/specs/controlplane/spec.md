@@ -921,6 +921,10 @@ the same day, for issue #517, and the rows of CP-160 to CP-163, CP-180 to CP-182
 what the tunnel and the nodes still need, when the operator came to install kube-proxy and cluster DNS (issue #518).
 The rows of CP-170 to CP-175, CP-180 to CP-182, CP-190, and CP-192 were removed on the same day, when the operator
 came to run the tunnel (issue #519).
+CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
+replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
+CP-024. That row was removed on 2026-12-26, when the operator came to replace the certificate of CP-015
+(issue #505).
 CP-024 was revised on 2026-12-28 for issue #637, together with ETCD-195 of the etcd specification, when the owner
 decided that the election of a new leader of the etcd cluster that the replacement of certificates did not cause may
 fail requests to the API server, within the limits that the requirement states.
@@ -932,10 +936,6 @@ certificate of CP-013 does not cover. The same pull request implemented it.
 CP-160 was revised, and a known limitation added, on 2026-12-28 for issue #666, when the owner decided that kube-proxy
 syncs the rules of its node at most every 100 milliseconds instead of every second, so that a new Service works
 through every node sooner (decision 77 of the [plan](plan.md#decisions)). The same pull request implemented it.
-CP-024 was added, and CP-015 and CP-019 revised, on 2026-12-25 for issue #504, when the etcd specification came to
-replace the leaf certificates of the etcd layer before they expire, together with the row of CP-015, CP-019, and
-CP-024. That row was removed on 2026-12-26, when the operator came to replace the certificate of CP-015
-(issue #505).
 
 ## Open questions
 

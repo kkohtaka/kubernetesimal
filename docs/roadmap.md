@@ -1,9 +1,10 @@
 # Roadmap
 
 Kubernetesimal builds Kubernetes clusters on top of Kubernetes, using KubeVirt virtual machines. Today it manages
-etcd clusters and control planes. This roadmap takes it from there to a complete, conformant cluster created from a single
-resource, and then to the final goal ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)): a cluster that
-hosts KubeVirt and kubernetesimal itself and manages its own etcd, control plane, and nodes.
+etcd clusters, control planes, and node pools. This roadmap takes it from there to a complete, conformant cluster
+created from a single resource, and then to the final goal
+([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)): a cluster that hosts KubeVirt and kubernetesimal
+itself and manages its own etcd, control plane, and nodes.
 
 Milestones are worked on in order. Each one ends when its exit criteria hold, not when its list of work is done.
 Each milestone adds one new capability, and an end-to-end test shows it.
@@ -16,8 +17,8 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | Done |
 | [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Done |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
-| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | In progress |
-| [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Not started |
+| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Exit criteria met but one: the first green scheduled conformance run remains |
+| [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | In progress |
 | [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
@@ -186,30 +187,47 @@ Both hold: the end-to-end tests of CP-053, CP-070, and CP-071 run in CI for ever
 
 **Goal:** Worker nodes join, and the cluster passes Kubernetes conformance.
 
-- Node pools of virtual machines, reusing the Deployment, Set, and Node structure of the etcd layer.
-- Nodes that join the cluster by themselves, that is, without the user: the operator runs the join (D3 of
-  [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
-- The node image, as [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md) decides: the requirements on it in
-  the specification of node pools, a boot source that can be a containerDisk next to a PersistentVolumeClaim, and a
-  workflow of this repository that builds the image weekly, signs it, and publishes it to `ghcr.io`. An experiment
-  measures pulling and booting it on a hosted runner first. The end-to-end and conformance tests run on the
-  published image.
-- Replacing the nodes of a node pool when its image changes, with drain.
-- A network plugin, so that nodes become ready. The operator installs kube-proxy, cluster DNS, and the agents of the
-  tunnel with the control plane, and the user installs the network plugin (D8 of
-  [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)).
-- A tunnel from the API server into the cluster it serves, such as konnectivity, which the conformance tests need when
-  the control plane runs as Pods in the management cluster (ADR 0006).
+M4 started from the breakdown of [#495](https://github.com/kkohtaka/kubernetesimal/issues/495), whose decisions D1 to
+D16 the owner adopted on 2026-12-22. By D1, kubernetesimal stays independent of Cluster API and builds its own node
+pools.
+
+Done:
+
+- Node pools of virtual machines: the `NodePool` kind, and the internal kinds `WorkerNodeDeployment`,
+  `WorkerNodeSet`, and `WorkerNode`, whose controllers are ported from those of the etcd layer (D14). The
+  [specification of node pools](specs/nodepool/spec.md) is `implemented`: a pool boots its nodes from a node image,
+  checks the image, joins the nodes, adds nodes and drains and removes them when its size changes, replaces them one
+  at a time when its image changes, replaces a node whose virtual machine is lost, and drains and removes all of them
+  when it is deleted.
+- Nodes that join the cluster by themselves, that is, without the user: the operator creates a bootstrap token for
+  each node and runs `kubeadm join` over SSH once the node passed the check of its image (D3).
+- A control plane that serves nodes: kube-controller-manager signs the certificates of kubelets with the cluster
+  authority (D2), every control plane has a Pod range, `spec.podCIDR` (D9), and the operator writes what
+  `kubeadm join` reads into the workload cluster. The operator installs kube-proxy, CoreDNS, and the agents of a
+  konnectivity tunnel with the control plane (D8, D10), so that the API server reaches kubelets, Pods, Services,
+  webhooks, and aggregated API servers in the workload cluster, as ADR 0006 needs. The
+  [specification of control planes](specs/controlplane/spec.md) is `implemented` with these requirements.
+- The node image, as [ADR 0009](adr/0009-os-images-of-the-virtual-machines.md) decides: its contract in the
+  specification of node pools, the installation script and the Packer template in `hack/nodeimage`, and the workflow
+  `node-image`, which builds it weekly, signs it, and publishes it to `ghcr.io`
+  ([ADR 0014](adr/0014-building-and-publishing-the-node-image.md)). The end-to-end tests, the conformance runs, and
+  the sample boot their nodes from the published image, by digest.
+- The network plugin: the user installs it (D8). The operator is tested with flannel `v0.29.0` and its backend
+  `vxlan`, which the experiment of [#508](https://github.com/kkohtaka/kubernetesimal/issues/508) confirmed inside
+  virtual machines on the Pod network of the management cluster. In M5 the operator installs Cilium instead
+  ([ADR 0017](adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)).
 - Kubernetes conformance tests against a cluster the operator created, run with
   [hydrophone](https://github.com/kubernetes-sigs/hydrophone)
-  ([ADR 0012](adr/0012-conformance-tests-run-with-hydrophone.md)).
-- In CI, every pull request runs a short smoke subset of the `[Conformance]` tests, such as those of Pods, Services,
-  DNS, and RBAC, in a job of its own next to the end-to-end tests of etcd and of the control plane (D13 of
-  [#495](https://github.com/kkohtaka/kubernetesimal/issues/495)). The full run is scheduled on a self-hosted runner on
-  the local dev machine instead: it takes one to two hours and needs at least two schedulable nodes, which does not fit
-  GitHub-hosted runners. The self-hosted runner runs scheduled jobs only, never the code of a pull request, so the
-  end-to-end tests of pull requests stay on GitHub-hosted runners as
+  ([ADR 0012](adr/0012-conformance-tests-run-with-hydrophone.md)) by `hack/conformance/run.sh`, after the
+  experiment of [#509](https://github.com/kkohtaka/kubernetesimal/issues/509). `make conformance-local` runs them on
+  a development machine. Every pull request runs a smoke subset of 39 `[Conformance]` tests in a job of its own (D13),
+  and the full suite runs on a schedule on a just-in-time runner in a throwaway virtual machine on the local dev
+  machine, with the workflow `conformance`
+  ([ADR 0011](adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md),
+  [ADR 0018](adr/0018-additions-to-the-scheduled-conformance-run.md)). That runner runs scheduled jobs only, never
+  the code of a pull request, so the end-to-end tests of pull requests stay on GitHub-hosted runners as
   [ADR 0003](adr/0003-end-to-end-tests-on-hosted-runners.md) decides.
+- The README shows how to create a cluster with nodes and run a Pod on it, with the samples in `config/samples`.
 
 **Exit criteria:**
 
@@ -217,6 +235,25 @@ Both hold: the end-to-end tests of CP-053, CP-070, and CP-071 run in CI for ever
 - The scheduled full conformance run on the self-hosted runner is green.
 - Pull requests run the smoke subset of the conformance tests in CI.
 - Scaling a node pool up and down adds and drains nodes.
+
+What shows them:
+
+- A full run passed on 2026-12-28 on the local dev machine, with `make conformance-local CONFORMANCE=full` on `main`
+  at `720e2fd0`: 462 of 462 `[Conformance]` tests of Kubernetes v1.37.0, none failed, in 2 hours 18 minutes
+  ([the result on #533](https://github.com/kkohtaka/kubernetesimal/issues/533#issuecomment-8164445153)). The two
+  failures of the first full run were fixed before it (CP-036 and CP-160). It is one run.
+- Not shown yet: the first green run of the workflow `conformance` ([#532](https://github.com/kkohtaka/kubernetesimal/issues/532)).
+- The shard `conformance` of the job "Run end-to-end tests" of the workflow `main` runs for every pull request.
+  `TestConformance` in `test/e2e/conformance_test.go` builds a cluster of one etcd member, a control plane of two
+  replicas, two nodes, and flannel, and runs the tests of `hack/conformance/smoke-tests` against it, four at a time;
+  the shard fails when a test fails, or when the tests that ran are not exactly that list. Two known flakes of the
+  smoke subset are open: a webhook call refused just after its Service was created
+  ([#666](https://github.com/kkohtaka/kubernetesimal/issues/666)), and a 503 of the sample aggregated API server
+  ([#699](https://github.com/kkohtaka/kubernetesimal/issues/699)). In the count on #666 on 2026-12-28, they failed 2 of
+  the 13 runs of the shard that had completed since the change of kube-proxy for it.
+- The subtest `[NP-090] [NP-091] [NP-040] a third node joins when spec.replicas grows, and when it shrinks again one
+  node is cordoned and drained before its virtual machine is deleted, and then its Node` of `TestNodePool` in
+  `test/e2e/nodepool_test.go` runs in the shard `nodepool` of the same job, for every pull request.
 
 ## M5. One cluster resource
 

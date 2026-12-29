@@ -47,6 +47,8 @@ These change in one pull request, because none of them builds without the others
 - [ ] `make manifests generate`. Read the diff of the CRDs, the RBAC role, the webhook manifests, the deepcopy code,
       and the apply configurations under `api/v1alpha1/applyconfiguration`. List what changed under `config/crd/` and
       `config/rbac/` in the pull request description.
+- [ ] `make api-reference`, and commit `docs/user/api-reference.md` again. The page links to the documentation of
+      the Kubernetes version of `k8s.io/api` in `go.mod`, so a new minor version changes it.
 - [ ] Code that no longer compiles or uses something deprecated, following the release notes of controller-runtime.
 - [ ] If the new libraries need a newer Go: the `golang` image of the `Dockerfile` and the `go` line of `go.mod`
       together, and `GOLANGCI_LINT_VERSION` if golangci-lint refuses that Go.
