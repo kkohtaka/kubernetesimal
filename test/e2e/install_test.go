@@ -380,7 +380,7 @@ func TestNoTraces(t *testing.T) {
 		etcd := fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "Etcd",
 			"metadata": {"name": "traces", "namespace": %q},
 			"spec": {"version": "3.5.6", "replicas": 1,
-				"imagePersistentVolumeClaimRef": {"name": "missing"},
+				"bootImage": {"persistentVolumeClaim": {"name": "missing"}},
 				"loginPasswordSecretKeySelector": {"name": "missing", "key": "password"}}}`, scratchNamespace)
 		apply := kubectl("apply", "-f", "-")
 		apply.Stdin = strings.NewReader(etcd)

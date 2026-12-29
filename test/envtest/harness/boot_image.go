@@ -48,30 +48,18 @@ func (s BootSource) String() string {
 	return "claim " + s.Claim
 }
 
-// WithImageClaimRef names the boot image with spec.imagePersistentVolumeClaimRef, and clears spec.bootImage.
-func WithImageClaimRef(name string) func(*kubernetesimalv1alpha1.Etcd) {
-	return func(e *kubernetesimalv1alpha1.Etcd) {
-		e.Spec.ImagePersistentVolumeClaimRef = &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: name}
-		e.Spec.BootImage = nil
-	}
-}
-
-// WithBootImageClaim names the boot image with spec.bootImage.persistentVolumeClaim, and clears
-// spec.imagePersistentVolumeClaimRef.
+// WithBootImageClaim names the boot image with spec.bootImage.persistentVolumeClaim.
 func WithBootImageClaim(name string) func(*kubernetesimalv1alpha1.Etcd) {
 	return func(e *kubernetesimalv1alpha1.Etcd) {
-		e.Spec.ImagePersistentVolumeClaimRef = nil
 		e.Spec.BootImage = &kubernetesimalv1alpha1.BootImage{
 			PersistentVolumeClaim: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: name},
 		}
 	}
 }
 
-// WithContainerDisk names the boot image with spec.bootImage.containerDisk.image, and clears
-// spec.imagePersistentVolumeClaimRef.
+// WithContainerDisk names the boot image with spec.bootImage.containerDisk.image.
 func WithContainerDisk(image string) func(*kubernetesimalv1alpha1.Etcd) {
 	return func(e *kubernetesimalv1alpha1.Etcd) {
-		e.Spec.ImagePersistentVolumeClaimRef = nil
 		e.Spec.BootImage = &kubernetesimalv1alpha1.BootImage{
 			ContainerDisk: &kubernetesimalv1alpha1.ContainerDiskSource{Image: image},
 		}

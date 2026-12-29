@@ -198,7 +198,6 @@ var _ = Describe("The children of a Cluster object", func() {
 		Expect(etcd).To(HaveKeyWithValue("replicas", BeEquivalentTo(1)))
 		Expect(etcd).NotTo(HaveKey("dataDisk"))
 		Expect(etcd).NotTo(HaveKey("loginPasswordSecretKeySelector"))
-		Expect(etcd).NotTo(HaveKey("imagePersistentVolumeClaimRef"))
 	})
 
 	It("[CLUSTER-020] [CLUSTER-021] exist for a Cluster object with no node pool", func() {

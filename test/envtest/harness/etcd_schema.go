@@ -133,7 +133,9 @@ func versionWithout(ctx context.Context, namespace string) func() (string, error
 		e := kubernetesimalv1alpha1.Etcd{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "schema-probe"},
 			Spec: kubernetesimalv1alpha1.EtcdSpec{
-				ImagePersistentVolumeClaimRef: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: BootImage},
+				BootImage: &kubernetesimalv1alpha1.BootImage{
+					PersistentVolumeClaim: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: BootImage},
+				},
 			},
 		}
 		err := K8sClient.Create(ctx, &e, client.DryRunAll)

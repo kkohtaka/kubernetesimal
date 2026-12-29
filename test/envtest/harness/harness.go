@@ -79,9 +79,11 @@ func NewEtcd(
 	e := kubernetesimalv1alpha1.Etcd{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd-" + namespace},
 		Spec: kubernetesimalv1alpha1.EtcdSpec{
-			Version:                       &version,
-			Replicas:                      &replicas,
-			ImagePersistentVolumeClaimRef: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: BootImage},
+			Version:  &version,
+			Replicas: &replicas,
+			BootImage: &kubernetesimalv1alpha1.BootImage{
+				PersistentVolumeClaim: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: BootImage},
+			},
 		},
 	}
 	for _, change := range changes {

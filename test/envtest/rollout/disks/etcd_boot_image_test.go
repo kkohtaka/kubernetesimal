@@ -46,9 +46,9 @@ import (
 )
 
 // These tests claim the requirements of docs/specs/etcd/spec.md on the boot image that issue #506 added: members boot
-// from a claim that either field names (ETCD-022) or from a containerDisk (ETCD-027), a change of the boot image
-// replaces every member (ETCD-060), and neither a move of a claim from one field to the other (ETCD-067) nor an
-// upgrade of the operator (ETCD-068) replaces any.
+// from the claim of spec.bootImage (ETCD-022) or from a containerDisk (ETCD-027), and a change of the boot image
+// replaces every member (ETCD-060). etcd_without_boot_image_test.go has the upgrade from the field that came before
+// spec.bootImage (ETCD-068).
 
 const (
 	// ubuntuDisk and fedoraDisk are references of containerDisks by digest, which ETCD-008 accepts. Nothing pulls
@@ -256,17 +256,6 @@ var _ = Describe("The boot image of an etcd cluster", func() {
 		expectClaimUntouched(ctx, claim)
 	})
 
-	It("[ETCD-022] boots three members from a copy of the claim of spec.imagePersistentVolumeClaimRef, which they "+
-		"share and do not write to", func() {
-		claim := createImageClaim(ctx, namespace, otherImage)
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithImageClaimRef(otherImage))
-
-		m.Drive(harness.AnyMember, bootingFrom(ctx, m, e, 3, harness.BootSource{Claim: otherImage}))
-
-		Expect(m.RecordedViolations()).To(BeEmpty())
-		expectClaimUntouched(ctx, claim)
-	})
-
 	It("[ETCD-027] boots three members at once from the containerDisk of spec.bootImage, by exactly its reference",
 		func() {
 			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithContainerDisk(ubuntuDisk))
@@ -308,52 +297,6 @@ var _ = Describe("The boot image of an etcd cluster", func() {
 			Expect(m.LeftMembers()).To(ContainElements(old))
 		}
 
-		Expect(m.RecordedViolations()).To(BeEmpty())
-	})
-
-	It("[ETCD-067] replaces no member when the claim moves from spec.imagePersistentVolumeClaimRef to "+
-		"spec.bootImage.persistentVolumeClaim, or back", func() {
-		createImageClaim(ctx, namespace, harness.BootImage)
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, bootingFrom(ctx, m, e, 3, harness.BootSource{Claim: harness.BootImage}))
-		Eventually(observed(ctx, e), harness.Timeout, harness.Interval).Should(Succeed())
-
-		before, err := readClusterState(ctx, e)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(before.UIDs).To(HaveLen(6))
-		members, left := m.Members(), m.LeftMembers()
-
-		for _, step := range []struct {
-			name   string
-			change func(*kubernetesimalv1alpha1.Etcd)
-		}{
-			{name: "spec.bootImage.persistentVolumeClaim", change: harness.WithBootImageClaim(harness.BootImage)},
-			{name: "spec.imagePersistentVolumeClaimRef", change: harness.WithImageClaimRef(harness.BootImage)},
-		} {
-			By("moving the claim to " + step.name)
-			harness.ChangeEtcd(ctx, e, step.change)
-			Eventually(observed(ctx, e), harness.Timeout, harness.Interval).Should(Succeed())
-			Consistently(unchanged(ctx, m, e, before, members, left), beyondReconciliation, harness.Interval).
-				Should(Succeed())
-		}
-		Expect(bootingFrom(ctx, m, e, 3, harness.BootSource{Claim: harness.BootImage})()).To(Succeed())
-	})
-
-	It("[ETCD-068] keeps the EtcdNodeSets and the virtual machines of a cluster when the operator starts again", func() {
-		createImageClaim(ctx, namespace, harness.BootImage)
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
-		m.Drive(harness.AnyMember, bootingFrom(ctx, m, e, 3, harness.BootSource{Claim: harness.BootImage}))
-		before, err := readClusterState(ctx, e)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(before.UIDs).To(HaveLen(6))
-		Expect(before.Sets).NotTo(BeEmpty())
-		members, left := m.Members(), m.LeftMembers()
-
-		By("restarting the operator")
-		harness.RestartManager()
-
-		Consistently(unchanged(ctx, m, e, before, members, left), beyondReconciliation, harness.Interval).
-			Should(Succeed())
 		Expect(m.RecordedViolations()).To(BeEmpty())
 	})
 })
