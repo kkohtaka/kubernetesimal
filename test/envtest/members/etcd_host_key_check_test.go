@@ -260,10 +260,14 @@ var _ = Describe("Checking the SSH host keys of members", func() {
 	It("[ETCD-093] does not set up a member whose SSH server presents another host key, and sets it up once it "+
 		"presents the right one", func() {
 		harness.Machines.Answer(harness.HostKeyMismatch)
-		// etcd would answer, so that only the SSH server keeps the member from being ready.
-		harness.EtcdCluster.AnswerHealth(func(string) (bool, error) { return true, nil })
 		e := harness.NewEtcd(ctx, namespace)
 		node, address := harness.WaitForNode(ctx, namespace)
+		// The member starts the cluster. An Etcd object whose cluster answered as healthy before its first member was
+		// created has become ready once, and its first member would be created to join a cluster instead, which no
+		// fake etcd here lets join. So etcd answers only from now on.
+		Expect(node.Spec.AsFirstNode).To(BeTrue(), "the member was created to join a cluster")
+		// etcd would answer, so that only the SSH server keeps the member from being ready.
+		harness.EtcdCluster.AnswerHealth(func(string) (bool, error) { return true, nil })
 
 		// The operator tries again.
 		Eventually(func() int { return len(harness.Machines.CallsTo(address)) }, harness.Timeout, harness.Interval).
