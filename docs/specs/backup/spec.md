@@ -9,7 +9,8 @@ status: approved
 Everything that a workload cluster knows is in its etcd cluster. Someone who runs a cluster with kubernetesimal can
 lose that data although the members replicate it and keep it on data disks: the disks are lost, data is deleted by
 mistake, or it is corrupted. This specification lets a user have the operator write backups of the etcd cluster to
-object storage, and bring the cluster back to the state of one of them. It says what a user can rely on, and, as
+object storage, and bring the cluster back to the state of one of them, also when the data disks of all its members
+are gone or empty (BKP-093). It says what a user can rely on, and, as
 plainly, what a backup does not cover.
 
 It is step BK2 of milestone M6d ([#599](https://github.com/kkohtaka/kubernetesimal/issues/599), tracked in
@@ -115,7 +116,8 @@ says what is reported.
 - The storage keeps an object until it is deleted. A rule of the bucket that removes objects by itself removes
   backups without the operator knowing.
 - Every member of the etcd cluster has a data disk with room for the snapshot and for the restored data next to the
-  data that it holds.
+  data that it holds. For a restore, a data disk that is gone or empty is made ready again (BKP-093), which needs
+  the Kubernetes cluster to provision a volume as it did when the member was created.
 - Unless the image of the members contains `etcdutl` of the version of `spec.version`, the member that is restored
   can download the release archive of etcd, as the etcd specification says of a member that is set up (ETCD-142).
 
@@ -363,7 +365,7 @@ the operator runs and the API server of the management cluster accepts its write
   | `BackupSettingsMissing` | The `Etcd` object has no backup settings, or the Secret of the credentials does not exist or lacks a key. |
   | `NeverReady` | `status.initialization.becameReady` of the `Etcd` object is not `true`. |
   | `VersionMismatch` | The minor version of `status.snapshot.etcdVersion` of the backup is not the minor version of `spec.version`. |
-  | `MembersChanging` | The cluster does not have exactly `spec.replicas` members that are all built from the current specification with a data disk, as while members are added, removed, or replaced. |
+  | `MembersChanging` | The cluster does not have exactly `spec.replicas` members that are all built from the current specification, which sets `spec.dataDisk`, as while members are added, removed, or replaced. A member whose PersistentVolumeClaim, virtual machine, or data is gone is still a member, and is not this case (BKP-093). |
 
 - **BKP-052**: A restore that passed BKP-051 prepares. It reads the stored snapshot from the storage that
   `status.storage` of the backup names, with the credentials that the backup settings name; checks that its size
@@ -385,6 +387,20 @@ the operator runs and the API server of the management cluster accepts its write
   | `InsufficientSpace` | The data disk has no room for the snapshot and the restored data. |
   | `MemberNotReachable` | The virtual machine of a member does not run, or the operator cannot run a command in it (ETCD-092). The message names the member. |
   | `ToolNotInstalled` | `etcdutl` of the version could not be installed (BKP-063). |
+
+- **BKP-093**: A restore works when data disks are lost or empty. In a restore that passed BKP-051, the preparation
+  first does for each member what ETCD-177 says that the operator does not do otherwise. When the
+  PersistentVolumeClaim `data-<member>` of the member is gone, it creates the claim again as ETCD-172 says, and the
+  virtual machine of the member with it as ETCD-174 says. When the data disk of a member has no file system, it
+  creates one and mounts it at `/var/lib/etcd` as ETCD-173 says. It never creates a file system on a data disk that
+  has one, and it starts no etcd for this: the etcd of a member whose data is gone is started only as BKP-057 says.
+  So a restore is carried out, and BKP-057 and BKP-059 to BKP-062 hold for its result, when the claims of all
+  members are gone, when those of a majority of the members are gone, and when the data disks of all members are
+  there and hold no data of etcd, with or without a file system. For a member whose claim was created again,
+  BKP-058 holds except for the claim and the virtual machine, which are new, and the address, which may be another:
+  its certificates are then issued again as ETCD-175 says, and the new cluster is formed with the addresses that
+  the members have when the data is replaced. When the restore is failed as BKP-052 says, the claims, the virtual
+  machines, and the file systems that it created stay, and such a member stays not ready as ETCD-177 says.
 
 - **BKP-053**: The operator reads the stored snapshot itself and passes it on to the virtual machine of one member
   only, through the SSH connection of ETCD-140. The snapshot is written to no PersistentVolumeClaim, no Secret, and
@@ -412,8 +428,8 @@ the operator runs and the API server of the management cluster accepts its write
   and their certificates are the same after the restore as before: the VirtualMachineInstance objects, the
   PersistentVolumeClaims, and the `EtcdNode` objects are the same by name and UID, no virtual machine is created,
   deleted, or restarted because of the restore, and the Secrets of ETCD-010 to ETCD-012 and of the members keep
-  their contents. The cluster Service and the client certificate serve the restored cluster as they served the
-  cluster before.
+  their contents. The one exception is a member whose data disk was gone, as BKP-093 says. The cluster Service and
+  the client certificate serve the restored cluster as they served the cluster before.
 - **BKP-059**: After a restore, the keys of the cluster and their values are those of the snapshot: a key that was
   written before the backup can be read with the value that it had then, a key that was written afterwards is not
   there, and a key that was deleted afterwards is there again.
@@ -439,6 +455,18 @@ the operator runs and the API server of the management cluster accepts its write
   exist, and the restore is never failed, except as BKP-066 says. The API servers stay stopped meanwhile. This holds
   when the operator restarts or is upgraded during the restore, and when the virtual machine of a member is created
   again during it (ETCD-174): the restore goes on from where it was, and BKP-057 to BKP-062 hold for the result.
+  When data of the new cluster is lost before the restore asks the control planes to start their API servers
+  (BKP-068), the restore begins the replacement again from the stored snapshot, however often that happens. The
+  data is lost when it is the unpacked data or the data of a member that the restore has started or added, and
+  either the PersistentVolumeClaim of that member is gone, or its virtual machine answers and its data disk holds
+  none of that data. A member whose virtual machine does not answer is not taken as lost: the step is tried again.
+  To begin again, the restore stops etcd in every member, does what BKP-093 says, reads, checks, and unpacks the
+  stored snapshot again as BKP-052 says, on a member that answers, and carries out BKP-057 anew, with a cluster
+  token that no earlier attempt had. No data
+  that an earlier attempt left is served or joined: a member that holds such data is emptied and added as BKP-057
+  says of the other members. A preparation that is done again has no limit of 30 minutes and does not fail the
+  restore: it is tried again as every other step. The API servers stay stopped throughout, and BKP-057 to BKP-062
+  hold for the result.
 - **BKP-065**: When a restore has completed, the data disk of no member holds the snapshot, the data from before the
   restore, or another file that the restore wrote next to the data of etcd.
 - **BKP-066**: Deleting an `EtcdRestore` object before the restore replaces the data gives the restore up: the
@@ -778,17 +806,23 @@ These are true of this specification, are not requirements, and nobody should re
 - A backup can be restored only while the cluster is at the minor version of etcd that the backup was taken at
   (BKP-051). After an update to the next minor version, the backups from before it cannot be restored by the
   operator, and going back to the earlier version is rejected (ETCD-201).
-- A restore needs the virtual machine of every member to run and to answer (BKP-052), and exactly `spec.replicas`
-  members (BKP-051). A cluster that lost its data in the middle of a change of its members cannot be restored until
-  the change has ended.
+- A restore needs exactly `spec.replicas` members (BKP-051), and the virtual machine of every member to run and
+  to answer (BKP-052). A cluster that lost its data in the middle of a change of its members cannot be restored
+  until the change has ended. A data disk that is gone or empty is made ready by the restore (BKP-093). A data disk
+  whose PersistentVolumeClaim exists and whose volume cannot be attached, or whose file system is damaged, is not:
+  the virtual machine of such a member does not run or its data disk cannot be written, and the restore is failed
+  (BKP-052) or, after the data began to be replaced, waits (BKP-064).
 - A restore needs room on the data disk of one member for the snapshot and for the restored data next to the data
   that is there. A cluster whose data disks are full cannot be restored.
 - The API of the workload cluster does not answer while the data is replaced. In the experiment that was 69 to
   77 seconds; BKP-069 allows ten minutes. The Pods of the workload keep running meanwhile, and nothing reconciles
   them.
-- After the data began to be replaced, a restore cannot be undone or given up. When it cannot come to an end, as
-  when the virtual machine of the member that holds the unpacked data is lost for good, the cluster stays down. The
-  way out is to delete the cluster, and the stored snapshots stay.
+- After the data began to be replaced, a restore cannot be undone or given up. When data is lost during it, it
+  begins again from the stored snapshot (BKP-064), so it needs the stored snapshot, the storage, and the
+  credentials until it has ended: nothing keeps a user from deleting the `EtcdBackup` object of a restore that has
+  not ended. When the stored snapshot is gone as well, or a member neither answers nor is lost for as long as the
+  restore waits, the cluster stays down. Deleting the cluster is no way back to its data: a deleted cluster cannot
+  be restored from its backups, as the first limitation says.
 - A restore puts back the whole state. Objects that other systems rely on come back as they were: a Lease, a
   finished Job that had been deleted, a Secret that had been rotated. Credentials that were revoked by deleting an
   object after the backup are valid again.
@@ -851,7 +885,7 @@ None. The owner answered the four questions of the draft on 2026-12-29, and the 
 the answers with the options that were not taken, and the decisions that were taken while drafting, so that they can
 be overruled.
 
-This specification stays a draft until
-[ADR 0020](../../adr/0020-backups-of-etcd-and-restoring-a-cluster.md) is merged. Backups are implemented after the
-encryption at rest ([#778](https://github.com/kkohtaka/kubernetesimal/issues/778) is its experiment), as the
+[ADR 0020](../../adr/0020-backups-of-etcd-and-restoring-a-cluster.md) is merged, and the merge of the pull request
+of this specification is its approval. Backups are implemented after the encryption at rest
+([#778](https://github.com/kkohtaka/kubernetesimal/issues/778) is its experiment), as the
 [order of work](plan.md#order-of-work) says.

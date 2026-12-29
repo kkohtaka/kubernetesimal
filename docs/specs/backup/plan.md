@@ -170,6 +170,20 @@ overrule them.
     the exceptions and pointers of [the lists below](#what-the-other-specifications-need), in revisions of their
     own. This draft edits none of them: the etcd specification had an open revision while this was written (#768),
     and the others are revised by the open work of M5.
+36. **A restore makes lost and empty data disks ready, and begins again when it loses its data** (BKP-093,
+    BKP-064). Asked for by the coordinator of the work on 2026-12-29, after reading the specification, and not
+    decided by the owner. By ETCD-177, a member that has started and whose PersistentVolumeClaim is gone gets no
+    claim and no virtual machine again, and one whose data disk is empty is not started. So a cluster that lost all
+    its data disks is a set of `EtcdNode` objects without virtual machines, or with virtual machines that run no
+    etcd, and without BKP-093 no restore would get past `MemberNotReachable`: the first case that the purpose
+    names would not be covered. Creating a claim and a file system is safe because the rule that matters stays:
+    no etcd starts on an empty data directory outside the order of BKP-057. Beginning again is sound because no
+    client has seen the cluster of an attempt that is given up: the API servers are stopped until every member is
+    ready, each attempt has a cluster token of its own, and data counts as lost only when no etcd can run on it
+    (the claim is gone, or the virtual machine answers and the data is not there), never because a member does
+    not answer. After the API servers were asked to start, clients have seen the new cluster, and nothing begins
+    again. Not taken: to leave both to the user, which ends in a cluster that cannot be restored and, deleted,
+    cannot be restored either.
 
 ## What the experiment found
 
@@ -228,6 +242,10 @@ The findings of #720, and what the specification does with each.
 
 On the member that is restored (decision 26), as `root` through `sudo`:
 
+0. **Data disks** (BKP-093), for every member, before anything else. The `Etcd` controller marks the `EtcdNode`
+   objects of a restore that passed BKP-051, and only for a marked object does the `EtcdNode` controller create a
+   claim that is gone, and with it the virtual machine, and set the member up as ETCD-140 says without starting
+   etcd. A script creates the file system only when `blkid` finds none on the data disk, and mounts it.
 1. **Preparation.** Install `etcdutl` if it is missing (BKP-063). Create `/var/lib/etcd/restore-<uid>`, where
    `<uid>` is the UID of the `EtcdRestore` object. Stream the snapshot into `snapshot.db` there. Run
 
@@ -251,6 +269,14 @@ On the member that is restored (decision 26), as `root` through `sudo`:
 Each step records in the status of the `EtcdNode` object of the member, an internal field, that it is done for
 this `<uid>`, and each script checks what is on the disk before it acts, so that a step that is run twice does
 nothing the second time (BKP-064).
+
+**Beginning again** (BKP-064). Before step 4 asks the control planes to start, each pass first looks at the member
+that holds the unpacked data and at every member that was started or added: is its claim there, and does its data
+disk hold `restore-<uid>` or the `member` directory that the step recorded. A member that does not answer gives no
+answer to that, and the pass waits. When data is gone, the restore raises a counter in its status, an internal
+field, and goes back to step 0 with the directory `restore-<uid>-<n>` and the token `<uid>-<n>`, on the first
+member in the order of decision 26 that answers. The steps that are recorded as done are recorded for `<n>`, so
+none of an earlier attempt counts.
 
 ### Stopping and starting the API servers
 
@@ -362,6 +388,14 @@ This draft edits no other specification. These revisions have to be merged befor
 11. The API changes, the permission changes, and the known limitation "The operator makes no backup of etcd", which
     goes.
 12. The preconditions: the storage, and room on the data disk.
+13. ETCD-177: "except in a restore, as BKP-093 says" for the claim that is created again, the virtual machine that
+    is created for it, and the file system that is created on a data disk without one. ETCD-173 and ETCD-174 get
+    the same pointer: a member is set up in such a virtual machine without its etcd being started.
+14. ETCD-175: in a restore, the peer URL of a member that comes back with another address is not changed in the
+    member list of the cluster from before the restore, which may have no quorum; the member list of the new
+    cluster has it (BKP-093).
+15. The known limitation "A member whose data is lost ... is not removed from the member list and added again"
+    stays for a cluster without a restore (#600), with a pointer to BKP-093 for a restore.
 
 ### Control planes (`docs/specs/controlplane`)
 
@@ -424,7 +458,8 @@ is an end-to-end test of #748 with an S3 server in the cluster of the tests. "Re
 | BKP-052, BKP-053 | envtest, Restore | Each row of the table with the fakes. "Restore" first asks for a restore from a stored snapshot that the test has changed, and finds the cluster undisturbed. |
 | BKP-055 to BKP-062 | envtest, Restore | The order of the commands and of the member changes in envtest; the result in "Restore". BKP-062 has a test in which the data is gone and no restore exists. |
 | BKP-063 | envtest, Restore | The members of "Restore" have no `etcdutl` before it. |
-| BKP-064 | envtest | A restart of the manager after each step, and a virtual machine that is created again. |
+| BKP-093 | envtest, Restore | envtest: the claims of all members gone, those of a majority gone, and data disks without a file system and with an empty one; the fake `CommandRunner` shows that no file system is created on a disk that has one and that no etcd starts before BKP-057. "Restore" deletes the claims and the virtual machines of all members before it asks for the restore. |
+| BKP-064 | envtest | A restart of the manager after each step, and a virtual machine that is created again. The unpacked data lost before another member is added, the data of a member lost after two are promoted, and a member that does not answer, which does not begin again. |
 | BKP-065 | Restore | Lists the data disk of every member. |
 | BKP-066, BKP-067 | envtest | |
 | BKP-068, BKP-069 | Restore | Watches the Pods of the API server and the time. |
@@ -478,6 +513,7 @@ requirement shows it first, and comes back to the specification when it does not
 | A restore by the operator, not by hand | BKP-055 to BKP-069 | Step 7 |
 | Writing the configuration of every member again, instead of keeping it and the original order | BKP-057 | Step 7 |
 | A member whose virtual machine is created again during a restore | BKP-064 | Step 7 |
+| A restore of a cluster whose data disks are gone or empty, and a restore that begins again | BKP-093, BKP-064 | Step 7 |
 | **Encryption at rest.** What a snapshot of such a cluster holds, that its markers are found as BKP-033 says, and that it restores | BKP-033, BKP-059, BKP-076 | #778, then steps 4 and 9 |
 | Bringing the snapshot from the storage into the member through the operator | BKP-052, BKP-053 | Step 7 |
 | Reading the stored object back in the Job, and its time | BKP-025 | Step 4 |
