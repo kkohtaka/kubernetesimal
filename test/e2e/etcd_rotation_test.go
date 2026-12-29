@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,24 +61,7 @@ const (
 	etcdctlStopMargin = 10 * time.Second
 	// etcdctlWait is how long the client of ETCD-195 waits for each answer.
 	etcdctlWait = 5 * time.Second
-	// journalLines is how many lines of journalPattern logEtcdJournalIfNeeded logs at most for each member, the last
-	// ones, journalFrequentLines how many lines of journalFrequentPattern, the first ones, and journalLineLength how
-	// many characters of each line.
-	journalLines         = 40
-	journalFrequentLines = 20
-	journalLineLength    = 400
 )
-
-// journalPattern selects, for grep -iE, the lines of the journal of etcd that logEtcdJournalIfNeeded logs first: about
-// the leader (a lost leader, an election, an elected leader, heartbeats sent late), about a slow disk, and about TLS
-// between the members.
-const journalPattern = `lost leader|elected leader|became (leader|candidate|pre-candidate|follower)|new election|` +
-	`heartbeat|slow fdatasync|rejected connection|tls:|x509|bad certificate|handshake`
-
-// journalFrequentPattern selects the lines about slowness that etcd logs many of while a member stalls: a request or
-// an apply that took too long, and a peer that cannot be reached. logEtcdJournalIfNeeded logs the first of them, which
-// show when it began, apart from those of journalPattern so that they do not crowd them out.
-const journalFrequentPattern = `took too long|peer became inactive|lost TCP streaming`
 
 // memberChange is what the watcher saw of the replacement of the certificates of one member.
 type memberChange struct {
@@ -122,6 +106,8 @@ type memberRotation struct {
 	mu sync.Mutex
 	// ended is when the test stopped following the replacement, or zero until then.
 	ended time.Time
+	// journalsRead is whether the journals of etcd were read for election.Excused, which logs them.
+	journalsRead bool
 	// termsAfter are the raft terms that the members said that they were in after the replacement, read before the
 	// clients stop, with no terms until then or when they could not be asked.
 	termsAfter election.Terms
@@ -408,50 +394,87 @@ func termChanged(before, after []string) bool {
 	return b == "" || a == "" || b != a
 }
 
-// journalScript is the script that logEtcdJournalIfNeeded runs in every member: it prints how many lines etcd.service
-// logged from since to until, how many of them journalPattern selects and the last journalLines of those, and how many
-// journalFrequentPattern selects and the first journalFrequentLines of those, each cut to journalLineLength
-// characters, without a line that looks like it holds a private key.
+// journalScript is the script that readJournals runs in every member: it prints the whole journal of etcd.service
+// from since to until, without a line that looks like it holds a private key, and how journalctl exited.
 func journalScript(since, until time.Time) string {
 	return fmt.Sprintf(`sudo -n journalctl -u etcd.service --since @%[1]d --until @%[2]d -o short-iso-precise \
-  --no-pager -q 2>&1 | grep -vE '%[3]s' >/tmp/etcd-journal
+  --no-pager -q 2>&1 | grep -vE '%[3]s'
 echo "JOURNAL=${PIPESTATUS[0]}"
-echo "LINES=$(wc -l </tmp/etcd-journal)"
-grep -iE '%[4]s' /tmp/etcd-journal >/tmp/etcd-journal-selected
-echo "LEADER, DISK, AND TLS=$(wc -l </tmp/etcd-journal-selected), the last %[5]d:"
-tail -n %[5]d /tmp/etcd-journal-selected | cut -c1-%[7]d
-grep -iE '%[6]s' /tmp/etcd-journal | grep -viE '%[4]s' >/tmp/etcd-journal-selected
-echo "SLOW REQUESTS AND UNREACHABLE PEERS=$(wc -l </tmp/etcd-journal-selected), the first %[8]d:"
-head -n %[8]d /tmp/etcd-journal-selected | cut -c1-%[7]d
-rm -f /tmp/etcd-journal /tmp/etcd-journal-selected
-`, since.Unix(), until.Unix(), strings.Join(secretSigns, "|"), journalPattern, journalLines,
-		journalFrequentPattern, journalLineLength, journalFrequentLines)
+`, since.Unix(), until.Unix(), strings.Join(secretSigns, "|"))
+}
+
+// journalLine selects the lines of the journal in what journalScript prints, which start with their time.
+var journalLine = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}`)
+
+// readJournals reads the whole journal of etcd.service of every member from the start of the test to until, over the
+// SSH connection of unitStates. runOverSSH logs what it read.
+func (r *memberRotation) readJournals(until time.Time) []election.Journal {
+	sessions := runOverSSH(r.t, r.name, r.members, []string{loginUser}, journalScript(r.started, until))
+	journals := make([]election.Journal, 0, len(r.members))
+	for _, m := range r.members {
+		s := sessions[m.Name][loginUser]
+		j := election.Journal{Member: m.Name}
+		for _, line := range strings.Split(s.output, "\n") {
+			if journalLine.MatchString(line) {
+				j.Lines = append(j.Lines, line)
+			}
+		}
+		read, _ := s.valueOf("JOURNAL")
+		j.Read = s.exit == "0" && read == "0"
+		journals = append(journals, j)
+	}
+	r.mu.Lock()
+	r.journalsRead = true
+	r.mu.Unlock()
+	return journals
+}
+
+// aboutInstallation reports whether a line of the log of the operator says that it issued the certificates of a
+// member again or installed them.
+func aboutInstallation(logged string) bool {
+	return strings.Contains(logged, "were issued again") || strings.Contains(logged, "were installed")
+}
+
+// evidence reads what election.Excused decides with: the journals of etcd of every member from the start of the test
+// until now, and what the operator logged about issuing and installing the certificates of the members.
+func (r *memberRotation) evidence() election.Evidence {
+	until := time.Now()
+	installed := operatorLogBetween(r.started.Add(-time.Minute), until, aboutInstallation)
+	return election.Evidence{
+		Journals:      r.readJournals(until),
+		Installations: election.Installations(strings.Split(installed, "\n")),
+	}
 }
 
 // logEtcdJournalIfNeeded logs, when the test failed or when the raft term of the members changed while the test
-// followed the replacement, what etcd logged in every member in that time about the leader, about slowness, and
-// about TLS between the members, as journalScript selects it, so that a failed request of ETCD-195 can be told to come
-// from a stalled machine or from the replacement. It reads the journal over the SSH connection of unitStates. It
-// runs after the test has restarted etcd, but reads only the journal up to the end of the replacement.
+// followed the replacement, the journal of etcd of every member in that time and the stalls that it shows, so that a
+// failure can be told to come from a stalled machine or from the replacement, unless the test read the journals for
+// a failed request already. It runs after the test has restarted etcd, but reads only the journal up to the end of
+// the replacement.
 func (r *memberRotation) logEtcdJournalIfNeeded() {
 	r.mu.Lock()
-	until, after := r.ended, r.termsAfter
+	until, after, read := r.ended, r.termsAfter, r.journalsRead
 	r.mu.Unlock()
 	if until.IsZero() {
 		until = time.Now()
 	}
 	changed := termChanged(r.termsBefore.Terms, after.Terms)
-	if !r.t.Failed() && !changed {
+	if read || !r.t.Failed() && !changed {
 		return
 	}
 	r.t.Logf("the test failed (%t) or the raft terms of the members changed from %v to %v (%t), so the journal "+
 		"of etcd.service of every member is read from %s to %s", r.t.Failed(), r.termsBefore.Terms, after.Terms, changed,
 		timeOf(r.started), timeOf(until))
-	sessions := runOverSSH(r.t, r.name, r.members, []string{loginUser}, journalScript(r.started, until))
-	for _, m := range r.members {
-		s := sessions[m.Name][loginUser]
-		r.t.Logf("the member %s (exit %s) logged about the leader, slowness, and TLS:\n%s", m.Name, s.exit,
-			s.output)
+	for _, j := range r.readJournals(until) {
+		var stalls []string
+		for _, stall := range election.Stalls(j) {
+			to := "the end"
+			if !stall.To.IsZero() {
+				to = timeOf(stall.To)
+			}
+			stalls = append(stalls, fmt.Sprintf("%s from %s to %s", stall.What, timeOf(stall.From), to))
+		}
+		r.t.Logf("the journal of the member %s (read: %t) shows these stalls: %v", j.Member, j.Read, stalls)
 	}
 }
 
@@ -627,8 +650,9 @@ func (r *memberRotation) verifyAfterExpiry(t *testing.T) {
 		t.Logf("the watcher of the members could not read everything: %v", watchErr)
 	}
 
-	// ETCD-195: the client never failed, with the certificate that it read at its start and after.
-	r.client.stopAndVerify(t, r.termsBefore, terms)
+	// ETCD-195: the client never failed, with the certificate that it read at its start and after, except while a
+	// member could not write to its disk or the cluster had no leader.
+	r.client.stopAndVerify(t, r.evidence)
 	out := r.pod.mustRun(t, r.client.command(r.client.newDir(t), "get", r.beforeKey, "--print-value-only"))
 	if strings.TrimSpace(out) != r.beforeValue {
 		t.Errorf("the key written before the replacement reads %q, want %q", strings.TrimSpace(out), r.beforeValue)
@@ -770,7 +794,7 @@ while [ "$(date +%%s)" -lt %[1]d ] && [ ! -e %[2]s.stop ]; do
   if out=$(%[4]s 2>&1) && got=$(%[5]s 2>&1) && [ "${got}" = "${sent}" ]; then
     echo "${sent} OK"
   else
-    echo "${sent} FAILED round %[3]d: $(echo "${out} ${got}" | tr '\n' ' ')"
+    echo "${sent} FAILED ended=$(date +%%s) round %[3]d: $(echo "${out} ${got}" | tr '\n' ' ')"
   fi >>%[2]s
   sleep 1
 done`, end.Unix(), c.log, round, c.command(dir, "put", "\"${key}\"", "\"${sent}\""),
@@ -839,30 +863,28 @@ func (c *etcdctlClient) stopRounds() {
 	}
 }
 
-// expectExcused fails the test with a message and the failed requests, unless election.Excused says that the requests
-// of a client that waits for an answer for wait failed in the election that ETCD-195 and CP-024 except. Then it logs
-// them with the raft terms, so that an excused failure does not pass silently; the journal of etcd of every member is
-// logged too, because the term changed.
-func expectExcused(t *testing.T, message string, failed []string, requests []election.Request,
-	before, after election.Terms, wait time.Duration) {
+// expectExcused fails the test with a message and the failed requests, unless election.Excused says that every
+// failed request of a client that waits for an answer for wait failed while a member could not write to its disk or
+// the cluster had no leader, which ETCD-195 and CP-024 except, as the journals of etcd and the log of the operator
+// that evidence reads show. Then it logs them with the stalls that explain them, so that an excused failure does not
+// pass silently.
+func expectExcused(t *testing.T, message string, failed []string, requests []election.Request, wait time.Duration,
+	evidence func() election.Evidence) {
 	t.Helper()
-	excused, reason := election.Excused(requests, before, after, wait)
+	excused, said := election.Excused(requests, wait, evidence())
 	if !excused {
-		t.Errorf("%s, and they are not the election of a new leader that the replacement did not cause (%s):\n%s",
-			message, reason, strings.Join(failed, "\n"))
+		t.Errorf("%s, and not only while a member could not write to its disk or the cluster had no leader (%s):\n%s",
+			message, said, strings.Join(failed, "\n"))
 		return
 	}
-	t.Logf("%s, all within %v while the raft terms changed from %v (asked at %s by the clock of the client) to %v "+
-		"(asked at %s), with no error about a certificate or TLS and a request that succeeded after them, so they "+
-		"are the election of a new leader that the replacement did not cause, which ETCD-195 and CP-024 except:\n%s",
-		message, election.Period(wait), before.Terms, timeOf(before.At), after.Terms, timeOf(after.At),
-		strings.Join(failed, "\n"))
+	t.Logf("%s, each while a member could not write to its disk or the cluster had no leader, which ETCD-195 and "+
+		"CP-024 except:\n%s\nThe failed requests:\n%s", message, said, strings.Join(failed, "\n"))
 }
 
-// stopAndVerify stops the client, and fails the test for every request that failed, unless the failures are the
-// election that ETCD-195 excepts, given the raft terms read before and after the replacement, and when the client
-// answered fewer requests than half of the seconds that it ran.
-func (c *etcdctlClient) stopAndVerify(t *testing.T, before, after election.Terms) {
+// stopAndVerify stops the client, and fails the test for every request that failed, unless ETCD-195 excepts them as
+// expectExcused decides with the evidence, and when the client answered fewer requests than half of the seconds that
+// it ran.
+func (c *etcdctlClient) stopAndVerify(t *testing.T, evidence func() election.Evidence) {
 	t.Helper()
 	c.stopRounds()
 	c.mu.Lock()
@@ -890,8 +912,11 @@ func (c *etcdctlClient) stopAndVerify(t *testing.T, before, after election.Terms
 		}
 		last = sent
 		answers++
-		requests = append(requests, election.Request{Sent: sent, OK: fields[1] == "OK",
-			Error: strings.Join(fields[1:], " ")})
+		request := election.Request{Sent: sent, OK: fields[1] == "OK", Error: strings.Join(fields[1:], " ")}
+		if len(fields) > 2 && strings.HasPrefix(fields[2], "ended=") {
+			request.Ended, _ = strconv.ParseInt(strings.TrimPrefix(fields[2], "ended="), 10, 64)
+		}
+		requests = append(requests, request)
 		if fields[1] != "OK" {
 			failed = append(failed, time.Unix(sent, 0).UTC().Format(time.TimeOnly)+" "+strings.Join(fields[1:], " "))
 		}
@@ -900,7 +925,7 @@ func (c *etcdctlClient) stopAndVerify(t *testing.T, before, after election.Terms
 		time.Unix(first, 0).UTC(), time.Unix(last, 0).UTC())
 	if len(failed) > 0 {
 		expectExcused(t, fmt.Sprintf("%d of the %d writes and reads of the client failed", len(failed), answers),
-			failed, requests, before, after, etcdctlWait)
+			failed, requests, etcdctlWait, evidence)
 	}
 	if answers == 0 || int64(answers) < (last-first)/2 {
 		t.Errorf("the client made %d requests in %d seconds", answers, last-first)
