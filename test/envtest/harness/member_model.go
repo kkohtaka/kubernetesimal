@@ -210,6 +210,28 @@ func NewEtcdWithPreparedModel(
 	prepare func(*MemberModel),
 	changes ...func(*kubernetesimalv1alpha1.Etcd),
 ) (*kubernetesimalv1alpha1.Etcd, *MemberModel) {
+	m := newMemberModel(ctx, namespace, prepare)
+	e := NewEtcd(ctx, namespace, changes...)
+	m.ServeEtcd(ctx, e)
+	return e, m
+}
+
+// NewMemberModel makes the fakes play the members of an Etcd object of a namespace that the test does not create
+// itself, such as the Etcd object of a Cluster object. The test calls it before the Etcd object is created, so that
+// the model answers the first script that the operator runs, and calls ServeEtcd once the object exists.
+func NewMemberModel(ctx context.Context, namespace string) *MemberModel {
+	return newMemberModel(ctx, namespace, nil)
+}
+
+// ServeEtcd waits for the Service of the Etcd object e and makes the model serve etcd at its address.
+func (m *MemberModel) ServeEtcd(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) {
+	address := GetClusterAddress(ctx, e)
+	m.Set(func(m *MemberModel) { m.clusterAddress = address })
+}
+
+// newMemberModel makes the fakes play the members of the Etcd object of a namespace, after prepare has changed the
+// model.
+func newMemberModel(ctx context.Context, namespace string, prepare func(*MemberModel)) *MemberModel {
 	m := &MemberModel{
 		ctx:       ctx,
 		Namespace: namespace,
@@ -247,10 +269,7 @@ func NewEtcdWithPreparedModel(
 			"a member started a new cluster while another member was set up (ETCD-155)")
 	})
 
-	e := NewEtcd(ctx, namespace, changes...)
-	address := GetClusterAddress(ctx, e)
-	m.Set(func(m *MemberModel) { m.clusterAddress = address })
-	return e, m
+	return m
 }
 
 func (m *MemberModel) Set(change func(*MemberModel)) {
