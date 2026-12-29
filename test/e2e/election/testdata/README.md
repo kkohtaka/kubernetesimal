@@ -16,3 +16,8 @@ What the failures of `TestControlPlaneCertificateRotation` of issue #627 logged,
 The `*.failed` files are the failed requests that the test listed: `etcdctl.failed` those of the client of ETCD-195
 (the addresses of the Service and of the Pod replaced by names), `creation.failed` the one of the client of CP-024.
 The requests that succeeded were not listed; the tests take every other second to have succeeded.
+
+`2026-12-29-quiet/journals.txt` is what the SSH client printed when a local run of `TestControlPlaneCertificateRotation`
+in which no request failed read the whole journal of `etcd.service` of the three members, as `readJournals` of
+`test/e2e` does, with the addresses of the virtual machines replaced by addresses for documentation. Its slow
+requests name the key `/registry/clusterrolebindings/kubeadm:node-autoapprove-certificate-rotation`.
