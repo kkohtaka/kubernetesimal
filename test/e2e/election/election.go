@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -127,6 +128,8 @@ var (
 	jsonTS   = regexp.MustCompile(`"ts":"([^"]+)"`)
 	jsonMsg  = regexp.MustCompile(`"msg":"([^"]+)"`)
 	jsonTook = regexp.MustCompile(`"took":"([^"]+)"`)
+	// jsonError finds the error of a line of etcd, whose value may hold quotes that are escaped.
+	jsonError = regexp.MustCompile(`"error":"((?:[^"\\]|\\.)*)"`)
 	// nodeName finds the name of the EtcdNode object in a line of the log of the operator.
 	nodeName = regexp.MustCompile(`"EtcdNode": \{"name":"([^"]+)"`)
 )
@@ -217,6 +220,25 @@ func Installations(lines []string) []Installation {
 	return installations
 }
 
+// journalNamesTLS returns whether a line of a journal of etcd names a certificate, TLS, or a refused or rejected
+// connection in what it says and in its error. The rest of a line is not looked at: a slow request names the key
+// that it read, such as /registry/clusterrolebindings/kubeadm:node-autoapprove-certificate-rotation. A line that is
+// not of etcd's format is looked at whole.
+func journalNamesTLS(line string) bool {
+	msg, errs := jsonMsg.FindStringSubmatch(line), jsonError.FindAllStringSubmatch(line, -1)
+	if msg == nil && errs == nil {
+		return namesTLS(line)
+	}
+	said := []string{}
+	if msg != nil {
+		said = append(said, msg[1])
+	}
+	for _, e := range errs {
+		said = append(said, e[1])
+	}
+	return namesTLS(strings.Join(said, " "))
+}
+
 // namesTLS returns whether a line names a certificate, TLS, or a refused or rejected connection.
 func namesTLS(line string) bool {
 	lower := strings.ToLower(line)
@@ -251,7 +273,7 @@ func checkEvidence(e Evidence) string {
 	}
 	for _, j := range e.Journals {
 		for _, line := range j.Lines {
-			if namesTLS(line) {
+			if journalNamesTLS(line) {
 				return fmt.Sprintf("the journal of etcd of the member %s names a certificate, TLS, or a refused "+
 					"connection: %s", j.Member, line)
 			}
@@ -334,4 +356,50 @@ func Excused(requests []Request, wait time.Duration, e Evidence) (bool, string) 
 			to, s.Line))
 	}
 	return true, strings.Join(said, "\n")
+}
+
+// journalLine selects the lines of a journal in the format of journalctl -o short-iso-precise, which start with their
+// time.
+var journalLine = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}`)
+
+// ParseJournal reads the journal of a member from what an SSH session printed that ran journalctl and then printed
+// JOURNAL= and how journalctl exited, and from how the session exited. The journal is read when both exited with 0.
+func ParseJournal(member, exit, output string) Journal {
+	j := Journal{Member: member}
+	read := false
+	for _, line := range strings.Split(output, "\n") {
+		switch {
+		case journalLine.MatchString(line):
+			j.Lines = append(j.Lines, line)
+		case line == "JOURNAL=0":
+			read = true
+		}
+	}
+	j.Read = exit == "0" && read
+	return j
+}
+
+// ParseClientLine reads a line that the client of ETCD-195 wrote for a request: the time at which it was sent and
+// OK, or FAILED, when the request ended as ended=<time>, and what the client printed. It reports false for a line of
+// another kind.
+func ParseClientLine(line string) (Request, bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return Request{}, false
+	}
+	sent, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil {
+		return Request{}, false
+	}
+	r := Request{Sent: sent, OK: fields[1] == "OK"}
+	if r.OK {
+		return r, true
+	}
+	rest := fields[2:]
+	if len(rest) > 0 && strings.HasPrefix(rest[0], "ended=") {
+		r.Ended, _ = strconv.ParseInt(strings.TrimPrefix(rest[0], "ended="), 10, 64)
+		rest = rest[1:]
+	}
+	r.Error = strings.Join(rest, " ")
+	return r, true
 }

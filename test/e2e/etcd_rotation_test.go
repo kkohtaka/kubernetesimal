@@ -33,7 +33,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -403,9 +402,6 @@ echo "JOURNAL=${PIPESTATUS[0]}"
 `, since.Unix(), until.Unix(), strings.Join(secretSigns, "|"))
 }
 
-// journalLine selects the lines of the journal in what journalScript prints, which start with their time.
-var journalLine = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}`)
-
 // readJournals reads the whole journal of etcd.service of every member from the start of the test to until, over the
 // SSH connection of unitStates. runOverSSH logs what it read.
 func (r *memberRotation) readJournals(until time.Time) []election.Journal {
@@ -413,15 +409,7 @@ func (r *memberRotation) readJournals(until time.Time) []election.Journal {
 	journals := make([]election.Journal, 0, len(r.members))
 	for _, m := range r.members {
 		s := sessions[m.Name][loginUser]
-		j := election.Journal{Member: m.Name}
-		for _, line := range strings.Split(s.output, "\n") {
-			if journalLine.MatchString(line) {
-				j.Lines = append(j.Lines, line)
-			}
-		}
-		read, _ := s.valueOf("JOURNAL")
-		j.Read = s.exit == "0" && read == "0"
-		journals = append(journals, j)
+		journals = append(journals, election.ParseJournal(m.Name, s.exit, s.output))
 	}
 	r.mu.Lock()
 	r.journalsRead = true
@@ -899,26 +887,19 @@ func (c *etcdctlClient) stopAndVerify(t *testing.T, evidence func() election.Evi
 	var first, last int64
 	answers := 0
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		sent, err := strconv.ParseInt(fields[0], 10, 64)
-		if err != nil {
+		request, ok := election.ParseClientLine(line)
+		if !ok {
 			continue
 		}
 		if first == 0 {
-			first = sent
+			first = request.Sent
 		}
-		last = sent
+		last = request.Sent
 		answers++
-		request := election.Request{Sent: sent, OK: fields[1] == "OK", Error: strings.Join(fields[1:], " ")}
-		if len(fields) > 2 && strings.HasPrefix(fields[2], "ended=") {
-			request.Ended, _ = strconv.ParseInt(strings.TrimPrefix(fields[2], "ended="), 10, 64)
-		}
 		requests = append(requests, request)
-		if fields[1] != "OK" {
-			failed = append(failed, time.Unix(sent, 0).UTC().Format(time.TimeOnly)+" "+strings.Join(fields[1:], " "))
+		if !request.OK {
+			failed = append(failed, time.Unix(request.Sent, 0).UTC().Format(time.TimeOnly)+" "+
+				strings.TrimPrefix(line, strings.Fields(line)[0]+" "))
 		}
 	}
 	t.Logf("the client of ETCD-195 made %d requests in %d rounds from %v to %v", answers, rounds,
