@@ -490,8 +490,10 @@ specification could not be replaced, not even after the user fixes the specifica
 
 A change of `spec.version` replaces every member, as ETCD-060 to ETCD-066 say. This section says which changes of
 the version are accepted, what an update to the next minor version does, and what a user sees of it. etcd supports
-an update by one minor version at a time, and no way back once every member runs the later one: a member of an
-earlier minor version cannot join such a cluster. The experiment of
+an update by one minor version at a time. It also has a procedure to go back by one minor version, which restarts
+the members in place with the older binary after `etcdctl downgrade enable`, but the operator changes a version only
+by replacing members, and in the experiment below a new member of an earlier minor version did not start in such a
+cluster, also after `etcdctl downgrade enable`. So the operator does not support downgrades. The experiment of
 [#719](https://github.com/kkohtaka/kubernetesimal/issues/719#issuecomment-8180083662) showed that replacing the
 members carries out an update to the next minor version, that a change to a lower minor version is never carried out
 and loses nothing, and that a change that skips a minor version is carried out in a state that etcd does not support.
@@ -577,7 +579,7 @@ What a user sees of an update from `3.6.18` to `3.7.5`, by ETCD-205 and ETCD-206
 | etcd reports the cluster version `3.7.0` | `3.7.5` | `True`, `UpToDate` |
 
 Until the last row, a change back to `3.6` is accepted (ETCD-204) and carried out (ETCD-208). From the last row on,
-it is rejected (ETCD-201): the update is complete, and there is no way back (see
+it is rejected (ETCD-201): the update is complete, and the operator has no way back (see
 [Known limitations](#known-limitations)). `status.version` lags behind the cluster by up to a minute, and is not
 written while the operator does not run, so a change back that arrives in that time can be accepted although etcd
 has raised its cluster version. ETCD-209 says what happens then: nothing is lost, the condition names the cause, and
@@ -1427,10 +1429,14 @@ on them staying this way.
   quota of etcd stays at its default, whatever the size.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
   members do not have.
-- **There is no way back from a complete update to the next minor version.** Once the condition `VersionUpToDate`
-  is `True` for the new version, a change to the earlier minor version is rejected (ETCD-201), and etcd could not
-  carry it out. The upgrade guides of etcd ask for a snapshot before an update. The operator takes none, and cannot
-  restore one (#599). Going back is possible only while the update is in progress (ETCD-208).
+- **The operator has no way back from a complete update to the next minor version.** Once the condition
+  `VersionUpToDate` is `True` for the new version, a change to the earlier minor version is rejected (ETCD-201).
+  etcd has a procedure for a downgrade, which restarts the members in place with the older binary, but the operator
+  changes a version only by replacing members, and in the experiment of #719 a new member of the earlier minor
+  version did not start, also after `etcdctl downgrade enable`. A downgrade is to be tried in an experiment after the
+  release that closes M5 ([#804](https://github.com/kkohtaka/kubernetesimal/issues/804)). The upgrade guides of etcd
+  ask for a snapshot before an update. The operator takes none, and cannot restore one (#599). Going back is
+  possible only while the update is in progress (ETCD-208).
 - ETCD-201 to ETCD-203 judge a change by `status.version`, which lags behind the cluster by up to a minute and is
   not written while the operator does not run. A change to the earlier minor version in the moment after an update
   has completed can therefore be accepted. It is not carried out, loses nothing, and is undone by changing
