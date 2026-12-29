@@ -202,6 +202,100 @@ issue of the documentation) are not about this specification.
     `main` between the steps has a `Cluster` kind that does less than this specification says. No release is made
     before step 6 (#656, "What M5 needs from M4 first").
 
+### Decided for issue #790, for the owner to look at
+
+Taken on 2026-12-29 while drafting CLUSTER-130 to CLUSTER-136 for
+[issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790). Decisions 46 to 49 and 52 are the
+[open questions](spec.md#open-questions) of the specification: the draft follows the recommendation, and the owner
+decides.
+
+46. **The `Cluster` object reports a rejected write of any child, and the rules for `spec.etcd.version` stay a later
+    revision (open question 1).** The issue asks to weigh three ways.
+    - **(a) A report on the `Cluster` object, taken.** It covers every rejection, whatever causes it: the rules of
+      ETCD-201 to ETCD-203 and ETCD-212, a rule that a later revision gives a child, an admission policy or a
+      webhook of the management cluster, a quota on the kinds of the children, a permission that the operator lacks.
+      It costs no field and no rule: one reason, one event, and the code that tells a rejection from a failure for a
+      while. What it does not give: the answer to `kubectl apply` still says that the change was accepted, and the
+      user learns otherwise up to a minute later.
+    - **(b) The same rules in the `Cluster` kind (decision 99 of the plan of etcd clusters), alone.** The change is
+      refused at once, with the field of the `Cluster` object in the error. It covers the four rules and nothing
+      else. It costs a status field, `status.etcdVersion`, because a rule sees only its own object; four rules that
+      have to stay equal to those of the `Etcd` kind, with a test that compares them; the same lock as ETCD-212
+      while the copy is not there, which is longer than for the `Etcd` object, because the copy comes after the
+      original; and an answer to what an upgrade of the operator does with `Cluster` objects without the field. And
+      it is not enough: the copy can be behind the `Etcd` object, which is itself up to a minute behind the cluster,
+      so a change that the `Cluster` kind accepts can still be rejected for the `Etcd` object, and without (a) that
+      is the silence of the issue again.
+    - **(c) Both.** What (b) costs, for a refusal that comes a minute earlier in the cases that the copy catches.
+    - **Why (a) alone now.** (a) is needed under every choice, so it is not lost work, and (b) can be added later
+      without changing (a): a rule can be added to a kind compatibly as long as no release has objects that it
+      would make invalid, and decision 99 already says that the revision is a pull request of its own. What speaks
+      for (b) soon after: a tool of the GitOps kind shows a `Cluster` object as applied while its change is refused.
+47. **Nothing of a child is changed while its update is rejected (open question 2, CLUSTER-133).** The operator
+    writes a child as one object, and that stays. The other ways were to send the fields one by one and keep what
+    is accepted, or to leave out the field that the answer names. Both make the cluster something that no manifest
+    described: in the example of the issue, three members of etcd of a version that the user meant to leave. Both
+    also guess: a rule can span fields (exactly one source of a boot image, the two ranges that must not overlap),
+    an answer can name several fields or none (an admission webhook), and a field that is accepted alone can be
+    wrong without the one that was refused. The cost is the one that the issue names: one refused field holds up
+    the rest of that child, and a direct change of that child is not put back meanwhile. The message says so, so
+    that the user does not wait for the rest.
+48. **One reason of `Ready`, `ChildWriteRejected`, before the reasons of the layers, and no new condition type (open
+    question 3).** `Ready` says whether the cluster is as the `Cluster` object describes it, and a cluster whose
+    child refuses the description is not. Today `Ready` can stay `True` in that state: the `Etcd` object was not
+    changed, so its condition is true and current. The row comes after the losses, which no write can repair, and
+    before the layers, whose conditions are about a `spec` that the child does not have. One reason for the three
+    kinds, because the message names the kind; the reasons `EtcdLost` and `ControlPlaneLost` are per kind because
+    only those two kinds can be lost. A condition type of its own was the other way, as for decision 12: one more
+    type to promote in M6, for a `kubectl wait` that hardly anyone needs.
+49. **Rejected is every answer with an HTTP status from 400 to 499 but 401, 404, 408, 409, and 429 (open question
+    4).** The task was to report only what another attempt cannot change. The API server tells that by the class
+    of the status: 4xx says that the request is at fault, 5xx and no answer that the server is. The five exceptions
+    are the 4xx answers that are about the moment and not about the request: credentials that are being renewed
+    (401), an object that is gone since it was read (404), a timeout (408), a conflict with another writer or an
+    object that exists (409), and too many requests (429). The answer to an apply whose UID does not match is 422
+    and means "replaced since it was read", so it is an exception too (`isUIDMismatch` in the code). An admission
+    webhook that cannot be reached answers 500 and is a failure for a while. "Cannot change" is meant for the same
+    request against the same state: a rejection can still end without the user, when the state of the child
+    changes (ETCD-212), which is why the operator keeps trying (CLUSTER-134). A narrower rule, 422 alone, would
+    leave a quota and a policy in the log.
+50. **The message holds the text of the API server (CLUSTER-131), against decision 16.** Decision 16 keeps texts of
+    the layers out of the messages, because they can change with every attempt and would be written each time. The
+    goal of the issue is that the user sees why, without the log, and the why is that text. The texts of the rules
+    of our own kinds are built from the state of the object and stay the same while it does. For a text that does
+    change, CLUSTER-134 bounds the attempts, and with them the writes of the status, to one in 10 seconds. The text
+    is cut after 1,024 characters, which is what the note of an event holds.
+51. **The report lasts until the write succeeds or is no longer needed, and the operator keeps trying
+    (CLUSTER-134, CLUSTER-135).** It does not end when a later attempt fails for a while, so that `Ready` does not
+    turn `True` in between. It ends without an event: the condition shows it. One event when the report begins and
+    one when it comes to name another child, as for `NameConflict` (CLUSTER-102), and none for a text that changes.
+52. **Part of M5 (open question 5),** recommended because the release of #662 would otherwise ship the state of the
+    issue with #735.
+
+### Decided for issue #790: the rest
+
+53. **All three operations count: create, update, and delete.** The issue is about an update. A creation can be
+    refused by a quota or a policy, and then the cluster never comes, with nothing on the `Cluster` object but
+    "does not exist yet". A deletion of a removed pool can be refused the same way. One rule for the three is
+    simpler than three.
+54. **While the `Cluster` object is being deleted, a rejected deletion of a child gives the event and not the
+    reason (CLUSTER-132).** `Deleting` stays the first row, as CLUSTER-092 says, and its message already names the
+    child that is left. Adding the text to it would change CLUSTER-092 for a case that needs an admission policy
+    against deleting.
+55. **While the creation of the `Etcd` object is rejected, no `ControlPlane` and no `NodePool` object is created
+    (CLUSTER-133).** That is what the code does for any `Etcd` object that is not there (`present` in
+    `doReconcile`), and what CLUSTER-101 says for a name that is taken. It is written down here because the state
+    now lasts and is reported.
+56. **CLUSTER-011 gets an exception and is not otherwise changed.** With ETCD-201 to ETCD-203 and ETCD-212 it was no
+    longer true as written: those rules are part of the schema of the `Etcd` kind. The table-driven test of
+    CLUSTER-011 changes no version of etcd across a minor version, so it does not see it.
+57. **The row `EtcdRestoring` of BKP-074 comes before `ChildWriteRejected`.** BKP-074 says "after
+    `ControlPlaneLost`", and so does this revision. A restore changes no `spec` (BKP-075), so the two do not meet
+    often; when they do, the restore is the stronger reason. The specification of backups is not revised here; its
+    implementation takes the order from this decision.
+58. **A rejection is not logged as an error with every attempt.** It is logged once when it begins, at the level of
+    the other messages of the controller, and the round ends with a `RequeueError`.
+
 ## What the experiments found
 
 E1 and E2 of #656 were run on 2026-12-28 with an operator built from `main` at 9eb862e. The full record is the
@@ -363,6 +457,43 @@ envtests show the rows end to end. The messages are built from the kind, the nam
 never with `false` or absent once it was read as `true`. The events of CLUSTER-063 and CLUSTER-102 are recorded when
 the reason or the named object changes, as the layers do for `NameConflict`.
 
+### A rejected write (CLUSTER-130 to CLUSTER-136)
+
+All of it is in `controllers/cluster`. No type and no generated file changes but two constants in
+`api/v1alpha1/cluster_types.go`: `ClusterReasonChildWriteRejected` and `ClusterEventReasonChildWriteRejected`, both
+`"ChildWriteRejected"`.
+
+- **Telling a rejection from a failure for a while** is one pure function of the error of a write, `rejection(err)`,
+  in a new file `controllers/cluster/rejection.go`: it reads the HTTP status of an `apierrors.APIStatus` and applies
+  the rule of decision 49, with `isUIDMismatch` for the apply. An error that is no answer of the API server is a
+  failure for a while. `create`, `update`, and `deleteRemovedPools` already turn 404 and 409 into a `RequeueError`
+  before; they now return a rejection as a value of its own type, `*rejectedError`, with the operation, the kind,
+  the name, and the text, that `doReconcile` collects in the order of CLUSTER-130.
+- **The condition.** `children` of `status.go` gets the first rejection of the round, and `readyCondition` gets the
+  row after `leadingRow`. The message is built in one place from the operation, the kind, the name, and the text
+  cut to 1,024 characters.
+- **Lasting through a failure for a while (CLUSTER-135).** When a round has no rejection of its own, the condition
+  that was read has the reason `ChildWriteRejected`, and the write of the child that it names was tried in this
+  round and failed for a while, the round keeps the condition as it was read. The status is the memory, so it holds
+  across a restart of the operator. When the write succeeded or was not needed, the row does not apply.
+- **Not sending more often than once in 10 seconds (CLUSTER-134).** The reconciler remembers in memory, for each
+  child by its UID (for a creation, by its kind and name), the last rejection: what was sent, as a hash of the
+  desired `spec`, the `resourceVersion` of the child that was read, the time, and the rejection. A round that would
+  send the same to the same within 10 seconds does not send, and takes the remembered rejection for its status. A
+  change of the `spec` of the `Cluster` object changes the hash, and a change of the child its `resourceVersion`,
+  so both are sent at once. The record is forgotten with the `Cluster` object, like the records of the events. After
+  a restart the record is empty and the first round sends.
+- **Sending at least once a minute (CLUSTER-134).** A round with a rejection ends with a `RequeueError` of 30
+  seconds, as a round with a name conflict does. The watches of the `Cluster` object and of the children start a
+  round on a change as before.
+- **The event (CLUSTER-132)** goes through a `lastreport.Record` of its own, with the operation, the kind, and the
+  name as what is compared, and the text only in the note, so that a text that changes records nothing. `finalize`
+  uses the same function for a rejected deletion.
+- **No loop.** The controller starts a round when the status of its `Cluster` object changes (`statusChanged`). A
+  rejection whose text differs with every attempt would otherwise write the status, start a round, send the write,
+  and write the status again, as fast as the API server answers. The record of the last rejection ends that: the
+  round that the write of the status starts does not send.
+
 ### Deleting (CLUSTER-090 to CLUSTER-095)
 
 For a `Cluster` object that is being deleted and has the finalizer: delete the `ControlPlane` object, the `Etcd`
@@ -416,6 +547,12 @@ of #654.
 | CLUSTER-112 | envtest, end-to-end | The field of the `ControlPlane` object, and put back after a direct change. `TestCluster` applies the sample with `Cilium` and installs nothing. |
 | CLUSTER-113 | unit, envtest | The message with `None`, for each of the two reasons and for a reason that does not get the hint; `Ready` becomes `True` once the fake reports the nodes ready. No end-to-end test: a cluster with a plugin of the user's is what `TestNodePool` covers, as #676 proposes. |
 | CLUSTER-120 to CLUSTER-122 | envtest | The harness refuses the write of one child (`harness.Writes`, extended to the kinds of the children): the others are written, and another `Cluster` object is not held up. The manager is restarted: no generation and no UID of a child changes. |
+| CLUSTER-130, CLUSTER-131 | unit, envtest | A unit test for the row and its place in the table, for the message of each operation, for a text of more than 1,024 characters, and for the order of several rejections. An envtest in `test/envtest/clusters` has the API server itself reject an update: a ValidatingAdmissionPolicy of the test refuses one value of a field of the `Etcd` kind, the `Cluster` object gets that value together with another change, and `Ready` turns `False` with the reason, the child, and the text of the policy, while `Available` stays. Once the rules of ETCD-201 are in the code (#735), the example of the issue is a second case. |
+| CLUSTER-132 | envtest | The event with its reason and note, one event across several attempts, a second one when another child comes first, and the event for a deletion that the policy refuses while the `Cluster` object is being deleted, with `Ready` as CLUSTER-092 says. |
+| CLUSTER-133 | envtest | In the envtest of CLUSTER-130: the `Etcd` object keeps every field and its `metadata.generation`, a direct change of another field of it stays, a change of a node pool in the same update of the `Cluster` object arrives, and with a policy against creating `Etcd` objects no `ControlPlane` and no `NodePool` object is created. |
+| CLUSTER-134 | envtest, unit | `harness.Writes` counts the attempts and refuses with a rejection whose text differs each time: no more than one attempt in 10 seconds while nothing changes, one within the bound after a change of the `Cluster` object and after a change of the child, and one within a minute otherwise. The record of the last rejection is a unit test with a clock of the test. |
+| CLUSTER-135 | envtest | The value is changed back, and the policy is removed, each in a case of its own: `Ready` leaves the reason, the held changes arrive, and no event is recorded. A rejection followed by a failure for a while (`harness.Writes`) keeps the reason. |
+| CLUSTER-136 | unit, envtest | A table of answers for `rejection`: every status of the definition, the five exceptions, the UID that does not match, 500, 503, and an error that is no answer. An envtest refuses a write with 500 and with 409 and finds neither the reason nor an event. |
 
 Every requirement can be verified automatically. What no test shows is under [Not verified](#not-verified).
 
@@ -451,6 +588,15 @@ requests, steps 3 and 4. The specification stays `approved` until the last requi
    `TestConformance` in `hack/e2e/shards`. Adds the end-to-end claims of the table. Whichever of steps 5, 6, and 7
    is merged last finds every requirement claimed and sets `status: implemented`.
 
+8. **A rejected write (issue #790),** after step 5, which it builds on, and independent of steps 6 and 7. First
+   the revision of this specification (its pull request is the approval). Then one pull request, tests first:
+   `harness.Writes` learns to refuse with an answer that a test chooses, the unit tests, and the envtests of the
+   table, committed before the code; then `rejection.go`, the row, the record, the event, the two constants,
+   `make api-reference` if the reference lists reasons, a section "A change is not applied" in
+   `docs/user/troubleshooting.md`, and a change file of the kind `Added`. Claims CLUSTER-130 to CLUSTER-136. No
+   change under `config/crd/` or `config/rbac/` is expected, and the pull request says so. When #735 is merged
+   first, the case of ETCD-201 is part of it; otherwise #735 adds it.
+
 ## What this draft found in the layers
 
 The specifications of the layers are not revised here (decision 9). These are the places where they, the issues, or
@@ -481,6 +627,15 @@ ADR 0016 do not fit this draft as they are written. None of them holds up the im
    names of up to 53 characters. The code labels objects with the name, and a label holds 63 characters, so the
    length fits, but no test of the etcd layer uses a name that long. Step 3 adds one for a cluster.
 
+9. **CLUSTER-011 and the rules of ETCD-201 to ETCD-203 and ETCD-212 (issue #790).** The rules are in the schema of
+   the `Etcd` kind, so "every update that the `Cluster` kind accepts leads to updates that the schemas of the
+   children accept" stopped being true with them. Decision 56 adds the exception.
+10. **BKP-074 and the new row (issue #790).** Both are "after `ControlPlaneLost`". Decision 57 gives the order, and
+    the specification of backups can say so when it is revised next.
+11. **"The `Cluster` kind does not exist in the code"** under "Differences from the current behavior" of the
+    specification is out of date: steps 2 to 5 are merged. The sentence is left for the pull request that sets the
+    status, and the paragraph that issue #790 added there says what the code does today.
+
 ## Not verified
 
 - **The `Cluster` controller.** It does not exist. E1 deleted children by hand and through a ConfigMap, and E2 used
@@ -500,6 +655,17 @@ ADR 0016 do not fit this draft as they are written. None of them holds up the im
   written.
 - **That `TestCluster` fits into the shard of `TestConformance`** on a hosted runner (#531).
 
+- **For issue #790: nothing was run.** The revision was written from the issue and from the code of
+  `controllers/cluster` at 18a0165. That `Ready` can stay `True` while an update is rejected is read from
+  `readyCondition`, not seen: the experiment of the issue reports the log and the `Etcd` object, not the condition.
+- **That the API server of envtest serves ValidatingAdmissionPolicy** as the tests of step 8 need. If it does not,
+  `harness.Writes` refuses with an answer built by the test, and the example of ETCD-201 is the case with a real
+  API server.
+- **The HTTP statuses that admission webhooks and policies of real clusters answer with.** The rule of decision 49
+  is from the documentation of the API conventions, not from a survey.
+- **The length and the form of the texts of the API server** for the rules of the children, beyond the examples in
+  the specification of etcd clusters.
+
 ## Risks
 
 | Risk | What is done about it |
@@ -510,3 +676,6 @@ ADR 0016 do not fit this draft as they are written. None of them holds up the im
 | The fact that a child existed is lost with the status | Decision 11. The limitation is stated, and option (b) there can be added compatibly. |
 | A build of `main` between the steps has half a kind | No release before step 6 (decision 45). Each change file says what the kind does so far. |
 | The messages of the layers are not stable | The `Cluster` object does not copy them (decision 16). |
+| A text of the API server that changes with every attempt makes the controller write the status and start a round without end | The record of the last rejection and CLUSTER-134, with an envtest that counts the attempts. |
+| A failure for a while is taken for a rejection, or the other way round | The rule is one function with a table of answers as its test (CLUSTER-136). Taken for a rejection, a write is still sent again at least once a minute, so nothing is given up. |
+| `Ready` turns `False` for clusters that were `True` | Only where a child differs from its `Cluster` object and cannot be written. The change file says so. |
