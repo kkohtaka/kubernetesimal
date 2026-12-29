@@ -108,10 +108,7 @@ func expectSpecsOfTheTable(ctx context.Context, cluster *kubernetesimalv1alpha1.
 		"network": map[string]any{
 			"serviceCIDR": s.Network.ServiceCIDR,
 			"podCIDR":     s.Network.PodCIDR,
-			// Until #677 gives a Cluster its own spec.network.plugin, the row of the network plugin field of the
-			// table of CLUSTER-021 does not apply, and the operator writes None, which keeps what a Cluster did
-			// before the field existed: the user installs the network plugin.
-			"plugin": "None",
+			"plugin":      string(s.Network.Plugin),
 		},
 	}
 	EventuallyWithOffset(1, func() (map[string]any, error) {
@@ -162,6 +159,7 @@ var _ = Describe("The children of a Cluster object", func() {
 	It("[CLUSTER-020] [CLUSTER-021] have the fields of the table, and no other, when the Cluster object sets every "+
 		"optional field", func() {
 		cluster := newCluster(ctx, namespace, "full", func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.Network.Plugin = kubernetesimalv1alpha1.NetworkPluginCilium
 			c.Spec.Etcd.Replicas = ptr.To[int32](3)
 			c.Spec.Etcd.DataDisk = &kubernetesimalv1alpha1.DataDisk{Size: resourceQuantity("4Gi")}
 			c.Spec.Etcd.LoginPasswordSecretKeySelector = &corev1.SecretKeySelector{

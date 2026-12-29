@@ -26,6 +26,7 @@ package clusters
 
 import (
 	"context"
+	"regexp"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -122,7 +123,8 @@ var _ = Describe("The conditions of a Cluster object", Serial, func() {
 			})
 			Eventually(status, within, harness.Interval).Should(ready(metav1.ConditionFalse, "NodePoolNotReady",
 				MatchRegexp(`^The (condition Ready of the NodePool object rows-workers is False with the reason \w+|`+
-					`NodePool object rows-workers has not reported on its latest spec yet)\.$`)))
+					`NodePool object rows-workers has not reported on its latest spec yet)\.( `+
+					regexp.QuoteMeta(noPluginHint)+`)?$`)))
 			nodes = machinesOf(ctx, cluster, "workers", 2)
 			for _, node := range nodes {
 				readyNode(ctx, node)
