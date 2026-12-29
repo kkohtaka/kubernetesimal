@@ -155,7 +155,10 @@ objects are in the namespace of that object.
 
 ### The API
 
-- **ETCD-001**: An `Etcd` object that is created without `spec.version` gets the version `3.5.1`.
+- ~~**ETCD-001**~~: Removed, superseded by ETCD-199, which makes `spec.version` required instead of giving it the
+  default `3.5.1`.
+- **ETCD-199**: Creating an `Etcd` object without `spec.version` is rejected, and so is an update that removes it. The
+  error names the field `spec.version` and says that it is required. `spec.version` has no default.
 - **ETCD-002**: An `Etcd` object that is created without `spec.replicas` gets one replica.
 - **ETCD-003**: Creating or updating an `Etcd` object is rejected when `spec.version` is not a semantic version of the
   form `MAJOR.MINOR.PATCH`, such as `3.5.6`. The error names the field `spec.version`.
@@ -163,8 +166,8 @@ objects are in the namespace of that object.
   its `name` is missing or empty. The error names the field.
 - **ETCD-005**: Creating or updating an `Etcd` object is rejected when `spec.replicas` is less than one. The error
   names the field `spec.replicas`.
-- **ETCD-006**: The defaults of ETCD-001 and ETCD-002 and the rejections of ETCD-003 to ETCD-005, ETCD-007,
-  ETCD-008, ETCD-130, and ETCD-170 also apply while the operator is not running.
+- **ETCD-006**: The default of ETCD-002 and the rejections of ETCD-003 to ETCD-005, ETCD-007, ETCD-008, ETCD-130,
+  ETCD-170, and ETCD-199 also apply while the operator is not running.
 - **ETCD-007**: Creating or updating an `Etcd` object is rejected when it sets neither or both of
   `spec.imagePersistentVolumeClaimRef` and `spec.bootImage`. The message of the error names both fields. It is also
   rejected when `spec.bootImage` is set and does not set exactly one of `containerDisk` and `persistentVolumeClaim`.
@@ -422,6 +425,10 @@ write fails, and when both parts write at the same time.
   one whose first member the earlier version had not finished replacing, ends up with `spec.replicas` ready members
   that are built from its specification. Its first member may be replaced once because of the upgrade, in the order
   of ETCD-065 once the cluster has become ready for the first time, and ETCD-155 holds throughout.
+- **ETCD-200**: When the operator is upgraded from a version in which `spec.version` was optional and defaulted to
+  `3.5.1`, every `Etcd` object that exists keeps the `spec.version` it has, also when it got it from that default,
+  and can still be updated. No member is replaced or removed, and no virtual machine is created again, because of the
+  upgrade.
 
 The exception of ETCD-061 exists because the leader of the cluster is an old member, so a replacement of every
 member has to change the leader at least once, and etcd has no leader for a moment whenever its leader changes, even
@@ -923,6 +930,14 @@ ETCD-190 to ETCD-198 change no field of the `Etcd` kind. The validity is a flag 
 applies. The [configuration specification](../configuration/spec.md) lists it in CONF-003. The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateSerial`, as the plan
 describes, which is not incompatible in the sense of `make api-check`.
 
+ETCD-199 and ETCD-200 make `spec.version` of the `Etcd` kind required and remove its default `3.5.1`. An `Etcd`
+object that is created without `spec.version` was accepted and given `3.5.1`, and is now rejected. An object that
+exists keeps its version, which the API server stored when it applied the default, so an upgrade changes no object
+and replaces no member. This is an incompatible change in the sense of `make api-check`
+(`.spec.version: became required`), recorded in `docs/api-breaking-changes.md`. The `Cluster` kind is not affected:
+`spec.etcd.version` of a `Cluster` object is required (CLUSTER-004), and the operator passes it on to the `Etcd`
+object. The internal kinds keep their `spec.version` as it is.
+
 ## Permission changes
 
 Apart from ETCD-103, the operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
@@ -1160,6 +1175,7 @@ on them staying this way.
 
 None. The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
 overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, for issue #502, decisions 42
-to 56, for issue #504, decisions 57 to 74, and for issue #671, decisions 77 to 84. The owner decided that `Etcd` gets `spec.bootImage` next to
+to 56, for issue #504, decisions 57 to 74, and for issue #671, decisions 77 to 84. The owner decided on 2026-12-29, from finding 1 of the review of the API in issue #717, that `spec.version` of
+`Etcd` becomes required and loses its default `3.5.1` before the release that closes M5 (issue #756, decision 86). The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20). The owner decided the name of the login user, what an upgrade does to an existing cluster, and that the
 default user of the image is not created, on 2026-12-19 for issue #473 (decisions 18 and 19).
