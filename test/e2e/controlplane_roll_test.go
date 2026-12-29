@@ -159,7 +159,10 @@ func runInSession(t *testing.T, client clientPod, what, script, stopFile string)
 }
 
 // rollWatch is the watch of UPG-023: a watch of the Namespaces from the resource version of a list, in the client
-// with the administrator's kubeconfig, whose events, exit code of curl, and errors are written to files.
+// with the administrator's kubeconfig, whose events, exit code of curl, and errors are written to files. It asks for
+// bookmarks, as the watches of client-go do, so that the resource version that it last saw is a recent one even when
+// no Namespace changes: a new Pod of the API server cannot start a watch from a version older than its cache, and
+// answers 410 Gone.
 type rollWatch struct {
 	admin           clientPod
 	file            string
@@ -182,7 +185,7 @@ func startRollWatch(t *testing.T, admin clientPod) *rollWatch {
 	}
 	w.resourceVersion = match[1]
 	script := fmt.Sprintf(`curl -sS -N --cacert /tmp/ca.crt --cert /tmp/admin.crt --key /tmp/admin.key \
-  "$(cat /tmp/server)/api/v1/namespaces?watch=1&resourceVersion=%[2]s" >%[1]s 2>%[1]s.err
+  "$(cat /tmp/server)/api/v1/namespaces?watch=1&allowWatchBookmarks=true&resourceVersion=%[2]s" >%[1]s 2>%[1]s.err
 echo $? >%[1]s.exit`, w.file, w.resourceVersion)
 	w.stop = runInSession(t, admin, "the watch of UPG-023", script, w.file+".stop")
 	t.Cleanup(w.stop)
@@ -220,13 +223,13 @@ func (w *rollWatch) verifyEnded(t *testing.T, timeout time.Duration) {
 	if matches := resourceVersionPattern.FindAllStringSubmatch(events, -1); len(matches) > 0 {
 		last = matches[len(matches)-1][1]
 	}
-	t.Logf("the watch ended with the end of the stream after %d bytes of events; it starts again from the resource "+
-		"version %s", len(events), last)
+	t.Logf("the watch ended after %d bytes of events and bookmarks; it starts again from the resource version %s",
+		len(events), last)
 
 	// The new watch is open for a few seconds, and curl ends it with its own time limit, exit code 28.
 	restart := w.admin.mustRun(t, fmt.Sprintf(`out=$(curl -sS -N --max-time %d --cacert /tmp/ca.crt `+
 		`--cert /tmp/admin.crt --key /tmp/admin.key -w '\nHTTP %%{http_code}' `+
-		`"$(cat /tmp/server)/api/v1/namespaces?watch=1&resourceVersion=%s" 2>/dev/null); echo "${out}"`,
+		`"$(cat /tmp/server)/api/v1/namespaces?watch=1&allowWatchBookmarks=true&resourceVersion=%s" 2>/dev/null); echo "${out}"`,
 		int(rollWatchRestartTimeout.Seconds()), last))
 	if !strings.HasSuffix(strings.TrimSpace(restart), "HTTP 200") || strings.Contains(restart, `"type":"ERROR"`) {
 		t.Errorf("a new watch from the resource version %s was not accepted:\n%s", last, restart)
