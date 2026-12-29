@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -99,12 +100,17 @@ func clusterGone(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) f
 	}
 }
 
-// emptyStatus empties the status of a Cluster object through the status subresource.
+// emptyStatus empties the status of a Cluster object through the status subresource. The operator writes the status
+// too, so the object is read again and emptied again after a conflict.
 func emptyStatus(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) {
-	var current kubernetesimalv1alpha1.Cluster
-	ExpectWithOffset(1, harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current)).To(Succeed())
-	current.Status = kubernetesimalv1alpha1.ClusterStatus{}
-	ExpectWithOffset(1, harness.K8sClient.Status().Update(ctx, &current)).To(Succeed())
+	ExpectWithOffset(1, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var current kubernetesimalv1alpha1.Cluster
+		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil {
+			return err
+		}
+		current.Status = kubernetesimalv1alpha1.ClusterStatus{}
+		return harness.K8sClient.Status().Update(ctx, &current)
+	})).To(Succeed())
 }
 
 // created matches a status whose status.initialization says that the Etcd and the ControlPlane object have existed.

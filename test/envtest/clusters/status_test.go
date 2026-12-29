@@ -30,6 +30,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -201,14 +202,18 @@ var _ = Describe("The conditions of a Cluster object", Serial, func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		By("a change of the status of a child that the conditions do not depend on")
-		obj, err := child{"NodePool", "rest-workers"}.get(ctx, namespace)
-		Expect(err).NotTo(HaveOccurred())
-		nodePool := obj.(*kubernetesimalv1alpha1.NodePool)
-		nodePool.Status.Conditions = append(nodePool.Status.Conditions, metav1.Condition{
-			Type: "TestStatusChange", Status: metav1.ConditionTrue, Reason: "Test", Message: "a change",
-			ObservedGeneration: nodePool.Generation, LastTransitionTime: metav1.Now(),
-		})
-		Expect(harness.K8sClient.Status().Update(ctx, nodePool, client.FieldOwner("test"))).To(Succeed())
+		Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			obj, err := child{"NodePool", "rest-workers"}.get(ctx, namespace)
+			if err != nil {
+				return err
+			}
+			nodePool := obj.(*kubernetesimalv1alpha1.NodePool)
+			nodePool.Status.Conditions = append(nodePool.Status.Conditions, metav1.Condition{
+				Type: "TestStatusChange", Status: metav1.ConditionTrue, Reason: "Test", Message: "a change",
+				ObservedGeneration: nodePool.Generation, LastTransitionTime: metav1.Now(),
+			})
+			return harness.K8sClient.Status().Update(ctx, nodePool, client.FieldOwner("test"))
+		})).To(Succeed())
 
 		Eventually(clusterRounds, within, harness.Interval).Should(BeNumerically(">", before),
 			"the status of a child starts a round")
@@ -286,10 +291,7 @@ var _ = Describe("The status of a Cluster object", func() {
 		before, err := reported()
 		Expect(err).NotTo(HaveOccurred())
 
-		var current kubernetesimalv1alpha1.Cluster
-		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current)).To(Succeed())
-		current.Status = kubernetesimalv1alpha1.ClusterStatus{}
-		Expect(harness.K8sClient.Status().Update(ctx, &current)).To(Succeed())
+		emptyStatus(ctx, cluster)
 		Expect(clusterStatus(ctx, cluster)()).To(HaveField("Conditions", BeEmpty()))
 
 		Eventually(reported, within, harness.Interval).Should(Equal(before))

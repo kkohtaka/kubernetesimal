@@ -33,6 +33,7 @@ import (
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -272,10 +273,15 @@ var _ = Describe("Deleting a Cluster object", func() {
 			once.Do(func() {
 				defer GinkgoRecover()
 				// The child is replaced by an object of someone else between the read and the delete of the operator.
-				current, err := c.get(ctx, namespace)
-				Expect(err).NotTo(HaveOccurred())
-				current.SetFinalizers(nil)
-				Expect(harness.K8sClient.Update(ctx, current)).To(Succeed())
+				var current client.Object
+				Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+					var err error
+					if current, err = c.get(ctx, namespace); err != nil {
+						return err
+					}
+					current.SetFinalizers(nil)
+					return harness.K8sClient.Update(ctx, current)
+				})).To(Succeed())
 				Expect(client.IgnoreNotFound(harness.K8sClient.Delete(ctx, current))).To(Succeed())
 				Eventually(exists(ctx, namespace, c), within, harness.Interval).Should(BeFalse())
 				stranger = foreignChild(ctx, namespace, c)

@@ -34,6 +34,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -219,14 +220,18 @@ var _ = Describe("A Cluster object that does not change", Serial, func() {
 
 		// Conditions of a type that no controller writes, so that each write changes the status.
 		for i := range 5 {
-			obj, err := child{"NodePool", "quiet-workers"}.get(ctx, namespace)
-			Expect(err).NotTo(HaveOccurred())
-			pool := obj.(*kubernetesimalv1alpha1.NodePool)
-			meta.SetStatusCondition(&pool.Status.Conditions, metav1.Condition{
-				Type: "TestStatusChange", Status: metav1.ConditionTrue, Reason: "Test",
-				Message: fmt.Sprintf("change %d", i), ObservedGeneration: pool.Generation,
-			})
-			Expect(harness.K8sClient.Status().Update(ctx, pool, client.FieldOwner("test"))).To(Succeed())
+			Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				obj, err := child{"NodePool", "quiet-workers"}.get(ctx, namespace)
+				if err != nil {
+					return err
+				}
+				pool := obj.(*kubernetesimalv1alpha1.NodePool)
+				meta.SetStatusCondition(&pool.Status.Conditions, metav1.Condition{
+					Type: "TestStatusChange", Status: metav1.ConditionTrue, Reason: "Test",
+					Message: fmt.Sprintf("change %d", i), ObservedGeneration: pool.Generation,
+				})
+				return harness.K8sClient.Status().Update(ctx, pool, client.FieldOwner("test"))
+			})).To(Succeed())
 			time.Sleep(time.Second)
 		}
 
