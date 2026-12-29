@@ -181,8 +181,33 @@ func hasManager(obj metav1.Object, manager string) bool {
 	return false
 }
 
+// hasFieldsOfTheAddons says whether an object of the rendering gives a field besides its apiVersion, kind, name, and
+// namespace. Server-side apply keeps no entry of a field manager that owns no field, so only such an object gets an
+// entry of the operator when the operator writes it (CP-190). The ServiceAccounts of the rendering have none, as the
+// ServiceAccounts kube-proxy and coredns that the operator builds have none.
+func hasFieldsOfTheAddons(obj *unstructured.Unstructured) bool {
+	for key, value := range obj.Object {
+		switch key {
+		case "apiVersion", "kind":
+		case "metadata":
+			metadata, _ := value.(map[string]any)
+			for field, v := range metadata {
+				if field != "name" && field != "namespace" && v != nil {
+					return true
+				}
+			}
+		default:
+			if value != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ciliumObjectsAsRendered returns a function that fails unless every object of the rendering exists in the workload
-// cluster with every field that the rendering gives it, under an entry of the operator's field manager (CP-203).
+// cluster with every field that the rendering gives it, under an entry of the operator's field manager when the
+// rendering gives it a field to own (CP-203, CP-190).
 func ciliumObjectsAsRendered(ctx context.Context, rendering []*unstructured.Unstructured) func() error {
 	return func() error {
 		for _, want := range rendering {
@@ -190,7 +215,7 @@ func ciliumObjectsAsRendered(ctx context.Context, rendering []*unstructured.Unst
 			if err != nil {
 				return err
 			}
-			if !hasManager(got, joiningFieldManager) {
+			if hasFieldsOfTheAddons(want) && !hasManager(got, joiningFieldManager) {
 				return fmt.Errorf("%s %s has no entry of the operator", want.GetKind(), want.GetName())
 			}
 			if diff := subsetOf(normalized(want.Object["spec"]), normalized(got.Object["spec"]), "spec"); diff != "" {
