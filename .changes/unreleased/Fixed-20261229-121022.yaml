@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'No request to the API server of a control plane fails any more while its Pods are replaced, with one replica or more: a Pod that is asked to stop goes on accepting requests for 10 seconds, until the Service no longer sends connections to it, and then completes the requests that it accepted, for up to a minute. Before, a request on a new connection could be refused in the second in which a Pod stopped. A connection that is open, such as a watch, still ends and has to be opened again. Installing this release rolls the Pods of the API server of every existing control plane once, one at a time; a Pod that is replaced now takes about 70 seconds to go away.'
+time: 2026-12-29T12:10:22.757485435Z
