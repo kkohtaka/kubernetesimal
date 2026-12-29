@@ -564,6 +564,142 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
     free number, and ETCD-200 sits with the other requirements on upgrades. The revision and its implementation are
     one pull request, because the change is one marker and the specification stays `implemented`.
 
+Decisions 87 to 99 were taken while drafting the revision for issue #734, the update of the etcd minor version
+(part M6b of the breakdown of M6, #716), from the result of the experiment of
+[#719](https://github.com/kkohtaka/kubernetesimal/issues/719#issuecomment-8180083662). S2 of the breakdown asks that
+a change that lowers the version or skips a minor version is rejected. Decisions 88 and 90 are open questions 1 and 2
+of the specification, written with the recommendation; the others are the owner's to overrule.
+
+87. **The rejections are rules of the schema (ETCD-201 to ETCD-203), and a CEL rule can compare the versions.** The
+    breakdown left open whether it can. It was tried on 2026-12-29 against the API server of the envtest assets,
+    1.37.0, with the definition of the `Etcd` kind and three rules added at its root: fifteen changes of
+    `spec.version`, with and without a `status.version`, were accepted and rejected as ETCD-201 to ETCD-204 say, and
+    a write of the status and an update that leaves the version as it is passed. `split` and `int` take a version
+    apart, a rule at the root of an object reads its status, and a transition rule with `oldSelf` sees the version
+    before the update. So a user gets the error when the change is applied, with the field named, and the operator
+    needs no admission webhook, which INST-002 would make it issue a certificate for. The trial also found the limit:
+    the API server refuses a definition whose rules it estimates as too costly, and a message that computed the
+    minimum patch version from a map was refused, so the message of ETCD-203 names both minimums as text.
+88. **A change is compared with `status.version`, the lowest version that a member runs (ETCD-201 to ETCD-205).
+    Open question 1.** The experiment found that going back during an update works and is the only way out, and
+    that the same change after the update is never carried out. A rule that sees only the old and the new
+    `spec.version` cannot tell the two apart, and it cannot see that `3.5` to `3.6` to `3.7` applied in a row leaves
+    members of `3.5` next to members of `3.7`, the state of the skip in the experiment. So the cluster reports where
+    it is, and the rules compare with that. Three shapes of that report were weighed:
+    - *The cluster version of etcd alone*, such as `3.6`. It is the truth about what can join, but it has no patch
+      version, so the minimum patch version could only be checked against `spec.version`, which says nothing about
+      the members that are left (decision 90).
+    - *The last `spec.version` at which an update was complete.* It needs a history, cannot be rebuilt for an object
+      of an earlier version whose update is in progress, and is too high while a change to a lower patch version is
+      in progress.
+    - *The lowest version that a member runs, written only while etcd reports the cluster version of its minor
+      version.* Chosen. It is computed from what exists, so it survives a restart and an upgrade of the operator.
+      Every member runs at least this version, which is what the upgrade guides ask of the minimum patch version. A
+      member of a lower version counts from its creation, so the value never promises more than holds. The condition
+      on the cluster version of etcd keeps the value at the earlier minor version for the seconds between the removal
+      of the last old member and the moment etcd raises its cluster version; without it, a second update applied in
+      those seconds would add a member two minor versions above the cluster version, which is a skip.
+
+    The price is in open question 1: the same manifest is accepted or rejected depending on the status, and the
+    status is behind by up to a minute, or for as long as the operator does not run. Being behind errs in one
+    direction only. The value is then lower than the truth, so a skip is never let through, and a change back can
+    be let through when it is too late, which ETCD-209 covers.
+89. **While `status.version` is not set, the `spec.version` before the update stands in for it, and a cluster that
+    has never been ready is no exception.** An object of an earlier version, and a new one whose first member is not
+    up, have no `status.version`. Comparing with the stored `spec.version` then is the rule that S2 describes.
+    Accepting every change while the cluster has never been ready was rejected: it would be one more case in each
+    rule, for a user who created an object with the wrong version a few minutes ago and can delete it. ETCD-064
+    still holds for every change that the rules accept. For an object of an earlier version whose update is in
+    progress when the operator is upgraded, the rules compare with the newer version until the operator has written
+    `status.version`, within a minute after it starts (ETCD-211).
+90. **The minimum patch versions are required (ETCD-203). Open question 2.** The experiment updated once from
+    `3.5.31` and once from `3.6.10`, below both minimums, without a difference, and read the reason that the guide
+    gives for `3.5.32`, the v2 store, as not applying. There is a reason that does apply. Until 3.5.20, etcd wrote
+    the promotion of a learner only to the v2 store, and 3.6 reads its members from the v3 store: after the update a
+    promoted member is a learner again, and with two of them etcd 3.6 does not start, with `too many learner members
+    in cluster` ([etcd-io/etcd#19557](https://github.com/etcd-io/etcd/issues/19557), fixed in 3.5.20). Until 3.5.24,
+    a new member could take the wrong state over from an old one in a rolling replacement that adds a learner,
+    promotes it, and removes an old member
+    ([etcd-io/etcd#20793](https://github.com/etcd-io/etcd/issues/20793), fixed in 3.5.24), which is what the operator
+    does, and 3.5.26 fixed members that were left in the v3 store. Every member of a cluster of this operator but
+    the first is a promoted learner. Both clusters of the experiment were created at 3.5.31 or later, so it did not
+    meet the defect, and an update from 3.5.23 or earlier was not tried. The rule therefore takes the minimums of
+    the guides as they are, `3.5.32` and `3.6.11`, rather than a lower number of our own; for `3.6.11` the guide
+    gives no reason and none was found. It costs a user below them one more replacement of every member, 3.5 to 7
+    minutes for three members in the experiment. It is checked against `status.version`, not `spec.version`, so that
+    `3.5.6` to `3.5.32` to `3.6.18` applied in a row is rejected while a member of `3.5.6` is left (decision 88).
+    Loosening the rule later is a compatible change, and tightening it is not. A minor version that is added to the
+    supported versions later gets its minimum in the rule in the same pull request.
+91. **An update is complete when every member runs `spec.version` and etcd reports the cluster version of its minor
+    version (ETCD-206).** The two moments are 3 to 6 seconds apart in the experiment. The later one is taken: it is
+    when etcd itself is at the new version, and it is the moment from which going back is rejected, so "complete" and
+    "no way back" are one moment for a user. For a change of the patch version the cluster version of etcd does not
+    change, and the first half decides. Decided on 2026-12-29 when the questions of the revision were put, not by
+    the owner.
+92. **One new condition, `VersionUpToDate`, about the version only, and no report that an update is stuck.** A user
+    waits for the end of an update with `kubectl wait --for=condition=VersionUpToDate`, and reads from its reason why
+    it is not there: members are being replaced, etcd has not raised its cluster version, or the version is lower
+    than etcd's and will never be reached. The last is the case in which the experiment found that nothing names
+    the cause. The condition does not cover the other changes of ETCD-060, the boot image and the data disk: a
+    condition for every replacement is a wider change than issue #734 asks for, and can be added next to this one.
+    The order of the reasons is fixed in ETCD-113, so that two implementers report the same one. An update that makes
+    no progress because a new member cannot be set up is not given a reason or a time limit of its own: the numbers
+    in the message stay the same, and the cause is where it is today, in the conditions of the `EtcdNode` object
+    (a known limitation). A time limit would need a value and a decision on what the operator does when it passes.
+    The names of the field and of the condition are listed as API changes for the owner.
+93. **A lower patch version of the same minor version stays accepted (ETCD-204).** It is accepted today, etcd
+    documents no rule against it, and it is the way off a patch version that turns out bad. It was not tried, which
+    the known limitations say.
+94. **The operator does not refuse a change that the rules let through (ETCD-209).** A second check in the
+    controller, which would add no member of a version that the cluster cannot take, would read the same status that
+    was behind when the rule let the change through, or need a request to etcd before every addition. The experiment
+    showed three times that a lower version that is tried loses nothing: the new member never starts, no old member
+    is removed (ETCD-061), and the change forward removes the new member again. ETCD-209 makes that a requirement and
+    gives it a reason in the condition. A skip can be let through only for an object of an earlier version
+    (decision 88), and is carried out as before.
+95. **ETCD-210 promises the API server what was measured, for three or more members, and nothing to other clients
+    of etcd.** No request to the API server failed in about 3,100 during five updates and a change back, while its
+    etcd client logged that it tried again. A client of the cluster Service that does not try again lost 2 of about
+    2,400, both in the second of a removal. The probe of the requirement is the probe of the experiment. The
+    experiment had three members and two replicas of the API server; one member and five were not tried, so the
+    requirement names three or more and the known limitations name the rest. The requirement has no exception for
+    an election that the update did not cause, as ETCD-195 has since issue #637: an update changes the leader
+    itself, so the raft term cannot tell the two apart, and no request failed in the experiment. If the end-to-end
+    test fails for that reason on a machine that stalls, that is reported and the owner decides, as for ETCD-195.
+96. **An update does not wait for a healthy cluster, and the operator takes no snapshot.** The guides ask for both.
+    ETCD-061 and ETCD-066 already keep a member from being removed while its replacement is not ready, and no run
+    started from an unhealthy cluster, so nothing is known that a check before the update would prevent. A snapshot
+    is the subject of the specification of backups (#599, part M6d). Both are known limitations.
+97. **ETCD-060 to ETCD-066 are not changed.** The experiment found that they hold across a minor version as they
+    are: never more than `spec.replicas` plus one members, never fewer than `spec.replicas` voting members, one
+    handover of the leadership, and all data kept. ETCD-207 and ETCD-208 say so for the update and for the change
+    back, and add what is specific to a minor version.
+98. **The rules do not have to be implemented before the release that closes M5 (issue #662).** ADR 0019 says that
+    after that release a change of `v1alpha1` is compatible or waits for `v1beta1`, and gives as the meaning that an
+    object which the previous release stored has to work with the next one. The specification of upgrades (in
+    review as pull request #761) asks in UPG-002 that every stored object is read without an error and that an
+    update of it that changes nothing is accepted. The rules meet both: they are transition rules, which judge
+    only an update that changes `spec.version`, and ETCD-211 is the requirement. What they reject afterwards was
+    either never carried out (a lower minor version), is not supported by etcd (a skip), or can meet the defect of
+    decision 90 (below the minimum patch version). The last is the one tightening that rejects a change which the
+    experiment saw work, from `3.5.31` and from `3.6.10`. If the owner reads ADR 0019 as forbidding every new
+    rejection, the rules and `status.version` of the `Etcd` kind have to be merged before #662, and the part for
+    the `Cluster` kind (decision 99) with them. `make api-check` does not report the rules, because
+    `hack/crdcompat` does not compare CEL rules, so issue #735 cannot show them that way as it says: the entry in
+    `docs/api-breaking-changes.md` is written by hand. Teaching `hack/crdcompat` about rules changes a guardrail and
+    is the owner's to request.
+99. **The `Cluster` kind, the identifiers, and the status.** `spec.etcd.version` of a `Cluster` object is copied to
+    its `Etcd` object (CLUSTER-004). Until the specification of the `Cluster` kind is revised, a change that
+    ETCD-201 to ETCD-203 reject is accepted there and the copy is rejected, which is a known limitation. That
+    revision is a pull request of its own, once the open work of M5 on that specification is merged. It needs: the
+    same three rules on `spec.etcd.version`; something in the status of the `Cluster` object for them to compare
+    with, which is the `status.version` of its `Etcd` object copied, because a rule sees only its own object; what
+    the `Cluster` object shows while an update is in progress and when its `Etcd` object reports
+    `ClusterVersionHigher`; and what it shows when the copy is rejected all the same, because the copied status was
+    behind. No record under `docs/adr`: a rule can be loosened and a status field left unused. The new requirements
+    take ETCD-201 to ETCD-211, the next free numbers. The specification goes to `approved`, because the requirements
+    are not met yet; the pull request of issue #735 that meets the last of them sets it back to `implemented`.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -1692,6 +1828,92 @@ members after a change of the size check that those are the members at the end (
 `settleTime` and the one in `TestEtcdThreeMembers` no longer say that the first member is replaced. The time limits
 do not change (decision 83).
 
+### Updating the minor version (ETCD-201 to ETCD-211)
+
+Nothing changes in how members are replaced. The revision adds three rules to the schema, one request to etcd and
+two fields of the status to the prober of the `Etcd` kind, and tests of what the operator already does.
+
+#### The rules (ETCD-201 to ETCD-204, ETCD-006)
+
+Three `+kubebuilder:validation:XValidation` markers on the type `Etcd` itself, not on `EtcdSpec`, so that the rules
+are at the root of the schema and can read `self.status`. Each has `fieldPath=".spec.version"` and a
+`messageExpression`. In the rules below, `BASE` stands for
+`(has(self.status) && has(self.status.version) ? self.status.version : oldSelf.spec.version)`, and `GUARD` for
+
+```text
+!has(oldSelf.spec.version) || !has(self.spec.version) || self.spec.version == oldSelf.spec.version
+  || !BASE.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') ||
+```
+
+| Requirement | Rule | Message |
+|---|---|---|
+| ETCD-201 | `GUARD (int(self.spec.version.split('.')[0]) == int(BASE.split('.')[0]) && int(self.spec.version.split('.')[1]) >= int(BASE.split('.')[1]))` | `'lowers the minor version: the cluster is at ' + BASE` |
+| ETCD-202 | `GUARD int(self.spec.version.split('.')[1]) <= int(BASE.split('.')[1]) + 1` | `'skips a minor version: the cluster is at ' + BASE` |
+| ETCD-203 | `GUARD int(self.spec.version.split('.')[1]) != int(BASE.split('.')[1]) + 1 \|\| !(int(BASE.split('.')[1]) in {5: 32, 6: 11}) \|\| int(BASE.split('.')[2]) >= {5: 32, 6: 11}[int(BASE.split('.')[1])]` | `'needs a later patch version first: the cluster is at ' + BASE + '; an update to 3.6 needs 3.5.32 or later, and an update to 3.7 needs 3.6.11 or later'` |
+
+These are the rules of the trial of decision 87, and the implementation may write them differently as long as the
+envtest tests pass. What the trial showed has to stay:
+
+- The first three terms of `GUARD` make every rule pass for an update that does not change `spec.version`, which
+  includes every write of the status, where the API server keeps the stored `spec`. CEL rules with `oldSelf` are not
+  ratcheted, so this is in the rule itself.
+- The fourth term of `GUARD` is the last sentence of ETCD-204.
+- `status.version` gets `+kubebuilder:validation:MaxLength=32` and the pattern of `spec.version`, so that the API
+  server can estimate the cost of the rules. Without a bound, or with a message that computes more, it refuses the
+  definition.
+- The rules need no feature beyond `split`, `int`, `matches`, map literals, `messageExpression`, and `fieldPath`,
+  which the API servers that the operator is tested on (1.37) have.
+
+ETCD-006 holds because the API server applies the rules. The description of `spec.version` drops "the operator does
+not prevent it" and names the rules and `status.version`. The user documentation gets a section on updating the
+version of etcd: one minor version at a time, the minimum patch versions, how to wait for the condition, that going
+back is possible only during the update, and that there is no backup yet.
+
+When a minor version is added to the supported versions later, the same pull request adds its minimum patch version
+to the map of the rule of ETCD-203 and to the message, after the upgrade guide of that version was read, and checks
+that `etcd.yaml.tmpl` sets nothing that the new version has removed. The template sets no v2 flag and no
+experimental flag today, which is why members of 3.5, 3.6, and 3.7 all start from it; etcd 3.7 does not start when
+it is given an `--experimental-*` flag.
+
+#### The cluster version of etcd, `status.version`, and the condition (ETCD-205, ETCD-206, ETCD-111, ETCD-113)
+
+- `etcdclient.Interface` gets `ClusterVersion(ctx, address, tlsConfig) (string, error)`, which requests `/version`
+  with the HTTP client of `Health` and returns `etcdcluster`. An answer that is not a version, such as
+  `not_decided`, is returned as it is, and the caller treats everything that is not `MAJOR.MINOR.PATCH` as "not
+  reported". The fake of the tests gets a cluster version that a test sets.
+- The prober of `controllers/etcd` computes, after the two probes that it has:
+  1. the versions of the members: `spec.version` of every `EtcdNode` object of the cluster that exists. An
+     `EtcdNode` object exists from the creation of a member until its virtual machine is deleted, because its
+     finalizer keeps it, which is the span that ETCD-205 names. The prober already lists these objects for
+     `MembersHealthy`.
+  2. the cluster version of etcd, through the cluster Service, with the client certificate and the checks of
+     ETCD-017.
+  3. `status.version`: the lowest of 1, when the minor version of 2 is its minor version; otherwise unchanged.
+  4. the condition `VersionUpToDate`, by the rows of ETCD-113 in their order.
+- Both are fields of the prober's field manager: `proberStatus` in `controllers/etcd/status.go` adds
+  `VersionUpToDate` to the conditions it applies, and `status.version` when it is set, so ETCD-111 holds as for the
+  other fields of the prober.
+- `getProbeInterval` returns the short interval, five seconds, also while `VersionUpToDate` is not `True`. Today a
+  healthy cluster is probed every three minutes, which would break the minute of ETCD-205 and ETCD-206: the removal
+  of the last old member and the raise of the cluster version change no object that the prober watches. A change of
+  `spec` already brings a probe forward at once, and after a start of the operator every cluster is probed once
+  (ETCD-211).
+- The prober does nothing for an object that is being deleted, as today, so both keep their last values then.
+- The versions are compared with a small function in `etcdrelease`, next to the supported versions, with unit tests
+  for the order of `3.5.9` and `3.5.10`.
+
+#### What the operator already does (ETCD-207 to ETCD-210)
+
+No change of the controllers is expected. The experiment saw the behavior of ETCD-207 in five runs, of ETCD-208 in
+one, and of ETCD-209 in three, on the code of `main` at `997e6af8`. If a test of them fails, the cause is reported
+before anything is changed.
+
+#### The upgrade (ETCD-211)
+
+The rules judge updates only, the two new fields are optional, and the prober writes them for every object after
+the operator starts. Nothing reads `status.version` but the rules, so an object without it behaves as decision 89
+says.
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -1710,6 +1932,13 @@ writing the status of the objects the operator creates.
 |---|---|---|
 | ETCD-001 to ETCD-006, ETCD-199 | envtest | The API server applies the schema. ETCD-006 holds because no webhook is involved. |
 | ETCD-200 | envtest | The test serves the schema of the earlier releases, creates a cluster without `spec.version`, stops the operator, puts the schema of the tree back, and starts it: the version, the EtcdNodeSets, and the virtual machines stay, and an update of the object is accepted. |
+| ETCD-201 to ETCD-204, ETCD-006 | envtest | The API server applies the rules. A table of changes of `spec.version`, each with and without a `status.version` that the test writes: lower, skip, below each minimum patch version, the next minor version, a patch up and down, back during an update, another patch of the target during an update, a version that is not supported as the version of the cluster, and an update of `spec.replicas` alone on an object whose versions the rules would reject. Each rejection is checked for the field and for what the message has to say. The manager is not running for the cases of ETCD-006. |
+| ETCD-205, ETCD-206, ETCD-113, ETCD-111 | envtest | With the fake etcd client, whose cluster version the test sets, and members of versions that the test arranges by changing `spec.version` and holding the replacement: the four rows of the table in the specification in turn; a change to a lower patch version lowers `status.version` when the first member of it is created; the cluster version `not_decided`, an unreachable cluster, and a higher cluster version leave `status.version` as it is; each reason of ETCD-113, in the order of the table, with what its message names; each within one minute. For ETCD-111, the existing test of the two writers gets the two new fields. A unit test covers the comparison of versions and the prober's interval. |
+| ETCD-207 | end-to-end | `TestEtcdMinorUpgrade` of issue #736: from the latest supported `3.6` to the latest supported `3.7`, three members. It records the member list and `/version` of every member during the update and checks ETCD-061, the learner and the promotion of every new member, the keys written before, and the end state. The update from `3.5` to `3.6` is run once by hand for the pull request of #736 and not on every pull request, because it doubles the time of the test; the experiment ran it twice. |
+| ETCD-208 | end-to-end | The same test, before it lets the update complete: when one member of `3.7` is ready and one of `3.6` is gone, it changes the version back, waits for `VersionUpToDate`, and checks that `/version` never answered a cluster version other than `3.6.0`. It then starts the update of ETCD-207 again. About 80 seconds more in the experiment. That the rule accepts the change back is part of the envtest of ETCD-204. |
+| ETCD-209 | envtest | With the fake etcd client: the cluster version is set to `3.7.0` while `status.version` is still `3.6.18`, and `spec.version` is changed back. The new member never becomes ready; no old member is removed, the condition has the reason `ClusterVersionHigher` and names both versions; after the change forward the new member is removed from the member list and deleted, the names and UIDs of the other members are the same, and the condition is `True`. That a real etcd refuses the member and loses nothing is known from three runs of the experiment and is not tested automatically: it would take an update and a failed change back in an end-to-end test. |
+| ETCD-210 | end-to-end | `TestEtcdMinorUpgrade` runs the probe of the requirement in a Pod from before the change until the update is complete, through the change back of ETCD-208 as well, and fails on the first request that fails. |
+| ETCD-211 | envtest | As the test of ETCD-200: it serves the schema without the rules and the new field, creates clusters, among them one with a version that is not supported and one whose `spec.version` was lowered, stops the operator, puts the schema of the tree back, and starts it. Every object is read and accepts an update of `spec.replicas`, the EtcdNodeSets and the virtual machines stay, and the condition and `status.version` appear within one minute. The test with the stored objects of the previous release (issue #729) covers the same for a real release. |
 | ETCD-010 to ETCD-014 | envtest | The certificates are parsed and verified against the authority. |
 | ETCD-015 | end-to-end | Needs a real etcd. |
 | ETCD-016 | end-to-end | Verifies each member's certificate with the authority, under both names. One and three members. |
@@ -2004,6 +2233,24 @@ which keeps the requirements on an image honest. It changes `.github/`, a guardr
 of its own for the owner to request. Fedora 45, which the end-to-end tests use today, is the natural second
 distribution.
 
+Issue #734 revised this specification for the update of the etcd minor version (decisions 87 to 99). It is
+implemented in issue #735 and tested end to end in issue #736:
+
+1. **Issue #735, the `Etcd` kind.** Tests first: the envtests of ETCD-201 to ETCD-206, ETCD-209, and ETCD-211, and
+   the changed test of ETCD-111, committed before the code. Then the three markers, `status.version`, the reasons,
+   `ClusterVersion` in `etcdclient` with its fake, the prober, its interval, the description of `spec.version`,
+   `make manifests generate api-reference`, the section of the user documentation, the entry in
+   `docs/api-breaking-changes.md` written by hand (decision 98), and a change file of the kind `Changed`. The pull
+   request lists the changes under `api/` and `config/crd/`. The specification stays `approved`, with the rows of
+   ETCD-207, ETCD-208, and ETCD-210 left under "Differences from the current behavior".
+2. **The `Cluster` kind.** A revision of its specification first (decision 99), then its implementation, which
+   issue #735 names as part of it. If that revision is not approved when step 1 is ready, step 1 is merged alone
+   and the known limitation stays until then.
+3. **Issue #736, the end-to-end test.** `TestEtcdMinorUpgrade` claims ETCD-207, ETCD-208, and ETCD-210. It needs a
+   `Cluster` and the helpers of #654 and #655. The experiment measured 8 to 15 minutes for such a test without the
+   change back and without the smoke subset; where it runs is D5 of #716. The pull request sets the specification
+   back to `implemented`.
+
 ## Risks
 
 - **A claim that a VirtualMachineInstance uses directly, in kind.** The default storage class of kind binds a volume
@@ -2105,3 +2352,24 @@ distribution.
 - **The times (issue #671).** The times of decision 83 come from one run that issue #671 reports. Step 3 reports the
   times that it measures, and the limits are looked at again only if a cluster of three then takes more than 13
   minutes to settle.
+- **The rules and the cost limit of the API server (issue #734).** The rules of the trial of decision 87 were
+  accepted by the API server of 1.37.0 next to the rules that the definition has. A later rule on the same object,
+  or an older API server, can bring the definition over the limit, and the API server then refuses the whole
+  definition when the operator is installed. The envtest tests install the definition, so `make test` shows it.
+- **A status that a user writes (issue #734).** Whoever may write the status of an `Etcd` object can set
+  `status.version` and get a change through that the rules would reject. The operator writes it again within a
+  minute, and ETCD-209 holds. The rules are a guard against mistakes, not against someone with that permission.
+- **`status.version` and the prober's interval (issue #734).** Probing every five seconds while the condition is
+  not `True` also holds for a cluster whose `spec.version` can never be reached, until the user changes it. That is
+  one small request more than the probes that already run every five seconds while `MembersHealthy` is `False`,
+  which it is in that state.
+- **An update from a patch version that the experiment did not try (issue #734).** The rule of ETCD-203 allows
+  `3.5.32` to `3.5.37` and `3.6.11` to `3.6.18` as the start, and the experiment tried `3.5.37` and `3.6.18` of
+  those. That the others work rests on the upgrade guides of etcd. The end-to-end test starts from the latest patch
+  version.
+- **A failed request in the end-to-end test of ETCD-210 (issue #734).** See decision 95. The machines of the
+  end-to-end tests have stalled for seconds before (issue #637). If a request fails for that reason, the work stops
+  and reports it; the requirement is not loosened by the implementation.
+- **The `Cluster` kind in between (issue #734).** Between step 1 and step 2 of the order of work, a `Cluster`
+  object accepts a change of `spec.etcd.version` that its `Etcd` object rejects. What the `Cluster` object shows
+  then was not tried.
