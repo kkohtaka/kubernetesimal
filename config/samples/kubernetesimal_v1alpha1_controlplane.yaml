@@ -18,10 +18,10 @@ spec:
     # the nodes of the management cluster; this range does not overlap with those of a kind cluster with Calico.
     serviceCIDR: 10.128.0.0/16
     # The addresses of the Pods of the workload cluster. Each node gets a /24 of it. It must not overlap with
-    # serviceCIDR, nor with the Services, the Pods, and the nodes of the management cluster; this range is the one of
-    # flannel's default configuration. It cannot be changed after the object is created.
+    # serviceCIDR, nor with the Services, the Pods, and the nodes of the management cluster; this range does not overlap
+    # with those of a kind cluster with Calico. It cannot be changed after the object is created.
     podCIDR: 10.244.0.0/16
     # The network plugin that the operator installs in the workload cluster: Cilium, or None for a plugin that you
-    # install yourself. This sample installs none, and the README installs flannel. It cannot be changed after the
-    # object is created.
-    plugin: None
+    # install yourself. With Cilium, the nodes become ready with nothing installed by you. It cannot be changed after
+    # the object is created.
+    plugin: Cilium

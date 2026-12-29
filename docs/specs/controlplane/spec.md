@@ -1215,6 +1215,10 @@ should rely on them staying this way.
   each move it, without the release in between, skips a minor version of Cilium, which Cilium does not support. M6
   specifies upgrades.
 - Deleting a `ControlPlane` object leaves Cilium in the etcd cluster, as all add-on objects (CP-192), and on the nodes.
+- A retired add-on object that the operator wrote with only its name and namespace has no entry of the field manager
+  `kubernetesimal-controlplane-reconciler`, because server-side apply keeps no entry for a manager that owns no
+  field, so CP-208 leaves it behind when a release retires it. Today these are the ServiceAccounts `cilium`,
+  `cilium-operator`, `kube-proxy`, `coredns`, and `konnectivity-agent` of the namespace `kube-system`.
 - CP-163 sees only the management addresses. A range that overlaps the Pod or the Service range of the management
   cluster elsewhere is not found, and the workload cluster then does not work, as the Background says.
 - Pods of the workload cluster cannot resolve the names of the management cluster, because CoreDNS answers for
@@ -1263,8 +1267,6 @@ claimed by a test that passes.
 
 | Requirement | Current behavior |
 |---|---|
-| CP-205, CP-206 | Not shown: the end-to-end tests of node pools and conformance still set `None` and install flannel `v0.29.0`. |
-| CP-180, CP-191, CP-209 | Claimed by envtests with Pods, nodes, and a CustomResourceDefinition of `cilium.io` that the test writes. No end-to-end test shows them with real nodes and a running Cilium yet. |
 | CP-193, CP-194 | The operator changes no Pod template when only the data of a ConfigMap changes. The Pods of kube-proxy, CoreDNS, and the agents of the tunnel keep running with the old data until someone restarts them (issue #690). |
 | CP-195, CP-196 | The DaemonSets `kube-proxy` and `konnectivity-agent` replace their Pods one node at a time, and `coredns` keeps one Pod, but the operator does not write all the fields that this takes, so a change of them by someone else is not put back. No test claims them. |
 | CP-197 | Holds: issue #690 measured that the operator leaves the annotation of a restart as it is. No test claims it. |
@@ -1323,6 +1325,12 @@ The rows of CP-180, CP-181, CP-200 to CP-204, CP-207, and CP-208, and the row of
 PersistentVolumeClaim, were removed, and the rows of CP-191 and of CP-203, CP-205 to CP-207, and CP-209 narrowed to
 what the end-to-end tests still have to show, on 2026-12-29, when the operator came to install Cilium and to delete
 retired add-on objects (step 3 of issue #676).
+
+The rows of CP-205 and CP-206, and of CP-180, CP-191, and CP-209, were removed on 2026-12-30, when the end-to-end
+tests of node pools and conformance came to set `Cilium` and to install no plugin, and the end-to-end test of node
+pools came to claim them with real nodes and a running Cilium (step 4 of issue #676). On the same day the known
+limitation about retired add-on objects without an entry of the field manager was added, when the owner decided that
+CP-208 stays as it is.
 
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.

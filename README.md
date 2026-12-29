@@ -87,17 +87,10 @@ memory: 10 GiB for the kind cluster and three etcd virtual machines, and 2 GiB f
 
    A Pod of the management cluster reaches the server of the kubeconfig directly, and needs no flags.
 
-6. Install a network plugin in the workload cluster. The operator does not install one, and nodes do not become ready
-   without it. The operator is tested with flannel `v0.29.0`, whose default range of Pod addresses is the
-   `spec.network.podCIDR` of the sample control plane.
-
-   ```sh
-   wk apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml
-   ```
-
-7. Create a node pool of two nodes. Their virtual machines boot from the node image that this repository publishes,
+6. Create a node pool of two nodes. Their virtual machines boot from the node image that this repository publishes,
    which the sample names by digest; pulling it takes a few minutes. Each node joins the workload cluster and becomes
-   ready once the network plugin runs on it.
+   ready once Cilium runs on it: the sample control plane has `spec.network.plugin: Cilium`, so the operator installs
+   Cilium in the workload cluster, and the nodes pull its images from `quay.io`. You install nothing.
 
    ```sh
    kubectl apply -f config/samples/kubernetesimal_v1alpha1_nodepool.yaml
@@ -108,7 +101,7 @@ memory: 10 GiB for the kind cluster and three etcd virtual machines, and 2 GiB f
    Changing `spec.replicas` adds nodes, or drains and removes them one at a time. Changing `spec.bootImage` replaces
    the nodes, one new node before each old one is drained, and the condition `BootImageUpToDate` says how far it is.
 
-8. Run a Pod on the nodes, and read its log. The log comes from the kubelet of the node through the tunnel that the
+7. Run a Pod on the nodes, and read its log. The log comes from the kubelet of the node through the tunnel that the
    operator runs from the API server into the workload cluster.
 
    ```sh
