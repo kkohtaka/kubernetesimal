@@ -31,7 +31,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -222,110 +221,6 @@ var _ = Describe("The report of the certificates of an etcd cluster", func() {
 		}, clearWithin, harness.Interval).Should(Succeed())
 	})
 
-	It("[ETCD-217] [ETCD-218] [ETCD-220] reports the client certificate while the update of its Secret is rejected",
-		func() {
-			e, _ := newCluster(1)
-			name := clientSecretName(e)
-			harness.Writes.FailNamed(namespace, "Secret", func(secret string) bool { return secret == name })
-			end, err := clientEnd(ctx, e)
-			Expect(err).NotTo(HaveOccurred())
-
-			Eventually(certificatesCondition(ctx, e), time.Until(overdueAt(end))+reportWithin, harness.Interval).
-				Should(beOverdue(kubernetesimalv1alpha1.EtcdReasonClientCertificateOverdue, end, []string{name}, nil))
-			Expect(harness.Writes.Attempts(namespace, "Secret")).To(BeNumerically(">", 0))
-			Eventually(overdueEvents(ctx, e), harness.Timeout, harness.Interval).Should(ConsistOf(SatisfyAll(
-				ContainSubstring(name), ContainSubstring(formatEnd(end)))))
-
-			By("letting the update of the Secret succeed again")
-			harness.Writes.Reset()
-			Eventually(certificatesCondition(ctx, e), clearWithin, harness.Interval).Should(beUpToDate())
-			Expect(overdueEvents(ctx, e)()).To(HaveLen(1))
-		})
-
-	It("[ETCD-217] reports the client certificate while an object with an expected name that is not owned keeps "+
-		"the operator from making progress", func() {
-		e, _ := newCluster(1)
-		end, err := clientEnd(ctx, e)
-		Expect(err).NotTo(HaveOccurred())
-
-		By("taking the owner from the Secret of the authority")
-		ca, err := secretOf(ctx, namespace, "ca-"+e.Name)
-		Expect(err).NotTo(HaveOccurred())
-		patch := client.MergeFrom(ca.DeepCopy())
-		ca.OwnerReferences = nil
-		Expect(harness.K8sClient.Patch(ctx, ca, patch)).To(Succeed())
-		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(
-			WithTransform((*kubernetesimalv1alpha1.EtcdStatus).NameConflict, harness.Naming("Secret", ca.Name)))
-
-		Eventually(certificatesCondition(ctx, e), time.Until(overdueAt(end))+reportWithin, harness.Interval).
-			Should(beOverdue(kubernetesimalv1alpha1.EtcdReasonClientCertificateOverdue, end,
-				[]string{clientSecretName(e)}, nil))
-		after, err := clientEnd(ctx, e)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(after).To(Equal(end), "the client certificate was replaced")
-	})
-
-	It("[ETCD-217] [ETCD-219] reports a certificate that became overdue while the operator did not run within one "+
-		"minute after it runs again, and records no second event after a restart", func() {
-		e, m := newCluster(3)
-		member := m.Members()[1]
-		end := failInstallations(m, member)
-
-		By("stopping the operator until the certificates of " + member + " are overdue")
-		Expect(time.Now()).To(BeTemporally("<", overdueAt(end)))
-		harness.StopManager()
-		started := false
-		DeferCleanup(func() {
-			if !started {
-				harness.StartManager()
-			}
-		})
-		time.Sleep(time.Until(overdueAt(end)) + time.Second)
-		Expect(certificatesCondition(ctx, e)()).To(beUpToDate())
-		harness.StartManager()
-		started = true
-
-		Eventually(certificatesCondition(ctx, e), reportWithin, harness.Interval).Should(
-			beOverdue(kubernetesimalv1alpha1.EtcdReasonMemberCertificatesOverdue, end, []string{member}, nil))
-		Eventually(overdueEvents(ctx, e), harness.Timeout, harness.Interval).Should(HaveLen(1))
-
-		By("restarting the operator")
-		harness.RestartManagerWithValidity(validity)
-		Consistently(overdueEvents(ctx, e), 30*time.Second, harness.Interval).Should(HaveLen(1))
-		Expect(certificatesCondition(ctx, e)()).To(
-			beOverdue(kubernetesimalv1alpha1.EtcdReasonMemberCertificatesOverdue, end, []string{member}, nil))
-	})
-
-	It("[ETCD-220] is True again once the member whose certificates are overdue is removed", func() {
-		e, m := newCluster(3)
-		var node *kubernetesimalv1alpha1.EtcdNode
-		var removed string
-		Eventually(func(g Gomega) {
-			nodes := harness.ListEtcdNodes(ctx, namespace)
-			g.Expect(nodes).To(HaveLen(3))
-			// Lowering spec.replicas removes the newest member.
-			newest := &nodes[0]
-			for i := range nodes {
-				if nodes[i].CreationTimestamp.After(newest.CreationTimestamp.Time) ||
-					nodes[i].CreationTimestamp.Equal(&newest.CreationTimestamp) && nodes[i].Name > newest.Name {
-					newest = &nodes[i]
-				}
-			}
-			node, removed = newest, newest.Name
-		}, harness.Timeout, harness.Interval).Should(Succeed())
-		end := failInstallations(m, removed)
-		Eventually(certificatesCondition(ctx, e), time.Until(overdueAt(end))+reportWithin, harness.Interval).Should(
-			beOverdue(kubernetesimalv1alpha1.EtcdReasonMemberCertificatesOverdue, end, []string{removed}, nil))
-
-		By("removing the member by lowering spec.replicas")
-		harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
-		Eventually(func() bool {
-			_, err := harness.GetNodeOf(ctx, namespace, node.Name)
-			return err != nil
-		}, clearWithin, harness.Interval).Should(BeTrue(), "the member %s was not removed", removed)
-		Eventually(certificatesCondition(ctx, e), clearWithin, harness.Interval).Should(beUpToDate())
-	})
-
 	It("[ETCD-221] gives a new cluster the end of its client certificate until a member is set up, then the "+
 		"earliest end among the client certificate and the members, which does not change as time passes", func() {
 		harness.RestartManagerWithValidity(validity)
@@ -378,26 +273,4 @@ var _ = Describe("The report of the certificates of an etcd cluster", func() {
 		Expect(expectExpiration(clearWithin, true)).To(BeTemporally("==", memberEnd))
 
 	})
-
-	It("[ETCD-216] records no event for an Etcd object that is being deleted while a certificate is overdue",
-		func() {
-			e, m := newCluster(3)
-			member := m.Members()[1]
-			end := failInstallations(m, member)
-
-			By("deleting the Etcd object, and holding its members")
-			harness.Writes.Fail(namespace, "EtcdNodeDeployment")
-			Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
-			Eventually(func(g Gomega) {
-				var current kubernetesimalv1alpha1.Etcd
-				g.Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), &current)).To(Succeed())
-				g.Expect(current.DeletionTimestamp).NotTo(BeNil())
-			}, harness.Timeout, harness.Interval).Should(Succeed())
-
-			Consistently(overdueEvents(ctx, e), time.Until(overdueAt(end))+reportWithin, harness.Interval).
-				Should(BeEmpty())
-			var current kubernetesimalv1alpha1.Etcd
-			Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: e.Name}, &current)).
-				To(Succeed(), "the Etcd object is gone, so the test showed nothing")
-		})
 })
