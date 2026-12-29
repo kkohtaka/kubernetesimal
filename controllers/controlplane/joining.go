@@ -77,8 +77,9 @@ type clusterConfiguration struct {
 	Networking           networking `json:"networking"`
 }
 
-// networking is the networking of a ClusterConfiguration. A ControlPlane object of a build before spec.podCIDR
-// existed may have none, and then the document has no podSubnet.
+// networking is the networking of a ClusterConfiguration. The schema requires spec.network.podCIDR, but a
+// ControlPlane object that an earlier build created may have no spec.network, and then the document has no podSubnet
+// rather than an empty one.
 type networking struct {
 	ServiceSubnet string `json:"serviceSubnet"`
 	PodSubnet     string `json:"podSubnet,omitempty"`
