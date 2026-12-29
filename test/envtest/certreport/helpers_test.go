@@ -30,7 +30,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -267,9 +266,4 @@ func (s *conditionSampler) Stop() []metav1.ConditionStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.seen
-}
-
-// joinNames returns names as a string for a message of a test.
-func joinNames(names []string) string {
-	return strings.Join(names, ", ")
 }
