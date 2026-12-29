@@ -43,10 +43,14 @@ is the cluster whose API server keeps its objects in the etcd cluster.
 - **Restoring a cluster without data disks,** and a cluster of an etcd version below 3.6.0.
 - **Repairing a single member that lost its data** while the others have theirs. That is
   [#600](https://github.com/kkohtaka/kubernetesimal/issues/600), and it needs no backup.
-- **Encryption.** The operator does not encrypt a backup. The owner decided that the data is encrypted where it
-  is, in etcd, by the API server (encryption at rest), for all resources. That is a step of its own in M6, before
-  backups are implemented, and it is not specified here.
-  [What can be read in a backup](#what-can-be-read-in-a-backup) says what follows for a backup with and without it.
+- **Encryption of the snapshot.** The operator does not encrypt a snapshot. The owner decided that the data is
+  encrypted where it is, in etcd, by the API server (encryption at rest), for all resources. That is specified in
+  the [specification of control planes](../controlplane/spec.md) (CP-210 to CP-249). What the operator encrypts is
+  the recovery bundle, the copy of the keys that goes with every backup (BKP-097).
+  [What can be read in a backup](#what-can-be-read-in-a-backup) says what follows.
+- **Restoring without the management cluster.** A backup holds what is needed to read its data after the
+  management cluster is lost, for whoever has a recovery key. The operator does not carry out such a restore: see
+  [Known limitations](#known-limitations).
 - **Everything under [Known limitations](#known-limitations).**
 
 ## Background
@@ -56,6 +60,8 @@ builds on, with the options that were not taken: backups go to S3-compatible obj
 into the object of the same name only; a Job takes the snapshot; the writer of a backup does not encrypt it,
 because the data is to be encrypted in etcd by the API server; a backup holds the snapshot of etcd and nothing else;
 and a restore always raises the revision of etcd and stops the API servers while the data is replaced.
+[ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md) replaces one part of that: a backup also holds the
+recovery bundle, a copy of the keys of the encryption at rest that only the holder of a recovery key can read.
 
 The experiment of [#720](https://github.com/kkohtaka/kubernetesimal/issues/720) restored one cluster seven times by
 hand. What it showed, what it did not try, and which requirements rest on which, is in the
@@ -73,12 +79,15 @@ This table is a summary, not a requirement.
 | The authorities of the control plane, the service account key, and the kubeconfigs (`<name>-ca`, `<name>-proxy`, `<name>-sa`, `<name>-kubeconfig`, and the others of CP-010 to CP-017) | Secrets of the management cluster | No |
 | The SSH keys of the members and of the nodes | Secrets of the management cluster | No |
 | The credentials of the storage | A Secret of the user in the management cluster | No |
-| The keys with which the API server encrypts data in etcd, once encryption at rest exists | Secrets of the management cluster | No |
+| The keys with which the API server encrypts data in etcd | A Secret of the management cluster (`encryption-config-<name>`, CP-210) | Yes, in the recovery bundle, readable only with a recovery key of the user (BKP-097) |
+| The private recovery keys | With the user, and nowhere in a cluster | No |
 | What is on the disks of the nodes: images, logs, and the volumes of Pods | The nodes and their storage | No |
 
-A restore therefore needs the management cluster as it is: the objects and the Secrets of the rows that say
-"the management cluster" have to exist, unchanged. This specification gives a user nothing to keep outside the
-management cluster, and no way to use a backup without it.
+A restore by the operator therefore needs the management cluster as it is: the objects and the Secrets of the rows
+that say "the management cluster" have to exist, unchanged. What a user keeps outside the management cluster is
+the private recovery keys. With one of them and the storage, the data of a backup can be read without the
+management cluster, by hand: this specification gives no procedure of the operator for it
+([Known limitations](#known-limitations)).
 
 ### What can be read in a backup
 
@@ -96,12 +105,18 @@ snapshot as etcd gives it (BKP-022), so whoever can read the bucket reads what e
 - **Data that was written before the encryption was turned on is plain** in etcd, and in a backup, until it is
   written again. A snapshot is the database file of etcd, so a value that was replaced may still be in it for some
   time.
-- **The keys of the encryption at rest are Secrets of the management cluster, and are not in a backup.** A restore
-  needs every key that the data of the backup was written with. A rotation of the keys therefore has to keep an old
-  key for as long as a backup exists that needs it.
-- **What a user can see of this:** `status.snapshot.encryptionKeys` of a backup lists the keys of the API server
-  whose names appear in its snapshot (BKP-033). An empty list means that the backup is plain. No backup of an etcd
-  cluster with a control plane is taken before the control plane reports that its data is encrypted (BKP-094).
+- **The kinds of objects stay readable too,** and how many objects of each kind a namespace has, and how large
+  each is: all of it is in the keys of etcd or follows from them.
+- **The keys of the encryption at rest are in a Secret of the management cluster, and every backup has a copy of
+  them in its recovery bundle** (BKP-097). The bundle is encrypted to the recovery keys of the backup settings, so
+  whoever can read the bucket and has no private recovery key reads neither the keys nor the values. Whoever has a
+  private recovery key and can read the bucket reads everything.
+- **A restore needs every key that the data of the backup was written with.** Each backup records them when it
+  starts (BKP-096), and the control plane keeps a key for as long as a backup that is kept needs it (CP-233).
+- **What a user can see of this:** `status.requiredEncryptionKeys` of a backup names the keys that a restore of it
+  needs, and an empty list means that the backup is plain. `status.snapshot.encryptionKeys` lists the names that
+  appear in the file, which may be more (BKP-033). No backup of an etcd cluster with a control plane is taken
+  before the control plane reports that its data is encrypted (BKP-094).
 
 ### What a backup and a restore need from their environment
 
@@ -161,6 +176,8 @@ This table is a summary of the requirements, not a requirement.
 | The Secret with the credentials of the storage is missing | The backup waits: `Complete` is `False` with `CredentialsNotFound` (BKP-027) | Create the Secret. The backup goes on within one minute. |
 | The storage refuses or cannot be reached | The backup is `Failed` with `UploadFailed`, and its message has the error. The `Etcd` object has `BackedUp` `False` with `BackupFailed` and a `Warning` event (BKP-027, BKP-029, BKP-046) | Correct the settings or the storage. The next scheduled backup is taken ten minutes later. |
 | The data of the cluster is not encrypted yet, or an object cannot be encrypted | `BackedUp` of the `Etcd` object is `False` with `DataNotEncrypted`, the backup waits with the same reason, and a `Warning` event after ten minutes (BKP-046, BKP-094) | Read the condition `DataEncrypted` of the `ControlPlane` object, which names what is left, and remove the cause. |
+| A recovery key of the backup settings is not one that the bundle can be encrypted to | The backup waits: `Complete` is `False` with `RecoveryKeyInvalid`, and `BackedUp` of the `Etcd` object says the same (BKP-027, BKP-046) | Correct the key in the backup settings. The backup goes on within one minute. |
+| The management cluster, or the Secret with the keys of the encryption, is lost | Nothing in the cluster shows it | Decrypt the recovery bundle of a backup with a private recovery key (BKP-097). [Known limitations](#known-limitations) says what the operator does with it and what it does not. |
 | No backup was taken for too long | `BackedUp` of the `Etcd` object is `False` with `BackupOverdue` (BKP-046) | Read the conditions of the latest `EtcdBackup` objects and of the `Etcd` object. |
 | A restore is asked for that cannot work | The restore is `Failed` within one minute, with a reason of BKP-051. Nothing was changed | Read the reason, and create another `EtcdRestore` object. |
 | The backup cannot be fetched or unpacked | The restore is `Failed` with a reason of BKP-052. The cluster was not disturbed | As above. |
@@ -198,7 +215,7 @@ the operator runs and the API server of the management cluster accepts its write
   in the virtual machine of a member, and no etcd is restarted because of it.
 - **BKP-006**: A `Cluster` object may set `spec.etcd.backup`, with the fields, the defaults, and the rules of
   BKP-001 and BKP-002 and the rule of BKP-003 that `spec.etcd.dataDisk` and a `spec.etcd.version` of `3.6.0` or
-  higher are required with it. Its `Etcd` object has that value as `spec.backup`, or no `spec.backup` when the
+  higher are required with it, and the rule of BKP-095. Its `Etcd` object has that value as `spec.backup`, or no `spec.backup` when the
   `Cluster` object sets none: the field is one that the `Cluster` object sets, as CLUSTER-021, CLUSTER-030, and
   CLUSTER-040 say of the others.
 
@@ -217,7 +234,8 @@ the operator runs and the API server of the management cluster accepts its write
   the `metadata.uid` of the `EtcdBackup` object, owned by the `EtcdBackup` object, within one minute after all of
   this holds: the `Etcd` object exists and is not being deleted, has backup settings, and has the condition `Ready`
   with the status `True`; the cluster is not under restore; the Secret that `s3.credentialsSecretRef` names has the
-  keys `accessKeyID` and `secretAccessKey`; the data is encrypted as BKP-094 says; and no other backup of the same
+  keys `accessKeyID` and `secretAccessKey`; the data is encrypted as BKP-094 says; the keys that the backup needs
+  are recorded (BKP-096) and its recovery bundle is made (BKP-097); and no other backup of the same
   `Etcd` object that was created earlier has a Job and has not ended. While one of them does not hold, the backup waits, with the reason that BKP-027
   gives, for as long as it takes.
 - **BKP-021**: The Job takes a snapshot through the API of etcd, from one ready member that it reaches through the
@@ -227,12 +245,13 @@ the operator runs and the API server of the management cluster accepts its write
   `<prefix>/<namespace>/<name>/<backup>.snapshot`, where `<backup>` is the name of the `EtcdBackup` object and
   `<prefix>/` is left out when the backup settings have no prefix. The stored snapshot is the snapshot, byte for
   byte: the Job neither encrypts nor compresses nor changes it, and `etcdutl snapshot status` of the version of
-  `spec.version` accepts the object as it is read from the storage. The Job writes no other object to the storage,
-  and sends the snapshot nowhere else.
+  `spec.version` accepts the object as it is read from the storage. The Job writes no other object to the storage
+  than this one and the recovery bundle of BKP-097, and sends the snapshot nowhere else.
 - **BKP-023**: The Pod of the Job gets, as files, the `tls.crt` and `tls.key` of the Secret `api-client-<name>`,
   the `tls.crt` of the Secret `ca-<name>`, and the keys `accessKeyID`, `secretAccessKey`, and, where it has one,
-  `ca.crt` of the Secret of the credentials. It gets no other key of these Secrets, no other Secret, and no token of
-  a service account: neither the private key of an authority, nor an SSH key, nor a key of the API server. Its
+  `ca.crt` of the Secret of the credentials, and the encrypted recovery bundle (BKP-097). It gets no other key of
+  these Secrets, no other Secret, and no token of a service account: neither the private key of an authority, nor an
+  SSH key, nor a key of the API server in a form that it can read. Its
   container does not run as `root`, cannot gain privileges, has a root file system that it cannot write to, and has
   a memory limit of 256Mi. The operator creates no ServiceAccount, Role, or RoleBinding for it.
 - **BKP-024**: The memory that a backup needs does not grow with the database. The Job uploads the stored snapshot
@@ -263,20 +282,23 @@ the operator runs and the API server of the management cluster accepts its write
   | `Complete` | `False` | `EtcdNotReady` | The condition `Ready` of the `Etcd` object is not `True`. |
   | `Complete` | `False` | `CredentialsNotFound` | The Secret of the credentials does not exist, or lacks a key. The message names the Secret and the key. |
   | `Complete` | `False` | `DataNotEncrypted` | BKP-094. The message names the `ControlPlane` object and the reason of its condition `DataEncrypted`. |
+  | `Complete` | `False` | `EncryptionConfigurationInvalid` | The Secret `encryption-config-<name>` exists and the keys that the backup needs cannot be read from it (BKP-096). |
+  | `Complete` | `False` | `RecoveryKeyInvalid` | The recovery bundle cannot be encrypted to a recovery key of the backup settings (BKP-097). The message says which entry of the list it is, and holds no part of the bundle. |
   | `Complete` | `False` | `WaitingForAnotherBackup` | An earlier backup of the same `Etcd` object has not ended. The message names it. |
   | `Complete` | `False` | `Running` | The Job exists and has not ended. |
   | `Failed` | `True` | `EtcdDeleted` | The `Etcd` object began to be deleted, or was replaced by another object of its name, after the Job was created. |
   | `Failed` | `True` | `NameConflict` | A Job with the name of BKP-020 exists and is not owned by the `EtcdBackup` object. |
   | `Failed` | `True` | `SnapshotFailed` | etcd did not give a whole snapshot. |
   | `Failed` | `True` | `UploadFailed` | The storage refused a request of the upload, or did not answer. |
-  | `Failed` | `True` | `VerificationFailed` | A check of BKP-025 failed. |
+  | `Failed` | `True` | `VerificationFailed` | A check of BKP-025 failed, for the snapshot or for the recovery bundle. |
+  | `Failed` | `True` | `EncryptionKeysChanged` | The API server came to write with a key that the backup does not hold while the backup ran (BKP-096). |
   | `Failed` | `True` | `DeadlineExceeded` | The Job did not end within the time of BKP-028. |
   | `Failed` | `True` | `JobFailed` | The Job failed for another reason, such as a Pod that was killed for memory or that could not be started. |
   | `Failed` | `False` | `NotFailed` | None of the above. |
 
   The message of a failed backup holds the last error that the Job reported, in at most 1024 characters. No message,
-  no event, and no line of the log of the Job or of the operator holds the secret access key or a part of a
-  snapshot.
+  no event, and no line of the log of the Job or of the operator holds the secret access key, a part of a
+  snapshot, or a part of a recovery bundle or of a key of the API server.
 - **BKP-028**: The Job runs its program at most three times, and the operator ends it one hour after it was
   created. A run that fails is tried again, and a later run replaces what an earlier one wrote under the key. A
   backup is failed only when no run succeeded, and it is complete when one did.
@@ -299,14 +321,14 @@ the operator runs and the API server of the management cluster accepts its write
   without such a marker, as the snapshot of a cluster without encryption at rest or of an `Etcd` object without a
   control plane is. The Job finds the entries while it sends the snapshot, without more memory than BKP-024 allows.
 
-  Note: the list names every key that a restore of the backup needs, and it may name more. The experiment of
-  issue #778 found the markers by such a scan, and found that the scan also reads old revisions and pages that etcd
-  has freed: a snapshot in which every value was written with a second key still held 20,919 markers of the first.
-  A name can also appear because a user stored that text in an object. Naming too much is safe: the control plane
-  keeps a key for as long as a kept backup names it (CP-233 of the
-  [specification of control planes](../controlplane/spec.md)), so a key is kept longer than needed and never
-  shorter. The list does not say that everything in the backup is encrypted. BKP-094 is what keeps plain values of
-  a control plane out of a backup.
+  Note: the list is for a person to read, and nothing is decided by it. It may name more than a restore of the
+  backup needs. The experiment of issue #778 found the markers by such a scan, and found that the scan also reads
+  old revisions and pages that etcd has freed: a snapshot in which every value was written with a second key still
+  held 20,919 markers of the first. A name can also appear because a user stored that text in an object. The
+  operator does not defragment the members, so a key that was rotated away would be named by every later backup
+  for a long time. Which keys a backup needs, and so which keys are kept and what a restore checks, is what
+  BKP-096 records. The list does not say that everything in the backup is encrypted. BKP-094 is what keeps plain
+  values of a control plane out of a backup.
 - **BKP-094**: While a `ControlPlane` object has the etcd cluster of the `Etcd` object (CP-023) and its condition
   `DataEncrypted` is not `True`, the operator creates no Job for a backup of that `Etcd` object, and the backup
   waits (BKP-020, BKP-027), for as long as it takes, also while an object of the workload cluster cannot be
@@ -317,6 +339,44 @@ the operator runs and the API server of the management cluster accepts its write
   API server serves in plain form, and a restore never needs the configuration of the control plane to serve plain
   data. An `Etcd` object that no `ControlPlane` object names is backed up as it is, and its backups are plain.
 
+- **BKP-095**: Backup settings name the recovery keys of the user. Creating or updating an `Etcd` object is
+  rejected when `spec.backup` is set and `spec.backup.recoveryKeys` is missing, has no entry or more than eight, has
+  the same entry twice, or has an entry that does not begin with `age1pq1`, holds a character other than
+  lower-case letters and digits, or is longer than 4,096 characters. The error names the field. This also applies
+  while the operator is not running. An entry is a post-quantum recipient of
+  [age](https://age-encryption.org/v1): the public half of a key pair that the user makes, with `age-keygen` for
+  instance, and whose private half the operator never sees. A recipient of another kind is not accepted. The list
+  can be changed at any time (BKP-005). A change applies to the backups whose Job is created after it, and changes
+  no backup that exists. An `Etcd` object without backup settings needs no recovery key, and its data is encrypted
+  all the same.
+- **BKP-096**: Before the operator creates the Job of a backup, `status.requiredEncryptionKeys` of the
+  `EtcdBackup` object names every key that a restore of the backup needs: the names of the keys of the Secret
+  `encryption-config-<name>` of the `Etcd` object (CP-210) that are not retired (CP-233), as the Secret is then, in
+  byte order. The list is empty, and not absent, when that Secret does not exist, as for an `Etcd` object that
+  never had a control plane. It does not change once the Job is created. While the Secret exists and is not owned by
+  the `Etcd` object, or the names cannot be read from it, the backup waits with the reason
+  `EncryptionConfigurationInvalid`. A backup whose Job has succeeded is complete only when the write key of the
+  Secret at that moment is a key of the list, or the Secret still does not exist. Otherwise it is failed with the
+  reason `EncryptionKeysChanged`. So every value of a complete backup that the API server served when the snapshot
+  was taken was written with a key of the list, and a backup with an empty list is plain.
+- **BKP-097**: Every complete backup has a **recovery bundle** in the storage, next to its snapshot, as one object
+  with the key `<prefix>/<namespace>/<name>/<backup>.recovery.age`. Its contents, once decrypted, are a JSON document
+  of the kind `List` (`apiVersion: v1`) whose items are Secrets as `kubectl create -f` accepts them: each with its
+  name, its namespace, its `type`, its `data`, and the annotation
+  `kubernetesimal.kkohtaka.org/recovery-bundle-version: "1"`, and with no UID, no resource version, and no owner
+  reference. In this version of the bundle the items are the Secret `encryption-config-<name>` as it was when
+  BKP-096 read it, with every key that it held, retired or not, and with the annotation that names the retired
+  ones, or no item when that Secret does not exist. The operator encrypts the document in the age format, version
+  1, in its binary form, to every recovery key that the backup settings have then, so that each of the private
+  recovery keys alone decrypts it. It does so before it creates the Job, and gives the Job only the result, as the
+  key `bundle.age` of a Secret named `backup-<uid>-recovery` that the `EtcdBackup` object owns. The document in
+  plain form is in no object, no file, no event, and no line of a log. The Job writes the bundle to the storage
+  before it takes the snapshot, and checks it as BKP-025 checks the snapshot. When the backup is complete,
+  `status.recoveryBundle` has the `key` of the stored bundle, its `size`, its `sha256`, its `version` (`1`), and
+  `recipients`: for each recovery key that it was encrypted to, the first 16 hexadecimal digits of the SHA-256 of
+  the entry of the backup settings. While a recovery key is not one that the bundle can be encrypted to, the
+  backup waits with the reason `RecoveryKeyInvalid`. A restore by the operator does not read the bundle (BKP-051).
+
 ### The schedule, and how many backups are kept
 
 - **BKP-040**: While the backup settings have an `interval`, the operator creates a scheduled backup, named
@@ -325,6 +385,11 @@ the operator runs and the API server of the management cluster accepts its write
   is not under restore; no scheduled backup of the `Etcd` object exists that has not ended; and either the `Etcd`
   object has no scheduled backup, or the interval has passed since the newest one was created. So a cluster whose
   backup settings are new gets its first backup at once, and not one interval later.
+- **BKP-098**: A key that the control plane is about to write with is backed up first. While the backup settings
+  have an `interval`, and the Secret `encryption-config-<name>` holds a key that was created later than its write
+  key and that no complete backup of the `Etcd` object names in `status.requiredEncryptionKeys`, the operator
+  creates the next scheduled backup within one minute after the other conditions of BKP-040 hold, without waiting
+  for the interval, and after a failed one as BKP-041 says. The rotation of the key waits for that backup (CP-248).
 - **BKP-041**: When the newest scheduled backup is failed, the operator creates the next one ten minutes after that
   one ended, or when the interval has passed since it was created, whichever comes first.
 - **BKP-042**: Times that were missed are not made up for. When the operator did not run, the cluster was not
@@ -336,17 +401,17 @@ the operator runs and the API server of the management cluster accepts its write
   no manual backup, and it deletes no backup because the `interval` or the backup settings were removed.
 - **BKP-044**: When an `EtcdBackup` object is deleted, by the operator as BKP-043 says or by anyone else, while its
   `Etcd` object exists with the `metadata.uid` of `status.etcdUID`, is not being deleted, and has backup settings,
-  the operator first ends its Job, and removes from the storage that `status.storage` names the object with the key
-  of BKP-022, with the credentials that the backup settings name now. The `EtcdBackup` object is gone only after the
-  storage has confirmed that the object is not there. While the storage cannot be reached or refuses, the
+  the operator first ends its Job, and removes from the storage that `status.storage` names the objects with the
+  keys of BKP-022 and BKP-097, with the credentials that the backup settings name now. The `EtcdBackup` object is
+  gone only after the storage has confirmed that neither object is there. While the storage cannot be reached or refuses, the
   `EtcdBackup` object stays, the operator tries again at most five minutes after each attempt, and records an event
   of the type `Warning` with the reason `SnapshotNotRemoved` for the `EtcdBackup` object.
 - **BKP-045**: In every other case the operator removes nothing from the storage. When an `Etcd` object or its
   `Cluster` object is deleted, the scheduled backups go with the `Etcd` object, a manual backup stays as an object,
   and every stored snapshot stays in the storage. When an `EtcdBackup` object is deleted while its `Etcd` object is
   gone, is being deleted, is another object of the same name, or has no backup settings, the `EtcdBackup` object is
-  gone without a request to the storage. The operator never removes an object from the storage whose key is not the
-  key of BKP-022 of an `EtcdBackup` object that is being deleted.
+  gone without a request to the storage. The operator never removes an object from the storage whose key is not a
+  key of BKP-022 or BKP-097 of an `EtcdBackup` object that is being deleted.
 - **BKP-046**: While an `Etcd` object has backup settings, it has the condition `BackedUp`, with the `status` and
   the `reason` of the first case of this table, from the top, that applies. The backups that count are those whose
   `status.etcdUID` is the `metadata.uid` of the `Etcd` object. `status.lastBackup` has the `name` and the
@@ -357,6 +422,7 @@ the operator runs and the API server of the management cluster accepts its write
   | Status | Reason | Case |
   |---|---|---|
   | `False` | `DataNotEncrypted` | A backup of the `Etcd` object that has not ended waits as BKP-094 says. The message names the `ControlPlane` object and the reason of its condition `DataEncrypted`, and says that no backup is taken until that condition is `True`. |
+  | `False` | `RecoveryKeyInvalid` | A backup of the `Etcd` object that has not ended waits with this reason or with `EncryptionConfigurationInvalid` (BKP-096, BKP-097). The message is that of the backup. |
   | `False` | `NoBackup` | No complete backup exists. |
   | `False` | `BackupFailed` | The backup that ended last is failed. The message names it and its reason. |
   | `False` | `BackupOverdue` | The backup settings have an `interval`, and the snapshot of no complete backup was started within the last two intervals. The message says when the last one was. |
@@ -382,7 +448,7 @@ the operator runs and the API server of the management cluster accepts its write
   | `BackupSettingsMissing` | The `Etcd` object has no backup settings, or the Secret of the credentials does not exist or lacks a key. |
   | `NeverReady` | `status.initialization.becameReady` of the `Etcd` object is not `true`. |
   | `VersionMismatch` | The minor version of `status.snapshot.etcdVersion` of the backup is not the minor version of `spec.version`. |
-  | `EncryptionKeyMissing` | `status.snapshot.encryptionKeys` of the backup has an entry, and the Secret `encryption-config-<name>` of the `Etcd` object (CP-210) does not exist, is not owned by the `Etcd` object, or holds no key for an entry: an entry `secretbox:<key>` needs the key of that name (CP-211), and an entry of another provider is never met. This holds whether or not a `ControlPlane` object names the `Etcd` object. The same reason when the list of the backup is empty, a `ControlPlane` object has the etcd cluster (CP-023), and its encryption configuration does not serve plain data. The message names the entries that are not met. |
+  | `EncryptionKeyMissing` | `status.requiredEncryptionKeys` of the backup names a key, and the Secret `encryption-config-<name>` of the `Etcd` object (CP-210) does not exist, is not owned by the `Etcd` object, or holds no key of that name (CP-211). This holds whether or not a `ControlPlane` object names the `Etcd` object. The same reason when the list of the backup is empty, a `ControlPlane` object has the etcd cluster (CP-023), and its encryption configuration does not serve plain data. The message names the keys that are missing. The operator does not take a key from the recovery bundle: a user who has lost the Secret brings it back from the bundle first (BKP-097, CP-238). |
   | `MembersChanging` | The cluster does not have exactly `spec.replicas` members that are all built from the current specification, which sets `spec.dataDisk`, as while members are added, removed, or replaced. A member whose PersistentVolumeClaim, virtual machine, or data is gone is still a member, and is not this case (BKP-093). |
 
 - **BKP-052**: A restore that passed BKP-051 prepares. It reads the stored snapshot from the storage that
@@ -636,6 +702,7 @@ An optional object, of one type for both kinds.
 | `s3.credentialsSecretRef.name` | string | Required. A Secret of the namespace with the keys `accessKeyID` and `secretAccessKey`, and optionally `ca.crt`, the authorities that the endpoint is verified with. The user creates it. |
 | `interval` | string | Optional. A duration from `5m` to `720h`. Without it, no scheduled backup is taken (BKP-002). |
 | `keep` | integer | Default 7, from 1 to 100 (BKP-002). |
+| `recoveryKeys` | list of strings, a set | Required. One to eight post-quantum recipients of age, each `age1pq1...` of at most 4,096 characters (BKP-095). |
 
 All validation is in the schema, as markers and CEL rules, including the three rules of BKP-003 at the root of the
 `Etcd` kind and their counterparts of the `Cluster` kind. Adding the field is a compatible change. The field is not
@@ -662,6 +729,8 @@ spec:
           name: backup-credentials
       interval: 6h
       keep: 7
+      recoveryKeys:
+        - age1pq1...  # about 2,000 characters, the output of `age-keygen -y`
   # the other fields of a Cluster object, as before
 ```
 
@@ -686,7 +755,11 @@ A new kind in the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, n
 | `status.jobRef.name` | string | The operator | BKP-026. |
 | `status.snapshot.key`, `.sha256`, `.etcdVersion` | strings | The operator | BKP-026. |
 | `status.snapshot.size`, `.revision` | integers of 64 bits | The operator | BKP-026. |
-| `status.snapshot.encryptionKeys` | list of strings, a set | The operator | BKP-033. |
+| `status.snapshot.encryptionKeys` | list of strings, a set | The operator | BKP-033. For display. |
+| `status.requiredEncryptionKeys` | list of strings, a set | The operator | BKP-096. Present, and possibly empty, from before the Job is created. |
+| `status.recoveryBundle.key`, `.sha256` | strings | The operator | BKP-097. |
+| `status.recoveryBundle.size`, `.version` | integers of 64 and 32 bits | The operator | BKP-097. |
+| `status.recoveryBundle.recipients` | list of strings | The operator | BKP-097. Fingerprints, not the recovery keys. |
 | `status.startTime`, `status.completionTime` | times | The operator | BKP-026. |
 | `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Complete` and `Failed` (BKP-027). |
 
@@ -758,8 +831,9 @@ The operator gets these new permissions, in its ClusterRole:
 | `kubernetesimal.kkohtaka.org` | `etcdbackups/status`, `etcdrestores/status` | `get`, `patch`, `update` | The status. |
 | `kubernetesimal.kkohtaka.org` | `etcdbackups/finalizers`, `etcdrestores/finalizers` | `update` | Owner references that block deletion. |
 
-It already has what else it needs: it reads Secrets, and so the Secret of the credentials; it updates Deployments,
-and so stops and starts the API servers; and it records events.
+It already has what else it needs: it reads Secrets, and so the Secret of the credentials and the keys of the
+encryption at rest; it creates and deletes Secrets, and so the one with the encrypted recovery bundle (BKP-097); it
+updates Deployments, and so stops and starts the API servers; and it records events.
 
 The Pod of a Job gets no permission in the Kubernetes API: it has no token of a service account, and the operator
 creates no ServiceAccount, Role, or RoleBinding (BKP-023).
@@ -774,6 +848,10 @@ What the kinds mean for the permissions of users:
   connect to an endpoint that they choose, with the keys `accessKeyID` and `secretAccessKey` of a Secret of that
   namespace that they name, and can make the operator connect to that endpoint for a restore and for removing a
   backup.
+- Whoever may set the recovery keys of an `Etcd` or a `Cluster` object, which is whoever may change its backup
+  settings, can read the keys of the encryption at rest of that cluster from the next backup on, with the private
+  half of a key that they add, as far as they can also read the bucket or the Secret `backup-<uid>-recovery`. The
+  permission to change backup settings is therefore a permission to read every Secret of the workload cluster.
 - Whoever may create an `EtcdBackup` object can have a snapshot taken, at most one at a time for each `Etcd` object.
   Whoever may delete one removes its stored snapshot.
 - Whoever may create an `EtcdRestore` object in a namespace can put a cluster of that namespace back to the state
@@ -801,21 +879,37 @@ These are true of this specification, are not requirements, and nobody should re
   to keep that way open for a later version keeps the manifests of the cluster and copies of the Secrets of the
   [table above](#what-a-backup-holds-and-what-it-does-not) somewhere safe; nothing in this specification makes such
   a copy or uses one.
-- **A backup is not encrypted by the operator.** What protects it is the encryption at rest of the API server. For
-  an `Etcd` object without a control plane, for a cluster whose data was written before the encryption was turned
-  on and not yet written again, and for the names and the namespaces of all objects, whoever can read the bucket
-  reads the data. The bucket and its credentials have to be guarded accordingly. See
+- **A snapshot is not encrypted by the operator.** What protects it is the encryption at rest of the API server.
+  For an `Etcd` object without a control plane, and for the kinds, the namespaces, and the names of all objects,
+  whoever can read the bucket reads the data. The bucket and its credentials have to be guarded accordingly. See
   [What can be read in a backup](#what-can-be-read-in-a-backup).
-- **A restore needs the keys of the encryption at rest that the backup was written with.** They are in a Secret of
-  the management cluster and are not in a backup. A restore is refused before it changes anything when a key that
-  the backup names is not there (`EncryptionKeyMissing`, BKP-051), because the API servers stay ready while every
-  request fails when a key is missing. The check compares names. A name holds a part of the SHA-256 of its key
-  (CP-211), so it is a check of the keys as far as the Secret is one that the operator wrote or took over. When the
-  Secret is lost, every backup is lost with it. The Secret belongs to the `Etcd` object: it stays when a
-  `ControlPlane` object is deleted, so the backups stay usable for a control plane that is created again, and it
-  goes with the `Etcd` object, after which the snapshots that stay in the storage (BKP-045) can be read by nobody.
-  See the known limitations of the
-  [specification of control planes](../controlplane/spec.md#known-limitations).
+- **A restore needs the keys of the encryption at rest that the backup was written with.** A restore by the
+  operator takes them from the Secret of the management cluster, and is refused before it changes anything when a
+  key that the backup needs is not there (`EncryptionKeyMissing`, BKP-051), because the API servers stay ready while
+  every request fails when a key is missing. The check compares names. A name holds a part of the SHA-256 of its
+  key (CP-211), so it is a check of the keys as far as the Secret is one that the operator wrote or took over. The
+  Secret belongs to the `Etcd` object: it stays when a `ControlPlane` object is deleted, and it goes with the `Etcd`
+  object. When it is lost, the recovery bundle of a backup brings it back, for whoever has a private recovery key:
+  `age --decrypt -i <identity file> <bundle> | kubectl create -f -`, after which the control plane takes the Secret
+  over (CP-238).
+- **Whoever loses every private recovery key cannot read a backup once the management cluster is lost.** The
+  operator never has a private recovery key and cannot bring one back. The bundle of a backup is encrypted to the
+  recovery keys that the settings had when it was taken: adding a recovery key does not open the backups that
+  exist, and removing one does not close them. A recovery key that has leaked stays able to open every bundle that
+  was encrypted to it, for as long as that bundle is in the storage.
+- **Without the management cluster, the operator restores nothing.** The bundle and the snapshot are enough to
+  read the data by hand: `etcdutl snapshot restore`, and an API server that is started with the encryption
+  configuration of the bundle. They are not enough to bring a cluster back as it was: the authorities, the service
+  account key, and the SSH keys are not in the bundle of this version (see the first item of this list). Restoring
+  a management cluster that the operator runs on itself as a whole, and starting such a cluster again after all its
+  machines have stopped, need more than this, and are the subject of M8
+  ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)). The bundle is a list of Secrets with a version
+  so that those Secrets can join it then.
+- **The recovery keys are checked by their form only** (BKP-095) and by whether the bundle can be encrypted to them.
+  Nothing checks that the user has the private half. A user finds that out by decrypting the bundle of a backup,
+  which is worth doing once.
+- **Only post-quantum recipients of age are accepted.** A key on a hardware token, an SSH key, and a recipient of
+  the earlier kind (`age1...` without `pq`) cannot be a recovery key.
 - **A backup can hold plain copies of data that is encrypted in etcd,** and values of a key that was rotated away,
   in pages of the database file that etcd has freed. The operator does not defragment the members. The
   specification of control planes says until when.
@@ -899,6 +993,10 @@ be met as written. The [plan](plan.md#not-verified) lists what rests on what; in
 - **Encryption at rest.** The experiment of issue #778 found the markers that BKP-033 reads by a scan of a
   snapshot file, and restored a snapshot from before the encryption and one whose key was gone, by hand, with one
   member and no node. The check of BKP-051 and the wait of BKP-094 were not tried.
+- **The recovery bundle.** Nothing of BKP-095 to BKP-098 was tried: neither encrypting to a post-quantum recipient
+  with the library `filippo.io/age`, nor decrypting a bundle with the `age` program, nor bringing a Secret back
+  from it. What the requirements say of age is from its documentation
+  ([plan](plan.md#the-revision-of-issue-794)).
 - **The restore by the operator, and bringing the snapshot into the member** were not tried at all.
 
 ## Differences from the current behavior
@@ -909,12 +1007,16 @@ the order in which issues #748, #749, and #750 implement them, and the
 
 ## Open questions
 
-One, from the revision of issue #794, asked of the owner on 2026-12-29: **is a backup taken while a value of the
-cluster cannot be encrypted?** (a) No (BKP-094, as written): the backup waits, and `BackedUp` says why. (b) Yes: the
-backup is marked as one that holds plain data, and a restore of it puts `identity` back into the encryption
-configuration. Recommended: (a). The
-[specification of control planes](../controlplane/spec.md#open-questions) has it as its question 4, with what
-changes with (b).
+One, from the revision of issue #794, asked of the owner on 2026-12-30: **are only post-quantum recipients of age
+accepted as recovery keys?** (a) Yes (BKP-095, as written). The documentation of age says that later versions will
+refuse to encrypt to the earlier kind of key, and a backup is kept for a long time. (b) Also the earlier kind
+(`age1...`, 62 characters), which the tools of the last years make, and which keys on hardware tokens need.
+Recommended: (a), because a bundle that is recorded today can be decrypted later by whoever breaks X25519, and
+because allowing more later is compatible while taking it back is not.
+
+The owner answered on 2026-12-30 what the first drafts of the revision had asked: the keys are in a Secret of the
+management cluster and a wrapped copy is in every backup, a recovery key is required for backups, the key is
+rotated every 90 days by default, and no backup is taken while a value cannot be encrypted (BKP-094).
 
 The owner answered the four questions of the first draft on 2026-12-29, and the [plan](plan.md#decisions) records
 the answers with the options that were not taken, and the decisions that were taken while drafting, so that they can

@@ -212,7 +212,7 @@ runs and the API server of the management cluster accepts its writes.
   | `ControlPlane` | `spec.network.serviceCIDR` | `spec.network.serviceCIDR` |
   | `ControlPlane` | `spec.network.podCIDR` | `spec.network.podCIDR` |
   | `ControlPlane` | `spec.network.plugin`, the network plugin field | `spec.network.plugin` (CLUSTER-112) |
-  | `ControlPlane` | `spec.encryption.keyGeneration` | `spec.controlPlane.encryption.keyGeneration`, or absent (CLUSTER-140) |
+  | `ControlPlane` | `spec.encryption` | `spec.controlPlane.encryption`, or absent (CLUSTER-140) |
   | `NodePool` | `spec.controlPlaneRef.name` | `<cluster>` |
   | `NodePool` | `spec.replicas` | `replicas` of the entry |
   | `NodePool` | `spec.bootImage` | `bootImage` of the entry |
@@ -450,7 +450,7 @@ accepts it, and the `Etcd` kind rejects the update of the `Etcd` object, because
 
 ### The encryption of the data in etcd
 
-The API server of every control plane encrypts what it stores in the etcd cluster, as CP-210 to CP-246 of the
+The API server of every control plane encrypts what it stores in the etcd cluster, as CP-210 to CP-249 of the
 [specification of control planes](../controlplane/spec.md) say, also for the `ControlPlane` object of a cluster. A
 `Cluster` object turns nothing of it on or off. The keys are in the Secret `encryption-config-<cluster>`, which
 belongs to the `Etcd` object (CP-210): when a `Cluster` object is deleted, the Secret goes by its owner reference
@@ -458,11 +458,14 @@ once the `Etcd` object is gone, which can be a moment after the `Cluster` object
 of issue #790.
 
 - **CLUSTER-140**: Creating or updating a `Cluster` object is rejected when
-  `spec.controlPlane.encryption.keyGeneration` is less than one. Updating one is rejected when it lowers the field,
-  or removes it once it is set, as CP-230 says of the field of a `ControlPlane` object. The error names the field.
-  This also applies while the operator is not running (CLUSTER-012). A user asks for a rotation of the encryption
-  key of a cluster by raising the field (CP-231), and the `ControlPlane` object gets the value as CLUSTER-021 and
-  CLUSTER-030 say.
+  `spec.controlPlane.encryption.rotationInterval` or `spec.controlPlane.encryption.rotateKeysOlderThan` is a value
+  that CP-230 rejects for the field of a `ControlPlane` object. The error names the field. This also applies while
+  the operator is not running (CLUSTER-012). Both fields are optional and can be changed and removed, and a
+  `Cluster` object without the first gets the default of CP-230 when `spec.controlPlane.encryption` is set. The
+  `ControlPlane` object gets the values as CLUSTER-021 and CLUSTER-030 say: a user sets how often the encryption
+  key of a cluster is rotated, and asks for a rotation at once, in the `Cluster` object (CP-231). The recovery keys
+  of the backups are part of `spec.etcd.backup`, which BKP-006 of the
+  [specification of backups](../backup/spec.md) passes on to the `Etcd` object with the rule of BKP-095.
 - **CLUSTER-141**: A `Cluster` object has the condition `DataEncrypted`, which says what the condition
   `DataEncrypted` of its `ControlPlane` object says (CP-240). While that condition is current, the condition of the
   `Cluster` object has its `status` and its `reason`, and a message as CLUSTER-073 says. Otherwise it is `False`:
@@ -501,7 +504,8 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `spec.etcd.dataDisk` | object | The user | Optional. The `DataDisk` type of `Etcd` (CLUSTER-007). |
 | `spec.etcd.loginPasswordSecretKeySelector` | object | The user | Optional. A key of a Secret in the namespace, as for `Etcd` (ETCD-023). |
 | `spec.controlPlane.replicas` | integer | The user | Default 1, minimum 1. `spec.controlPlane` may be omitted (CLUSTER-005). |
-| `spec.controlPlane.encryption.keyGeneration` | integer (64 bits) | The user | **Added by the revision of issue #794.** Optional, no default. Minimum 1. Cannot be lowered, and cannot be removed once set (CLUSTER-140). |
+| `spec.controlPlane.encryption.rotationInterval` | duration | The user | **Added by the revision of issue #794.** Optional. Default `2160h`, from `168h` to `8760h` (CLUSTER-140). |
+| `spec.controlPlane.encryption.rotateKeysOlderThan` | time | The user | **Added by the revision of issue #794.** Optional, no default (CLUSTER-140). |
 | `spec.nodePools` | list, a map keyed by `name` | The user | Optional. At most 32 entries (CLUSTER-008). |
 | `spec.nodePools[].name` | string | The user | Required. A DNS label, and `<cluster>-<name>` has at most 40 characters (CLUSTER-009). |
 | `spec.nodePools[].replicas` | integer | The user | Default 1, minimum 0 (CLUSTER-010). |
@@ -735,7 +739,8 @@ CLUSTER-030, CLUSTER-040, and CLUSTER-073 were added on 2026-12-29 for
 them. The envtests bring about a rejection with the rule of ETCD-201, the example of the issue, with a
 ValidatingAdmissionPolicy of the test, and with answers of the harness.
 
-CLUSTER-140, CLUSTER-141, and the row of CLUSTER-021 for `spec.encryption.keyGeneration` were added on 2026-12-29
+CLUSTER-140, CLUSTER-141, and the row of CLUSTER-021 for `spec.encryption` were added on 2026-12-29, and
+CLUSTER-140 was rewritten on 2026-12-30 for the rotation on a schedule, before anything of it was implemented,
 for issue #794, with the revision of the specification of control planes that has the API server encrypt the data
 in etcd ([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). Nothing of them exists in the code.
 

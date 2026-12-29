@@ -685,14 +685,15 @@ ADR 0016 do not fit this draft as they are written. None of them holds up the im
 ## The revision of issue #794
 
 The specification of control planes has the API server encrypt the data in etcd
-([its plan](../controlplane/plan.md#the-revision-of-issue-794), decisions 126 and 134 there). Two things reach the
+([its plan](../controlplane/plan.md#the-revision-of-issue-794), decisions 134, 143, and 148 there). Two things reach the
 `Cluster` kind, and both were decided while drafting, for the owner to look at:
 
-- **The field passes through** (CLUSTER-140). A rotation is asked for with a number that can only grow, so that
-  the `Cluster` object can set it like every other field of a child: an annotation of the `ControlPlane` object
+- **The fields pass through** (CLUSTER-140). The interval of the rotation and the time that asks for a rotation
+  at once are fields of the `spec`, so that the `Cluster` object can set them like every other field of a child: an annotation of the `ControlPlane` object
   would be put back by CLUSTER-040 or be outside the `Cluster` object. `ClusterControlPlane` gets
   `Encryption *ControlPlaneEncryption`, the type of the `ControlPlane` kind, with the same CEL rules, and the
-  function that builds the `ControlPlane` object copies it.
+  function that builds the `ControlPlane` object copies it. The recovery keys of the backups need nothing here:
+  they are a field of the backup settings, which the `Cluster` kind shares with the `Etcd` kind (BKP-006).
 - **The condition is copied, and `Ready` does not wait for it** (CLUSTER-141). An upgrade of the operator has to
   settle within ten minutes (UPG-026), and the rewrite of the data of a larger cluster takes longer. A user of a
   `Cluster` object reads one condition there instead of looking for the child. It is a fourth condition type; the
