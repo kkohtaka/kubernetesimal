@@ -48,9 +48,10 @@ import (
 //   - A server-side apply of the fields of CLUSTER-021 and nothing else, forcing ownership. Every other field of the
 //     child, such as spec.controlPlaneEndpoint of a ControlPlane object, its metadata, and its status, stays as it is
 //     (CLUSTER-041).
-//   - One JSON merge patch, when the spec of a child has a field that the table does not give it, at any depth: a
-//     field that CLUSTER-021 says is absent, such as spec.dataDisk of an Etcd object, or another member of a union,
-//     such as spec.bootImage.persistentVolumeClaim where the table gives spec.bootImage.containerDisk. Server-side
+//   - One JSON merge patch, when the spec of a child has a field that the table does not give it, at any depth of its
+//     nested objects: a field that CLUSTER-021 says is absent, such as spec.dataDisk of an Etcd object, or another
+//     member of a union, such as spec.bootImage.persistentVolumeClaim where the table gives
+//     spec.bootImage.containerDisk. Server-side
 //     apply does not remove a field that another manager owns, such as one that a user set or that the Create of the
 //     child set. The patch sets the other fields of CLUSTER-021 in the same request, because a child needs exactly one
 //     member of a union, and an Etcd object exactly one of spec.bootImage and spec.imagePersistentVolumeClaimRef.
@@ -108,7 +109,8 @@ func withSpecOf(existing, desired client.Object) client.Object {
 	panic(fmt.Sprintf("not a child of a Cluster object: %T", existing))
 }
 
-// hasExtraField says whether have, a spec as JSON, has a field at any depth that want does not have.
+// hasExtraField says whether have, a spec as JSON, has a field at any depth of its nested objects that want does not
+// have. It does not look into lists, because the specs of the children of a Cluster object have none.
 func hasExtraField(have, want map[string]any) bool {
 	for key, value := range have {
 		wanted, ok := want[key]
