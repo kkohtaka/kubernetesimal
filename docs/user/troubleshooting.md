@@ -532,15 +532,23 @@ wk -n kube-system describe pods -l k8s-app=konnectivity-agent
 
 When an agent waits for its image, see [An image cannot be pulled](#an-image-cannot-be-pulled).
 
-### A webhook fails just after its Service is created
+### A webhook or an aggregated API server cannot be reached through its Service
 
-**What you see.** A call to a new webhook or a new aggregated API server of the workload cluster fails for a moment
-after its Service was created, sometimes after a first call got through.
+**What you see.** A call to a webhook of the workload cluster fails with `unsupported service type "ExternalName"` or
+with `no endpoints available for service`, and a webhook with the `failurePolicy` `Fail` rejects what it matches. Or
+an APIService has the condition `Available` `False`, and requests to its API are answered with the status 503.
 
-**Why.** Each node writes the rules for a new Service at its own time, and the API server reaches a Service through a
-node that can differ from call to call. The rules are usually there within a second.
+**Why.** The API server calls a webhook or an aggregated API server at the address of a ready endpoint of its
+Service, not at the address of the Service. A Service of the type `ExternalName` has no such endpoint, and neither
+has a Service while none of its Pods is ready.
 
-**What to do.** Try again. Tools that install webhooks usually do.
+**What to do.** For a Service of the type `ExternalName`, use a Service of the type `ClusterIP` without a selector
+instead, with an EndpointSlice that names the address. Otherwise, check that the Service has a ready endpoint, and
+look at its Pods:
+
+```sh
+wk -n <namespace> get endpointslices -l kubernetes.io/service-name=<service> -o wide
+```
 
 ### A node gets no Pod range: `CIDRNotAvailable`
 
