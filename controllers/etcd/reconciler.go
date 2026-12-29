@@ -67,6 +67,9 @@ type Reconciler struct {
 	// nameConflicts holds, for each Etcd object, the conflict that the last event was recorded for.
 	nameConflicts lastreport.Record
 
+	// bootImageMissing holds, for each Etcd object without a boot image, when its last event was recorded (ETCD-214).
+	bootImageMissing bootImageMissingRecord
+
 	// KeySize is the size in bits of the RSA private keys of the certificates and of the SSH key pair that the
 	// reconciler creates. Zero means 4096. The tests use a smaller size, which takes far less time to create.
 	KeySize int
@@ -136,6 +139,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.Get(ctx, req.NamespacedName, &e); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.nameConflicts.Forget(req.NamespacedName)
+			r.bootImageMissing.forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -143,16 +147,33 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	status, dueAt, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), e.Status.DeepCopy())
 	r.recordNameConflict(&e, status)
+	bootImageMissingDelay := r.recordBootImageMissing(&e)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff (ETCD-110).
 	err = errors.WithStatusError(err, r.updateStatus(ctx, &e, status))
 	if err != nil {
 		return errors.Result(ctx, err, waitDelay)
 	}
+	var result ctrl.Result
 	// The client certificate is looked at again when it becomes due (ETCD-192).
 	if !dueAt.IsZero() {
-		return ctrl.Result{RequeueAfter: untilDue(dueAt)}, nil
+		result.RequeueAfter = untilDue(dueAt)
 	}
-	return ctrl.Result{}, nil
+	// An object without a boot image is looked at again in time to record its event again (ETCD-214).
+	if bootImageMissingDelay > 0 && (result.RequeueAfter == 0 || bootImageMissingDelay < result.RequeueAfter) {
+		result.RequeueAfter = bootImageMissingDelay
+	}
+	return result, nil
+}
+
+// recordBootImageMissing records the event BootImageMissing for an Etcd object that has no boot image and is not
+// being deleted, as often as ETCD-214 asks, and returns how long the reconciler waits before it looks at the object
+// again for it, or zero when the object has a boot image.
+func (r *Reconciler) recordBootImageMissing(e *kubernetesimalv1alpha1.Etcd) time.Duration {
+	if e.Spec.BootImage != nil || !e.GetDeletionTimestamp().IsZero() {
+		r.bootImageMissing.forget(client.ObjectKeyFromObject(e))
+		return 0
+	}
+	return r.bootImageMissing.warn(r.Recorder, e, time.Now())
 }
 
 // doReconcile takes a copy of the specification and of the status of an Etcd object, and returns its new status, and
@@ -348,7 +369,16 @@ func (r *Reconciler) reconcileExternalResources(
 		status.EndpointSliceRef = endpointSliceRef
 	}
 
-	if deployment, err := reconcileEtcdNodeDeployment(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
+	if spec.BootImage == nil {
+		// Only an object that an earlier release created with spec.imagePersistentVolumeClaimRef, which the schema no
+		// longer has, is without a boot image. Its members keep the boot image that they were built from, and nothing
+		// changes them until spec.bootImage is set (ETCD-213).
+		readyReplicas, err := keptEtcdNodeDeploymentReadyReplicas(ctx, r.Client, obj)
+		if err != nil {
+			return status, time.Time{}, err
+		}
+		status.ReadyReplicas = readyReplicas
+	} else if deployment, err := reconcileEtcdNodeDeployment(ctx, r.Client, r.Scheme, obj, spec, status); err != nil {
 		return status, time.Time{}, fmt.Errorf("unable to prepare EtcdNodeDeployment: %w", err)
 	} else {
 		status.ReadyReplicas = deployment.Status.ReadyReplicas

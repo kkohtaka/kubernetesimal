@@ -3880,8 +3880,6 @@ API server.
         <td>
           EtcdSpec is the etcd cluster that you want: its version, its number of members, and the virtual machines that run
 them.<br/>
-          <br/>
-            <i>Validations</i>:<li>has(self.imagePersistentVolumeClaimRef) != has(self.bootImage): exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage must be set</li>
         </td>
         <td>false</td>
       </tr><tr>
@@ -3913,6 +3911,20 @@ them.
         </tr>
     </thead>
     <tbody><tr>
+        <td><b><a href="#etcdspecbootimage">bootImage</a></b></td>
+        <td>object</td>
+        <td>
+          BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
+PersistentVolumeClaim. It is required. A change of the image replaces every member with a new one, one at a time.
+An object that an earlier release created with imagePersistentVolumeClaimRef, the field that came before it and
+is gone, has no boot image after the upgrade: the operator keeps its members as they are until this field is
+set. Setting persistentVolumeClaim to the name of the claim that imagePersistentVolumeClaimRef named replaces no
+member.<br/>
+          <br/>
+            <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
+        </td>
+        <td>true</td>
+      </tr><tr>
         <td><b>version</b></td>
         <td>enum</td>
         <td>
@@ -3928,17 +3940,6 @@ has no default. Earlier releases gave an object without it the version 3.5.1, wh
         </td>
         <td>true</td>
       </tr><tr>
-        <td><b><a href="#etcdspecbootimage">bootImage</a></b></td>
-        <td>object</td>
-        <td>
-          BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
-PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
-every member with a new one, one at a time.<br/>
-          <br/>
-            <i>Validations</i>:<li>[has(self.containerDisk), has(self.persistentVolumeClaim)].filter(x, x).size() == 1: exactly one of containerDisk and persistentVolumeClaim must be set</li>
-        </td>
-        <td>false</td>
-      </tr><tr>
         <td><b><a href="#etcdspecdatadisk">dataDisk</a></b></td>
         <td>object</td>
         <td>
@@ -3948,16 +3949,6 @@ fails comes back with its data. Without it, the data of a member is on the boot 
 is lost with it. Setting it, removing it, or changing it replaces every member, one at a time.<br/>
           <br/>
             <i>Validations</i>:<li>quantity(string(self.size)).compareTo(quantity('1Gi')) >= 0: spec.dataDisk.size must be at least 1Gi</li>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b><a href="#etcdspecimagepersistentvolumeclaimref">imagePersistentVolumeClaimRef</a></b></td>
-        <td>object</td>
-        <td>
-          ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
-the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
-only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
-bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -3992,8 +3983,11 @@ each after the one before is ready. When it shrinks, the operator removes member
 
 
 BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
-PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
-every member with a new one, one at a time.
+PersistentVolumeClaim. It is required. A change of the image replaces every member with a new one, one at a time.
+An object that an earlier release created with imagePersistentVolumeClaimRef, the field that came before it and
+is gone, has no boot image after the upgrade: the operator keeps its members as they are until this field is
+set. Setting persistentVolumeClaim to the name of the claim that imagePersistentVolumeClaimRef named replaces no
+member.
 
 <table>
     <thead>
@@ -4125,38 +4119,6 @@ when unset.<br/>
             <i>MaxLength</i>: 253<br/>
         </td>
         <td>false</td>
-      </tr></tbody>
-</table>
-
-
-### Etcd.spec.imagePersistentVolumeClaimRef
-<sup><sup>[↩ Parent](#etcdspec)</sup></sup>
-
-
-
-ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
-the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
-only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
-bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.
-
-<table>
-    <thead>
-        <tr>
-            <th>Name</th>
-            <th>Type</th>
-            <th>Description</th>
-            <th>Required</th>
-        </tr>
-    </thead>
-    <tbody><tr>
-        <td><b>name</b></td>
-        <td>string</td>
-        <td>
-          Name is the name of the PersistentVolumeClaim.<br/>
-          <br/>
-            <i>MinLength</i>: 1<br/>
-        </td>
-        <td>true</td>
       </tr></tbody>
 </table>
 

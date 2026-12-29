@@ -22,6 +22,38 @@ This file is also the history of how the API broke, so entries are never removed
 
 ### 2026-12-29
 
+For the kind `Etcd`, which names its boot image with `spec.bootImage` only (ETCD-007, ETCD-068, and ETCD-213 to
+ETCD-215 of the [specification of etcd clusters](specs/etcd/spec.md), decisions 100 to 102 of its
+[plan](specs/etcd/plan.md), issue #769):
+
+- `etcds.kubernetesimal.kkohtaka.org/v1alpha1: .spec.imagePersistentVolumeClaimRef: removed`: The field was the older
+  form of `spec.bootImage.persistentVolumeClaim`, and the only one that v0.1.0 has. The owner decided on 2026-12-29 to
+  remove it before the release that closes M5, because from that release on upgrades are guaranteed and a field of
+  `v1alpha1` can no longer be removed (ADR 0019), and `v1beta1` is to have the same schema. The API server drops the
+  field from a request and from what it returns, so an object that has it in storage reads as one without a boot
+  image.
+- `etcds.kubernetesimal.kkohtaka.org/v1alpha1: .spec.bootImage: became required`: With the other field gone, an
+  object needs `spec.bootImage` to name its boot image. A manifest that sets only `spec.imagePersistentVolumeClaimRef`,
+  as one written for v0.1.0 does, is rejected: move the name of the claim to
+  `spec.bootImage.persistentVolumeClaim.name`.
+
+v0.1.0 has no `spec.bootImage`, and no release has both fields, so nothing can be moved before the upgrade. An
+upgrade from v0.1.0 is outside what is guaranteed. If you make it all the same, **before the upgrade** write down the
+claim of every `Etcd` object, because the API server no longer shows it afterwards:
+
+```sh
+kubectl get etcd --all-namespaces \
+  -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,CLAIM:.spec.imagePersistentVolumeClaimRef.name
+```
+
+**After the upgrade** such an object has no boot image. The operator keeps its members and virtual machines as they
+are and records a Warning event `BootImageMissing` on it every 30 minutes; its labels, annotations, and finalizers can
+still be changed, and it can be deleted, but a change of `spec` is rejected until `spec.bootImage` is set. Set
+`spec.bootImage.persistentVolumeClaim.name` to the claim that you wrote down, which replaces no member and creates no
+virtual machine again; another claim or a containerDisk replaces every member one at a time. Objects of the `Cluster`
+kind are not affected: their `Etcd` objects always had `spec.bootImage`. The internal kinds `EtcdNodeDeployment`,
+`EtcdNodeSet`, and `EtcdNode` keep their own field `imagePersistentVolumeClaimRef`.
+
 For the kind `ControlPlane`, whose address ranges move under `spec.network`, as those of a `Cluster` are (CP-005,
 CP-006, and CP-110 to CP-113 of the [specification of control planes](specs/controlplane/spec.md), the order of work
 for issue #676 in its [plan](specs/controlplane/plan.md), decided by the owner in issue #717):

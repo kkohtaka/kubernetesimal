@@ -117,8 +117,35 @@ the others itself. The [API reference](api-reference.md) lists their fields as t
 ### v0.1.0 and boot images
 
 An `Etcd` object of v0.1.0 names its boot image only as a PersistentVolumeClaim, in
-`spec.imagePersistentVolumeClaimRef`. The field `spec.bootImage`, which also takes a containerDisk, comes with the
-next release.
+`spec.imagePersistentVolumeClaimRef`. The next release replaces that field with `spec.bootImage`, which takes a
+PersistentVolumeClaim or a containerDisk, and requires it. It no longer has `spec.imagePersistentVolumeClaimRef` at all.
+
+Upgrades are guaranteed only from the release after v0.1.0 on. If you upgrade from v0.1.0 all the same, do this for
+every `Etcd` object that you keep:
+
+1. **Before the upgrade**, write down the name of its claim. After the upgrade the API server no longer shows the
+   field, and nothing else in the `Etcd` object names the claim:
+
+   ```sh
+   kubectl get etcd --all-namespaces \
+     -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,CLAIM:.spec.imagePersistentVolumeClaimRef.name
+   ```
+
+2. **After the upgrade**, the object has no boot image. The operator keeps its members and their virtual machines as
+   they are, and records an event `BootImageMissing` on the object every 30 minutes, but applies no change of its
+   specification: the API server rejects a change of `spec` until `spec.bootImage` is set. Set it to the claim that
+   you wrote down:
+
+   ```sh
+   kubectl -n <namespace> patch etcd <name> --type merge \
+     -p '{"spec":{"bootImage":{"persistentVolumeClaim":{"name":"<claim>"}}}}'
+   ```
+
+   This replaces no member and creates no virtual machine again. A claim with another name, or a containerDisk,
+   replaces every member one at a time, as any change of the boot image does.
+
+Change your manifests of `Etcd` objects in the same way: a manifest with `spec.imagePersistentVolumeClaimRef` and
+without `spec.bootImage` is rejected.
 
 v0.1.0 also logs in to the virtual machines as the user `fedora`, so it needs an image that has that user, such as a
 Fedora cloud image. With an image that does not have it, such as the Ubuntu image that later versions are tested

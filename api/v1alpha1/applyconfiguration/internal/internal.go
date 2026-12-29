@@ -532,9 +532,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: dataDisk
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.DataDisk
-    - name: imagePersistentVolumeClaimRef
-      type:
-        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalPersistentVolumeClaimReference
     - name: loginPasswordSecretKeySelector
       type:
         namedType: io.k8s.api.core.v1.SecretKeySelector

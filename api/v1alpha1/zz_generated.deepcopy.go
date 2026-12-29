@@ -969,11 +969,6 @@ func (in *EtcdSpec) DeepCopyInto(out *EtcdSpec) {
 		*out = new(int32)
 		**out = **in
 	}
-	if in.ImagePersistentVolumeClaimRef != nil {
-		in, out := &in.ImagePersistentVolumeClaimRef, &out.ImagePersistentVolumeClaimRef
-		*out = new(LocalPersistentVolumeClaimReference)
-		**out = **in
-	}
 	if in.BootImage != nil {
 		in, out := &in.BootImage, &out.BootImage
 		*out = new(BootImage)

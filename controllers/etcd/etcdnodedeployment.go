@@ -119,6 +119,20 @@ func reconcileEtcdNodeDeployment(
 	}
 }
 
+// keptEtcdNodeDeploymentReadyReplicas returns the ready replicas of the EtcdNodeDeployment of an Etcd object without a
+// boot image, which the operator leaves as it is (ETCD-213), or zero when the object has none.
+func keptEtcdNodeDeploymentReadyReplicas(ctx context.Context, c client.Client, e client.Object) (int32, error) {
+	var deployment kubernetesimalv1alpha1.EtcdNodeDeployment
+	key := client.ObjectKey{Namespace: e.GetNamespace(), Name: newEtcdNodeDeploymentName(e)}
+	if err := c.Get(ctx, key, &deployment); err != nil {
+		if apierrors.IsNotFound(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("unable to get EtcdNodeDeployment: %w", err)
+	}
+	return deployment.Status.ReadyReplicas, nil
+}
+
 // finalizeEtcdNodeDeployments scales the members of an Etcd object to zero, waits until no EtcdNode of the object is
 // left, and then deletes its EtcdNodeDeployment. An EtcdNode whose Etcd object is being deleted does not ask its member
 // to leave the cluster, and is gone once its virtual machine is.

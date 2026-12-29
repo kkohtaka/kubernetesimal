@@ -45,14 +45,12 @@ type EtcdSpecApplyConfiguration struct {
 	// Replicas is the number of members of the etcd cluster. When it grows, the operator adds members one at a time,
 	// each after the one before is ready. When it shrinks, the operator removes members one at a time.
 	Replicas *int32 `json:"replicas,omitempty"`
-	// ImagePersistentVolumeClaimRef names a PersistentVolumeClaim in the same namespace that holds the disk image that
-	// the virtual machines of the members boot from. It is the older form of bootImage.persistentVolumeClaim, and the
-	// only one that v0.1.0 has. Set exactly one of it and bootImage. Moving the name of a claim from this field to
-	// bootImage.persistentVolumeClaim, or back, replaces no member. Naming another claim replaces every member.
-	ImagePersistentVolumeClaimRef *LocalPersistentVolumeClaimReferenceApplyConfiguration `json:"imagePersistentVolumeClaimRef,omitempty"`
 	// BootImage is the disk image that the virtual machines of the members boot from: a containerDisk or a
-	// PersistentVolumeClaim. Set exactly one of it and imagePersistentVolumeClaimRef. A change of the image replaces
-	// every member with a new one, one at a time.
+	// PersistentVolumeClaim. It is required. A change of the image replaces every member with a new one, one at a time.
+	// An object that an earlier release created with imagePersistentVolumeClaimRef, the field that came before it and
+	// is gone, has no boot image after the upgrade: the operator keeps its members as they are until this field is
+	// set. Setting persistentVolumeClaim to the name of the claim that imagePersistentVolumeClaimRef named replaces no
+	// member.
 	BootImage *BootImageApplyConfiguration `json:"bootImage,omitempty"`
 	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
 	// kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
@@ -85,14 +83,6 @@ func (b *EtcdSpecApplyConfiguration) WithVersion(value string) *EtcdSpecApplyCon
 // If called multiple times, the Replicas field is set to the value of the last call.
 func (b *EtcdSpecApplyConfiguration) WithReplicas(value int32) *EtcdSpecApplyConfiguration {
 	b.Replicas = &value
-	return b
-}
-
-// WithImagePersistentVolumeClaimRef sets the ImagePersistentVolumeClaimRef field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the ImagePersistentVolumeClaimRef field is set to the value of the last call.
-func (b *EtcdSpecApplyConfiguration) WithImagePersistentVolumeClaimRef(value *LocalPersistentVolumeClaimReferenceApplyConfiguration) *EtcdSpecApplyConfiguration {
-	b.ImagePersistentVolumeClaimRef = value
 	return b
 }
 
