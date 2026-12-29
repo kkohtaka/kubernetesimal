@@ -61,10 +61,13 @@ const (
 	// passes is how long a test watches for a second event: several passes of the reconciler, which runs every ten
 	// seconds.
 	passes = 35 * time.Second
+	// controlPlane is the name of the ControlPlane object of cptest.ReadyControlPlane.
+	controlPlane = "first"
 )
 
-// etcdClientEnd returns the end of the validity of the certificate in the Secret <name>-apiserver-etcd-client.
-func etcdClientEnd(ctx context.Context, namespace, name string) (time.Time, error) {
+// etcdClientEnd returns the end of the validity of the certificate in the Secret first-apiserver-etcd-client.
+func etcdClientEnd(ctx context.Context, namespace string) (time.Time, error) {
+	const name = controlPlane
 	var secret corev1.Secret
 	if err := harness.K8sClient.Get(ctx, ktypes.NamespacedName{Namespace: namespace, Name: name + cptest.EtcdClientSuffix},
 		&secret); err != nil {
@@ -77,9 +80,10 @@ func etcdClientEnd(ctx context.Context, namespace, name string) (time.Time, erro
 	return certificate.NotAfter, nil
 }
 
-// clientCondition returns the condition EtcdClientCertificateUpToDate of a ControlPlane object, or nil while it has
-// none.
-func clientCondition(ctx context.Context, namespace, name string) func() (*metav1.Condition, error) {
+// clientCondition returns the condition EtcdClientCertificateUpToDate of the ControlPlane object "first", or nil while
+// it has none.
+func clientCondition(ctx context.Context, namespace string) func() (*metav1.Condition, error) {
+	const name = controlPlane
 	return func() (*metav1.Condition, error) {
 		status, err := cptest.StatusOf(ctx, namespace, name)()
 		if err != nil {
@@ -90,8 +94,9 @@ func clientCondition(ctx context.Context, namespace, name string) func() (*metav
 	}
 }
 
-// expirationOf returns status.etcdClientCertificateExpirationTime of a ControlPlane object.
-func expirationOf(ctx context.Context, namespace, name string) func() (*metav1.Time, error) {
+// expirationOf returns status.etcdClientCertificateExpirationTime of the ControlPlane object "first".
+func expirationOf(ctx context.Context, namespace string) func() (*metav1.Time, error) {
+	const name = controlPlane
 	return func() (*metav1.Time, error) {
 		status, err := cptest.StatusOf(ctx, namespace, name)()
 		if err != nil {
@@ -185,21 +190,21 @@ var _ = Describe("The report of the etcd client certificate of a control plane",
 			secret := harness.WaitForSecret(ctx, namespace, secretName)
 
 			By("checking the condition and the field of a new control plane")
-			Eventually(clientCondition(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Eventually(clientCondition(ctx, namespace), harness.Timeout, harness.Interval).
 				Should(beUpToDate())
-			condition, err := clientCondition(ctx, namespace, "first")()
+			condition, err := clientCondition(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(condition.LastTransitionTime.Time).To(BeTemporally("<=",
 				secret.CreationTimestamp.Add(reportWithin+time.Second)))
 			Expect(condition.ObservedGeneration).To(Equal(cp.Generation))
-			end, err := etcdClientEnd(ctx, namespace, "first")
+			end, err := etcdClientEnd(ctx, namespace)
 			Expect(err).NotTo(HaveOccurred())
-			Eventually(expirationOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Eventually(expirationOf(ctx, namespace), harness.Timeout, harness.Interval).
 				Should(HaveValue(HaveField("Time", BeTemporally("==", end))))
 
 			By("rejecting every update of the Secret")
 			harness.Writes.FailNamed(namespace, "Secret", func(name string) bool { return name == secretName })
-			end, err = etcdClientEnd(ctx, namespace, "first")
+			end, err = etcdClientEnd(ctx, namespace)
 			Expect(err).NotTo(HaveOccurred())
 			overdueAt := end.Add(-validity/3 + gracePeriod)
 			Expect(time.Now()).To(BeTemporally("<", overdueAt))
@@ -208,24 +213,24 @@ var _ = Describe("The report of the etcd client certificate of a control plane",
 			available, err := cptest.AvailableOf(ctx, namespace, "first")()
 			Expect(err).NotTo(HaveOccurred())
 
-			Consistently(clientCondition(ctx, namespace, "first"), time.Until(overdueAt)-2*time.Second,
+			Consistently(clientCondition(ctx, namespace), time.Until(overdueAt)-2*time.Second,
 				harness.Interval).Should(beUpToDate())
-			Eventually(clientCondition(ctx, namespace, "first"), time.Until(overdueAt)+reportWithin, harness.Interval).
+			Eventually(clientCondition(ctx, namespace), time.Until(overdueAt)+reportWithin, harness.Interval).
 				Should(beOverdue(secretName, end))
 			Expect(harness.Writes.Attempts(namespace, "Secret")).To(BeNumerically(">", 0))
 			Eventually(overdueEvents(ctx, cp), harness.Timeout, harness.Interval).Should(ConsistOf(SatisfyAll(
 				ContainSubstring(secretName), ContainSubstring(end.UTC().Format(time.RFC3339)))))
-			reported, err := clientCondition(ctx, namespace, "first")()
+			reported, err := clientCondition(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred())
 
 			By("checking over further passes that nothing else changes and no second event is recorded")
 			Consistently(func(g Gomega) {
 				g.Expect(overdueEvents(ctx, cp)()).To(HaveLen(1))
-				g.Expect(clientCondition(ctx, namespace, "first")()).To(SatisfyAll(
+				g.Expect(clientCondition(ctx, namespace)()).To(SatisfyAll(
 					HaveField("Message", reported.Message),
 					HaveField("LastTransitionTime", reported.LastTransitionTime),
 				))
-				g.Expect(expirationOf(ctx, namespace, "first")()).
+				g.Expect(expirationOf(ctx, namespace)()).
 					To(HaveValue(HaveField("Time", BeTemporally("==", end))))
 			}, passes, harness.Interval).Should(Succeed())
 			Expect(cptest.AvailableOf(ctx, namespace, "first")()).To(SatisfyAll(
@@ -237,13 +242,13 @@ var _ = Describe("The report of the etcd client certificate of a control plane",
 
 			By("letting the update of the Secret succeed again")
 			harness.Writes.Reset()
-			Eventually(clientCondition(ctx, namespace, "first"), 2*reportWithin, harness.Interval).
+			Eventually(clientCondition(ctx, namespace), 2*reportWithin, harness.Interval).
 				Should(beUpToDate())
 			Eventually(func(g Gomega) {
-				replaced, err := etcdClientEnd(ctx, namespace, "first")
+				replaced, err := etcdClientEnd(ctx, namespace)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(replaced).To(BeTemporally(">", end))
-				g.Expect(expirationOf(ctx, namespace, "first")()).
+				g.Expect(expirationOf(ctx, namespace)()).
 					To(HaveValue(HaveField("Time", BeTemporally("==", replaced))))
 			}, reportWithin, harness.Interval).Should(Succeed())
 			Expect(overdueEvents(ctx, cp)()).To(HaveLen(1))
@@ -254,7 +259,7 @@ var _ = Describe("The report of the etcd client certificate of a control plane",
 		cptest.ReadyControlPlane(ctx, namespace, 1)
 		cp, err := cptest.ControlPlaneOf(ctx, namespace, "first")()
 		Expect(err).NotTo(HaveOccurred())
-		Eventually(clientCondition(ctx, namespace, "first"), harness.Timeout, harness.Interval).Should(beUpToDate())
+		Eventually(clientCondition(ctx, namespace), harness.Timeout, harness.Interval).Should(beUpToDate())
 
 		By("deleting the Etcd object")
 		var etcds kubernetesimalv1alpha1.EtcdList
@@ -267,10 +272,10 @@ var _ = Describe("The report of the etcd client certificate of a control plane",
 			return err != nil
 		}, 2*harness.Timeout, harness.Interval).Should(BeTrue(), "the Etcd object was not deleted")
 
-		end, err := etcdClientEnd(ctx, namespace, "first")
+		end, err := etcdClientEnd(ctx, namespace)
 		Expect(err).NotTo(HaveOccurred())
 		overdueAt := end.Add(-validity/3 + gracePeriod)
-		Eventually(clientCondition(ctx, namespace, "first"), time.Until(overdueAt)+reportWithin, harness.Interval).
+		Eventually(clientCondition(ctx, namespace), time.Until(overdueAt)+reportWithin, harness.Interval).
 			Should(beOverdue("first"+cptest.EtcdClientSuffix, end))
 		Eventually(overdueEvents(ctx, cp), harness.Timeout, harness.Interval).Should(HaveLen(1))
 	})
