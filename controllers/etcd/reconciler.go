@@ -146,21 +146,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff (ETCD-110).
 	err = errors.WithStatusError(err, r.updateStatus(ctx, &e, status))
 	if err != nil {
-		if errors.ShouldRequeue(err) {
-			delay := errors.GetDelay(err)
-			if delay <= 0 {
-				delay = waitDelay
-			}
-			logger.V(2).Info(
-				"Reconciliation will be requeued.",
-				"reason", err,
-				"delay", delay,
-			)
-			return ctrl.Result{
-				RequeueAfter: delay,
-			}, nil
-		}
-		return ctrl.Result{}, err
+		return errors.Result(ctx, err, waitDelay)
 	}
 	// The client certificate is looked at again when it becomes due (ETCD-192).
 	if !dueAt.IsZero() {
