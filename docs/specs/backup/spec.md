@@ -160,6 +160,7 @@ This table is a summary of the requirements, not a requirement.
 | The backup settings break a rule of the schema | The API server rejects the object and names the field (BKP-001 to BKP-004) | Correct the manifest. |
 | The Secret with the credentials of the storage is missing | The backup waits: `Complete` is `False` with `CredentialsNotFound` (BKP-027) | Create the Secret. The backup goes on within one minute. |
 | The storage refuses or cannot be reached | The backup is `Failed` with `UploadFailed`, and its message has the error. The `Etcd` object has `BackedUp` `False` with `BackupFailed` and a `Warning` event (BKP-027, BKP-029, BKP-046) | Correct the settings or the storage. The next scheduled backup is taken ten minutes later. |
+| The data of the cluster is not encrypted yet, or an object cannot be encrypted | `BackedUp` of the `Etcd` object is `False` with `DataNotEncrypted`, the backup waits with the same reason, and a `Warning` event after ten minutes (BKP-046, BKP-094) | Read the condition `DataEncrypted` of the `ControlPlane` object, which names what is left, and remove the cause. |
 | No backup was taken for too long | `BackedUp` of the `Etcd` object is `False` with `BackupOverdue` (BKP-046) | Read the conditions of the latest `EtcdBackup` objects and of the `Etcd` object. |
 | A restore is asked for that cannot work | The restore is `Failed` within one minute, with a reason of BKP-051. Nothing was changed | Read the reason, and create another `EtcdRestore` object. |
 | The backup cannot be fetched or unpacked | The restore is `Failed` with a reason of BKP-052. The cluster was not disturbed | As above. |
@@ -308,7 +309,11 @@ the operator runs and the API server of the management cluster accepts its write
   a control plane out of a backup.
 - **BKP-094**: While a `ControlPlane` object has the etcd cluster of the `Etcd` object (CP-023) and its condition
   `DataEncrypted` is not `True`, the operator creates no Job for a backup of that `Etcd` object, and the backup
-  waits (BKP-020, BKP-027). So no complete backup of an etcd cluster with a control plane holds a value that the
+  waits (BKP-020, BKP-027), for as long as it takes, also while an object of the workload cluster cannot be
+  encrypted (`PlainDataLeft`, CP-226). A scheduled backup is still created (BKP-040) and is the one that waits, the
+  condition `BackedUp` of the `Etcd` object says why no backup is taken (BKP-046), and the operator records an
+  event of the type `Warning` with the reason `BackupWaitsForEncryption` for the `Etcd` object when a backup has
+  waited this way for ten minutes. So no complete backup of an etcd cluster with a control plane holds a value that the
   API server serves in plain form, and a restore never needs the configuration of the control plane to serve plain
   data. An `Etcd` object that no `ControlPlane` object names is backed up as it is, and its backups are plain.
 
@@ -351,6 +356,7 @@ the operator runs and the API server of the management cluster accepts its write
 
   | Status | Reason | Case |
   |---|---|---|
+  | `False` | `DataNotEncrypted` | A backup of the `Etcd` object that has not ended waits as BKP-094 says. The message names the `ControlPlane` object and the reason of its condition `DataEncrypted`, and says that no backup is taken until that condition is `True`. |
   | `False` | `NoBackup` | No complete backup exists. |
   | `False` | `BackupFailed` | The backup that ended last is failed. The message names it and its reason. |
   | `False` | `BackupOverdue` | The backup settings have an `interval`, and the snapshot of no complete backup was started within the last two intervals. The message says when the last one was. |
@@ -376,7 +382,7 @@ the operator runs and the API server of the management cluster accepts its write
   | `BackupSettingsMissing` | The `Etcd` object has no backup settings, or the Secret of the credentials does not exist or lacks a key. |
   | `NeverReady` | `status.initialization.becameReady` of the `Etcd` object is not `true`. |
   | `VersionMismatch` | The minor version of `status.snapshot.etcdVersion` of the backup is not the minor version of `spec.version`. |
-  | `EncryptionKeyMissing` | A `ControlPlane` object has the etcd cluster (CP-023), and the Secret `<controlplane>-encryption-config` does not exist, is not owned by the `ControlPlane` object, or holds no key for an entry of `status.snapshot.encryptionKeys` of the backup: an entry `secretbox:<name>` needs the key of that name (CP-211), and an entry of another provider is never met. The same reason when the list of the backup is empty and the encryption configuration does not serve plain data. The message names the entries that are not met. |
+  | `EncryptionKeyMissing` | `status.snapshot.encryptionKeys` of the backup has an entry, and the Secret `encryption-config-<name>` of the `Etcd` object (CP-210) does not exist, is not owned by the `Etcd` object, or holds no key for an entry: an entry `secretbox:<key>` needs the key of that name (CP-211), and an entry of another provider is never met. This holds whether or not a `ControlPlane` object names the `Etcd` object. The same reason when the list of the backup is empty, a `ControlPlane` object has the etcd cluster (CP-023), and its encryption configuration does not serve plain data. The message names the entries that are not met. |
   | `MembersChanging` | The cluster does not have exactly `spec.replicas` members that are all built from the current specification, which sets `spec.dataDisk`, as while members are added, removed, or replaced. A member whose PersistentVolumeClaim, virtual machine, or data is gone is still a member, and is not this case (BKP-093). |
 
 - **BKP-052**: A restore that passed BKP-051 prepares. It reads the stored snapshot from the storage that
@@ -805,7 +811,10 @@ These are true of this specification, are not requirements, and nobody should re
   the backup names is not there (`EncryptionKeyMissing`, BKP-051), because the API servers stay ready while every
   request fails when a key is missing. The check compares names. A name holds a part of the SHA-256 of its key
   (CP-211), so it is a check of the keys as far as the Secret is one that the operator wrote or took over. When the
-  Secret is lost, every backup is lost with it: see the known limitations of the
+  Secret is lost, every backup is lost with it. The Secret belongs to the `Etcd` object: it stays when a
+  `ControlPlane` object is deleted, so the backups stay usable for a control plane that is created again, and it
+  goes with the `Etcd` object, after which the snapshots that stay in the storage (BKP-045) can be read by nobody.
+  See the known limitations of the
   [specification of control planes](../controlplane/spec.md#known-limitations).
 - **A backup can hold plain copies of data that is encrypted in etcd,** and values of a key that was rotated away,
   in pages of the database file that etcd has freed. The operator does not defragment the members. The
@@ -900,7 +909,14 @@ the order in which issues #748, #749, and #750 implement them, and the
 
 ## Open questions
 
-None. The owner answered the four questions of the draft on 2026-12-29, and the [plan](plan.md#decisions) records
+One, from the revision of issue #794, asked of the owner on 2026-12-29: **is a backup taken while a value of the
+cluster cannot be encrypted?** (a) No (BKP-094, as written): the backup waits, and `BackedUp` says why. (b) Yes: the
+backup is marked as one that holds plain data, and a restore of it puts `identity` back into the encryption
+configuration. Recommended: (a). The
+[specification of control planes](../controlplane/spec.md#open-questions) has it as its question 4, with what
+changes with (b).
+
+The owner answered the four questions of the first draft on 2026-12-29, and the [plan](plan.md#decisions) records
 the answers with the options that were not taken, and the decisions that were taken while drafting, so that they can
 be overruled.
 
