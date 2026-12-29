@@ -149,8 +149,10 @@ var _ = Describe("A child of a Cluster object that is changed directly", func() 
 		scale := &autoscalingv1.Scale{Spec: autoscalingv1.ScaleSpec{Replicas: 5}}
 		Expect(harness.K8sClient.SubResource("scale").Update(ctx, obj, client.WithSubResourceBody(scale))).
 			To(Succeed())
-		Expect(specOf(ctx, namespace, child{"Etcd", cluster.Name})()).
-			To(HaveKeyWithValue("replicas", BeEquivalentTo(5)))
+		// The answer to the write of the scale, not a read after it, shows that the write changed the spec: the
+		// operator may have put the value back before any read.
+		Expect(scale.Spec.Replicas).To(BeEquivalentTo(5))
+		Expect(scale.ResourceVersion).NotTo(Equal(obj.GetResourceVersion()), "the write of the scale changed nothing")
 
 		expectSpecsOfTheTable(ctx, cluster)
 	})
