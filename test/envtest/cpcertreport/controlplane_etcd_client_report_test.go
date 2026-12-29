@@ -279,4 +279,36 @@ var _ = Describe("The report of the etcd client certificate of a control plane",
 			Should(beOverdue("first"+cptest.EtcdClientSuffix, end))
 		Eventually(overdueEvents(ctx, cp), harness.Timeout, harness.Interval).Should(HaveLen(1))
 	})
+
+	It("[CP-250] is False within one minute after the operator runs again when the certificate became overdue while "+
+		"it did not run, with one event", func() {
+		harness.RestartManagerWithValidity(validity)
+		cptest.ReadyControlPlane(ctx, namespace, 1)
+		cp, err := cptest.ControlPlaneOf(ctx, namespace, controlPlane)()
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(clientCondition(ctx, namespace), harness.Timeout, harness.Interval).Should(beUpToDate())
+		secretName := controlPlane + cptest.EtcdClientSuffix
+		harness.Writes.FailNamed(namespace, "Secret", func(name string) bool { return name == secretName })
+		end, err := etcdClientEnd(ctx, namespace)
+		Expect(err).NotTo(HaveOccurred())
+		overdueAt := end.Add(-validity/3 + gracePeriod)
+		Expect(time.Now()).To(BeTemporally("<", overdueAt))
+
+		By("stopping the operator until the certificate is overdue")
+		harness.StopManager()
+		started := false
+		DeferCleanup(func() {
+			if !started {
+				harness.StartManager()
+			}
+		})
+		time.Sleep(time.Until(overdueAt) + time.Second)
+		Expect(clientCondition(ctx, namespace)()).To(beUpToDate())
+		harness.StartManager()
+		started = true
+
+		Eventually(clientCondition(ctx, namespace), reportWithin, harness.Interval).Should(beOverdue(secretName, end))
+		Eventually(overdueEvents(ctx, cp), harness.Timeout, harness.Interval).Should(HaveLen(1))
+		Consistently(overdueEvents(ctx, cp), passes, harness.Interval).Should(HaveLen(1))
+	})
 })
