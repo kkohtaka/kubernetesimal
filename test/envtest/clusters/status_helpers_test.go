@@ -94,11 +94,14 @@ func answerAPIServer(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluste
 	})
 }
 
-// readyEtcdOf makes the fakes play the members of the Etcd object of a cluster, and waits until it is ready. The
-// model has to be made before the Cluster object is created.
+// readyEtcdOf waits for the Etcd object of a cluster, makes the fakes play its members, and waits until it is
+// ready. The model has to be made before the Cluster object is created.
 func readyEtcdOf(ctx context.Context, m *harness.MemberModel, cluster *kubernetesimalv1alpha1.Cluster) {
-	obj, err := child{"Etcd", cluster.Name}.get(ctx, cluster.Namespace)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	var obj client.Object
+	EventuallyWithOffset(1, func() (err error) {
+		obj, err = child{"Etcd", cluster.Name}.get(ctx, cluster.Namespace)
+		return err
+	}, within, harness.Interval).Should(Succeed())
 	etcd := obj.(*kubernetesimalv1alpha1.Etcd)
 	m.ServeEtcd(ctx, etcd)
 	m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, etcd, int(*etcd.Spec.Replicas), *etcd.Spec.Version))
@@ -233,7 +236,9 @@ func clusterCondition(
 	)))
 }
 
-func available(status metav1.ConditionStatus, reason string, message gomegatypes.GomegaMatcher) gomegatypes.GomegaMatcher {
+func available(
+	status metav1.ConditionStatus, reason string, message gomegatypes.GomegaMatcher,
+) gomegatypes.GomegaMatcher {
 	return clusterCondition(kubernetesimalv1alpha1.ClusterConditionTypeAvailable, status, reason, message)
 }
 
