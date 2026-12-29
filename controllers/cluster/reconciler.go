@@ -23,8 +23,9 @@ SOFTWARE.
 */
 
 // Package cluster holds the controller of Cluster objects, docs/specs/cluster/spec.md. It creates the Etcd, the
-// ControlPlane, and the NodePool objects of a cluster, and reports an object with the name of a child that the Cluster
-// object does not own. Each layer then does what its own specification says: this controller reaches nothing but the
+// ControlPlane, and the NodePool objects of a cluster, keeps them as the Cluster object describes them, deletes the
+// NodePool objects of removed entries, and reports an object with the name of a child that the Cluster object does
+// not own. Each layer then does what its own specification says: this controller reaches nothing but the
 // API server of the management cluster.
 package cluster
 
@@ -60,8 +61,8 @@ import (
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
-// ReconcilerFieldManager is the field manager under which the controller creates the children of a Cluster object
-// and writes its status.
+// ReconcilerFieldManager is the field manager under which the controller creates and writes the children of a
+// Cluster object and writes its status.
 const ReconcilerFieldManager = "kubernetesimal-cluster-reconciler"
 
 // conflictDelay is how long the controller waits before it looks again at a Cluster object while an object with an
@@ -85,9 +86,9 @@ type Reconciler struct {
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters,verbs=get;list;watch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters/status,verbs=patch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters/finalizers,verbs=update
-//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch;create
-//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;create
-//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=nodepools,verbs=get;list;watch;create
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch;create;patch
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;create;patch
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=nodepools,verbs=get;list;watch;create;patch;delete
 //+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -138,12 +139,13 @@ const (
 	childNotOwned
 )
 
-// expected is a child of a Cluster object as the controller builds it, the kind to name it by, and what was found
-// under its name.
+// expected is a child of a Cluster object as the controller builds it, the kind to name it by, what was found under
+// its name, and the object found there.
 type expected struct {
-	kind   string
-	object client.Object
-	state  childState
+	kind     string
+	object   client.Object
+	state    childState
+	existing client.Object
 }
 
 func (r *Reconciler) doReconcile(
@@ -178,25 +180,34 @@ func (r *Reconciler) doReconcile(
 	setNameConflict(status, cluster.Generation, conflict)
 
 	// A child is created only while the child that it names is owned by the Cluster object: the ControlPlane object
-	// names the Etcd object, and a NodePool object the ControlPlane object (CLUSTER-101). A failure to create one child
-	// does not keep the controller from creating the others (CLUSTER-120).
+	// names the Etcd object, and a NodePool object the ControlPlane object (CLUSTER-101). An owned child is written
+	// when it differs from the Cluster object (CLUSTER-030, CLUSTER-040), unless it is being deleted: a NodePool object
+	// of an entry that was added again is created only after the old one is gone (CLUSTER-034). A failure to write one
+	// child does not keep the controller from writing the others (CLUSTER-120).
 	var errs []error
-	create := func(e *expected) {
-		if e.state != childMissing {
-			return
+	write := func(e *expected) {
+		var err error
+		switch {
+		case e.state == childMissing:
+			err = r.create(ctx, cluster, e)
+		case e.state == childOwned && e.existing.GetDeletionTimestamp().IsZero():
+			err = r.update(ctx, e)
 		}
-		if err := r.create(ctx, cluster, e); err != nil {
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}
-	create(etcd)
+	write(etcd)
 	if etcd.state == childOwned {
-		create(controlPlane)
+		write(controlPlane)
 	}
 	if controlPlane.state == childOwned {
 		for _, e := range all[2:] {
-			create(e)
+			write(e)
 		}
+	}
+	if err := r.deleteRemovedPools(ctx, cluster); err != nil {
+		errs = append(errs, err)
 	}
 
 	if err := errors.Join(errs...); err != nil {
@@ -219,6 +230,7 @@ func (r *Reconciler) find(ctx context.Context, cluster *kubernetesimalv1alpha1.C
 		}
 		return fmt.Errorf("unable to get the %s %s: %w", e.kind, e.object.GetName(), err)
 	}
+	e.existing = existing
 	if metav1.IsControlledBy(existing, cluster) {
 		e.state = childOwned
 	} else {
@@ -243,7 +255,42 @@ func (r *Reconciler) create(ctx context.Context, cluster *kubernetesimalv1alpha1
 	}
 	log.FromContext(ctx).Info("Created a child of the Cluster object.", "kind", e.kind, "name", e.object.GetName())
 	e.state = childOwned
+	e.existing = e.object
 	return nil
+}
+
+// deleteRemovedPools deletes every NodePool object of the namespace that the Cluster object owns and that no entry of
+// spec.nodePools declares, with an ordinary delete and the UID that was read as a precondition (CLUSTER-033). A
+// NodePool object that the Cluster object does not own is not deleted, whatever its name (CLUSTER-077, CLUSTER-103).
+func (r *Reconciler) deleteRemovedPools(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) error {
+	var pools kubernetesimalv1alpha1.NodePoolList
+	if err := r.List(ctx, &pools, client.InNamespace(cluster.Namespace)); err != nil {
+		return fmt.Errorf("unable to list NodePools: %w", err)
+	}
+	declared := map[string]bool{}
+	for _, pool := range cluster.Spec.NodePools {
+		declared[NodePoolName(cluster.Name, pool.Name)] = true
+	}
+	var errs []error
+	for i := range pools.Items {
+		pool := &pools.Items[i]
+		if declared[pool.Name] || !metav1.IsControlledBy(pool, cluster) || !pool.DeletionTimestamp.IsZero() {
+			continue
+		}
+		if err := r.Delete(ctx, pool, client.Preconditions{UID: &pool.UID}); err != nil {
+			switch {
+			case apierrors.IsNotFound(err):
+			case apierrors.IsConflict(err):
+				errs = append(errs, controllererrors.NewRequeueError(
+					fmt.Sprintf("the NodePool %s was replaced since it was read", pool.Name)))
+			default:
+				errs = append(errs, fmt.Errorf("unable to delete the NodePool %s: %w", pool.Name, err))
+			}
+			continue
+		}
+		log.FromContext(ctx).Info("Deleted the NodePool of a removed entry.", "name", pool.Name)
+	}
+	return errors.Join(errs...)
 }
 
 // setNameConflict sets the condition NameConflict of the status of a Cluster object: True with a message that names
@@ -316,11 +363,16 @@ func (r *Reconciler) applyStatus(
 	return nil
 }
 
-// SetupWithManager sets up the controller with the Manager.
+// SetupWithManager sets up the controller with the Manager. The children that a Cluster object owns start a
+// reconciliation when their spec changes, so that a direct change is put back (CLUSTER-040), and not when only their
+// status or metadata changes.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("cluster-reconciler").
 		For(&kubernetesimalv1alpha1.Cluster{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Owns(&kubernetesimalv1alpha1.Etcd{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Owns(&kubernetesimalv1alpha1.ControlPlane{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Owns(&kubernetesimalv1alpha1.NodePool{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&kubernetesimalv1alpha1.Etcd{}, handler.EnqueueRequestsFromMapFunc(r.clustersExpecting),
 			builder.WithPredicates(createdOrDeleted)).
 		Watches(&kubernetesimalv1alpha1.ControlPlane{}, handler.EnqueueRequestsFromMapFunc(r.clustersExpecting),

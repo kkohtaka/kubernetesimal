@@ -91,7 +91,6 @@ rules:
   - kubernetesimal.kkohtaka.org
   resources:
   - controlplanes
-  - nodepools
   verbs:
   - create
   - get
@@ -122,6 +121,7 @@ rules:
   - etcdnodes
   - etcdnodesets
   - etcds
+  - nodepools
   - workernodedeployments
   - workernodes
   - workernodesets
