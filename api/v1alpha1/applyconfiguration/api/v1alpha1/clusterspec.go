@@ -34,7 +34,8 @@ type ClusterSpecApplyConfiguration struct {
 	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
 	// spec.version of the ControlPlane object. It cannot be changed.
 	Version *string `json:"version,omitempty"`
-	// Network holds the ranges of addresses of the workload cluster. They cannot be changed.
+	// Network holds the ranges of addresses and the network plugin of the workload cluster. None of them can be
+	// changed.
 	Network *ClusterNetworkSpecApplyConfiguration `json:"network,omitempty"`
 	// Etcd holds the settings of the etcd cluster, which become the spec of the Etcd object of the cluster.
 	Etcd *ClusterEtcdSpecApplyConfiguration `json:"etcd,omitempty"`

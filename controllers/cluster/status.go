@@ -42,7 +42,8 @@ import (
 // owns and that no entry declares, in the byte order of their names. etcdCreated and controlPlaneCreated are what
 // status.initialization says after the round (CLUSTER-062). deleting says that the Cluster object is being deleted,
 // and left names the children that still exist then, as "<kind> <name>". rejected is the message of a write of a
-// child that is reported as rejected (CLUSTER-130, CLUSTER-131), or "".
+// child that is reported as rejected (CLUSTER-130, CLUSTER-131), or "". plugin is spec.network.plugin of the Cluster
+// object (CLUSTER-113).
 type children struct {
 	etcd         *expected
 	controlPlane *expected
@@ -56,6 +57,8 @@ type children struct {
 	left     []string
 
 	rejected string
+
+	plugin kubernetesimalv1alpha1.NetworkPlugin
 }
 
 // Messages of the conditions of a Cluster object (CLUSTER-073). They are built from the kind, the name, the type, and
@@ -63,7 +66,20 @@ type children struct {
 const (
 	availableMessage = "The API server of the cluster answers."
 	readyMessage     = "The cluster is as the Cluster object describes it."
+	// noPluginMessage is added to the message of Ready while the nodes or the add-ons may wait for a network plugin
+	// that the user installs (CLUSTER-113).
+	noPluginMessage = "The spec.network.plugin of the Cluster object is None, so the nodes become ready only once " +
+		"a network plugin is installed in the workload cluster."
 )
+
+// withNoPluginMessage returns the message of Ready with noPluginMessage added when the Cluster object has the network
+// plugin None (CLUSTER-113).
+func withNoPluginMessage(c children, message string) string {
+	if c.plugin != kubernetesimalv1alpha1.NetworkPluginNone {
+		return message
+	}
+	return message + " " + noPluginMessage
+}
 
 // conditionsOf returns the conditions and the generation of a child that exists.
 func conditionsOf(e *expected) ([]metav1.Condition, int64) {
@@ -214,13 +230,19 @@ func readyCondition(c children) metav1.Condition {
 		switch {
 		case ok:
 		case reason != kubernetesimalv1alpha1.ControlPlaneReasonNoNodes:
+			if row.reason == kubernetesimalv1alpha1.ClusterReasonAddonsNotReady {
+				message = withNoPluginMessage(c, message)
+			}
 			return notReady(row.reason, message)
 		case noNodes == "":
 			noNodes = message
 		}
 	}
 	for _, pool := range c.pools {
-		if ok, message, _ := check(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady, true); !ok {
+		if ok, message, reason := check(pool, kubernetesimalv1alpha1.NodePoolConditionTypeReady, true); !ok {
+			if reason == kubernetesimalv1alpha1.NodePoolReasonNodeNotReady {
+				message = withNoPluginMessage(c, message)
+			}
 			return notReady(kubernetesimalv1alpha1.ClusterReasonNodePoolNotReady, message)
 		}
 	}

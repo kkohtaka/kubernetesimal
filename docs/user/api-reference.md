@@ -131,7 +131,8 @@ pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool
         <td><b><a href="#clusterspecnetwork">network</a></b></td>
         <td>object</td>
         <td>
-          Network holds the ranges of addresses of the workload cluster. They cannot be changed.<br/>
+          Network holds the ranges of addresses and the network plugin of the workload cluster. None of them can be
+changed.<br/>
           <br/>
             <i>Validations</i>:<li>!has(self.podCIDR) || !has(self.serviceCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip())): spec.network.podCIDR overlaps spec.network.serviceCIDR</li>
         </td>
@@ -441,7 +442,8 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 
 
 
-Network holds the ranges of addresses of the workload cluster. They cannot be changed.
+Network holds the ranges of addresses and the network plugin of the workload cluster. None of them can be
+changed.
 
 <table>
     <thead>
@@ -453,6 +455,17 @@ Network holds the ranges of addresses of the workload cluster. They cannot be ch
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>plugin</b></td>
+        <td>enum</td>
+        <td>
+          Plugin says which network plugin the workload cluster gets: Cilium, which the operator installs, or None, for a
+plugin that you install yourself. It has no default, and it cannot be changed.<br/>
+          <br/>
+            <i>Validations</i>:<li>self == oldSelf: spec.network.plugin cannot be changed</li>
+            <i>Enum</i>: Cilium, None<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
         <td><b>podCIDR</b></td>
         <td>string</td>
         <td>

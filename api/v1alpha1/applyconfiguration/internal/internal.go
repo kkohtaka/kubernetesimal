@@ -120,6 +120,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterNetworkSpec
   map:
     fields:
+    - name: plugin
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.NetworkPlugin
     - name: podCIDR
       type:
         scalar: string

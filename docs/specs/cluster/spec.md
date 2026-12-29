@@ -434,12 +434,6 @@ accepts it, and the `Etcd` kind rejects the update of the `Etcd` object, because
 
 ### The network plugin
 
-These requirements are implemented after the others, by
-[#677](https://github.com/kkohtaka/kubernetesimal/issues/677), once the `ControlPlane` kind has its network plugin
-field ([#675](https://github.com/kkohtaka/kubernetesimal/issues/675),
-[#676](https://github.com/kkohtaka/kubernetesimal/issues/676)). Until then the `Cluster` kind has no
-`spec.network.plugin`, and the row of the network plugin field in the table of CLUSTER-021 does not apply.
-
 - **CLUSTER-110**: Creating or updating a `Cluster` object is rejected when `spec.network.plugin` is missing, or is
   not one of `Cilium` and `None`. The field has no default. The error names the field `spec.network.plugin`.
 - **CLUSTER-111**: Updating a `Cluster` object is rejected when it changes `spec.network.plugin`. The error names
@@ -475,7 +469,7 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH`. Cannot be changed (CLUSTER-002). |
 | `spec.network.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28. Cannot be changed (CLUSTER-003). |
 | `spec.network.podCIDR` | string | The user | Required. An IPv4 network with a prefix length from 8 to 22 that does not overlap `serviceCIDR`. Cannot be changed (CLUSTER-003). |
-| `spec.network.plugin` | string | The user | **Added by #677, not by #650.** Required, no default. `Cilium` or `None`. Cannot be changed (CLUSTER-110, CLUSTER-111). |
+| `spec.network.plugin` | string | The user | Required, no default. `Cilium` or `None`. Cannot be changed (CLUSTER-110, CLUSTER-111). |
 | `spec.etcd.version` | string | The user | Required, no default. A supported version of etcd (CLUSTER-004). Can be changed. |
 | `spec.etcd.replicas` | integer | The user | Default 1, minimum 1 (CLUSTER-005). |
 | `spec.etcd.bootImage` | object | The user | Required. The `BootImage` type of `Etcd` and `NodePool` (CLUSTER-006). |
@@ -693,20 +687,16 @@ rely on them staying this way.
 ## Differences from the current behavior
 
 The `Cluster` kind and its controller are in the code: issues #650 to #653 implemented CLUSTER-001 to CLUSTER-103
-and CLUSTER-120 to CLUSTER-122, and tests claim each of them. Not met yet are CLUSTER-110 to CLUSTER-114, the network
-plugin, which issue #677 implements: the `Cluster` kind has no `spec.network.plugin`, and the row of the network
-plugin field in the table of CLUSTER-021 does not apply. The end-to-end test `TestCluster` of issue #654 does not
-exist yet. The [plan](plan.md#order-of-work) gives the order of the steps that are left.
-
-| Requirement | Current behavior |
-|---|---|
-| CLUSTER-021, the row of the network plugin field | Until #677, the `ControlPlane` kind requires `spec.network.plugin` (CP-200 of the specification of control planes), and the `Cluster` kind has no such field, so the controller writes `None` into the `ControlPlane` object of every cluster: the operator installs no network plugin for it, as before the field existed. A `ControlPlane` cannot change its plugin (CP-201), so a cluster created before #677 keeps `None`, and has to be deleted and created again to get `Cilium`. #677 removes this row. |
+and CLUSTER-120 to CLUSTER-122, and issue #677 CLUSTER-110 to CLUSTER-114, and tests claim each of them. The
+end-to-end test `TestCluster` of issue #654 does not exist yet. The [plan](plan.md#order-of-work) gives the order of
+the steps that are left.
 
 The row of CLUSTER-021 for `spec.imagePersistentVolumeClaimRef` of the `Etcd` object, which said that the field is
 always absent, was removed on 2026-12-29 for issue #769, when the field was removed from the `Etcd` kind (see the
 [specification of etcd clusters](../etcd/spec.md)). The `Cluster` object never set it.
-The row of the network plugin field was added on 2026-12-29, when the `ControlPlane` kind came to require
-`spec.network.plugin` before the `Cluster` kind has it (step 3 of issue #676).
+A row for the network plugin field, which said that the controller wrote `None` into every `ControlPlane` object
+while the `Cluster` kind had no `spec.network.plugin`, was added on 2026-12-29 for step 3 of issue #676, and removed
+for issue #677, which gave the `Cluster` kind the field.
 
 CLUSTER-130 to CLUSTER-136, the row `ChildWriteRejected` of CLUSTER-072, and the changed sentences of CLUSTER-011,
 CLUSTER-030, CLUSTER-040, and CLUSTER-073 were added on 2026-12-29 for

@@ -257,9 +257,21 @@ spec:
                 - version
                 type: object
               network:
-                description: Network holds the ranges of addresses of the workload
-                  cluster. They cannot be changed.
+                description: |-
+                  Network holds the ranges of addresses and the network plugin of the workload cluster. None of them can be
+                  changed.
                 properties:
+                  plugin:
+                    description: |-
+                      Plugin says which network plugin the workload cluster gets: Cilium, which the operator installs, or None, for a
+                      plugin that you install yourself. It has no default, and it cannot be changed.
+                    enum:
+                    - Cilium
+                    - None
+                    type: string
+                    x-kubernetes-validations:
+                    - message: spec.network.plugin cannot be changed
+                      rule: self == oldSelf
                   podCIDR:
                     description: |-
                       PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
@@ -291,6 +303,7 @@ spec:
                     - message: spec.network.serviceCIDR cannot be changed
                       rule: self == oldSelf
                 required:
+                - plugin
                 - podCIDR
                 - serviceCIDR
                 type: object

@@ -12,12 +12,12 @@ spec:
   # The ranges of addresses of the workload cluster. Neither can be changed after the object is created, and they must
   # not overlap each other, nor the Services, the Pods, and the nodes of the management cluster; these do not overlap
   # with those of a kind cluster with Calico. Each node gets a /24 of podCIDR.
-  #
-  # No network plugin is installed with a Cluster object yet: the nodes become ready once one is installed in the
-  # workload cluster.
   network:
     serviceCIDR: 10.128.0.0/16
     podCIDR: 10.244.0.0/16
+    # The network plugin of the workload cluster, which has no default and cannot be changed: Cilium, which the
+    # operator installs, or None, and you install a plugin yourself before the nodes become ready.
+    plugin: Cilium
   etcd:
     # The version of etcd. It has no default, and has to be one that the Kubernetes version supports: v1.37.0 needs
     # etcd 3.5.24 or later.

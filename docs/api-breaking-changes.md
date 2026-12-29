@@ -22,6 +22,18 @@ This file is also the history of how the API broke, so entries are never removed
 
 ### 2026-12-29
 
+For the kind `Cluster`, which now says which network plugin its workload cluster gets and passes it on to its
+`ControlPlane` object (CLUSTER-110 to CLUSTER-114 of the [specification of clusters](specs/cluster/spec.md), step 6 of
+the order of work in its [plan](specs/cluster/plan.md), issue #677, decision D2 of issue #656):
+
+- `clusters.kubernetesimal.kkohtaka.org/v1alpha1: .spec.network.plugin: became required`: The field has no default,
+  for the same reason as that of the `ControlPlane` kind: `Cilium` makes the operator install Cilium, and `None` gives
+  a workload cluster in which you install the plugin. A manifest without it is rejected: add `plugin: Cilium` or
+  `plugin: None` under `spec.network`. The field cannot be changed, so a `Cluster` object that an earlier build of
+  `main` created has no plugin, and the API server rejects every update of its spec; its `ControlPlane` object has
+  `None`, which cannot be changed either. Delete it and create it again with `spec.network.plugin`; deleting it works
+  without the field. No release contains the `Cluster` kind.
+
 For the kind `Etcd`, whose changes of `spec.version` are judged against the new `status.version` (ETCD-201 to
 ETCD-212 of the [specification of etcd clusters](specs/etcd/spec.md), decisions 87 to 99 of its
 [plan](specs/etcd/plan.md), issue #735). `make api-check` does not report this change, because it does not compare CEL

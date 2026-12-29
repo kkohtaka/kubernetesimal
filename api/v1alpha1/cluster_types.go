@@ -38,7 +38,8 @@ type ClusterSpec struct {
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.version cannot be changed"
 	Version string `json:"version"`
 
-	// Network holds the ranges of addresses of the workload cluster. They cannot be changed.
+	// Network holds the ranges of addresses and the network plugin of the workload cluster. None of them can be
+	// changed.
 	Network ClusterNetworkSpec `json:"network"`
 
 	// Etcd holds the settings of the etcd cluster, which become the spec of the Etcd object of the cluster.
@@ -61,7 +62,8 @@ type ClusterSpec struct {
 	NodePools []ClusterNodePoolSpec `json:"nodePools,omitempty"`
 }
 
-// ClusterNetworkSpec holds the ranges of addresses of the workload cluster of a Cluster object.
+// ClusterNetworkSpec holds the ranges of addresses and the network plugin of the workload cluster of a Cluster
+// object.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.podCIDR) || !has(self.serviceCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))",message="spec.network.podCIDR overlaps spec.network.serviceCIDR",fieldPath=".podCIDR"
 type ClusterNetworkSpec struct {
@@ -78,6 +80,11 @@ type ClusterNetworkSpec struct {
 	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self)",message="spec.network.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix"
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.podCIDR cannot be changed"
 	PodCIDR string `json:"podCIDR"`
+
+	// Plugin says which network plugin the workload cluster gets: Cilium, which the operator installs, or None, for a
+	// plugin that you install yourself. It has no default, and it cannot be changed.
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.plugin cannot be changed"
+	Plugin NetworkPlugin `json:"plugin"`
 }
 
 // ClusterEtcdSpec holds the settings of the etcd cluster of a Cluster object, which become the spec of its Etcd

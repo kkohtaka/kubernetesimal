@@ -74,10 +74,7 @@ func ControlPlane(cluster *kubernetesimalv1alpha1.Cluster) *kubernetesimalv1alph
 			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
 				ServiceCIDR: cluster.Spec.Network.ServiceCIDR,
 				PodCIDR:     cluster.Spec.Network.PodCIDR,
-				// A Cluster has no spec.network.plugin until #677 adds it, so its control plane installs no network
-				// plugin, as before ControlPlane objects had the field. A ControlPlane cannot change its plugin, so a
-				// Cluster made before #677 keeps None.
-				Plugin: kubernetesimalv1alpha1.NetworkPluginNone,
+				Plugin:      cluster.Spec.Network.Plugin,
 			},
 		},
 	}
