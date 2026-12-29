@@ -539,7 +539,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: version
       type:
         scalar: string
-      default: 3.5.1
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdStatus
   map:
     fields:

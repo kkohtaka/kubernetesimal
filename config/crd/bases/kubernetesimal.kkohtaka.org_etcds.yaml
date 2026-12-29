@@ -179,13 +179,13 @@ spec:
                 minimum: 1
                 type: integer
               version:
-                default: 3.5.1
                 description: |-
                   Version is the version of etcd that the members run, in the form MAJOR.MINOR.PATCH. It must be one of the
                   versions listed here: the operator knows the checksum of their release archives and installs no other. An object
                   that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
                   sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
-                  Do not lower the version: etcd does not support that, and the operator does not prevent it.
+                  Do not lower the version: etcd does not support that, and the operator does not prevent it. It is required and
+                  has no default. Earlier releases gave an object without it the version 3.5.1, which that object keeps.
                 enum:
                 - 3.5.0
                 - 3.5.1
@@ -252,6 +252,8 @@ spec:
                 - 3.7.5
                 pattern: ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
                 type: string
+            required:
+            - version
             type: object
             x-kubernetes-validations:
             - message: exactly one of spec.imagePersistentVolumeClaimRef and spec.bootImage

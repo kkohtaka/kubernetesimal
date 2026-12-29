@@ -122,8 +122,8 @@ the management cluster, creates their certificates and keys, and publishes a kub
 Secret `<name>-kubeconfig`.
 
 The control plane waits until its etcd cluster is ready. The etcd version must be one that the Kubernetes version
-supports. The default version of an `Etcd` object, `3.5.1`, is too old for the Kubernetes version that the operator is
-tested with, `v1.37.0`, so set the etcd version yourself, for example to `3.7.5` as the sample does.
+supports. An `Etcd` object has no default version, so choose one that the Kubernetes version supports: the operator
+is tested with Kubernetes `v1.37.0`, which needs etcd `3.5.24` or later, and the sample sets `3.7.5`.
 
 Only one control plane can use an etcd cluster. If two `ControlPlane` objects name the same `Etcd` object, only the
 one that was created first gets an API server.
