@@ -660,20 +660,20 @@ var _ = Describe("The tunnel of a control plane", func() {
 				}
 
 				By("changing fields of the add-ons, and adding a label")
-				want := agentDaemonSet(ctx)
-				daemonSet := want.DeepCopy()
-				daemonSet.Spec.Template.Spec.Containers[0].Image = "registry.example/other:v1"
-				daemonSet.Spec.Template.Spec.HostNetwork = false
-				daemonSet.Labels = map[string]string{"example.com/added": "label"}
-				Expect(workload().Update(ctx, daemonSet)).To(Succeed())
+				daemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: agentName}}
+				harness.Change(ctx, workload(), daemonSet, func() {
+					daemonSet.Spec.Template.Spec.Containers[0].Image = "registry.example/other:v1"
+					daemonSet.Spec.Template.Spec.HostNetwork = false
+					daemonSet.Labels = map[string]string{"example.com/added": "label"}
+				})
 				role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{
 					Namespace: "kube-system", Name: "kubernetesimal:konnectivity-agent",
 				}}
-				Expect(getWorkload(ctx, role)).To(Succeed())
-				role.Rules = append(role.Rules, rbacv1.PolicyRule{
-					Verbs: []string{"list"}, APIGroups: []string{""}, Resources: []string{"secrets"},
+				harness.Change(ctx, workload(), role, func() {
+					role.Rules = append(role.Rules, rbacv1.PolicyRule{
+						Verbs: []string{"list"}, APIGroups: []string{""}, Resources: []string{"secrets"},
+					})
 				})
-				Expect(workload().Update(ctx, role)).To(Succeed())
 
 				deadline := time.Now().Add(writtenWithin)
 				Eventually(func(g Gomega) {
