@@ -26,9 +26,9 @@ SOFTWARE.
 
 // The test of this file runs the Kubernetes conformance tests against a cluster that the operator built (issue
 // #530): an etcd cluster of one member, a control plane of two replicas, and a node pool of two nodes of the node
-// image with flannel, as decision D13 of issue #495 sizes it. hack/conformance/run.sh runs the tests with hydrophone
-// (ADR 0012); E2E_CONFORMANCE selects the smoke subset or the full suite. It needs the operator, which TestInstall
-// installs.
+// image with Cilium, which the operator installs, as decision D13 of issue #495 sizes it. hack/conformance/run.sh
+// runs the tests with hydrophone (ADR 0012); E2E_CONFORMANCE selects the smoke subset or the full suite. It needs the
+// operator, which TestInstall installs.
 package e2e
 
 import (
@@ -75,13 +75,13 @@ func conformanceDir() string {
 }
 
 // TestConformance creates an etcd cluster of one member and a control plane of two replicas on it, and once the
-// control plane is available, a node pool of two nodes of the node image, and installs flannel into the workload
-// cluster. Once the nodes and the add-ons are ready, it runs hack/conformance/run.sh against the control plane, and
-// fails when the script fails. On a failure, it writes diagnostics of the workload cluster and of the nodes into the
-// directory of the results, where the checks for secrets of hack/conformance run on them too.
+// control plane is available, a node pool of two nodes of the node image. The control plane has the network plugin
+// Cilium, and the test installs no plugin. Once the nodes and the add-ons are ready, it runs hack/conformance/run.sh
+// against the control plane, and fails when the script fails. On a failure, it writes diagnostics of the workload
+// cluster and of the nodes into the directory of the results, where the checks for secrets of hack/conformance run on
+// them too.
 func TestConformance(t *testing.T) {
-	// None until the end-to-end tests move to Cilium: the test installs flannel.
-	startControlPlane(t, conformanceEtcdReplicas, "None")
+	startControlPlane(t, conformanceEtcdReplicas, "Cilium")
 	// Registered after the deletion of the control plane, so that the node pool goes first: its nodes are drained
 	// while the control plane is available.
 	t.Cleanup(func() {
@@ -94,7 +94,6 @@ func TestConformance(t *testing.T) {
 	admin := startAdminClient(t)
 	waitUntilAvailable(t, controlPlaneAvailableTimeout)
 	createNodePool(t, conformancePoolName, conformancePoolReplicas, nodeImage(t))
-	installFlannel(t, admin)
 	waitForJoinedNodes(t, admin, conformancePoolName, conformancePoolReplicas, nodeJoinTimeout)
 	waitForConformanceCluster(t, admin)
 
@@ -117,8 +116,7 @@ func TestConformance(t *testing.T) {
 }
 
 // waitForConformanceCluster waits until the node pool is ready, and so are, in the workload cluster, every Pod of
-// kube-system and kube-flannel, a Pod of konnectivity-agent and of kube-proxy on each node, and both replicas of
-// coredns.
+// kube-system, a Pod of konnectivity-agent, of kube-proxy, and of cilium on each node, and both replicas of coredns.
 func waitForConformanceCluster(t *testing.T, admin clientPod) {
 	t.Helper()
 	deadline := time.Now().Add(nodeReadyTimeout)
@@ -136,28 +134,23 @@ func waitForConformanceCluster(t *testing.T, admin clientPod) {
 				problems = append(problems, "the node "+name+" is not ready")
 			}
 		}
-		for _, namespace := range []string{"kube-system", "kube-flannel"} {
-			pods := workloadPods(t, admin, namespace)
-			if len(pods) == 0 {
-				problems = append(problems, "the namespace "+namespace+" has no Pod")
+		pods := workloadPods(t, admin, "kube-system")
+		if len(pods) == 0 {
+			problems = append(problems, "the namespace kube-system has no Pod")
+		}
+		for _, p := range pods {
+			if !p.ready() {
+				problems = append(problems, fmt.Sprintf("the Pod kube-system/%s is not ready", p.Metadata.Name))
 			}
-			for _, p := range pods {
-				if !p.ready() {
-					problems = append(problems, fmt.Sprintf("the Pod %s/%s is not ready", namespace, p.Metadata.Name))
+		}
+		for name := range nodes {
+			for _, daemonSet := range []string{"konnectivity-agent", "kube-proxy", "cilium"} {
+				found := false
+				for _, p := range pods {
+					found = found || (p.Spec.NodeName == name && p.ownedBy("DaemonSet", daemonSet))
 				}
-			}
-			if namespace != "kube-system" {
-				continue
-			}
-			for name := range nodes {
-				for _, daemonSet := range []string{"konnectivity-agent", "kube-proxy"} {
-					found := false
-					for _, p := range pods {
-						found = found || (p.Spec.NodeName == name && p.ownedBy("DaemonSet", daemonSet))
-					}
-					if !found {
-						problems = append(problems, fmt.Sprintf("no Pod of %s runs on %s", daemonSet, name))
-					}
+				if !found {
+					problems = append(problems, fmt.Sprintf("no Pod of %s runs on %s", daemonSet, name))
 				}
 			}
 		}
@@ -185,7 +178,7 @@ func waitForConformanceCluster(t *testing.T, admin clientPod) {
 }
 
 // collectConformanceDiagnostics writes, into the directory diagnostics of the results, the nodes, the Pods, the
-// APIServices, and the events of the workload cluster, the logs of the Pods of kube-system and kube-flannel (the
+// APIServices, and the events of the workload cluster, the logs of the Pods of kube-system (the
 // whole logs of the konnectivity agents, the end of the others), the end of the journals of kubelet and containerd of
 // each node, the lines of the logs of the API server since the run started that apiServerLogLine matches, and under
 // recorded/ the files of the conformanceRecorder of the run. They go to files and not to the log of the test,
@@ -217,12 +210,10 @@ func collectConformanceDiagnostics(t *testing.T, started time.Time, recorded str
 	out, err = admin.run("kubectl get apiservices -o go-template='" + eachObject(recordedAPIServices) + "'")
 	write("apiservices.txt", out, err)
 	// The whole logs of the konnectivity agents, which carry every dial of the API server into the cluster.
-	out, err = admin.run(`for namespace in kube-system kube-flannel; do
-  for pod in $(kubectl -n "${namespace}" get pods -o name); do
-    echo "=== ${namespace} ${pod}"
-    case "${pod}" in pod/konnectivity-agent-*) tail=-1 ;; *) tail=500 ;; esac
-    kubectl -n "${namespace}" logs "${pod}" --all-containers --timestamps --tail="${tail}" 2>&1
-  done
+	out, err = admin.run(`for pod in $(kubectl -n kube-system get pods -o name); do
+  echo "=== kube-system ${pod}"
+  case "${pod}" in pod/konnectivity-agent-*) tail=-1 ;; *) tail=500 ;; esac
+  kubectl -n kube-system logs "${pod}" --all-containers --timestamps --tail="${tail}" 2>&1
 done`)
 	write("pod-logs.txt", out, err)
 

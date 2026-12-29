@@ -64,11 +64,6 @@ const (
 	// nodeImageDefaultUser is the default user of the node image, which is built on Ubuntu (ADR 0014).
 	nodeImageDefaultUser = "ubuntu"
 
-	// flannelManifest is the manifest of the network plugin that the test installs, as the Background of
-	// docs/specs/controlplane says a user does. Its default network is controlPlanePodCIDR.
-	flannelManifest = "https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml"
-	// flannelManifestSHA256 is the SHA-256 of flannelManifest, so that a changed file fails the test.
-	flannelManifestSHA256 = "7d26cd507c544cadf9efc2f13f48e9820bc2e593cdd0ea3149f3649c50799b5e"
 	// externalName is a name outside cluster.local whose addresses do not change, for CP-162.
 	externalName = "one.one.one.one"
 
@@ -76,7 +71,7 @@ const (
 	// measured 147 seconds to boot and join on the local dev machine.
 	nodeJoinTimeout = 15 * time.Minute
 	// nodeReadyTimeout is how long a node may take to become ready once it has joined, which includes pulling the
-	// images of the network plugin, kube-proxy, and the agent.
+	// images of Cilium, kube-proxy, and the agent.
 	nodeReadyTimeout = 10 * time.Minute
 	// nodeRemovalTimeout is how long removing nodes may take, their drains included.
 	nodeRemovalTimeout = 10 * time.Minute
@@ -378,14 +373,6 @@ func execInWorkloadPod(t *testing.T, admin clientPod, namespace, pod, container,
 		base64.StdEncoding.EncodeToString([]byte(script)), namespace, pod, container))
 }
 
-// installFlannel installs the network plugin into the workload cluster, as a user does.
-func installFlannel(t *testing.T, admin clientPod) {
-	t.Helper()
-	runWorkload(t, admin, fmt.Sprintf(`curl -fsSL --retry 5 -o /tmp/kube-flannel.yml %s
-echo '%s  /tmp/kube-flannel.yml' | sha256sum -c -
-kubectl apply -f /tmp/kube-flannel.yml`, flannelManifest, flannelManifestSHA256))
-}
-
 // collectNodePoolDiagnostics logs the objects of the node pools of the test in the management cluster, and the
 // virtual machines.
 func collectNodePoolDiagnostics(t *testing.T) {
@@ -426,12 +413,11 @@ type nodePoolSuite struct {
 
 // TestNodePool creates an etcd cluster of one member, a control plane of two replicas on it, and a node pool of one
 // node of an image without a kubelet, at the same time, and starts to import a second node image into a
-// PersistentVolumeClaim. Once the control plane is available, it creates a node pool of two nodes of the node image,
-// and installs flannel into the workload cluster. It then verifies what the nodes do, and changes, replaces, and
-// deletes the node pools. The checks share the cluster, so their order matters.
+// PersistentVolumeClaim. The control plane has the network plugin Cilium, and the test installs no plugin. Once the
+// control plane is available, it creates a node pool of two nodes of the node image. It then verifies what the nodes
+// do, and changes, replaces, and deletes the node pools. The checks share the cluster, so their order matters.
 func TestNodePool(t *testing.T) {
-	// None until the end-to-end tests move to Cilium: the test installs flannel.
-	startControlPlane(t, nodePoolEtcdReplicas, "None")
+	startControlPlane(t, nodePoolEtcdReplicas, "Cilium")
 	// Registered after the deletion of the control plane, so that the node pools go first: their nodes are drained
 	// while the control plane is available.
 	t.Cleanup(func() {
@@ -477,7 +463,6 @@ func TestNodePool(t *testing.T) {
 		s.availableSince, firstList)
 	createNodePool(t, nodePoolName, nodePoolReplicas, nodeImage(t))
 	logResourceUsage(t)
-	installFlannel(t, s.admin)
 
 	if !t.Run("[NP-010] [NP-081] the nodes boot from the containerDisk of the node image by its digest, and join "+
 		"the workload cluster with a bootstrap token of their own after they passed the check of their image",
@@ -498,18 +483,37 @@ func TestNodePool(t *testing.T) {
 			verifyNodeLogin(t, s)
 		})
 
-	if !t.Run("[CP-173] with flannel, the nodes become ready, and so do the agent of the tunnel and kube-proxy on "+
-		"each node, both replicas of coredns, and the node pool", func(t *testing.T) {
+	if !t.Run("[CP-173] [CP-180] with Cilium and no plugin that the test installs, the nodes become ready, and so do "+
+		"the agent of the tunnel, kube-proxy, and the Cilium agent on each node, the Cilium operator, both replicas "+
+		"of coredns, the node pool, and the condition AddonsReady", func(t *testing.T) {
 		verifyNodesReady(t, s)
 	}) {
 		t.Fatal("the nodes did not become ready, so nothing else can be verified")
 	}
+
+	t.Run("[CP-205] with Cilium, the nodes are ready with no other network plugin, and a Pod on each node has an "+
+		"address from the range of its node, reaches the Pod on the other node, and reaches a Pod of the management "+
+		"cluster with the address of its node", func(t *testing.T) {
+		verifyPodNetwork(t, s)
+	})
 
 	t.Run("[CP-162] a Pod on each node reaches a Service with TCP and UDP served from both nodes, resolves names of "+
 		"Services, of a Pod, and outside the cluster, and reaches the API server with its ServiceAccount",
 		func(t *testing.T) {
 			verifyServiceNetwork(t, s)
 		})
+
+	t.Run("[CP-206] with Cilium, a NetworkPolicy that allows ingress only from Pods with a label keeps out a Pod "+
+		"without it on each node and lets in a Pod with it, within one minute after it is created and after it "+
+		"changes", func(t *testing.T) {
+		verifyNetworkPolicy(t, s)
+	})
+
+	t.Run("[CP-191] [CP-209] with nodes and a running Cilium, the CustomResourceDefinitions of cilium.io and the "+
+		"objects of their kinds have no entry of the operator, and every object with one is an object of the "+
+		"control plane in the workload cluster", func(t *testing.T) {
+		verifyWritesWithCilium(t, s)
+	})
 
 	t.Run("[CP-036] a Pod reads the discovery document of the service account issuer, and the public key of "+
 		"<name>-sa at its JWKS URL, with only the ca.crt and the token of its ServiceAccount", func(t *testing.T) {
@@ -953,11 +957,12 @@ func verifyNodeLogin(t *testing.T, s *nodePoolSuite) {
 	}
 }
 
-// verifyNodesReady verifies the part of CP-173 that needs nodes, and what the other checks need: once flannel is
-// installed, both nodes of the node pool nodePoolName become ready, and on each of them the Pod of the DaemonSet
-// konnectivity-agent, on the network of the node, and the Pod of the DaemonSet kube-proxy become ready. An agent is
-// ready while it is connected to a konnectivity server. Both replicas of coredns become ready, and the NodePool object
-// reports its two ready nodes.
+// verifyNodesReady verifies the part of CP-173 that needs nodes, the part of CP-180 that needs nodes and a running
+// Cilium, and what the other checks need: with nothing installed by the test, both nodes of the node pool
+// nodePoolName become ready, and on each of them the Pods of the DaemonSets konnectivity-agent and cilium, on the
+// network of the node, and the Pod of the DaemonSet kube-proxy become ready. An agent is ready while it is connected
+// to a konnectivity server. The Cilium operator and both replicas of coredns become ready, the NodePool object reports
+// its two ready nodes, and the ControlPlane object has the condition AddonsReady True with the reason AddonsReady.
 func verifyNodesReady(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	deadline := time.Now().Add(nodeReadyTimeout)
@@ -974,7 +979,7 @@ func verifyNodesReady(t *testing.T, s *nodePoolSuite) {
 			if node, ok := joined[name]; !ok || !node.ready() {
 				problems = append(problems, "the node "+name+" is not ready")
 			}
-			for _, daemonSet := range []string{"konnectivity-agent", "kube-proxy"} {
+			for _, daemonSet := range []string{"konnectivity-agent", "kube-proxy", "cilium"} {
 				found := false
 				for _, p := range pods {
 					if p.Spec.NodeName != name || !p.ownedBy("DaemonSet", daemonSet) {
@@ -985,7 +990,7 @@ func verifyNodesReady(t *testing.T, s *nodePoolSuite) {
 						problems = append(problems, fmt.Sprintf("the Pod %s of %s on %s is not ready",
 							p.Metadata.Name, daemonSet, name))
 					}
-					if daemonSet == "konnectivity-agent" && !p.Spec.HostNetwork {
+					if daemonSet != "kube-proxy" && !p.Spec.HostNetwork {
 						problems = append(problems, fmt.Sprintf("the Pod %s of %s is not on the network of the node",
 							p.Metadata.Name, daemonSet))
 					}
@@ -1000,6 +1005,16 @@ func verifyNodesReady(t *testing.T, s *nodePoolSuite) {
 		if coreDNS != "2" {
 			problems = append(problems, fmt.Sprintf("coredns has %q ready replicas", coreDNS))
 		}
+		ciliumOperator := strings.TrimSpace(runWorkload(t, s.admin,
+			"kubectl -n kube-system get deployment cilium-operator -o jsonpath='{.status.readyReplicas}'"))
+		if ciliumOperator != "1" {
+			problems = append(problems, fmt.Sprintf("cilium-operator has %q ready replicas", ciliumOperator))
+		}
+		if addons := controlPlaneCondition(readControlPlaneStatus(t), "AddonsReady"); addons.Status != "True" ||
+			addons.Reason != "AddonsReady" {
+			problems = append(problems, fmt.Sprintf("the ControlPlane object has the condition AddonsReady %q (%s): %s",
+				addons.Status, addons.Reason, addons.Message))
+		}
 		pool, _ := readNodePool(t, nodePoolName)
 		ready, upToDate := conditionOf(pool.Status.Conditions, "Ready"),
 			conditionOf(pool.Status.Conditions, "BootImageUpToDate")
@@ -1008,8 +1023,9 @@ func verifyNodesReady(t *testing.T, s *nodePoolSuite) {
 			problems = append(problems, "the NodePool object has "+pool.String())
 		}
 		if len(problems) == 0 {
-			t.Logf("the nodes %v are ready, and so are the agents, kube-proxy, coredns, and the NodePool object: %s",
-				names, pool)
+			t.Logf("the nodes %v are ready, and so are the agents, kube-proxy, Cilium, coredns, the NodePool object, "+
+				"and AddonsReady, %v after the control plane became available: %s", names,
+				time.Since(s.availableSince).Round(time.Second), pool)
 			logResourceUsage(t)
 			return
 		}
