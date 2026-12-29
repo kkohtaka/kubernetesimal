@@ -47,7 +47,7 @@ server encrypts the data in etcd, is based on decision 4 of
 [ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md), on the experiment of issue #778, whose
 [result](https://github.com/kkohtaka/kubernetesimal/issues/778#issuecomment-8189761222) has the orders that are
 safe and what breaks, on what the [plan of backups](../backup/plan.md#what-the-encryption-at-rest-needs) asks of it,
-and on a reading of `controllers/controlplane` on 2026-12-29. Nothing was run for it. Its decisions are 115 to 138,
+and on a reading of `controllers/controlplane` on 2026-12-29. Nothing was run for it. Its decisions are 115 to 140,
 its design is in [The revision of issue #794](#the-revision-of-issue-794), and its tests, what it did not verify,
 its risks, and its steps are the last sections.
 
@@ -976,17 +976,14 @@ Each of these is a choice that the owner may overrule.
      worst outcome: the replicas that still run would load a configuration with a key that reads nothing, and
      write with it. So the operator creates a key only for an etcd cluster in which it finds no encrypted value,
      and otherwise waits and reports. What a user does: keep a copy of the Secret outside the management cluster,
-     and after a loss create it again from the copy, without owner references. Taking over an object that the
+     and after a loss create it again from the copy, without owner references. The Secret is named after the
+     `Etcd` object and owned by it (decision 140), and the same rules hold for it. Taking over an object that the
      operator did not create is against CP-100 and CP-101, so it is narrow: only while keys are needed, only a
-     Secret without any owner, and only when it holds every needed key under the name of its fingerprint. A Secret
-     that was put there before the control plane existed is never taken over, so nobody can plant a key that they
-     know. Without a copy the data is lost, and the specification says so plainly.
-129. **The keys are deleted with the `ControlPlane` object** (CP-239), as its other Secrets are (CP-090). The data
-     that stays in the etcd cluster (CP-092), and the backups of that etcd cluster, can then be read by nobody. Not
-     taken: leaving the Secret behind, which would leave keys in a namespace with no object that owns them, for a
-     case that the known limitations already tell the user to avoid ("to start again, create a new `Etcd`
-     object"). A new `ControlPlane` object on such an etcd cluster reports `KeysMissing` instead of running API
-     servers that cannot read their data.
+     Secret without any owner, and only when it holds every needed key under the name of its fingerprint. For an etcd
+     cluster without an encrypted value no key is needed, and no Secret is taken over, so nobody can plant a key
+     that they know for a new cluster. Without a copy the data is lost, and the specification says so plainly.
+129. ~~**The keys are deleted with the `ControlPlane` object.**~~ Replaced by decision 140: the coordinator of the
+     work decided that the keys live as long as the data.
 130. **The check is a read of etcd by the operator, at a bounded pace** (CP-220). It uses the etcd client that the
      operator has and the certificate of CP-015, which it creates and which already may read everything. It reads
      in pages, by key, from `/registry/` on, without holding a revision: once every replica writes with the write
@@ -1046,6 +1043,58 @@ Each of these is a choice that the owner may overrule.
      CP-226). The step that takes a way of reading away waits for as long as it takes. Not taken: taking
      `identity` out when only a few values are left, which would make those objects fail every list of their
      resource.
+
+### Asked and decided after the first draft of the revision of issue #794
+
+139. **Open, asked of the owner: a backup while a value cannot be encrypted.** While the update of an object keeps
+     being rejected, `DataEncrypted` stays `False` with `PlainDataLeft` for as long as the cause lasts, and by
+     decision 131 no backup is taken.
+     - **(a) Recommended: no backup meanwhile** (BKP-094). The backup waits with `DataNotEncrypted`, and the
+       condition `BackedUp` of the `Etcd` object is `False` with the same reason and names the control plane and
+       its reason (BKP-046), so a user who looks for the missing backup finds the object that is in the way. The
+       cost: one object of the workload cluster can keep a cluster without new backups, until its user acts.
+     - **(b) The backup is taken all the same,** marked as one that holds plain data, and a restore of it puts
+       `identity` back and checks and rewrites again. A cluster always has backups. Plain data then reaches the
+       storage, against "no release has backups without encryption", and the steps of CP-213 get a way back from
+       `Encrypted` to `WriteKey`, during which a plain value is served again, and which nothing has tried.
+140. **The keys live as long as the data, not as long as the `ControlPlane` object** (CP-210, CP-239). Decided by the
+     coordinator of the work on 2026-12-29, against decision 129 of the first draft. The data of a deleted
+     `ControlPlane` object stays in the etcd cluster (CP-092), and creating a `ControlPlane` object for the same
+     `Etcd` object brings it back today. With keys that went with the `ControlPlane` object, that deletion would
+     lose the data and every stored backup for good. So the Secret is `encryption-config-<etcd>`, with the owner
+     reference of the `Etcd` object; the controller of the `ControlPlane` writes it; it stays when the
+     `ControlPlane` object is deleted; and it goes with the `Etcd` object, whose data goes then too. What follows:
+     - **CP-023.** Only the control plane that has the etcd cluster touches the Secret. A `ControlPlane` object
+       that waits with `EtcdInUse` reads nothing of it, and when it comes to have the etcd cluster it goes on from
+       the form that the Secret holds, whatever step the earlier control plane had reached. Every form can be
+       started from: a control plane without replicas has none that could lack a key.
+     - **CP-100 to CP-103.** "Owned by the operator" means, for this one Secret, the controller owner reference of
+       the `Etcd` object, by name and UID. A Secret of that name without it is in the way as every other object
+       with an expected name is, with the condition `NameConflict`, unless CP-238 takes it over.
+     - **CP-235 to CP-238.** A new `ControlPlane` object has an empty status, so what it needs comes from a check
+       before its first replica starts. A Secret that an earlier control plane left is then validated against what
+       is in etcd like every other: a key that is missing is `KeysMissing`, and no replica starts. The check costs
+       a read of the etcd cluster, which is little for a new one. A Secret that a user brings back gets the owner
+       reference of the `Etcd` object.
+     - **Deleting a `Cluster` object.** The children are deleted at once (CLUSTER-091). The Secret is not deleted
+       with the `ControlPlane` object and goes by its owner reference once the `Etcd` object is gone, so it can
+       outlive the `Cluster` object by the moment that the garbage collection of the management cluster takes.
+       Nothing is left behind.
+     - **Another name of the `ControlPlane` object.** The name of the Secret has only the name of the `Etcd`
+       object, so the new control plane finds it. Everything else of a control plane is named after the
+       `ControlPlane` object and is new: the authorities, the service account key, the kubeconfigs, and the
+       endpoint. The known limitations now say what that means for tokens and nodes; before, they said only "new
+       authorities and keys that nothing in those objects matches".
+     - **The `Etcd` object is deleted alone.** The Secret goes with it while replicas may still run. That was
+       already a cluster without its data. An `Etcd` object of the same name that is created afterwards holds
+       values that the replicas write with the key that they loaded, so the control plane reports `KeysMissing`
+       until it is deleted and created again.
+     - **The etcd layer.** Its controller neither reads nor writes the Secret. The owner reference needs the
+       permission on `etcds/finalizers`, which the operator has. The etcd specification gets a sentence under
+       ETCD-070 (listed below, not written here).
+     - **After the `Etcd` object is gone,** the snapshots that stay in the storage (BKP-045) can be read by nobody.
+       A restore into another object is not part of M6 (ADR 0020), and it will need the keys from the user, as it
+       needs the authorities.
 
 ## Design
 
@@ -1682,9 +1731,11 @@ never lowers it. The condition type and its reasons are constants of `api/v1alph
 
 One pass of the reconciler, after the etcd client certificate of CP-015 exists:
 
-1. **Read the Secret.** Not there: CP-235 decides whether one is created (a check first, by the worker) or the
-   control plane is held with `KeysMissing`. There and not owned: CP-238 or `NameConflict`. There and owned:
-   parse it; not a form of CP-213, or a name that does not fit its key: `ConfigurationInvalid`.
+1. **Read the Secret `encryption-config-<etcd>`,** only for the control plane that has the etcd cluster (CP-023).
+   A control plane without replicas waits for a check first (CP-235). Not there: CP-235 decides whether one is
+   created, with the owner reference of the `Etcd` object, or the control plane is held with `KeysMissing`. There
+   and not owned: CP-238 or `NameConflict`. There and owned: parse it; not a form of CP-213, or a name that does
+   not fit its key: `ConfigurationInvalid`; a needed key not in it: `KeysMissing`.
 2. **Write the Deployment of the API server** with the volume and the arguments
    `--encryption-provider-config=<dir>/config.yaml` and `--encryption-provider-config-automatic-reload=true`. The
    Pod template names the Secret and never its contents, so no later step changes it (UPG-020).
@@ -1709,7 +1760,8 @@ that the step expects, and a step that removes a way of reading is refused unles
 that needs it. A restart of the operator begins at 1 with nothing in memory, which is CP-217.
 
 The Secret is created in the form `ReadKey` when the Deployment of the API server exists without the volume, and in
-the form `WriteKey` when no Deployment exists (decision 135).
+the form `WriteKey` when no Deployment exists (decision 135). A Secret that an earlier control plane of the same
+`Etcd` object left is used in its form (decision 140). The deletion of a `ControlPlane` object does not touch it.
 
 #### The check (CP-220, CP-235)
 
@@ -1742,12 +1794,12 @@ The rule of CP-233 is one function of the check, the name of the last restore, a
 
 #### When the keys are lost (CP-235 to CP-239)
 
-Which keys a control plane needs comes from `status.encryption` and from the last check. Both can be gone at once
-only when the `ControlPlane` object was created again, and then the read of CP-235 finds the values in etcd. The
+Which keys a control plane needs comes from `status.encryption` and from the last check. A `ControlPlane` object
+that was created again has no status, and the check before its first replica finds the values in etcd. The
 operator never reads a key from a Pod: the user brings the Secret back.
 
 For the user documentation (issue #751): how to keep a copy of the Secret (`kubectl get secret
-<name>-encryption-config -o yaml`, stored where the management cluster's loss does not reach it, taken again after
+encryption-config-<etcd> -o yaml`, stored where the management cluster's loss does not reach it, taken again after
 every rotation), how to bring it back (remove `metadata.ownerReferences`, `uid`, and `resourceVersion`, and create
 it), and that without it the cluster and its backups are lost.
 
@@ -2235,7 +2287,7 @@ encryption: it is the only test with a cluster that exists as CP-215 means it.
 | CP-233 | envtest | With `EtcdBackup` objects that are complete, failed, not ended, being deleted, and with 32 entries. The part with backups is claimed when the kind exists (issue #748). |
 | CP-234 | envtest; end-to-end of backups | The end-to-end test of a restore (issue #750) restores a backup from before a rotation and reads etcd afterwards. |
 | CP-235 to CP-238 | envtest | The Secret is deleted with and without a status, with encrypted and with plain values in the fake of etcd; a copy is created with and without owner references, with a key under a wrong name, and before the control plane needs one. |
-| CP-239 | envtest | The order of the deletion, and a second `ControlPlane` object on the same fake of etcd. |
+| CP-239 | envtest | The Secret after the deletion of the `ControlPlane` object, byte for byte, in every form; a second `ControlPlane` object on the same fake of etcd, under the same name and under another, also one that waited with `EtcdInUse`; the Secret after the deletion of the `Etcd` object is left to the garbage collection, which envtest does not run, so the test reads the owner reference. The end-to-end test deletes a `ControlPlane` object, creates it again, and reads an object that was there before. |
 | CP-240 to CP-244 | envtest | Every row of the table, the messages, the events, and that no message and no field of the status holds a byte of a key. |
 | CP-245 | envtest | `Available`, `status.readyReplicas`, and a change of `spec.replicas` in every step. |
 | CP-246 | envtest | An `Etcd` object alone: the fake of etcd counts no read. |
@@ -2259,7 +2311,10 @@ These are listed and not written here:
   had before the upgrade; the new condition `DataEncrypted` is not among them, and the upgrade does not wait for
   it. A sentence there should say so. UPG-025 names the Secrets whose contents an upgrade does not change; the
   Secret of the keys is changed by the steps that the upgrade starts.
-- **etcd clusters (`docs/specs/etcd`).** Nothing changes. Its known limitations may point here for "the data of an
+- **etcd clusters (`docs/specs/etcd`).** A sentence under ETCD-070: the Secret `encryption-config-<name>`, which
+  the controller of a control plane writes (CP-210), is owned by the `Etcd` object and goes with it by its owner
+  reference; the controller of the etcd layer neither creates, reads, nor deletes it. Its known limitations may
+  point here for "the data of an
   `Etcd` object is plain unless a control plane encrypts it", and for the defragmentation that a user may run.
 - **Node pools, configuration, installation.** Nothing: no flag, no manifest other than the regenerated CRD.
 
@@ -2318,7 +2373,7 @@ issue #778, which was done by hand, with **one member of etcd, two replicas, and
 
 ## Order of work for the revision of issue #794
 
-After the owner has answered the three open questions and this revision is merged. Each step is a pull request
+After the owner has answered the four open questions and this revision is merged. Each step is a pull request
 with its tests first, and leaves the tests passing. Issues for the steps follow from this list.
 
 1. **What this plan did not see,** tried in the environment of the end-to-end tests before any code depends on
@@ -2331,7 +2386,7 @@ with its tests first, and leaves the tests passing. Issues for the steps follow 
 4. **A new control plane:** the Secret in the form `WriteKey`, the volume and the arguments, the loaded
    configuration of every replica, the check, the form `Encrypted`, and the condition and the status (CP-210 to
    CP-214, CP-216, CP-217, CP-220, CP-224, CP-240 to CP-246; CLUSTER-141). The end-to-end test of CP-212.
-5. **Lost keys** (CP-235 to CP-239).
+5. **Lost keys, and a control plane that is created again** (CP-235 to CP-239).
 6. **The rewrite and its pace** (CP-221 to CP-223, CP-226), and with it **a control plane that exists** (CP-215):
    from here on an upgrade of the operator encrypts. The record of UPG-050 gets its entries, and the change file
    says what the release does to every cluster.

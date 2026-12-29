@@ -217,12 +217,14 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)). The i
 - The **objects with expected names** of a control plane are the objects that the operator creates under a name that
   is derived from the name of the `ControlPlane` object: the Secrets `<name>-ca`, `<name>-proxy`, `<name>-sa`,
   `<name>-apiserver-tls`, `<name>-front-proxy-client`, `<name>-apiserver-etcd-client`, `<name>-controller-manager`,
-  `<name>-scheduler`, `<name>-apiserver-kubelet-client`, `<name>-konnectivity-server`, `<name>-encryption-config`,
-  and `<name>-kubeconfig`, the Service `<name>-apiserver`, and
+  `<name>-scheduler`, `<name>-apiserver-kubelet-client`, `<name>-konnectivity-server`, and `<name>-kubeconfig`, the
+  Service `<name>-apiserver`, the Secret `encryption-config-<etcd>` of the etcd cluster (CP-210), and
   the objects that run the components, whatever their kinds and names are (see [Out of scope](#out-of-scope)).
 - An object is **owned by the operator** when its `metadata.ownerReferences` has an entry with `controller: true` that
   names the `ControlPlane` object. That is the entry the operator sets when it creates the object. An object without
-  such an entry, such as one that a user created, is not owned by the operator, whatever its labels or contents.
+  such an entry, such as one that a user created, is not owned by the operator, whatever its labels or contents. The
+  one exception is the Secret `encryption-config-<etcd>`: it is owned by the operator when the entry with
+  `controller: true` names the `Etcd` object that `spec.etcdRef` names, by name and UID (CP-210).
 - A **bootstrap token** is a Secret of the type `bootstrap.kubernetes.io/token` in the namespace `kube-system` of the
   workload cluster, named `bootstrap-token-<id>`, whose keys `token-id`, `token-secret`, `expiration`,
   `usage-bootstrap-authentication`, `usage-bootstrap-signing`, and `auth-extra-groups` mean what
@@ -255,7 +257,8 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)). The i
   that Cilium creates** are the CustomResourceDefinitions of the API group `cilium.io` and the objects of their kinds,
   which the Cilium agents and the Cilium operator create while they run.
 - The **encryption configuration** of a control plane is the value of the key `config.yaml` of the Secret
-  `<name>-encryption-config` (CP-210). It **serves plain data** while it has the provider `identity`. A replica of
+  `encryption-config-<etcd>`, where `<etcd>` is the name of the `Etcd` object (CP-210). It belongs to the etcd
+  cluster, not to the `ControlPlane` object. It **serves plain data** while it has the provider `identity`. A replica of
   the API server **has loaded** a configuration when the hash that it reports in the metric
   `apiserver_encryption_config_controller_last_config_info` of its `/metrics`, read at the address of its Pod, is
   the SHA-256 of that `config.yaml`.
@@ -547,8 +550,8 @@ fails.
 ### Deleting
 
 - **CP-090**: When a `ControlPlane` object is deleted, the operator stops all replicas of its components, and deletes
-  the Service, the Secrets of CP-010 to CP-017, the Secret `<name>-encryption-config` (CP-239), and the Secret
-  `<name>-kubeconfig`. The `ControlPlane` object is gone
+  the Service, the Secrets of CP-010 to CP-017, and the Secret `<name>-kubeconfig`. It does not delete the Secret
+  `encryption-config-<etcd>`, which stays with the etcd cluster (CP-239). The `ControlPlane` object is gone
   only after all of them are gone. An object that the operator does not own is not deleted, as CP-104 says.
 - **CP-091**: The operator deletes in this order: it stops the controller manager and the scheduler, then the API
   server, then it deletes the Service, and the Secrets last. It starts a step only after everything of the step
@@ -985,18 +988,22 @@ value and what it was written with, a check, and a rewrite.
 
 #### The keys and the configuration
 
-- **CP-210**: The operator creates the Secret `<name>-encryption-config` of the type `Opaque`, which it owns. Its
-  `config.yaml` is an `EncryptionConfiguration` of `apiserver.config.k8s.io/v1` with exactly one entry of
-  `resources`, for the resources `*.*`, whose providers are one `secretbox` provider with one or more encryption
-  keys and, in the configurations of CP-213 that have it, `identity`. The Secret has no other key, and it is an
-  object with an expected name. The operator creates it once the `Etcd` object is ready as CP-020 says and CP-235
-  allows it: before it starts the first replica of a control plane that has none, and for a control plane whose
-  replicas run without an encryption configuration before it changes them (CP-215).
+- **CP-210**: The encryption keys of a control plane are in the Secret `encryption-config-<etcd>` of the type
+  `Opaque`, where `<etcd>` is the name of the `Etcd` object that `spec.etcdRef` names. The Secret belongs to the
+  etcd cluster: its one owner reference names the `Etcd` object, with `controller: true`, and none names the
+  `ControlPlane` object. Its `config.yaml` is an `EncryptionConfiguration` of `apiserver.config.k8s.io/v1` with
+  exactly one entry of `resources`, for the resources `*.*`, whose providers are one `secretbox` provider with one
+  or more encryption keys and, in the configurations of CP-213 that have it, `identity`. The Secret has no other
+  key, and it is an object with an expected name. Only the control plane that has the etcd cluster (CP-023) creates
+  it, changes it, and gives it to replicas; the operator does nothing with it for another `ControlPlane` object or
+  for the `Etcd` object. It is created once the `Etcd` object is ready as CP-020 says and CP-235 allows it: before
+  the first replica of a control plane that has none is started, and for a control plane whose replicas run without
+  an encryption configuration before they are changed (CP-215).
 - **CP-211**: An encryption key is 32 bytes that the operator reads from the random number generator of the
   operating system. Its name is `g<generation>-<fingerprint>`, where `<generation>` is the key generation that it
   was created for, in decimal digits, and `<fingerprint>` is the first 16 hexadecimal digits, in lower case, of the
-  SHA-256 of the 32 bytes. The first key of a control plane is created for the generation that
-  `spec.encryption.keyGeneration` has then, or 1 without it. No two `ControlPlane` objects have the same key, and
+  SHA-256 of the 32 bytes. The first key of an etcd cluster is created for the generation that
+  `spec.encryption.keyGeneration` has then, or 1 without it. No two `Etcd` objects have the same key, and
   the operator never writes a key under another name than its own.
 - **CP-212**: Every replica reads the encryption configuration from the Secret and loads a changed configuration by
   itself, without being restarted or replaced. Once a control plane has a write key, an object that is created or
@@ -1013,8 +1020,9 @@ value and what it was written with, a check, and a rewrite.
   | `WriteKey` | `secretbox` with one key, then `identity` | with the key | the key, and plain | `Encrypted` |
   | `Encrypted` | `secretbox` with the write key and the read keys | with the write key | every key | `Encrypted` with a new key added as the last read key; `Encrypted` with the last read key moved to the front as the write key, where that key has a higher generation than the write key; `Encrypted` without one or more read keys |
 
-  The Secret of a control plane that has no replica yet is created in the form `WriteKey`, and the Secret of a
-  control plane whose replicas run without an encryption configuration in the form `ReadKey`.
+  A Secret that the operator creates for a control plane that has no replica yet has the form `WriteKey`, and one
+  that it creates for a control plane whose replicas run without an encryption configuration the form `ReadKey`. A
+  Secret that exists is used in the form that it holds (CP-239).
 - **CP-214**: After the operator has changed the encryption configuration, it does not change it again until every
   replica has loaded the configuration that it wrote. "Every replica" is every Pod of the API server that exists,
   also one that is not ready and one that is stopping. A replica that does not answer, or that reports another
@@ -1030,11 +1038,12 @@ value and what it was written with, a check, and a rewrite.
   replicas are replaced once for all of this, and no later change of the encryption configuration, a rotation
   included, replaces or restarts a replica. The operator writes no field of the `spec` of the `ControlPlane` object
   for it.
-- **CP-216**: For a control plane that has no replica yet, the replicas start with the configuration in the form
-  `WriteKey`, the data is checked and rewritten as for every other control plane, and the configuration comes to
-  the form `Encrypted`. For a control plane whose etcd cluster held no value before its first replica started, the
-  condition `DataEncrypted` is `True` within five minutes after the condition `Available` is `True` for the first
-  time.
+- **CP-216**: For a control plane that has no replica yet, the operator checks before it starts the first replica
+  (CP-235), the replicas start with the configuration that the Secret holds, in the form `WriteKey` when the
+  operator created the Secret for them, the data is checked and rewritten as for every other control plane, and the
+  configuration comes to the form `Encrypted`. For a control plane whose etcd cluster held no value before its
+  first replica started, the condition `DataEncrypted` is `True` within five minutes after the condition
+  `Available` is `True` for the first time.
 - **CP-217**: The steps of CP-215, CP-216, and CP-232 go on through everything else that happens to a control
   plane, without a step being skipped or taken twice. When the operator restarts in the middle of a step, the new
   process goes on from the configuration that the Secret holds. When a replica is lost and replaced, when
@@ -1108,13 +1117,15 @@ value and what it was written with, a check, and a rewrite.
 
 #### When the keys are lost
 
-- **CP-235**: The operator creates an encryption key, other than for a rotation, only when the Secret
-  `<name>-encryption-config` does not exist, `status.encryption` names no key, and a check finds no value of the
-  etcd cluster that begins with `k8s:enc:`. A control plane **needs** a key while `status.encryption` names it as
-  the write key or a read key, or the last check found a value that was written with it.
-- **CP-236**: While the Secret does not exist and the control plane needs a key, or the Secret exists, is owned by
-  the operator, and its configuration lacks a key that the control plane needs, the operator creates no key and
-  no Secret, changes no configuration, starts no replica of a control plane that has none, and changes no replica
+- **CP-235**: Before the operator starts the first replica of a control plane that has none, and before it creates
+  the Secret, a check has ended, so that it knows which keys the values of the etcd cluster need. The operator
+  creates an encryption key, other than for a rotation, only when no Secret `encryption-config-<etcd>` exists,
+  `status.encryption` names no key, and that check found no value that begins with `k8s:enc:`. A control plane
+  **needs** a key while `status.encryption` names it as the write key or a read key, or the last check found a
+  value that was written with it.
+- **CP-236**: While the control plane needs a key and the Secret does not exist, or the Secret is owned by the
+  operator and its configuration lacks a key that the control plane needs, the operator creates no key and no
+  Secret, changes no configuration, starts no replica of a control plane that has none, and changes no replica
   that runs. The condition `DataEncrypted` is `False` with the reason `KeysMissing`, and its message names the keys
   that are missing. The condition `Available` says what CP-062 says.
 - **CP-237**: While the Secret is owned by the operator and its `config.yaml` is not an encryption configuration of
@@ -1122,17 +1133,28 @@ value and what it was written with, a check, and a rewrite.
   changes nothing of it, as in CP-236, and the condition `DataEncrypted` is `False` with the reason
   `ConfigurationInvalid` and a message that says what is wrong without a byte of a key.
 - **CP-238**: A user brings lost keys back by creating the Secret again from a copy. While the control plane needs
-  a key and has no Secret that it owns, a Secret `<name>-encryption-config` that has no entry in
-  `metadata.ownerReferences`, whose `config.yaml` is a configuration of CP-210 in a form of CP-213 in which every
-  key has the name that CP-211 gives its bytes, and which holds every key that the control plane needs, is taken
-  over by the operator within one minute: the operator adds its owner reference, changes nothing else of the
-  Secret, and goes on from the form that it holds. This is the one exception to CP-100 and CP-101. A Secret of
-  that name that does not meet all of this is left as CP-100 to CP-103 say, and one that exists before the control
-  plane needs a key is never taken over.
-- **CP-239**: The Secret `<name>-encryption-config` is deleted with the other Secrets when the `ControlPlane` object
-  is deleted (CP-090, CP-091), and only after no replica exists. The values of the workload cluster stay in the
-  etcd cluster as CP-092 says. A `ControlPlane` object that is created afterwards and names the same `Etcd` object
-  finds values that need keys that it does not have, and is held as CP-235 and CP-236 say.
+  a key and no Secret `encryption-config-<etcd>` exists that the operator owns, a Secret of that name that has no
+  entry in `metadata.ownerReferences`, whose `config.yaml` is a configuration of CP-210 in a form of CP-213 in
+  which every key has the name that CP-211 gives its bytes, and which holds every key that the control plane
+  needs, is taken over by the operator within one minute: the operator adds the owner reference of CP-210, changes
+  nothing else of the Secret, and goes on from the form that it holds. This is the one exception to CP-100 and
+  CP-101. A Secret of that name that the operator does not own and that does not meet all of this is left as
+  CP-100 to CP-103 say: nothing is started or changed past it, and the condition `NameConflict` names it. While
+  the control plane needs no key, as for an etcd cluster without an encrypted value, no Secret is taken over,
+  whenever it was created.
+- **CP-239**: The keys live as long as the data. When a `ControlPlane` object is deleted, the Secret
+  `encryption-config-<etcd>` stays as it is, with its keys and in the form that it holds, as the values of the
+  workload cluster stay in the etcd cluster (CP-092). Its owner reference lets the management cluster delete it
+  when the `Etcd` object is deleted, and the operator does not delete it otherwise. A `ControlPlane` object that
+  comes to have the etcd cluster afterwards (CP-023), under the same name or another one, creates no key: it uses
+  the Secret under the rules of CP-235 to CP-238, starts its replicas with the configuration that the Secret
+  holds, goes on from its form as CP-217 says, and its API server serves the objects that are in the etcd cluster.
+  Its `spec.encryption.keyGeneration` asks for a rotation only when it is higher than the generation of the write
+  key (CP-231).
+
+  Note: the keys are all that such a control plane takes over. It gets new authorities, a new service account key,
+  and new kubeconfigs (CP-010 to CP-017, CP-052), which nothing in the objects that it serves matches: see
+  [Known limitations](#known-limitations).
 
 #### What is reported
 
@@ -1145,7 +1167,7 @@ value and what it was written with, a check, and a rewrite.
   | `False` | `Deleting` | Deletion of the `ControlPlane` object has been requested. |
   | `False` | `KeysMissing` | CP-236. |
   | `False` | `ConfigurationInvalid` | CP-237. |
-  | `False` | `WaitingForAPIServer` | The control plane has no replica yet. |
+  | `False` | `WaitingForAPIServer` | The control plane has no replica yet, as while it waits for the `Etcd` object or another `ControlPlane` object has the etcd cluster (CP-023). |
   | `False` | `LoadingConfiguration` | A replica has not loaded the configuration that the Secret holds, and that configuration serves plain data, or such a replica has loaded one that does, or has loaded none. |
   | `False` | `PlainDataLeft` | The configuration serves plain data, and the check after the last rewrite found a plain value. |
   | `False` | `RewritingPlainData` | The configuration serves plain data. |
@@ -1308,7 +1330,8 @@ The revision of issue #794 adds to the `ControlPlane` kind (decisions 118 and 12
   markers and CEL rules.
 - **The condition type `DataEncrypted`** with the reasons of CP-240 is part of the API, as the types and reasons of
   CP-064 and CP-180 are. Every `ControlPlane` object gets it, also one that exists.
-- **The Secret `<name>-encryption-config`** (CP-210) joins the objects with expected names. Its name, its key
+- **The Secret `encryption-config-<etcd>`** (CP-210) joins the objects with expected names. It is named after the
+  `Etcd` object and owned by it, although the controller of the `ControlPlane` writes it. Its name, its key
   `config.yaml`, and the form of the names of the keys (CP-211) are part of what a user relies on to keep a copy
   and to bring it back (CP-238).
 - **The events** `DataEncrypted`, `KeyRotated`, and `EncryptionStalled` of a `ControlPlane` object (CP-243).
@@ -1432,8 +1455,10 @@ it has in a new way:
 |---|---|---|---|
 | `kubernetesimal.kkohtaka.org` | `etcdbackups` | `get`, `list`, `watch` | Reading which keys the backups of the etcd cluster need (CP-233). The specification of backups gives the operator more on this kind; this row is what the control plane needs of it, and it comes with the kind. |
 
-- **Secrets:** the Secret `<name>-encryption-config` is covered by the permissions on Secrets that the operator
-  has. It is the first Secret of a control plane that the operator can take over from a user (CP-238).
+- **Secrets:** the Secret `encryption-config-<etcd>` is covered by the permissions on Secrets that the operator
+  has. It is the first Secret that the controller of one kind writes with an owner reference to an object of
+  another kind, the `Etcd` object, which the permission on `etcds/finalizers` that the operator has allows. It is
+  also the first Secret that the operator can take over from a user (CP-238).
 - **EndpointSlices:** the operator reads the EndpointSlices of the Service `<name>-apiserver`, with the permission
   that it has for the EndpointSlices of etcd clusters, to find the Pods of the API server and their addresses
   (CP-214). It still gets no permission on Pods.
@@ -1482,7 +1507,7 @@ should rely on them staying this way.
 - Between the creation of a control plane, or the upgrade of the operator, and the moment at which `DataEncrypted`
   is `True`, values are plain in etcd, and a plain value is served.
 - A key is rotated only when the user asks for it (CP-231).
-- **Without the Secret `<name>-encryption-config`, the data of the workload cluster cannot be read,** in the etcd
+- **Without the Secret `encryption-config-<etcd>`, the data of the workload cluster cannot be read,** in the etcd
   cluster and in every backup, and the operator cannot bring it back (CP-236). Nothing makes a copy of the Secret.
   A user who wants to survive its loss keeps a copy outside the management cluster, takes a new one after every
   rotation, and brings it back as CP-238 says. While replicas still run after a loss, they go on serving with the
@@ -1519,10 +1544,20 @@ should rely on them staying this way.
 - A control plane with one replica is unavailable from the loss of its API server until the replica is replaced.
 - The control plane is only as available as its etcd cluster and as the management cluster that runs it.
 - Nothing keeps a user from deleting or shrinking the `Etcd` object that a control plane uses.
-- When a `ControlPlane` object is deleted, the objects of its workload cluster stay in the etcd cluster, encrypted
-  with keys that are deleted with it (CP-239). Nobody can read them any more, and the backups of that etcd cluster
-  neither. A new `ControlPlane` object that names the same `Etcd` object starts no replica and reports
-  `KeysMissing`. To start again, create a new `Etcd` object.
+- When a `ControlPlane` object is deleted, the objects of its workload cluster stay in the etcd cluster, and the
+  encryption keys stay with them (CP-239). A new `ControlPlane` object that names the same `Etcd` object serves
+  them again, and the backups of the etcd cluster stay usable. **It brings back nothing else of the earlier control
+  plane:** the cluster authority, the front proxy authority, the service account key, the certificates, and the
+  kubeconfigs are new (CP-010 to CP-017, CP-052, CP-140, CP-170). So the tokens of service accounts that the
+  earlier control plane issued are not accepted, the kubelets of the nodes, whose certificates the earlier
+  authority signed, are rejected and do not join again by themselves, and the administrator's kubeconfig is
+  another. With another name of the `ControlPlane` object, the endpoint is another too. To start empty, create a
+  new `Etcd` object.
+- The encryption keys go with the `Etcd` object. The snapshots of its backups stay in the storage (BKP-045), and
+  nobody can read them afterwards, unless the user kept a copy of the Secret.
+- When the `Etcd` object is deleted while a `ControlPlane` object names it, the Secret goes with it, and the
+  replicas keep the configuration that they loaded. An `Etcd` object of the same name that is created afterwards is
+  another etcd cluster: the control plane reports `KeysMissing` and is to be deleted and created again.
 - **The rewrite of a large database is slow on purpose, and nothing is promised for one above 32 MiB of values**
   (CP-225). The pace of CP-222 stores at most 20 objects and 128 KiB a second, so 20,000 objects of 1 KiB take
   about 17 minutes and 456 MB about an hour, and the check reads 456 MB in about two minutes (CP-220). In the
@@ -1655,8 +1690,7 @@ claimed by a test that passes.
 | CP-193, CP-194 | The operator changes no Pod template when only the data of a ConfigMap changes. The Pods of kube-proxy, CoreDNS, and the agents of the tunnel keep running with the old data until someone restarts them (issue #690). |
 | CP-195, CP-196 | The DaemonSets `kube-proxy` and `konnectivity-agent` replace their Pods one node at a time, and `coredns` keeps one Pod, but the operator does not write all the fields that this takes, so a change of them by someone else is not put back. No test claims them. |
 | CP-197 | Holds: issue #690 measured that the operator leaves the annotation of a restart as it is. No test claims it. |
-| CP-210 to CP-246 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `<name>-encryption-config`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, and the operator reads no value of an etcd cluster. |
-| CP-090 | Holds for the Secrets that exist. |
+| CP-210 to CP-246 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `encryption-config-<etcd>`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, and the operator reads no value of an etcd cluster. |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
@@ -1735,7 +1769,7 @@ follow from the [plan](plan.md#order-of-work-for-the-revision-of-issue-794).
 
 ## Open questions
 
-The revision of issue #794 has three questions that only the owner can decide. The requirements are written with
+The revision of issue #794 has four questions that only the owner can decide. The requirements are written with
 the recommendation of each, and they are **open until the owner has answered**. The
 [plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-794) has the options in full.
 
@@ -1748,16 +1782,26 @@ the recommendation of each, and they are **open until the owner has answered**. 
    only. **Recommended: (a).** With another answer, CP-215 and the API change.
 3. **The rotation in M6.** (a) Only when the user asks for it; (b) also on a schedule. **Recommended: (a).** With
    (b), a field for the interval and a requirement next to CP-231.
+4. **A backup while a value cannot be encrypted.** While the update of an object keeps being rejected, as by an
+   admission webhook of the workload cluster, the condition `DataEncrypted` stays `False` with `PlainDataLeft`, for
+   as long as the cause lasts. (a) No backup is taken meanwhile (BKP-094), and the condition `BackedUp` of the
+   `Etcd` object says why (BKP-046); (b) the backup is taken all the same, is marked as one that holds plain data,
+   and a restore of it puts `identity` back into the configuration and checks and rewrites again. **Recommended:
+   (a).** A cluster then has no new backup until its user has removed the cause, which one object of the workload
+   cluster can be, and it says so in two conditions and an event. With (b), a cluster always has backups, plain
+   data reaches the storage, and the steps get a way back from `Encrypted` to `WriteKey` that nothing has tried:
+   BKP-094 goes, the `EtcdBackup` kind gets a field, BKP-051 and CP-213 get the way back.
 
 Everything else of the revision is decided: by the owner (all resources, in M6 before backups, a backup is not
 encrypted again), by the coordinator of the work, and while drafting. The [plan](plan.md#decisions) lists each, so
 that it can be overruled. Three of them are worth a look because a user sees them:
 
-- **The keys are deleted with the `ControlPlane` object** (CP-239, decision 129), so the data that stays in the
-  etcd cluster and its backups become unreadable.
+- **The keys live as long as the data** (CP-210, CP-239, decision 140, by the coordinator of the work): the Secret
+  belongs to the `Etcd` object, stays when the `ControlPlane` object is deleted, and goes with the `Etcd` object.
 - **A lost Secret is never replaced by a new key, and a copy of the user's is taken over** (CP-236, CP-238,
   decision 128).
-- **No backup is taken before the data is encrypted** (BKP-094, decision 131). Without it, the sentence "a restore
+- **No backup is taken before the data is encrypted** (BKP-094, decision 131; question 4 asks the owner about its
+  cost). Without it, the sentence "a restore
   of a plain snapshot cannot happen" would not hold: a backup that is taken between the upgrade of the operator and
   the end of the rewrite would hold plain values, and a restore of it after `identity` is gone would give a
   cluster whose lists fail.

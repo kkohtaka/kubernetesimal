@@ -377,8 +377,13 @@ pull request:
 - **Item 2** needed more than a report: BKP-094. A backup that is taken while the data of a cluster that exists
   is still being written again would hold plain values, BKP-033 could not show it, and a restore of it after
   `identity` is gone from the configuration gave lists that fail in the experiment. So no backup is taken until
-  the control plane reports `DataEncrypted`, and a restore never has to bring `identity` back. Not taken: a mark in
-  the backup and a restore that puts `identity` back.
+  the control plane reports `DataEncrypted`, and a restore never has to bring `identity` back. Not taken, and
+  **asked of the owner** as the one open question of the specification: a mark in the backup and a restore that
+  puts `identity` back, so that a cluster in which one object cannot be encrypted still gets backups. With the
+  rule as written, `BackedUp` of the `Etcd` object says why none is taken (`DataNotEncrypted`, BKP-046).
+- **Item 1:** the keys are in the Secret `encryption-config-<name>`, which belongs to the `Etcd` object and not to
+  the `ControlPlane` object (CP-210, CP-239), so the backups of an etcd cluster stay usable when its control plane
+  is deleted and created again, and BKP-051 checks the Secret also when no control plane exists.
 - **Item 6** is CP-233: a key stays for as long as a kept backup names it. The note of BKP-033 now says what the
   experiment found about item 11: the scan of a snapshot finds every marker and also those of old revisions and
   free pages, so the list names too much and never too little.

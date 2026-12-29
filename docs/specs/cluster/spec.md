@@ -452,7 +452,9 @@ accepts it, and the `Etcd` kind rejects the update of the `Etcd` object, because
 
 The API server of every control plane encrypts what it stores in the etcd cluster, as CP-210 to CP-246 of the
 [specification of control planes](../controlplane/spec.md) say, also for the `ControlPlane` object of a cluster. A
-`Cluster` object turns nothing of it on or off. The identifiers CLUSTER-130 to CLUSTER-139 are left to the revision
+`Cluster` object turns nothing of it on or off. The keys are in the Secret `encryption-config-<cluster>`, which
+belongs to the `Etcd` object (CP-210): when a `Cluster` object is deleted, the Secret goes by its owner reference
+once the `Etcd` object is gone, which can be a moment after the `Cluster` object is gone. The identifiers CLUSTER-130 to CLUSTER-139 are left to the revision
 of issue #790.
 
 - **CLUSTER-140**: Creating or updating a `Cluster` object is rejected when
