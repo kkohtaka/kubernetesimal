@@ -1,0 +1,3 @@
+2026-12-28T00:14:42.297551+00:00 cp-etcd-67f55b88f7-6n9nc etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:42.297551Z","logger":"raft","caller":"v3@v3.7.0/raft.go:897","msg":"6a1c0d9e2b3f4a50 became follower at term 4"}
+2026-12-28T00:14:42.297602+00:00 cp-etcd-67f55b88f7-6n9nc etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:42.297602Z","logger":"raft","caller":"v3@v3.7.0/node.go:376","msg":"raft.node: 6a1c0d9e2b3f4a50 lost leader 6a1c0d9e2b3f4a50 at term 3"}
+2026-12-28T00:14:42.318840+00:00 cp-etcd-67f55b88f7-6n9nc etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:42.318840Z","logger":"raft","caller":"v3@v3.7.0/node.go:370","msg":"raft.node: 6a1c0d9e2b3f4a50 elected leader f71d8e2c3b4a5960 at term 4"}

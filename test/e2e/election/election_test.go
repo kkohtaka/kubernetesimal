@@ -25,197 +25,391 @@ SOFTWARE.
 package election
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
 
-// The failed request of issue #637: a Put of the client of ETCD-195 that waited five seconds while the cluster had no
-// leader. AuthInfo 'tls' only says that the connection was a TLS connection.
-const deadlineExceeded = `round 1: {"level":"warn","ts":"2026-12-28T00:14:42.003Z","logger":"etcd-client",` +
-	`"caller":"v3/retry_interceptor.go:68","msg":"retrying of unary invoker failed",` +
-	`"target":"etcd-endpoints://0xc000/cp-etcd.e2e-etcd.svc:2379","peer":"Peer{Addr: 'cluster-service:2379', ` +
-	`LocalAddr: 'client-pod:45006', AuthInfo: 'tls'}","method":"/etcdserverpb.KV/Put","attempt":0,` +
-	`"error":"rpc error: code = DeadlineExceeded desc = context deadline exceeded"} ` +
-	`Error: context deadline exceeded`
+// The clients of the end-to-end test wait this long for an answer: the client of ETCD-195 for each command of
+// etcdctl, the client of CP-024 for each request of kubectl.
+const (
+	etcdctlWait  = 5 * time.Second
+	creationWait = 10 * time.Second
+)
 
-// The client of ETCD-195 waits five seconds for an answer.
-const etcdctlWait = 5 * time.Second
-
-// at is a time on 2026-12-28 in UTC, in hours, minutes, and seconds.
-func at(clock string) time.Time {
-	t, err := time.Parse(time.DateTime, "2026-12-28 "+clock)
-	if err != nil {
-		panic(err)
+// evidence reads the journals of the members and the log of the operator of a run from testdata/<day>.
+func evidence(t *testing.T, day string) Evidence {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("testdata", day, "*.journal"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no journal in testdata/%s: %v", day, err)
 	}
-	return t
+	var e Evidence
+	for _, file := range files {
+		e.Journals = append(e.Journals, Journal{
+			Member: strings.TrimSuffix(filepath.Base(file), ".journal"),
+			Read:   true,
+			Lines:  readLines(t, file),
+		})
+	}
+	e.Installations = Installations(readLines(t, filepath.Join("testdata", day, "operator.log")))
+	return e
 }
 
-// requests are requests of a client, one a line: the time it was sent, and OK or the error.
-func requests(lines ...string) []Request {
+func readLines(t *testing.T, file string) []string {
+	t.Helper()
+	raw, err := fs.ReadFile(os.DirFS("."), filepath.ToSlash(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+// clock is a time of a day in UTC, such as "12:34:01", in seconds since the epoch.
+func clock(t *testing.T, day, hms string) int64 {
+	t.Helper()
+	at, err := time.Parse(time.DateTime, day+" "+hms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.Unix()
+}
+
+var endedAt = regexp.MustCompile(`"ts":"([^"]+)"`)
+
+// failedRequests reads the failed requests of a file of testdata/<day>, one a line as the test listed them: the time
+// at which it was sent, and the error. A request ended at the time of the first "ts" in its error, if it has one.
+func failedRequests(t *testing.T, day, file string) []Request {
+	t.Helper()
 	var rs []Request
-	for _, line := range lines {
-		clock, result, _ := strings.Cut(line, " ")
-		r := Request{Sent: at(clock).Unix(), OK: result == "OK"}
-		if !r.OK {
-			r.Error = result
+	for _, line := range readLines(t, filepath.Join("testdata", day, file)) {
+		hms, rest, _ := strings.Cut(line, " ")
+		r := Request{Sent: clock(t, day, strings.TrimSuffix(hms, ":")), Error: rest}
+		if m := endedAt.FindStringSubmatch(rest); m != nil {
+			ended, err := time.Parse(time.RFC3339Nano, m[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Ended = ended.Unix()
 		}
 		rs = append(rs, r)
 	}
 	return rs
 }
 
-var (
-	// before and after are the readings of the raft terms of #637, at the start and at the end of the replacement.
-	before = Terms{At: at("00:11:13"), Terms: []string{"3", "3", "3"}}
-	after  = Terms{At: at("00:19:00"), Terms: []string{"4", "4", "4"}}
-	// failedOnce are the requests of #637 around its failure.
-	failedOnce = requests("00:14:35 OK", "00:14:36 "+deadlineExceeded, "00:14:43 OK", "00:14:44 OK")
+// requests are the requests of a client that sent one every interval from first to last, by the clock of a day:
+// the failed ones, and every other one succeeded.
+func requests(t *testing.T, day, first, last string, interval time.Duration, failed ...Request) []Request {
+	t.Helper()
+	byTime := map[int64]Request{}
+	for _, r := range failed {
+		byTime[r.Sent] = r
+	}
+	var rs []Request
+	for sent := clock(t, day, first); sent <= clock(t, day, last); sent += int64(interval / time.Second) {
+		if r, ok := byTime[sent]; ok {
+			rs = append(rs, r)
+			delete(byTime, sent)
+			continue
+		}
+		rs = append(rs, Request{Sent: sent, Ended: sent + 1, OK: true})
+	}
+	for _, r := range byTime {
+		rs = append(rs, r)
+	}
+	return rs
+}
+
+// failure is a failed request of a client of ETCD-195 that waited for an answer from sent to ended, by the clock of
+// 2026-12-29, and failed with a deadline, as the requests do that a stall fails.
+func failure(t *testing.T, sent, ended string) Request {
+	t.Helper()
+	return Request{Sent: clock(t, day29, sent), Ended: clock(t, day29, ended),
+		Error: "round 1: Error: context deadline exceeded"}
+}
+
+// withLines returns the evidence with lines added to the journal of a member.
+func withLines(e Evidence, member string, lines ...string) Evidence {
+	journals := make([]Journal, len(e.Journals))
+	copy(journals, e.Journals)
+	for i, j := range journals {
+		if j.Member == member {
+			journals[i].Lines = append(append([]string(nil), j.Lines...), lines...)
+		}
+	}
+	e.Journals = journals
+	return e
+}
+
+const (
+	day28 = "2026-12-28"
+	day29 = "2026-12-29"
+
+	tbmwc = "cp-etcd-67f55b88f7-tbmwc"
+	tj8gf = "cp-etcd-67f55b88f7-tj8gf"
+	wmdjh = "cp-etcd-67f55b88f7-wmdjh"
+
+	// rejected is a line that etcd logs when a TLS handshake fails, here of a peer that presents a certificate that
+	// the member does not accept.
+	rejected = `2026-12-29T12:37:41.101112+00:00 cp-etcd-67f55b88f7-tbmwc etcd[1757]: {"level":"warn",` +
+		`"ts":"2026-12-29T12:37:41.100998Z","caller":"embed/config_logging.go:170","msg":"rejected connection on ` +
+		`peer endpoint","remote-addr":"192.0.2.88:41234","server-name":"","error":"remote error: tls: bad certificate"}`
+	// fdatasyncAroundInstallation is a slow fdatasync from 12:35:37.4 to 12:35:43.4 on 2026-12-29, made up: in the
+	// seconds of the installation of the certificates of wmdjh, which the operator issued at 12:35:40.8 and installed
+	// at 12:35:41.5.
+	fdatasyncAroundInstallation = `2026-12-29T12:35:43.400101+00:00 cp-etcd-67f55b88f7-wmdjh etcd[1752]: ` +
+		`{"level":"warn","ts":"2026-12-29T12:35:43.400001Z","caller":"wal/wal.go:885","msg":"slow fdatasync","took":"6s",` +
+		`"expected-duration":"1s"}`
 )
 
 func TestExcused(t *testing.T) {
+	failed28 := failedRequests(t, day28, "etcdctl.failed")
+	failed29 := failedRequests(t, day29, "etcdctl.failed")
+	creation29 := failedRequests(t, day29, "creation.failed")
+	evidence28, evidence29 := evidence(t, day28), evidence(t, day29)
 	for _, tc := range []struct {
-		name          string
-		requests      []Request
-		before, after Terms
-		wait          time.Duration
-		want          bool
-		reason        string
+		name     string
+		requests []Request
+		wait     time.Duration
+		evidence Evidence
+		// reason is what the reason of a request that is not excused says. Empty means that it is excused.
+		reason string
 	}{
 		{
-			name:     "the failure of #637",
-			requests: failedOnce,
-			before:   before, after: after, wait: etcdctlWait,
-			want: true,
+			name:     "accepted: the failure of 2026-12-28, in the election from the lost leader to the next one",
+			requests: requests(t, day28, "00:10:05", "00:17:20", time.Second, failed28...),
+			wait:     etcdctlWait, evidence: evidence28,
 		},
 		{
-			name:     "two failures of the client of ETCD-195, six seconds apart, while the cluster had no leader",
-			requests: requests("00:14:36 "+deadlineExceeded, "00:14:42 "+deadlineExceeded, "00:14:48 OK"),
-			before:   before, after: after, wait: etcdctlWait,
-			want: true,
+			name: "accepted: the three failures of the client of ETCD-195 on 2026-12-29, one in a slow fdatasync " +
+				"without an election and two in elections",
+			requests: requests(t, day29, "12:33:32", "12:41:20", time.Second, failed29...),
+			wait:     etcdctlWait, evidence: evidence29,
 		},
 		{
-			name: "failures of the client of CP-024 within twelve seconds",
-			requests: requests("00:14:30 Unable to connect to the server: net/http: request canceled "+
-				"(Client.Timeout exceeded while awaiting headers)", "00:14:33 OK",
-				"00:14:36 Error from server: etcdserver: leader changed",
-				"00:14:42 Error from server: etcdserver: request timed out, possibly due to connection lost",
-				"00:14:45 OK"),
-			before: before, after: after, wait: 10 * time.Second,
-			want: true,
+			name:     "accepted: the failure of the client of CP-024 on 2026-12-29, in an election",
+			requests: requests(t, day29, "12:33:33", "12:41:27", 3*time.Second, creation29...),
+			wait:     creationWait, evidence: evidence29,
 		},
 		{
-			name:     "the raft term did not change",
-			requests: failedOnce,
-			before:   before, after: Terms{At: after.At, Terms: []string{"3", "3", "3"}},
-			wait:   etcdctlWait,
-			reason: "the raft term",
+			name: "accepted: a failure that began two seconds after a slow fdatasync ended in a member, for the " +
+				"clocks",
+			requests: requests(t, day29, "12:34:00", "12:34:20", time.Second, failure(t, "12:34:10", "12:34:15")),
+			wait:     etcdctlWait, evidence: evidence29,
 		},
 		{
-			name:     "the raft term changed before the replacement started, and stayed the same during it",
-			requests: failedOnce,
-			before:   Terms{At: before.At, Terms: []string{"4", "4", "4"}}, after: after,
-			wait:   etcdctlWait,
-			reason: "the raft term",
+			name:     "case 1: no member logged a stall while the request waited",
+			requests: requests(t, day29, "12:38:00", "12:38:20", time.Second, failure(t, "12:38:10", "12:38:15")),
+			wait:     etcdctlWait, evidence: evidence29,
+			reason: "no member logged a slow fdatasync or a lost leader",
 		},
 		{
-			name:     "a member named no raft term before the replacement",
-			requests: failedOnce,
-			before:   Terms{At: before.At, Terms: []string{"3", "", "3"}}, after: after,
-			wait:   etcdctlWait,
-			reason: "the raft term",
+			name: "case 1: a request sent three seconds after a slow fdatasync ended, more than the difference of " +
+				"the clocks",
+			requests: requests(t, day29, "12:34:00", "12:34:20", time.Second, failure(t, "12:34:11", "12:34:16")),
+			wait:     etcdctlWait, evidence: evidence29,
+			reason: "no member logged a slow fdatasync or a lost leader",
 		},
 		{
-			name:     "the members could not be asked after the replacement",
-			requests: failedOnce,
-			before:   before, after: Terms{At: after.At},
-			wait:   etcdctlWait,
-			reason: "the raft term",
+			name: "case 1: one failure of 2026-12-29 explained and one that no stall explains",
+			requests: requests(t, day29, "12:33:32", "12:41:20", time.Second,
+				append(append([]Request(nil), failed29...), failure(t, "12:39:30", "12:39:35"))...),
+			wait: etcdctlWait, evidence: evidence29,
+			reason: "no member logged a slow fdatasync or a lost leader",
 		},
 		{
-			name:     "a member named a raft term that is not a number",
-			requests: failedOnce,
-			before:   before, after: Terms{At: after.At, Terms: []string{"4", "unknown", "4"}},
-			wait:   etcdctlWait,
-			reason: "the raft term",
+			name: "case 2: the request names TLS, in a stall",
+			requests: requests(t, day29, "12:34:00", "12:34:20", time.Second, Request{
+				Sent: clock(t, day29, "12:34:02"), Ended: clock(t, day29, "12:34:03"),
+				Error: `round 1: {"level":"warn","msg":"retrying of unary invoker failed","error":"rpc error: ` +
+					`code = Unavailable desc = connection error: desc = \"transport: authentication handshake ` +
+					`failed: remote error: tls: bad certificate\""}`,
+			}),
+			wait: etcdctlWait, evidence: evidence29,
+			reason: "names a certificate, TLS, or a refused connection",
 		},
 		{
-			name: "the failures are spread over more than seven seconds",
-			requests: requests("00:14:36 "+deadlineExceeded, "00:14:37 OK", "00:14:44 "+deadlineExceeded,
-				"00:14:50 OK"),
-			before: before, after: after, wait: etcdctlWait,
-			reason: "seconds",
+			name: "case 2: the request names x509, in a stall",
+			requests: requests(t, day29, "12:34:00", "12:34:20", 3*time.Second, Request{
+				Sent: clock(t, day29, "12:34:03"), Error: "Unable to connect to the server: x509: certificate has expired",
+			}),
+			wait: creationWait, evidence: evidence29,
+			reason: "names a certificate, TLS, or a refused connection",
 		},
 		{
-			name: "two windows of failures, each short",
-			requests: requests("00:13:00 "+deadlineExceeded, "00:13:06 OK", "00:14:36 "+deadlineExceeded,
-				"00:14:42 OK"),
-			before: before, after: after, wait: etcdctlWait,
-			reason: "seconds",
+			name: "case 2: the request names a handshake, in a stall",
+			requests: requests(t, day29, "12:34:00", "12:34:20", 3*time.Second, Request{
+				Sent: clock(t, day29, "12:34:03"), Error: "Unable to connect to the server: net/http: TLS handshake timeout",
+			}),
+			wait: creationWait, evidence: evidence29,
+			reason: "names a certificate, TLS, or a refused connection",
 		},
 		{
-			name:     "a failure before the raft terms were read at the start",
-			requests: requests("00:11:12 "+deadlineExceeded, "00:11:18 OK"),
-			before:   before, after: after, wait: etcdctlWait,
-			reason: "between",
+			name: "case 2: the request names a refused connection, in a stall",
+			requests: requests(t, day29, "12:34:00", "12:34:20", time.Second, Request{
+				Sent: clock(t, day29, "12:34:02"), Ended: clock(t, day29, "12:34:02"),
+				Error: `round 1: {"level":"warn","error":"rpc error: code = Unavailable desc = connection error: ` +
+					`desc = \"transport: Error while dialing: dial tcp cluster-service:2379: connect: connection refused\""}`,
+			}),
+			wait: etcdctlWait, evidence: evidence29,
+			reason: "names a certificate, TLS, or a refused connection",
 		},
 		{
-			name:     "a failure after the raft terms were read at the end",
-			requests: requests("00:19:01 "+deadlineExceeded, "00:19:07 OK"),
-			before:   before, after: after, wait: etcdctlWait,
-			reason: "between",
+			name:     "case 2: the journal of a member names TLS, with the failures of 2026-12-29 that stalls explain",
+			requests: requests(t, day29, "12:33:32", "12:41:20", time.Second, failed29...),
+			wait:     etcdctlWait, evidence: withLines(evidence29, tbmwc, rejected),
+			reason: "names a certificate, TLS, or a refused connection",
 		},
 		{
-			name:     "no request succeeded after the failures",
-			requests: requests("00:14:35 OK", "00:14:36 "+deadlineExceeded),
-			before:   before, after: after, wait: etcdctlWait,
-			reason: "succeeded after",
+			name: "case 3: a request sent in the seconds of an installation, in a stall",
+			requests: requests(t, day29, "12:35:30", "12:35:50", time.Second,
+				failure(t, "12:35:41", "12:35:46")),
+			wait: etcdctlWait, evidence: withLines(evidence29, wmdjh, fdatasyncAroundInstallation),
+			reason: "around the installation of the certificates of " + wmdjh,
 		},
 		{
-			name: "a failure that names TLS",
-			requests: requests("00:14:36 round 1: {\"level\":\"warn\",\"msg\":\"retrying of unary invoker failed\","+
-				"\"error\":\"rpc error: code = Unavailable desc = connection error: desc = \\\"transport: "+
-				"authentication handshake failed: remote error: tls: bad certificate\\\"\"}",
-				"00:14:42 OK"),
-			before: before, after: after, wait: etcdctlWait,
-			reason: "certificate or TLS",
+			name: "case 3: a request sent less than five seconds before the certificates were issued, in a stall",
+			requests: requests(t, day29, "12:35:30", "12:35:50", time.Second,
+				failure(t, "12:35:36", "12:35:37")),
+			wait: etcdctlWait, evidence: withLines(evidence29, wmdjh, fdatasyncAroundInstallation),
+			reason: "around the installation of the certificates of " + wmdjh,
 		},
 		{
-			name:     "a failure that names a certificate",
-			requests: requests("00:14:36 Unable to connect to the server: x509: certificate has expired", "00:14:42 OK"),
-			before:   before, after: after, wait: 10 * time.Second,
-			reason: "certificate or TLS",
+			name: "case 3: a request sent three seconds after the certificates were installed, in a stall",
+			requests: requests(t, day29, "12:35:30", "12:35:50", time.Second,
+				failure(t, "12:35:44", "12:35:45")),
+			wait: etcdctlWait, evidence: withLines(evidence29, wmdjh, fdatasyncAroundInstallation),
+			reason: "around the installation of the certificates of " + wmdjh,
 		},
 		{
-			name:     "a failure of a TLS handshake that timed out",
-			requests: requests("00:14:36 Unable to connect to the server: net/http: TLS handshake timeout", "00:14:42 OK"),
-			before:   before, after: after, wait: 10 * time.Second,
-			reason: "certificate or TLS",
+			name: "accepted: a request sent more than three seconds after the certificates were installed, in a stall",
+			requests: requests(t, day29, "12:35:30", "12:35:50", time.Second,
+				failure(t, "12:35:45", "12:35:46")),
+			wait: etcdctlWait, evidence: withLines(evidence29, wmdjh, fdatasyncAroundInstallation),
+		},
+		{
+			name: "case 4: no request succeeded after the failure, in a stall",
+			requests: requests(t, day29, "12:33:58", "12:34:01", time.Second,
+				failure(t, "12:34:01", "12:34:06")),
+			wait: etcdctlWait, evidence: evidence29,
+			reason: "no request that was sent after it succeeded",
+		},
+		{
+			name:     "the journal of a member could not be read",
+			requests: requests(t, day29, "12:33:32", "12:41:20", time.Second, failed29...),
+			wait:     etcdctlWait,
+			evidence: Evidence{Journals: append([]Journal{{Member: "cp-etcd-67f55b88f7-x0000"}}, evidence29.Journals...),
+				Installations: evidence29.Installations},
+			reason: "could not be read",
+		},
+		{
+			name:     "the log of the operator shows no installation into a member",
+			requests: requests(t, day29, "12:33:32", "12:41:20", time.Second, failed29...),
+			wait:     etcdctlWait,
+			evidence: Evidence{Journals: evidence29.Journals, Installations: evidence29.Installations[1:]},
+			reason:   "shows no installation of the certificates of",
 		},
 		{
 			name:     "no request failed",
-			requests: requests("00:14:35 OK", "00:14:36 OK"),
-			before:   before, after: after, wait: etcdctlWait,
+			requests: requests(t, day29, "12:33:32", "12:34:00", time.Second),
+			wait:     etcdctlWait, evidence: evidence29,
 			reason: "no request failed",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, reason := Excused(tc.requests, tc.before, tc.after, tc.wait)
-			if got != tc.want {
-				t.Fatalf("Excused() = %t (%s), want %t", got, reason, tc.want)
+			excused, said := Excused(tc.requests, tc.wait, tc.evidence)
+			t.Logf("Excused() = %t:\n%s", excused, said)
+			if want := tc.reason == ""; excused != want {
+				t.Fatalf("Excused() = %t, want %t", excused, want)
 			}
-			if !tc.want && !strings.Contains(reason, tc.reason) {
-				t.Errorf("Excused() gave the reason %q, want one that says %q", reason, tc.reason)
+			if !excused && !strings.Contains(said, tc.reason) {
+				t.Errorf("Excused() gave the reason %q, want one that says %q", said, tc.reason)
 			}
 		})
 	}
 }
 
-func TestPeriod(t *testing.T) {
-	if got, want := Period(etcdctlWait), 7*time.Second; got != want {
-		t.Errorf("Period(%v) = %v, want %v (ETCD-195)", etcdctlWait, got, want)
+// TestExcusedSaysWhy checks that an excused request is named with the line of the journal that explains it.
+func TestExcusedSaysWhy(t *testing.T) {
+	excused, said := Excused(requests(t, day29, "12:33:32", "12:41:20", time.Second,
+		failedRequests(t, day29, "etcdctl.failed")...), etcdctlWait, evidence(t, day29))
+	if !excused {
+		t.Fatalf("Excused() = false: %s", said)
 	}
-	if got, want := Period(10*time.Second), 12*time.Second; got != want {
-		t.Errorf("Period(10s) = %v, want %v (CP-024)", got, want)
+	for _, want := range []string{
+		"12:34:01", "slow fdatasync",
+		"12:34:48", "no leader",
+		"12:35:14",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("Excused() said %q, which does not name %q", said, want)
+		}
+	}
+}
+
+func TestStalls(t *testing.T) {
+	e := evidence(t, day29)
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	var tbmwcJournal Journal
+	for _, j := range e.Journals {
+		if j.Member == tbmwc {
+			tbmwcJournal = j
+		}
+	}
+	got := Stalls(tbmwcJournal)
+	want := []Stall{
+		{Member: tbmwc, What: "slow fdatasync", From: at("2026-12-29T12:34:01.415826139Z"),
+			To: at("2026-12-29T12:34:08.422275Z")},
+		{Member: tbmwc, What: "no leader", From: at("2026-12-29T12:34:49.596613Z"),
+			To: at("2026-12-29T12:34:52.366042Z")},
+		{Member: tbmwc, What: "slow fdatasync", From: at("2026-12-29T12:34:49.596665532Z"),
+			To: at("2026-12-29T12:34:52.337002Z")},
+		{Member: tbmwc, What: "no leader", From: at("2026-12-29T12:35:15.804125Z"),
+			To: at("2026-12-29T12:35:18.475508Z")},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Stalls() = %+v, want %d stalls", got, len(want))
+	}
+	for i := range want {
+		if got[i].Member != want[i].Member || got[i].What != want[i].What ||
+			!got[i].From.Equal(want[i].From) || !got[i].To.Equal(want[i].To) {
+			t.Errorf("stall %d is %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestStallsWithoutTheNextLeader(t *testing.T) {
+	got := Stalls(Journal{Member: tbmwc, Read: true, Lines: []string{
+		`2026-12-29T12:35:15.804311+00:00 cp-etcd-67f55b88f7-tbmwc etcd[1757]: {"level":"info",` +
+			`"ts":"2026-12-29T12:35:15.804125Z","logger":"raft","caller":"v3@v3.7.0/node.go:376",` +
+			`"msg":"raft.node: 1c696c2fe497ffb3 lost leader ed3777a7f632bbde at term 4"}`,
+	}})
+	if len(got) != 1 || got[0].What != "no leader" || !got[0].To.IsZero() {
+		t.Fatalf("Stalls() = %+v, want one time without a leader that has no end", got)
+	}
+}
+
+func TestInstallations(t *testing.T) {
+	got := Installations(readLines(t, filepath.Join("testdata", day29, "operator.log")))
+	if len(got) != 3 {
+		t.Fatalf("Installations() = %+v, want 3", got)
+	}
+	first := got[0]
+	if first.Member != wmdjh || first.Issued.Format(time.RFC3339Nano) != "2026-12-29T12:35:40.797090926Z" ||
+		first.Installed.Format(time.RFC3339Nano) != "2026-12-29T12:35:41.542921285Z" {
+		t.Errorf("the first installation is %+v", first)
+	}
+	if got := Installations([]string{"the log of the Pod cannot be read"}); len(got) != 0 {
+		t.Errorf("Installations() of a line that is not of the operator = %+v", got)
 	}
 }
