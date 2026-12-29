@@ -103,3 +103,40 @@ func TestBootImageMissingRecordWarn(t *testing.T) {
 		assert.Len(t, drained(recorder), 1)
 	})
 }
+
+// TestReconcileResultWithoutABootImage checks that the reconciliation of an Etcd object without a boot image asks to be
+// run again in time for the next event, also when its client certificate becomes due later or earlier (ETCD-214).
+func TestReconcileResultWithoutABootImage(t *testing.T) {
+	withBootImage := &kubernetesimalv1alpha1.Etcd{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "with", UID: "uid-with"},
+		Spec: kubernetesimalv1alpha1.EtcdSpec{BootImage: &kubernetesimalv1alpha1.BootImage{
+			PersistentVolumeClaim: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: "image"},
+		}},
+	}
+	without := &kubernetesimalv1alpha1.Etcd{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "without", UID: "uid-without"},
+	}
+	deleting := without.DeepCopy()
+	deleting.Name, deleting.UID = "deleting", "uid-deleting"
+	deleting.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+
+	t.Run("[ETCD-214] only an object without a boot image that is not being deleted gets the event", func(t *testing.T) {
+		recorder := events.NewFakeRecorder(10)
+		r := &Reconciler{Recorder: recorder}
+		assert.Zero(t, r.recordBootImageMissing(withBootImage))
+		assert.Zero(t, r.recordBootImageMissing(deleting))
+		assert.Empty(t, drained(recorder))
+		assert.Equal(t, bootImageMissingInterval, r.recordBootImageMissing(without))
+		assert.Len(t, drained(recorder), 1)
+	})
+
+	t.Run("[ETCD-214] the reconciliation is run again at the earlier of the two times", func(t *testing.T) {
+		assert.Equal(t, time.Duration(0), resultAfter(time.Time{}, 0).RequeueAfter)
+		assert.Equal(t, 30*time.Minute, resultAfter(time.Time{}, 30*time.Minute).RequeueAfter)
+		assert.Equal(t, 30*time.Minute, resultAfter(time.Now().Add(50*time.Minute), 30*time.Minute).RequeueAfter)
+		assert.InDelta(t, float64(10*time.Minute),
+			float64(resultAfter(time.Now().Add(10*time.Minute), 30*time.Minute).RequeueAfter), float64(time.Second))
+		assert.InDelta(t, float64(50*time.Minute),
+			float64(resultAfter(time.Now().Add(50*time.Minute), 0).RequeueAfter), float64(time.Second))
+	})
+}

@@ -153,16 +153,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		return errors.Result(ctx, err, waitDelay)
 	}
+	return resultAfter(dueAt, bootImageMissingDelay), nil
+}
+
+// resultAfter returns the result of a reconciliation that succeeded: the Etcd object is looked at again when its client
+// certificate becomes due (ETCD-192), which is the zero time when that is not known, and, when bootImageMissingDelay
+// is not zero, in time to record the event of an object without a boot image again (ETCD-214), whichever comes first.
+func resultAfter(dueAt time.Time, bootImageMissingDelay time.Duration) ctrl.Result {
 	var result ctrl.Result
-	// The client certificate is looked at again when it becomes due (ETCD-192).
 	if !dueAt.IsZero() {
 		result.RequeueAfter = untilDue(dueAt)
 	}
-	// An object without a boot image is looked at again in time to record its event again (ETCD-214).
 	if bootImageMissingDelay > 0 && (result.RequeueAfter == 0 || bootImageMissingDelay < result.RequeueAfter) {
 		result.RequeueAfter = bootImageMissingDelay
 	}
-	return result, nil
+	return result
 }
 
 // recordBootImageMissing records the event BootImageMissing for an Etcd object that has no boot image and is not
