@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # Control planes
@@ -18,7 +18,13 @@ reaches kubelets, and publishes in the workload cluster what `kubeadm join` read
 ([issue #512](https://github.com/kkohtaka/kubernetesimal/issues/512)). A second revision of M4 adds what a workload
 cluster needs beyond nodes that join: the operator installs kube-proxy and cluster DNS in the workload cluster, and
 runs a tunnel from the API server into it, so that the API server reaches Pods, Services, webhooks, and kubelets there
-([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)). The user installs the network plugin.
+([issue #513](https://github.com/kkohtaka/kubernetesimal/issues/513)).
+
+Milestone M5 revises it so that one object gives a cluster whose nodes become ready: a `ControlPlane` object says which
+network plugin its workload cluster gets, and with `Cilium` the operator installs Cilium as an add-on, while with
+`None` the user installs a plugin of their own, as before
+([issue #675](https://github.com/kkohtaka/kubernetesimal/issues/675),
+[ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)).
 
 ## Scope
 
@@ -35,11 +41,15 @@ the cluster whose control plane a `ControlPlane` object describes.
 - **Nodes themselves.** This specification says what a control plane offers a node that joins, not how a node comes
   to exist. Creating the virtual machines of nodes, creating the bootstrap token that a node joins with, and running
   `kubeadm join` belong to the [specification of node pools](../nodepool/spec.md).
-- **The network plugin.** The user installs it in the workload cluster (decision 57 of the
-  [plan](plan.md#decisions)), and what it must do is a precondition under
+- **A network plugin other than Cilium.** With `spec.networkPlugin` set to `None`, the user installs a plugin in the
+  workload cluster, and what it must do is a precondition under
   [What a workload cluster needs from its environment](#what-a-workload-cluster-needs-from-its-environment). Until one
   is installed, a node that joins does not become ready, and a Pod that is created in the workload cluster is never
-  run. Whether a kind for a whole cluster installs one belongs to M5.
+  run. No test of this specification runs a cluster with a plugin of the user's (decision 87 of the
+  [plan](plan.md#decisions)).
+- **Cilium in place of kube-proxy, and the parts of Cilium that are switched off.** Cilium runs next to the kube-proxy
+  of CP-160, without Envoy, Hubble, encryption, or BGP.
+  [ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md) says what a revision that replaces kube-proxy would have to change.
 - **The objects that run the components.** The components run as Pods in the management cluster
   ([ADR 0006](../../adr/0006-control-plane-as-pods-in-the-management-cluster.md)). The kinds, names, labels, and
   contents of the objects that run them are how the operator is built, not an interface. They may change, and a later
@@ -48,8 +58,8 @@ the cluster whose control plane a `ControlPlane` object describes.
 - **Changing the Kubernetes version.** `spec.version` cannot be changed. M6 specifies upgrades.
 - **Renewing anything but the administrator's certificate.** The authorities and the certificates of the components
   are not renewed. M6 specifies their rotation.
-- **The `Etcd` object.** The user creates it, and it stays the user's. See the
-  [specification of etcd clusters](../etcd/spec.md). A `Cluster` kind that owns both belongs to M5.
+- **The `Etcd` object.** The user creates it, or a `Cluster` object does, as the
+  [specification of clusters](../cluster/spec.md) says. See the [specification of etcd clusters](../etcd/spec.md).
 - **Cluster API.** Nothing of Cluster API is installed, imported, or required. The names of the fields and of the
   Secrets follow its control plane contract where they say the same thing
   ([ADR 0007](../../adr/0007-cluster-api-conformance.md)), and that is all.
@@ -57,9 +67,12 @@ the cluster whose control plane a `ControlPlane` object describes.
   encryption of Secrets at rest, authentication other than by client certificate, service account token, and
   bootstrap token, the size of the range of Pod addresses of a node, the signers and the validity of the certificates
   that the controller manager signs, the contents of the objects of CP-150 to CP-153, and a cluster domain other than
-  `cluster.local` cannot be set. Nor can the add-ons be chosen or set: whether kube-proxy, CoreDNS, and the tunnel are
-  installed, their versions, the mode of kube-proxy, the configuration of CoreDNS, the number of its replicas, and the
-  contents of the add-on objects are fixed.
+  `cluster.local` cannot be set. Nor can the add-ons be chosen or set, except whether Cilium is installed
+  (`spec.networkPlugin`): whether kube-proxy, CoreDNS, and the tunnel are installed, their versions, the mode of
+  kube-proxy, the configuration of CoreDNS, the number of its replicas, the version and the configuration of Cilium,
+  and the contents of the add-on objects are fixed.
+- **Upgrading Cilium as an operation.** A release of the operator may bring another version of Cilium (CP-190), and
+  the operator does not order such an upgrade with anything else. M6 specifies upgrades and their order.
 - **Installing the operator.** See the [installation specification](../install/spec.md).
 - **Everything under [Known limitations](#known-limitations).**
 
@@ -87,11 +100,26 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 These are preconditions too. When one does not hold, the requirements of CP-162 and CP-174 do not apply, and the
 behavior of the workload cluster is unspecified. The conditions of CP-180 still report what they see.
 
-- **A network plugin that the user installs.** It gives each Pod an address from the range of its node (CP-114), lets
-  Pods on different nodes reach each other by those addresses over a network that only routes the addresses of the
-  nodes, and translates the source address of traffic from a Pod to an address outside `spec.podCIDR` into the
-  address of the node. The operator is tested with flannel `v0.29.0` with the backend `vxlan` and `Network` set to
-  `spec.podCIDR` (decision 57 of the [plan](plan.md#decisions)). flannel's backend `host-gw` does not work on the
+- **With `spec.networkPlugin` set to `Cilium`, what Cilium needs of the nodes** (decision 85 of the
+  [plan](plan.md#decisions)):
+  - The nodes can pull the images of Cilium of the table below from `quay.io`.
+  - Their kernel has what Cilium `1.20` asks for: Linux 5.10 or later, or an equivalent, with the options of eBPF,
+    of VXLAN, and of the netfilter matches that the
+    [system requirements of Cilium](https://docs.cilium.io/en/v1.20/operations/system_requirements/) list. The node
+    image of the [node pools](../nodepool/spec.md) has them.
+  - They have the memory and the disk for it. On nodes of 1 vCPU and 1.85 GiB of allocatable memory, Cilium left
+    about 180 to 260 MiB less memory available than flannel, and its images took about 1.2 GB more of the disk
+    ([ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)).
+  - The network between the nodes carries the tunnel of Cilium, UDP port 8472, and its health checks, TCP port 4240
+    and ICMP echo requests and replies.
+  - No other network plugin runs on the nodes. Cilium removes the configuration of other plugins from
+    `/etc/cni/net.d` of each node.
+- **With `spec.networkPlugin` set to `None`, a network plugin that the user installs.** It gives each Pod an address
+  from the range of its node (CP-114), lets Pods on different nodes reach each other by those addresses over a network
+  that only routes the addresses of the nodes, and translates the source address of traffic from a Pod to an address
+  outside `spec.podCIDR` into the address of the node. Before M5 the operator was tested with flannel `v0.29.0` with
+  the backend `vxlan` and `Network` set to `spec.podCIDR` (decision 57 of the [plan](plan.md#decisions)); no test of
+  this revision installs a plugin of the user's (decision 87). flannel's backend `host-gw` does not work on the
   network of the virtual machines.
 - **The nodes.** Each node resolves the names of the Services of the management cluster with its own resolver, and
   reaches the Services and the Pods of the management cluster. The virtual machines of the
@@ -103,7 +131,8 @@ behavior of the workload cluster is unspecified. The conditions of CP-180 still 
   resolving names.
 - **What a user does not change in the workload cluster.** The add-on objects (CP-160, CP-161, CP-172, CP-173) are
   not changed or deleted for good: the operator writes them again (CP-190), and a change of a field that it writes
-  lasts less than a minute. No second kube-proxy and no second cluster DNS runs. No admission webhook with the
+  lasts less than a minute. No second kube-proxy and no second cluster DNS runs, and with `Cilium` no second network
+  plugin. No admission webhook with the
   `failurePolicy` `Fail` matches the Pods, DaemonSets, or ServiceAccounts of the namespace `kube-system`: the API
   server reaches every webhook of the workload cluster through the tunnel, so such a webhook keeps the agents of the
   tunnel from being created while no agent is connected.
@@ -116,7 +145,7 @@ that it is supported, or that the components of that version accept the argument
 
 The **versions of the add-ons** are these. Only kube-proxy follows `spec.version`. The others are fixed by the release
 of the operator: they are the versions that go with the tested Kubernetes version, and a release that changes one
-says so in its change file (decision 59 of the [plan](plan.md#decisions)).
+says so in its change file (decision 59 of the [plan](plan.md#decisions)). The images of Cilium are pinned by digest.
 
 | Add-on | Image | Version |
 |---|---|---|
@@ -124,6 +153,22 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)).
 | CoreDNS | `registry.k8s.io/coredns/coredns` | `v1.14.6`, the one that kubeadm of the tested Kubernetes version installs |
 | konnectivity server | `registry.k8s.io/kas-network-proxy/proxy-server` | `v0.37.3` |
 | konnectivity agent | `registry.k8s.io/kas-network-proxy/proxy-agent` | `v0.37.3` |
+| Cilium agent, only with `Cilium` | `quay.io/cilium/cilium` | `v1.20.6`, `sha256:1c74d06a0214bb81b427a4b1f975834664348aad8519b0a1b070b90a0db6fee7` |
+| Cilium operator, only with `Cilium` | `quay.io/cilium/operator-generic` | `v1.20.6`, `sha256:f921e4fa5085f5b9f4d58778e41abe523c67ddc06903968c28554506fb37ad6c` |
+
+**Cilium** comes from its chart of the same version, `cilium-1.20.6.tgz` with the SHA-256 checksum
+`f7039072dc5b78e038aa6327deb37f6e74f9a0a659b9a2113e9616aab750d46a`, rendered with the values of
+[the plan](plan.md#the-objects-of-cilium-cp-203-cp-207). Two rules hold for it that do not hold for the other add-ons:
+
+- **A release of the operator moves Cilium by at most one minor version** from the previous release, because Cilium
+  supports an upgrade and a rollback only between consecutive minor versions. Each release that moves it reads the
+  upgrade notes of Cilium for that minor first (decision 97 of the [plan](plan.md#decisions)).
+- **Its Kubernetes versions are checked by kubernetesimal, not by the range that Cilium tests.** Kubernetesimal moves
+  to a new Kubernetes minor version when its own full conformance run
+  ([ADR 0011](../../adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md)) passes with it and with this
+  Cilium, also while that Kubernetes version is outside the versions that Cilium names as tested (decision 86 of the
+  [plan](plan.md#decisions)). Cilium `1.20` names Kubernetes 1.33 to 1.36 as tested; the tested version of this
+  specification, `v1.37.0`, is outside them.
 
 ### Terms
 
@@ -163,9 +208,15 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)).
   management cluster, and the API server sends to it every connection into the workload cluster. A **konnectivity
   agent**, or **agent**, runs on each node of the workload cluster, connects to the servers, and opens the connections
   that they ask for. An agent is **connected** to a server while it holds a connection that the server accepted.
-- The **add-on objects** are the objects of the workload cluster that CP-160, CP-161, CP-172, and CP-173 describe.
-  The **objects of the control plane in the workload cluster** are the objects for joining (CP-150 to CP-153) and
-  the add-on objects.
+- The **add-on objects** are the objects of the workload cluster that CP-160, CP-161, CP-172, and CP-173 describe,
+  and, while `spec.networkPlugin` is `Cilium`, the objects of Cilium (CP-203). A **retired add-on object** is an
+  object that an earlier release of the operator wrote as an add-on object and that the running release does not
+  write, such as an object that a new version of Cilium no longer has (CP-208). The **objects of the control plane in
+  the workload cluster** are the objects for joining (CP-150 to CP-153), the add-on objects, and the retired add-on
+  objects.
+- The **network plugin** of a control plane is the value of `spec.networkPlugin`, `Cilium` or `None`. The **objects
+  that Cilium creates** are the CustomResourceDefinitions of the API group `cilium.io` and the objects of their kinds,
+  which the Cilium agents and the Cilium operator create while they run.
 - The **management addresses** are the address of the Pod of the operator, the address of the Service `kubernetes` of
   the namespace `default` of the management cluster, and the addresses of the name servers that the Pod of the
   operator uses.
@@ -687,17 +738,20 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   | `AddonsReady`, `TunnelReady` | `False` | `AddressRangeOverlap` | A management address is in a range, as CP-163 says. The message names the address and the field. |
   | `AddonsReady`, `TunnelReady` | `False` | `NoNodes` | The workload cluster has no node. |
   | `AddonsReady` | `False` | `KubeProxyNotReady` | A node has no ready Pod of the DaemonSet `kube-proxy`. |
+  | `AddonsReady` | `False` | `NetworkPluginNotReady` | `spec.networkPlugin` is `Cilium`, and a node has no ready Pod of the DaemonSet `cilium`, or no Pod of the Deployment `cilium-operator` is ready. |
   | `AddonsReady` | `False` | `ClusterDNSNotReady` | No Pod of the Deployment `coredns` is ready. One ready Pod is enough for `True`: cluster DNS then answers. |
   | `AddonsReady` | `True` | `AddonsReady` | None of the above. |
   | `TunnelReady` | `False` | `AgentsNotReady` | A node has no ready Pod of the DaemonSet `konnectivity-agent`. |
   | `TunnelReady` | `True` | `AgentsReady` | None of the above. |
 
-- **CP-181**: When the reason is `KubeProxyNotReady` or `AgentsNotReady`, the message names each node, up to ten, that
-  has no ready Pod of the DaemonSet, and for each says why: that it has no Pod of the DaemonSet, the `reason` of the
-  waiting or terminated state of the container of that Pod, such as `ErrImagePull` or `CrashLoopBackOff`, or that the
-  container runs but the Pod is not ready. When the reason is `ClusterDNSNotReady`, the message says the same of the
-  Pods of `coredns`, and that a network plugin may be missing when no node is ready. The operator reads all of it from
-  the API server, without the tunnel.
+- **CP-181**: When the reason is `KubeProxyNotReady`, `NetworkPluginNotReady`, or `AgentsNotReady`, the message names
+  each node, up to ten, that has no ready Pod of the DaemonSet, and for each says why: that it has no Pod of the
+  DaemonSet, the `reason` of the waiting or terminated state of a container of that Pod, such as `ErrImagePull` or
+  `CrashLoopBackOff`, or that the containers run but the Pod is not ready. When the reason is `NetworkPluginNotReady`
+  and no Pod of `cilium-operator` is ready, the message also says that, and why, in the same way. When the reason is
+  `ClusterDNSNotReady`, the message says the same of the Pods of `coredns`, and, while `spec.networkPlugin` is `None`,
+  that a network plugin may be missing when no node is ready. The operator reads all of it from the API server,
+  without the tunnel.
 - **CP-182**: While the condition `Available` is `True`, the conditions of CP-180 show a change in the workload cluster
   that changes their status, reason, or message within one minute. When `Available` becomes `False`, they become
   `False` with the reason `WorkloadUnreachable` within the bound of CP-065. They do not change the condition
@@ -717,9 +771,76 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   operator reconciles `ControlPlane` objects, is one of them. This requirement does not limit what the operator writes
   into the workload cluster for other kinds: the specification of each such kind, such as the
   [specification of node pools](../nodepool/spec.md), says what it writes there. The Leases that the konnectivity
-  servers write are theirs, not the operator's.
+  servers write are theirs, not the operator's. The objects that Cilium creates are Cilium's: the operator does not
+  write, change, or delete them, whatever their names, and neither does it undo what the Cilium agents and the Cilium
+  operator write into other objects of the workload cluster under their own names, such as the taints and the
+  conditions of nodes or an annotation of the ConfigMap `cilium-config`.
 - **CP-192**: Deleting a `ControlPlane` object leaves the add-on objects in the etcd cluster, as CP-156 says of the
   objects for joining, and stops the konnectivity servers with the replicas of the API server.
+
+### The network plugin
+
+In CP-200 to CP-209, an object of the namespace `kube-system` of the workload cluster is named without its namespace,
+as in CP-160. "With `Cilium`" means while `spec.networkPlugin` is `Cilium`, and "with `None`" while it is `None`.
+
+- **CP-200**: Creating or updating a `ControlPlane` object is rejected when `spec.networkPlugin` is missing, or is not
+  one of `Cilium` and `None`. The field has no default. The error names the field `spec.networkPlugin`.
+- **CP-201**: Updating a `ControlPlane` object is rejected when it changes `spec.networkPlugin`. The error names the
+  field.
+- **CP-202**: The rejections of CP-200 and CP-201 also apply while the operator is not running.
+- **CP-203**: With `Cilium`, the add-on objects include the **objects of Cilium**, and the operator writes them as
+  CP-190 says of all add-on objects: the Namespace `cilium-secrets`; the ServiceAccounts `cilium` and
+  `cilium-operator`, the ConfigMap `cilium-config`, the DaemonSet `cilium`, and the Deployment `cilium-operator`; the
+  ClusterRoles `cilium` and `cilium-operator` and the ClusterRoleBindings of the same names; the Roles
+  `cilium-config-agent` and `cilium-operator-ztunnel` and the RoleBindings of the same names; and the Role and the
+  RoleBinding `cilium-tlsinterception-secrets` of the namespace `cilium-secrets`. They are these objects and no
+  others:
+  - The DaemonSet `cilium` runs the Cilium agent of the image and the version of the table of the add-ons on every
+    node, as CP-160 means it, on the network of the node, with the ServiceAccount `cilium`.
+  - The Deployment `cilium-operator` has one replica, and runs the Cilium operator of the image and the version of the
+    table of the add-ons, on the network of its node, with the ServiceAccount `cilium-operator`.
+  - The ConfigMap `cilium-config` has the keys `routing-mode` set to `tunnel`, `tunnel-protocol` to `vxlan`, `ipam`
+    to `kubernetes`, `kube-proxy-replacement` to `false`, `enable-l7-proxy` to `false`, and `enable-hubble` to
+    `false`.
+  - The RoleBindings and the ClusterRoleBindings give the ServiceAccounts `cilium` and `cilium-operator` what the
+    table of the permissions of Cilium under [Permission changes](#permission-changes) lists, and nothing else.
+
+  The add-on objects of CP-160, CP-161, CP-172, and CP-173 are the same with `Cilium` as with `None`.
+- **CP-204**: With `None`, the operator writes no object of a network plugin: the add-on objects are those of CP-160,
+  CP-161, CP-172, and CP-173, and no object that CP-203 names has an entry of the field manager
+  `kubernetesimal-controlplane-reconciler`. An object of such a name that someone else created is left as it is.
+- **CP-205**: With `Cilium`, once the Pods of the DaemonSet `cilium` and of the Deployment `cilium-operator` are
+  ready, a node that joins becomes ready without anything installed by the user, and a Pod of the workload cluster
+  that does not run on the network of its node:
+  - has an address from the `spec.podCIDR` of its node (CP-114);
+  - reaches a Pod on another node at that Pod's address, over the network of the nodes, which routes only the
+    addresses of the nodes;
+  - reaches an address outside `spec.podCIDR` and `spec.serviceCIDR` that its node reaches, such as a Pod of the
+    management cluster, which sees the address of the node as the source.
+
+  CP-162 then holds, without the precondition of a network plugin that the user installs.
+- **CP-206**: With `Cilium`, a NetworkPolicy of the workload cluster is enforced: once a NetworkPolicy that selects a
+  Pod and allows ingress only from Pods with a given label exists, a Pod without that label, on the same node or on
+  another, cannot connect to the selected Pod, and a Pod with that label can. A new or changed NetworkPolicy is
+  enforced within one minute.
+- **CP-207**: With `Cilium`, when the data that the operator writes into the ConfigMap `cilium-config` differs from the
+  data it wrote there before, such as after a release of the operator changed the configuration, the operator changes
+  the Pod templates of the DaemonSet `cilium` and of the Deployment `cilium-operator` in the same write of the add-on
+  objects, so that their Pods are replaced with Pods that run with the new data. When the operator writes the same
+  data as before, also when it puts back a field of `cilium-config` that someone else changed, neither Pod template
+  changes, and no Pod is replaced for it.
+- **CP-208**: Whenever the operator writes the add-on objects as CP-190 says, which includes within one minute after a
+  release of the operator starts, it also deletes from the workload cluster each retired add-on object whose
+  `metadata.managedFields` has an entry of the field manager `kubernetesimal-controlplane-reconciler`. It leaves a
+  retired add-on object without such an entry as it is, and deletes nothing else for it. While CP-163 applies, or the
+  condition `Available` is `False`, it deletes nothing. With `None`, it deletes no object that an earlier release
+  wrote as an object of Cilium.
+- **CP-209**: With `Cilium`, the operator writes no CustomResourceDefinition. The CustomResourceDefinitions of the API
+  group `cilium.io` that the Cilium agents wait for are created by the Cilium operator, and once the Pods of the
+  DaemonSet `cilium` are ready, neither they nor any object of their kinds has an entry of the field manager
+  `kubernetesimal-controlplane-reconciler`. The operator does not delete them or the objects of their kinds, also not
+  when a release of the operator changes the version of Cilium (CP-208), and not when the `ControlPlane` object is
+  deleted (CP-192).
 
 ## API changes
 
@@ -752,6 +873,23 @@ promises:
 
 `make api-check` has nothing to report for it: the CRD does not change.
 
+### The revision of M5: `spec.networkPlugin`
+
+The revision of issue #675 adds one field, `spec.networkPlugin`, to the `ControlPlane` kind (decisions 84, 88, and 89
+of the [plan](plan.md#decisions)):
+
+- It is a string, **required**, has **no default**, takes the values **`Cilium`** and **`None`**, and **cannot be
+  changed** (CP-200 to CP-202). All three rules are in the schema, as markers and a CEL rule.
+- **It breaks existing `ControlPlane` objects,** as `spec.podCIDR` did: an object that was created before the field
+  existed has no `spec.networkPlugin`, so the API server rejects every update of its specification from then on. No
+  release contains the `ControlPlane` kind yet, and none is made before the field and the installation of Cilium are
+  merged (ADR 0017), so only clusters that run an unreleased build of `main` can have such objects. `make api-check`
+  reports the new required field, and the pull request that adds it records it in
+  [`docs/api-breaking-changes.md`](../../api-breaking-changes.md).
+- It adds the reason `NetworkPluginNotReady` to the condition `AddonsReady` (CP-180), which is part of the API as the
+  other reasons are.
+- No printer column is added, and no other field changes.
+
 | Field | Type | Written by | Rules |
 |---|---|---|---|
 | `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH` (CP-002). Cannot be changed (CP-006). |
@@ -759,6 +897,7 @@ promises:
 | `spec.etcdRef.name` | string | The user | Required, not empty (CP-004). Names an `Etcd` object in the same namespace. Cannot be changed (CP-006). |
 | `spec.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28 (CP-005). Cannot be changed (CP-006). |
 | `spec.podCIDR` | string | The user | Added in M4. Required, no default. An IPv4 network with a prefix length from 8 to 22 (CP-110) that does not overlap `spec.serviceCIDR` (CP-111). Cannot be changed (CP-112). |
+| `spec.networkPlugin` | string | The user | Added in M5. Required, no default. `Cilium` or `None` (CP-200). Cannot be changed (CP-201). |
 | `spec.controlPlaneEndpoint.host` | string | The operator | Optional as a whole. `host` is not empty when the field is present (CP-051, CP-055). |
 | `spec.controlPlaneEndpoint.port` | integer | The operator | 1 to 65535 when the field is present. |
 | `status.initialization.controlPlaneInitialized` | boolean | The operator | Absent until `true` (CP-063). |
@@ -827,6 +966,55 @@ kubeconfig as before. The add-on objects grant these permissions in the workload
 Beyond RBAC, the DaemonSets `kube-proxy` and `konnectivity-agent` run on the network of every node, and kube-proxy
 runs privileged, as in a kubeadm cluster.
 
+The revision of M5 changes no permission of the operator in the management cluster. In the workload cluster it uses
+the administrator's kubeconfig, as before, to write the objects of Cilium (CP-203), to delete retired add-on objects
+(CP-208), and to read the Pods, the DaemonSet `cilium`, and the Deployment `cilium-operator` for CP-180. With
+`Cilium`, the objects of Cilium grant the permissions below in the workload cluster (CP-203). They are listed from the
+manifests rendered from the pinned chart with the values of [the plan](plan.md#the-objects-of-cilium-cp-203-cp-207),
+not from the documentation of Cilium. With `None`, none of them is granted by the operator.
+
+| Granted to | What | Through |
+|---|---|---|
+| The ServiceAccount `kube-system/cilium` (the agents) | `get`, `list`, and `watch` on NetworkPolicies, EndpointSlices, Namespaces, Services, Pods, and nodes, in every namespace | ClusterRole `cilium` |
+| | `get`, `list`, and `watch` on every CustomResourceDefinition | ClusterRole `cilium` |
+| | `list` and `watch` on the kinds of `cilium.io` that it uses; `create` on CiliumIdentities, CiliumEndpoints, and CiliumNodes; `update` on CiliumIdentities; `get` and `delete` on CiliumEndpoints; `get` and `update` on CiliumNodes and their status; `patch` on CiliumEndpoints and their status, and on the status of CiliumL2AnnouncementPolicies and CiliumBGPNodeConfigs | ClusterRole `cilium` |
+| | `get`, `list`, and `watch` on every ConfigMap of `kube-system` | Role `kube-system/cilium-config-agent` |
+| | `get`, `list`, and `watch` on the Secrets of `cilium-secrets`, which the operator leaves empty | Role `cilium-secrets/cilium-tlsinterception-secrets` |
+| The ServiceAccount `kube-system/cilium-operator` (the Cilium operator) | `get`, `list`, `watch`, and **`delete` on Pods, in every namespace** | ClusterRole `cilium-operator` |
+| | `list` and `watch` on nodes, and **`patch` on every node and its status** | ClusterRole `cilium-operator` |
+| | `get`, `list`, and `watch` on EndpointSlices, Services, Namespaces, and ServiceAccounts, in every namespace, and **`update` and `patch` on the status of every Service** | ClusterRole `cilium-operator` |
+| | `patch` on ConfigMaps named `cilium-config`, in every namespace | ClusterRole `cilium-operator` |
+| | **`create`**, `get`, `list`, and `watch` **on CustomResourceDefinitions**, of any name; `update` on the 22 CustomResourceDefinitions of `cilium.io` that it names, and on the status of 5 of them | ClusterRole `cilium-operator` |
+| | `create`, `get`, and **`update` on Leases, in every namespace** | ClusterRole `cilium-operator` |
+| | On the kinds of `cilium.io`: `create`, `update`, `patch`, `deletecollection`, `get`, `list`, and `watch` on CiliumNetworkPolicies and CiliumClusterwideNetworkPolicies, and `patch` and `update` on their status; `delete`, `list`, and `watch` on CiliumEndpoints and CiliumIdentities, and `update` on CiliumIdentities; `create`, `update`, `get`, `list`, `watch`, and `delete` on CiliumNodes, and `update` on their status; the same and `patch` on CiliumEndpointSlices, CiliumEnvoyConfigs, CiliumCIDRGroups, and the five kinds of BGP, with `deletecollection` on CiliumEndpointSlices, and `update` on the status of two kinds of BGP; `get`, `list`, and `watch` on CiliumLoadBalancerIPPools, CiliumPodIPPools, and CiliumDatapathPlugins, `create` on CiliumPodIPPools, and `patch` on the status of CiliumLoadBalancerIPPools | ClusterRole `cilium-operator` |
+| | **`create`, `delete`**, `get`, `list`, and `watch` **on the DaemonSets of `kube-system`**, and `get`, `list`, and `watch` on its ServiceAccounts | Role `kube-system/cilium-operator-ztunnel` |
+
+The permissions in bold are the wide ones, which a reviewer should know of:
+
+- **Deleting any Pod.** The Cilium operator deletes Pods that run without Cilium's networking, such as the Pods of
+  `coredns` that started before Cilium, so that they start again with it.
+- **Creating and deleting the DaemonSets of `kube-system`,** which include `kube-proxy`, `konnectivity-agent`, and
+  `cilium`. The chart grants it always, for a component of Cilium (ztunnel) that this form does not run, so that the
+  Cilium operator can remove its DaemonSet.
+- **Patching every node and its status.** The Cilium operator sets and removes the taint
+  `node.cilium.io/agent-not-ready` and the condition `NetworkUnavailable` of the nodes.
+- **Creating CustomResourceDefinitions of any name.** Kubernetes cannot limit `create` to names. The Cilium operator
+  creates those of CP-209.
+- **Writing the status of every Service.** Cilium's assignment of addresses to Services of the type `LoadBalancer`
+  uses it. It assigns none while no CiliumLoadBalancerIPPool exists, and the operator creates none.
+- **Leases in every namespace,** which include the Leases of CP-042 and CP-172. The Cilium operator uses one for its
+  own leader election.
+- The agents read every Pod, node, Service, and ConfigMap of `kube-system`, which holds no secret of this
+  specification.
+
+Beyond RBAC, the agents run on the network of every node with the capabilities `NET_ADMIN`, `SYS_ADMIN`, `SYS_MODULE`,
+`SYS_RESOURCE`, `NET_RAW`, `IPC_LOCK`, `CHOWN`, `KILL`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`, and `SYSLOG`;
+one of their init containers runs privileged, and others add `SYS_CHROOT` and `SYS_PTRACE`; and they mount from the
+node `/proc`, `/proc/sys/net`, `/proc/sys/kernel`, `/sys/fs/bpf`, `/run/cilium/cgroupv2`, `/var/run/cilium`,
+`/var/run/netns`, `/opt/cni/bin`, `/etc/cni/net.d`, `/lib/modules`, and `/run/xtables.lock`. The Cilium operator runs
+on the network of its node. Without the value `tls.secretSync.enabled: false` of decision 92 of the plan, the chart
+would also let the Cilium operator read every Secret of the workload cluster.
+
 ## Known limitations
 
 These are true of a control plane of this specification, are not requirements, and are not changed by it. Nobody
@@ -863,6 +1051,10 @@ should rely on them staying this way.
   agent opens any connection that a konnectivity server asks for.
 - The client certificate of CP-170 may review the tokens and the permissions of every user of the workload cluster.
 - kube-proxy runs privileged on every node, and the agents run on the network of every node.
+- With `Cilium`, the Cilium operator may delete any Pod, create and delete the DaemonSets of `kube-system`, patch
+  every node, and write Leases in every namespace, and the Cilium agents run with broad capabilities on the network
+  of every node (see [Permission changes](#permission-changes)). Whoever can exec into a Pod of Cilium controls the
+  network of its node.
 
 **Resilience**
 
@@ -885,10 +1077,34 @@ should rely on them staying this way.
   kube-proxy, which waits a second between two updates, the rules were usually there after about 1 second, and after
   about 1.4 seconds at worst (issue #666). The calls of the API server to webhooks and aggregated API servers do not wait for them (CP-176).
 
+- With `Cilium`, the Cilium operator has one replica. While it is not running, such as while its node is drained or
+  replaced, `AddonsReady` is `False` with the reason `NetworkPluginNotReady`, and no CustomResourceDefinition of
+  CP-209 is created again. Pods that run keep their network.
+- With `Cilium`, a release that changes the configuration of Cilium replaces the Pods of the agents (CP-207), up to
+  two nodes at a time, as the DaemonSet of the chart allows. Meanwhile new Pods on those nodes wait for their network,
+  and new NetworkPolicies are enforced there only once the agent runs again. How long that takes was not measured.
+
 **Function**
 
-- Nodes join, but become ready only once the user installs a network plugin. Until then, Pods other than those on the
-  network of the node are not run, and `coredns` is not ready (CP-180).
+- With `None`, nodes join, but become ready only once the user installs a network plugin. Until then, Pods other than
+  those on the network of the node are not run, and `coredns` is not ready (CP-180). No test of this specification
+  runs a plugin of the user's.
+- `spec.networkPlugin` cannot be changed (CP-201). Another plugin needs a new control plane and a new etcd cluster,
+  that is, a new cluster.
+- With `Cilium`, a node needs more than with flannel: on nodes of 1 vCPU and 1.85 GiB of allocatable memory, about
+  180 to 260 MiB more memory and 1.2 GB more disk, and it became ready about 70 seconds later after it registered
+  (90 s instead of 20 s), most of it pulling the image of the agent, 256 MB, from `quay.io`. Measured once or twice
+  ([ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)).
+- With `Cilium`, the parts of Cilium that this form switches off are not available: Hubble, the proxy of Cilium for
+  rules of layer 7 and for names of DNS in policies, the replacement of kube-proxy, encryption, and BGP. What Cilium
+  does with a CiliumNetworkPolicy that needs them was not verified. The configuration in the ConfigMap
+  `cilium-config` cannot be changed: the operator writes it again (CP-190).
+- The tested Kubernetes version may be outside the versions that Cilium names as tested, as `v1.37.0` is for Cilium
+  `1.20`. A fix by Cilium for such a version may come late.
+- A release of the operator moves Cilium by at most one minor version. Updating the operator over two releases that
+  each move it, without the release in between, skips a minor version of Cilium, which Cilium does not support. M6
+  specifies upgrades.
+- Deleting a `ControlPlane` object leaves Cilium in the etcd cluster, as all add-on objects (CP-192), and on the nodes.
 - CP-163 sees only the management addresses. A range that overlaps the Pod or the Service range of the management
   cluster elsewhere is not found, and the workload cluster then does not work, as the Background says.
 - Pods of the workload cluster cannot resolve the names of the management cluster, because CoreDNS answers for
@@ -932,7 +1148,17 @@ should rely on them staying this way.
 
 ## Differences from the current behavior
 
-None. The code meets every requirement above, and each of them is claimed by a test that passes.
+The code meets every requirement above except the ones in this table, and each requirement that the code meets is
+claimed by a test that passes.
+
+| Requirement | Current behavior |
+|---|---|
+| CP-200 to CP-202 | The `ControlPlane` kind has no `spec.networkPlugin`. |
+| CP-203, CP-205 to CP-207, CP-209 | The operator installs no network plugin. The user installs one, and the tests install flannel `v0.29.0`. |
+| CP-204 | Holds, since the operator writes no object of a network plugin, but no test claims it. |
+| CP-208 | The operator deletes no add-on object that a release no longer writes. |
+| CP-180, CP-181 | `AddonsReady` has no reason `NetworkPluginNotReady`, and the message of `ClusterDNSNotReady` always says that a network plugin may be missing when no node is ready. |
+| CP-191 | Holds, and says nothing of the objects that Cilium creates, since there are none. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -966,6 +1192,9 @@ that Services of the type `ExternalName` no longer work for them (decision 80 of
 the same day CP-160 was revised again, when the owner decided that kube-proxy goes back to its default of one second
 between two syncs, since the calls of the API server no longer wait for it (decision 83 of the plan). The same pull
 request implemented both.
+The rows of CP-180, CP-181, CP-191, and CP-200 to CP-209 were added on 2026-12-29 for issue #675, when the owner had
+decided that a `ControlPlane` says which network plugin its workload cluster gets and that the operator installs
+Cilium (D2 of issue #656, ADR 0017). Issue #676 implements them.
 
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.
