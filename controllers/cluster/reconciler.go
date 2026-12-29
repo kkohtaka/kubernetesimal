@@ -43,9 +43,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -491,6 +493,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("cluster-reconciler").
+		WithOptions(controllerOptions()).
 		For(&kubernetesimalv1alpha1.Cluster{}, builder.WithPredicates(
 			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, statusChanged, deletionChanged))).
 		Owns(&kubernetesimalv1alpha1.Etcd{}).
@@ -503,6 +506,22 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&kubernetesimalv1alpha1.NodePool{}, handler.EnqueueRequestsFromMapFunc(r.clustersExpecting),
 			builder.WithPredicates(createdOrDeleted)).
 		Complete(r)
+}
+
+// The delays before a round that failed is tried again. The delay doubles with each failure in a row, as with the
+// default rate limiter of controller-runtime, whose cap of 1000 seconds is lowered so that a child whose write or
+// deletion failed for a while is tried again within a minute once it can succeed (CLUSTER-120).
+const (
+	minRetryDelay = 5 * time.Millisecond
+	maxRetryDelay = time.Minute
+)
+
+// controllerOptions returns the options of the controller of Cluster objects.
+func controllerOptions() controller.Options {
+	return controller.Options{
+		RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](
+			minRetryDelay, maxRetryDelay),
+	}
 }
 
 // statusChanged passes the updates of a Cluster object whose status changed. It is used with
