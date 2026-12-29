@@ -20,7 +20,8 @@ The manifests that install the operator: what `kubectl apply -k config/default` 
 - What the operator does once it runs. See the [specification of etcd clusters](../etcd/spec.md).
 - Installing what the operator needs: KubeVirt, and a network plugin that suits it.
 - A Helm chart, and any other way of installing.
-- Upgrading from one release to another, and uninstalling.
+- Upgrading from one release to another. See the [specification of upgrades](../upgrade/spec.md).
+- Uninstalling.
 - Running more than one replica of the operator.
 
 ## Background
