@@ -709,6 +709,46 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
     take ETCD-201 to ETCD-212, the next free numbers; ETCD-212 was added after the review and stands after ETCD-204
     in the text. The specification goes to `approved`, because the requirements
     are not met yet; the pull request of issue #735 that meets the last of them sets it back to `implemented`.
+100. **The internal kinds keep `imagePersistentVolumeClaimRef`, and the shape of the hash stays (issue #769).**
+     `EtcdNodeDeployment`, `EtcdNodeSet`, and `EtcdNode` have a field `imagePersistentVolumeClaimRef` of their own,
+     which `controllers/etcdnodedeployment/internal/hashshape` pins in the shape that the hash of a template is
+     computed from. It names the claim of the boot image whichever field of the `Etcd` object named it, and
+     `spec.bootImage.persistentVolumeClaim` already maps onto it, so nothing about it depends on the removed field of
+     `Etcd`. Kept as it is, no existing template changes, no hash changes, and no member is replaced; the cost is that
+     the old name stays in three internal kinds, which are frozen with the rest of `v1alpha1` from the release that
+     closes M5. The alternative was to give them a `bootImage` like the one of `WorkerNode`. That is an incompatible
+     change of three definitions, and stored `EtcdNodeSet` and `EtcdNode` objects would lose the field exactly as
+     `Etcd` objects do: every template would read as one without an image, and a member whose virtual machine comes
+     back (ETCD-174) would get one without a boot volume, unless a release before rewrote them, and there is none.
+     The hash would also have to map the new shape onto the pinned one. It was not taken. The coordinator of the
+     work decided for keeping on 2026-12-29, for the owner to confirm with the pull request.
+101. **An object without a boot image keeps its members, instead of having to be created again (ETCD-068,
+     ETCD-213 to ETCD-215).** The owner decided that an `Etcd` object of v0.1.0 loses its boot image with the upgrade
+     and has to be created again (issue #769). An experiment on 2026-12-29 showed what the operator did then without
+     a guard: it built the template of the members from a spec without a boot image, which is another template, so
+     it started a replacement with a fourth member whose virtual machine named a claim without a name and could
+     never boot. No ready member was removed, because ETCD-061 waits for the new member. But a member that stopped
+     being ready was removed, as a member that is not ready is removed first, and nothing replaced it, because no
+     member is added while one is not ready: a cluster of three had two members, with `Ready` `True` and nothing
+     reported. Each later failure would cost one more member. The guard leaves the `EtcdNodeDeployment` as it is
+     while the object has no boot image, so the members keep booting from the claim that they were created from,
+     and a member that fails comes back from it. When the user sets `spec.bootImage.persistentVolumeClaim` to the
+     same claim, the template is the one that the members have, because it carries only the name of the claim
+     (decision 21) and its hash is pinned (decision 22), so nothing is replaced. This keeps within the owner's
+     decision, which accepted a worse outcome, and makes one field after the upgrade enough. Setting
+     `spec.bootImage` is accepted on such an object, and so is an update of its metadata, because the API server
+     judges an unchanged `spec` by the rules of the validation ratcheting of CRDs, as the experiment showed for a
+     `required` field and for a CEL rule alike.
+102. **The event is recorded again every 30 minutes, and no condition says it (ETCD-214).** The API server deletes an
+     event one hour after it was last written by default, and an object can stay without a boot image for much
+     longer, so a single event would be gone when a user looks. A message in an existing condition would put the
+     state where `kubectl get` shows it, but the conditions that exist have owners and meanings that do not fit:
+     `Ready` and `MembersHealthy` are written by the prober and say whether etcd is healthy, which it is, and
+     `VersionUpToDate` and `NameConflict` are about other things. A new condition type was ruled out by the
+     coordinator. The repeated event is found by `kubectl describe` and `kubectl events` at any time, and costs a
+     requeue of the object every 30 minutes while the state lasts. ETCD-004 and ETCD-067 are retired because their
+     field is gone. ETCD-068 is revised rather than retired, because the specification of upgrades names it among
+     the requirements for single past changes that stay, and the upgrade from v0.1.0 is still what it is about.
 
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
@@ -2000,11 +2040,12 @@ writing the status of the objects the operator creates.
 | ETCD-121 | envtest and unit test | The fake command runner records the user of every call, for setting up and for the leave script. The `ssh` package tests that its test server sees the user that it is given. |
 | ETCD-123 | envtest | Builds a cluster of three members, stops the manager, removes the annotation of the login user from the user data Secrets, so that the members look like earlier members, and starts the manager again. Checks that the UIDs of the virtual machines and of the `EtcdNode` objects stay the same, and that no member is added or removed, for longer than a reconciliation takes. |
 | ETCD-124, ETCD-023 | envtest | As ETCD-123, but one member is not set up yet when the manager stops: the fake KubeVirt keeps its virtual machine from running, and the `Etcd` object names a login password Secret. After the restart it is set up with the user `fedora`, and becomes ready. The user data Secret of every earlier member is then compared with a copy taken before the restart: its data is unchanged, so its cloud-config still sets the password of ETCD-023 for the default user `fedora` and creates no login user. Then `spec.replicas` is decreased, and the leave script of an earlier member is run as `fedora`. |
-| ETCD-004, ETCD-006 to ETCD-009 | envtest | Schema tests in `api/v1alpha1`, with no manager running, which gives ETCD-006: neither field, both fields, a `bootImage` with neither or both sources, a reference by tag alone, one with an upper-case digest, one of 513 characters, and an empty claim name are rejected with the field in the error; a tag with a digest, a registry with a port, and a nested repository are accepted, and so is each change of ETCD-009 on an existing object. |
-| ETCD-022, ETCD-027 | envtest | The VirtualMachineInstance of a member has the expected boot volume: an ephemeral volume on the claim, for each of the two fields, or a `containerDisk` volume with exactly the reference, for three members at once. |
+| ETCD-006 to ETCD-009 | envtest | Schema tests in `api/v1alpha1`, with no manager running, which gives ETCD-006: an object without `bootImage`, an update that removes it, a `bootImage` with neither or both sources, a reference by tag alone, one with an upper-case digest, one of 513 characters, and an empty claim name are rejected with the field in the error; a tag with a digest, a registry with a port, and a nested repository are accepted, and so is each change of ETCD-009 on an existing object. An object that sets `imagePersistentVolumeClaimRef` alone is rejected for the missing `spec.bootImage`, and one that sets it next to `spec.bootImage`, sent as unstructured, is accepted and stored without it. The envtest of ETCD-213 checks the rest on an object without a boot image: a label can be set, a change of `spec.replicas` alone is rejected for the missing `spec.bootImage`, and setting `spec.bootImage` is accepted. |
+| ETCD-022, ETCD-027 | envtest | The VirtualMachineInstance of a member has the expected boot volume: an ephemeral volume on the claim, or a `containerDisk` volume with exactly the reference, for three members at once. |
 | ETCD-027 | end-to-end | Every end-to-end test boots from the containerDisk of the reference image. The test of ETCD-020 claims it. |
-| ETCD-060, ETCD-067 | envtest | Changing the boot image from a claim to a containerDisk, from one reference to another, and back to a claim replaces every member, as the existing test of ETCD-060 counts them. Moving a claim from one field to the other keeps the UIDs of the virtual machines and of the `EtcdNode` objects, and adds and removes no member, for longer than a reconciliation takes. |
-| ETCD-068 | unit test and envtest | `TestComputeHashIsStable` keeps its pinned values and claims ETCD-068, with a new case for a containerDisk. An envtest test builds a cluster, records the names of its `EtcdNodeSet` objects and the UIDs of its virtual machines, restarts the manager, and checks that they are unchanged; the upgrade itself is the stable hash, since the test runs one build. |
+| ETCD-060 | envtest | Changing the boot image from a claim to a containerDisk, from one reference to another, and back to a claim replaces every member, as the existing test of ETCD-060 counts them. |
+| ETCD-068 | unit test and envtest | `TestComputeHashIsStable` keeps its pinned values and claims ETCD-068, with a case for a containerDisk. The envtest of ETCD-213 continues: after the user sets `spec.bootImage.persistentVolumeClaim` to the claim that the object had, the names of the `EtcdNodeSet` objects, the template, the UIDs of the virtual machines and of the `EtcdNode` objects, and the member list stay as they were before the upgrade, for longer than a reconciliation takes. The upgrade itself is the schema of the release before, installed and replaced, and the stable hash, since the test runs one build. |
+| ETCD-213, ETCD-214, ETCD-215 | envtest and unit test | A cluster of three members is built from `spec.bootImage.persistentVolumeClaim`, which gives the members that the release before built from `imagePersistentVolumeClaimRef`, since the template carries only the name of the claim and its hash is pinned: this build reads an object with the old field as one without a boot image, so it cannot build the cluster from it. The manager stops, the schema of the release before is installed, the object is rewritten with `imagePersistentVolumeClaimRef` in place of `spec.bootImage`, the generated CRD is installed again, and the manager starts. The object reads without the field. For longer than a reconciliation takes, the state of the cluster stays as it was. A member is made not ready and stays a member, and the cluster is as it was once the member is ready again. A `Warning` event with the reason `BootImageMissing` names `spec.bootImage`. After `spec.bootImage` is set (ETCD-068), `spec.replicas` is increased to four and a fourth member is added from the same claim. A second case sets a containerDisk on such an object and sees its member replaced, and a third deletes such an object and sees it gone. A unit test of the reconciler checks the interval of the event: recorded at once, not again within 30 minutes, again after them, and that the reconciliation of such an object asks to be run again within 30 minutes. |
 | ETCD-130, ETCD-006 | envtest and unit test | Schema tests in `api/v1alpha1`, with no manager running: each of `3.5.0`, `3.5.37`, `3.6.18`, and `3.7.5` is accepted, `3.4.20`, `3.5.38`, and `3.8.0` are rejected on create with `spec.version` in the error, and so is an update to one of them. A test of its own installs the CRD without the enumeration, creates an object with `3.4.20`, installs the generated CRD over it, and then updates `spec.replicas` without a change of `spec.version`, which is accepted, and `spec.version` to `3.4.21`, which is rejected. The unit test of `etcdrelease` compares the enumeration of the generated CRD with the pinned checksums. |
 | ETCD-131, ETCD-132, ETCD-133 | envtest | Holds back the address of the fake VirtualMachineInstance and checks that no Secret `member-tls-<member>` exists, then gives it one and reads the Secret: each certificate verifies against `ca.crt` of `ca-<name>` with the extended key usages of the requirement, under the names of ETCD-016 and of ETCD-133 and the address, and each key matches its certificate. The files that the fake command runner received are the same certificates. |
 | ETCD-132, ETCD-133, ETCD-134 | end-to-end | From a Pod, `openssl s_client` against port 2379 and port 2380 of each member, with `ca.crt`: the certificate presented on each port is `server.crt` or `peer.crt` of the member's Secret. A connection to port 2380 without a client certificate is refused. One member and three. |
@@ -2264,6 +2305,21 @@ implemented in issue #735 and tested end to end in issue #736:
    `Cluster` and the helpers of #654 and #655. The experiment measured 8 to 15 minutes for such a test without the
    change back and without the smoke subset; where it runs is D5 of #716. The pull request sets the specification
    back to `implemented`.
+
+Issue #769 removes `spec.imagePersistentVolumeClaimRef` (decisions 100 to 102), in one pull request with the revision
+of the specification, which the owner confirms:
+
+1. **Tests first.** The schema tests of ETCD-006, ETCD-007, and ETCD-009 without the field, the envtests of
+   ETCD-068 and ETCD-213 to ETCD-215 with a harness function that installs the schema of the release before, and the
+   unit test of the interval of the event. The tests that claimed ETCD-004 and ETCD-067, and the cases that create
+   an object with the old field, are removed or moved to `spec.bootImage`.
+2. **The code.** The field and its rule leave `EtcdSpec`, `spec.bootImage` gets `+required`, and
+   `make manifests generate api-reference` follows. The `Etcd` controller leaves the `EtcdNodeDeployment` as it is
+   while the object has no boot image, reads its ready replicas from it, records the event, and asks to be run again
+   within 30 minutes. The samples, `docs/user`, the comments that name the field, the entry in
+   `docs/api-breaking-changes.md`, and a change file of the kind `Removed`, which says what a user of v0.1.0 does
+   before and after the upgrade. The specification of clusters loses the row of CLUSTER-021 for the field, and the
+   specification of node pools its notes that `Etcd` keeps it. The specification stays `approved`, for issue #735.
 
 ## Risks
 
