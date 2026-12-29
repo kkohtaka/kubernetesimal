@@ -28,7 +28,8 @@ package v1alpha1
 import (
 	apiv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/client-go/applyconfigurations/meta/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	applyconfigurationsmetav1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
 // EtcdStatusApplyConfiguration represents a declarative configuration of the EtcdStatus type for use
@@ -86,6 +87,11 @@ type EtcdStatusApplyConfiguration struct {
 	// cluster version of the minor version of that lowest version, and keeps it as it is otherwise. It is absent until
 	// it is written for the first time. A change of spec.version is judged against it.
 	Version *string `json:"version,omitempty"`
+	// CertificatesExpirationTime is the earliest end of the validity among the certificates that the operator replaces
+	// and reports: the client certificate, and the serving and the peer certificate that each member that is set up
+	// uses. The operator replaces each of them before then. It is absent while there is none, and stays, in the
+	// past, after a certificate has expired. It does not count the authority, which is not replaced.
+	CertificatesExpirationTime *metav1.Time `json:"certificatesExpirationTime,omitempty"`
 	// Conditions are the conditions of the etcd cluster. Ready is True while etcd answers a health check through the
 	// Service, with the reason HealthCheckSucceeded, and False otherwise, with the reason HealthCheckFailed and the
 	// cause in its message. MembersHealthy is True while the member list of etcd and the members that the operator runs
@@ -97,7 +103,11 @@ type EtcdStatusApplyConfiguration struct {
 	// version of its minor version. Otherwise it is False with the reason ClusterVersionHigher when etcd reports a
 	// higher minor version than spec.version, MembersOfAnotherVersion while a member runs another version, or
 	// ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.
-	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// CertificatesUpToDate exists once the client certificate does: True with the reason UpToDate, and False with
+	// the reason ClientCertificateOverdue or MemberCertificatesOverdue while a certificate that the operator replaces
+	// is still in use an hour after it became due, or a twelfth of the validity when that is less. Its message names
+	// the certificates and the earliest end of their validity; the cause is in the log of the operator.
+	Conditions []applyconfigurationsmetav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
 // EtcdStatusApplyConfiguration constructs a declarative configuration of the EtcdStatus type for use with
@@ -234,10 +244,18 @@ func (b *EtcdStatusApplyConfiguration) WithVersion(value string) *EtcdStatusAppl
 	return b
 }
 
+// WithCertificatesExpirationTime sets the CertificatesExpirationTime field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the CertificatesExpirationTime field is set to the value of the last call.
+func (b *EtcdStatusApplyConfiguration) WithCertificatesExpirationTime(value metav1.Time) *EtcdStatusApplyConfiguration {
+	b.CertificatesExpirationTime = &value
+	return b
+}
+
 // WithConditions adds the given value to the Conditions field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Conditions field.
-func (b *EtcdStatusApplyConfiguration) WithConditions(values ...*metav1.ConditionApplyConfiguration) *EtcdStatusApplyConfiguration {
+func (b *EtcdStatusApplyConfiguration) WithConditions(values ...*applyconfigurationsmetav1.ConditionApplyConfiguration) *EtcdStatusApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
 			panic("nil value passed to WithConditions")

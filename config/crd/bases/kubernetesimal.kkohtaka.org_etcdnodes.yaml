@@ -397,6 +397,14 @@ spec:
                       been True. It is absent before then.
                     type: boolean
                 type: object
+              installedCertificateNotAfter:
+                description: |-
+                  InstalledCertificateNotAfter is the earlier end of the validity of the serving and the peer certificate that
+                  were last installed in the virtual machine of the etcd node, recorded with installedCertificateSerial. For an
+                  etcd node that etcdadm set up and whose certificates the operator has not replaced yet, it is the end of the
+                  certificate that the etcd node presents.
+                format: date-time
+                type: string
               installedCertificateSerial:
                 description: |-
                   InstalledCertificateSerial is the serial number, in hexadecimal, of the serving certificate that was last

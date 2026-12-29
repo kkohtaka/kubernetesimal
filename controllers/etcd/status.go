@@ -44,8 +44,8 @@ const (
 	// ReconcilerFieldManager owns the phase, the numbers of replicas, the references, and the condition
 	// NameConflict.
 	ReconcilerFieldManager = "kubernetesimal-etcd-reconciler"
-	// ProberFieldManager owns the conditions Ready, MembersHealthy, and VersionUpToDate, status.version, and
-	// status.initialization.
+	// ProberFieldManager owns the conditions Ready, MembersHealthy, VersionUpToDate, and CertificatesUpToDate,
+	// status.version, status.certificatesExpirationTime, and status.initialization.
 	ProberFieldManager = "kubernetesimal-etcd-prober"
 )
 
@@ -77,13 +77,18 @@ func proberStatus(status *kubernetesimalv1alpha1.EtcdStatus) *ac.EtcdStatusApply
 	owned := ac.EtcdStatus().
 		WithConditions(conditions.ApplyConfigurations(status.Conditions,
 			kubernetesimalv1alpha1.EtcdConditionTypeReady, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy,
-			kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate)...)
+			kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate,
+			kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate)...)
 	if status.HasBecomeReady() {
 		owned.WithInitialization(ac.EtcdInitializationStatus().WithBecameReady(true))
 	}
 	// status.version is never cleared once it is written (ETCD-205), so a status without it owns nothing of it.
 	if status.Version != "" {
 		owned.WithVersion(status.Version)
+	}
+	// The field is absent while there is no reported certificate (ETCD-221), so a status without it removes it.
+	if status.CertificatesExpirationTime != nil {
+		owned.WithCertificatesExpirationTime(*status.CertificatesExpirationTime)
 	}
 	return owned
 }

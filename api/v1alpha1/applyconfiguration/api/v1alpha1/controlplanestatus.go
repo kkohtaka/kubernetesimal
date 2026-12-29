@@ -26,7 +26,8 @@ SOFTWARE.
 package v1alpha1
 
 import (
-	v1 "k8s.io/client-go/applyconfigurations/meta/v1"
+	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
 // ControlPlaneStatusApplyConfiguration represents a declarative configuration of the ControlPlaneStatus type for use
@@ -42,6 +43,10 @@ type ControlPlaneStatusApplyConfiguration struct {
 	// ReadyReplicas is the smallest of the numbers of ready replicas of the API server, of the controller manager,
 	// and of the scheduler.
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
+	// EtcdClientCertificateExpirationTime is the end of the validity of the etcd client certificate of the API server,
+	// in the Secret NAME-apiserver-etcd-client. The operator replaces the certificate before then. It is absent while
+	// the Secret holds no certificate that can be read, and stays, in the past, after the certificate has expired.
+	EtcdClientCertificateExpirationTime *v1.Time `json:"etcdClientCertificateExpirationTime,omitempty"`
 	// Conditions are the conditions of the control plane. Available is True, with the reason APIServerReady, while the
 	// API server answers /readyz. Otherwise it is False with the reason Deleting, EtcdInUse (another control plane uses
 	// the etcd cluster), WaitingForEtcd, or APIServerNotReady. Once Available has been True, the control plane also has
@@ -49,8 +54,10 @@ type ControlPlaneStatusApplyConfiguration struct {
 	// the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
 	// missing. NameConflict exists once an object that the operator would create under its name was found and not
 	// owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
-	// False with the reason NoConflict.
-	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
+	// API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
+	// certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.
+	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
 // ControlPlaneStatusApplyConfiguration constructs a declarative configuration of the ControlPlaneStatus type for use with
@@ -83,10 +90,18 @@ func (b *ControlPlaneStatusApplyConfiguration) WithReadyReplicas(value int32) *C
 	return b
 }
 
+// WithEtcdClientCertificateExpirationTime sets the EtcdClientCertificateExpirationTime field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the EtcdClientCertificateExpirationTime field is set to the value of the last call.
+func (b *ControlPlaneStatusApplyConfiguration) WithEtcdClientCertificateExpirationTime(value v1.Time) *ControlPlaneStatusApplyConfiguration {
+	b.EtcdClientCertificateExpirationTime = &value
+	return b
+}
+
 // WithConditions adds the given value to the Conditions field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Conditions field.
-func (b *ControlPlaneStatusApplyConfiguration) WithConditions(values ...*v1.ConditionApplyConfiguration) *ControlPlaneStatusApplyConfiguration {
+func (b *ControlPlaneStatusApplyConfiguration) WithConditions(values ...*metav1.ConditionApplyConfiguration) *ControlPlaneStatusApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
 			panic("nil value passed to WithConditions")

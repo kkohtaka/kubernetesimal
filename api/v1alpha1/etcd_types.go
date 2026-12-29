@@ -162,6 +162,13 @@ type EtcdStatus struct {
 	//+optional
 	Version string `json:"version,omitempty"`
 
+	// CertificatesExpirationTime is the earliest end of the validity among the certificates that the operator replaces
+	// and reports: the client certificate, and the serving and the peer certificate that each member that is set up
+	// uses. The operator replaces each of them before then. It is absent while there is none, and stays, in the
+	// past, after a certificate has expired. It does not count the authority, which is not replaced.
+	//+optional
+	CertificatesExpirationTime *metav1.Time `json:"certificatesExpirationTime,omitempty"`
+
 	// Conditions are the conditions of the etcd cluster. Ready is True while etcd answers a health check through the
 	// Service, with the reason HealthCheckSucceeded, and False otherwise, with the reason HealthCheckFailed and the
 	// cause in its message. MembersHealthy is True while the member list of etcd and the members that the operator runs
@@ -173,6 +180,10 @@ type EtcdStatus struct {
 	// version of its minor version. Otherwise it is False with the reason ClusterVersionHigher when etcd reports a
 	// higher minor version than spec.version, MembersOfAnotherVersion while a member runs another version, or
 	// ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.
+	// CertificatesUpToDate exists once the client certificate does: True with the reason UpToDate, and False with
+	// the reason ClientCertificateOverdue or MemberCertificatesOverdue while a certificate that the operator replaces
+	// is still in use an hour after it became due, or a twelfth of the validity when that is less. Its message names
+	// the certificates and the earliest end of their validity; the cause is in the log of the operator.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -217,6 +228,10 @@ const (
 	// EtcdConditionTypeVersionUpToDate is True when every member runs spec.version and etcd reports the cluster
 	// version of its minor version (ETCD-206).
 	EtcdConditionTypeVersionUpToDate = "VersionUpToDate"
+
+	// EtcdConditionTypeCertificatesUpToDate is False while a certificate that the operator replaces is overdue: still
+	// in use after it should have been replaced (ETCD-216).
+	EtcdConditionTypeCertificatesUpToDate = "CertificatesUpToDate"
 )
 
 // The reasons of the conditions of an etcd cluster (ETCD-113).
@@ -239,7 +254,7 @@ const (
 	EtcdReasonObjectNotOwned = "ObjectNotOwned"
 	// EtcdReasonNoConflict is the reason of NameConflict when it is False.
 	EtcdReasonNoConflict = "NoConflict"
-	// EtcdReasonUpToDate is the reason of VersionUpToDate when it is True.
+	// EtcdReasonUpToDate is the reason of VersionUpToDate and of CertificatesUpToDate when it is True.
 	EtcdReasonUpToDate = "UpToDate"
 	// EtcdReasonClusterVersionHigher is the reason of VersionUpToDate when etcd reports a cluster version of a higher
 	// minor version than spec.version.
@@ -250,6 +265,11 @@ const (
 	// EtcdReasonClusterVersionNotReported is the reason of VersionUpToDate when etcd does not report the cluster
 	// version of the minor version of spec.version.
 	EtcdReasonClusterVersionNotReported = "ClusterVersionNotReported"
+	// EtcdReasonClientCertificateOverdue is the reason of CertificatesUpToDate when the client certificate is overdue.
+	EtcdReasonClientCertificateOverdue = "ClientCertificateOverdue"
+	// EtcdReasonMemberCertificatesOverdue is the reason of CertificatesUpToDate when the client certificate is not
+	// overdue and the certificates that a member uses are.
+	EtcdReasonMemberCertificatesOverdue = "MemberCertificatesOverdue"
 )
 
 // The rules below judge a change of spec.version against status.version, so they are at the root of the schema
@@ -381,6 +401,14 @@ func (status *EtcdStatus) IsVersionUpToDate() bool {
 func (status *EtcdStatus) WithVersionUpToDate(generation int64, reason, message string) *EtcdStatus {
 	return status.withCondition(generation, EtcdConditionTypeVersionUpToDate, reason == EtcdReasonUpToDate, reason,
 		message)
+}
+
+// WithCertificatesUpToDate returns the status with the condition CertificatesUpToDate set, by a writer that read the
+// given generation of the object: True when the reason is UpToDate, and False with any other reason (ETCD-216,
+// ETCD-113).
+func (status *EtcdStatus) WithCertificatesUpToDate(generation int64, reason, message string) *EtcdStatus {
+	return status.withCondition(generation, EtcdConditionTypeCertificatesUpToDate, reason == EtcdReasonUpToDate,
+		reason, message)
 }
 
 // NameConflict returns the message of the condition NameConflict while it is True, and an empty string otherwise.

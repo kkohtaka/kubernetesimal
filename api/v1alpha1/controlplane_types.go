@@ -133,6 +133,12 @@ type ControlPlaneStatus struct {
 	//+optional
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
 
+	// EtcdClientCertificateExpirationTime is the end of the validity of the etcd client certificate of the API server,
+	// in the Secret NAME-apiserver-etcd-client. The operator replaces the certificate before then. It is absent while
+	// the Secret holds no certificate that can be read, and stays, in the past, after the certificate has expired.
+	//+optional
+	EtcdClientCertificateExpirationTime *metav1.Time `json:"etcdClientCertificateExpirationTime,omitempty"`
+
 	// Conditions are the conditions of the control plane. Available is True, with the reason APIServerReady, while the
 	// API server answers /readyz. Otherwise it is False with the reason Deleting, EtcdInUse (another control plane uses
 	// the etcd cluster), WaitingForEtcd, or APIServerNotReady. Once Available has been True, the control plane also has
@@ -140,7 +146,9 @@ type ControlPlaneStatus struct {
 	// the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
 	// missing. NameConflict exists once an object that the operator would create under its name was found and not
 	// owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
-	// False with the reason NoConflict.
+	// False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
+	// API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
+	// certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -162,6 +170,9 @@ const (
 	// ControlPlaneConditionTypeNameConflict is True while an object that the operator would create under a fixed
 	// name exists and is not owned by the operator.
 	ControlPlaneConditionTypeNameConflict = "NameConflict"
+	// ControlPlaneConditionTypeEtcdClientCertificateUpToDate is False while the etcd client certificate of the API
+	// server is overdue: still in use after it should have been replaced (CP-250).
+	ControlPlaneConditionTypeEtcdClientCertificateUpToDate = "EtcdClientCertificateUpToDate"
 )
 
 // The reasons of the conditions of a control plane (CP-064).
@@ -181,6 +192,10 @@ const (
 	ControlPlaneReasonObjectNotOwned = "ObjectNotOwned"
 	// ControlPlaneReasonNoConflict is the reason of NameConflict when it is False.
 	ControlPlaneReasonNoConflict = "NoConflict"
+	// ControlPlaneReasonUpToDate is the reason of EtcdClientCertificateUpToDate when it is True.
+	ControlPlaneReasonUpToDate = "UpToDate"
+	// ControlPlaneReasonCertificateOverdue is the reason of EtcdClientCertificateUpToDate when it is False.
+	ControlPlaneReasonCertificateOverdue = "CertificateOverdue"
 )
 
 //+kubebuilder:object:root=true

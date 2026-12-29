@@ -30,12 +30,16 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -57,6 +61,13 @@ type Prober struct {
 
 	// MaxConcurrentReconciles is how many etcd clusters are probed at the same time. Zero means the default.
 	MaxConcurrentReconciles int
+
+	// Recorder records the events of Etcd objects. Nil records none.
+	Recorder events.EventRecorder
+
+	// CertificateValidity is the validity of the certificates of the etcd clusters (ETCD-190), from which the prober
+	// tells when a certificate is overdue (ETCD-217). Zero means pki.DefaultEtcdCertificateValidity.
+	CertificateValidity time.Duration
 }
 
 // defaultMaxConcurrentProbes is how many etcd clusters are probed at the same time, unless the prober is told
@@ -68,6 +79,9 @@ const defaultMaxConcurrentProbes = 4
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes,verbs=get;list;watch
+//+kubebuilder:rbac:groups=kubevirt.io,resources=virtualmachineinstances,verbs=get;list;watch
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -86,26 +100,48 @@ func (r *Prober) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		return ctrl.Result{}, err
 	}
 
-	status, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), e.Status.DeepCopy())
+	// The certificates are reported first, from the cache alone, so that neither etcd nor a probe that fails keeps the
+	// report from being written (ETCD-217). Nothing is reported for an object that is being deleted (ETCD-216).
+	status := e.Status.DeepCopy()
+	var notify bool
+	var nextOverdue time.Time
+	if e.DeletionTimestamp.IsZero() {
+		notify, nextOverdue = r.reportCertificates(ctx, &e, status)
+	}
+	status, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), status)
 	if statusUpdateErr := r.updateStatus(ctx, &e, status); statusUpdateErr != nil {
 		logger.Error(statusUpdateErr, "unable to update a status of an object")
 		return ctrl.Result{}, statusUpdateErr
 	}
+	if notify && r.Recorder != nil {
+		condition := meta.FindStatusCondition(status.Conditions,
+			kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate)
+		r.Recorder.Eventf(&e, nil, corev1.EventTypeWarning, CertificatesOverdueEventReason, "Probe", "%s",
+			condition.Message)
+	}
+	delay := getProbeInterval(status)
 	if err != nil {
 		if errors.ShouldRequeue(err) {
-			delay := errors.GetDelay(err)
+			delay = errors.GetDelay(err)
 			logger.V(2).Info(
 				"Reconciliation will be requeued.",
 				"reason", err,
 				"delay", delay,
 			)
-			return ctrl.Result{
-				RequeueAfter: delay,
-			}, nil
+		} else {
+			logger.Error(err, "unable to process probing")
 		}
-		logger.Error(err, "unable to process probing")
 	}
-	return ctrl.Result{RequeueAfter: getProbeInterval(status)}, nil
+	return ctrl.Result{RequeueAfter: untilOverdue(delay, nextOverdue)}, nil
+}
+
+// untilOverdue returns a delay until the next probe that is not later than the time at which the next reported
+// certificate becomes overdue, so that it is reported within the minute of ETCD-217. A zero time changes nothing.
+func untilOverdue(delay time.Duration, nextOverdue time.Time) time.Duration {
+	if nextOverdue.IsZero() {
+		return delay
+	}
+	return min(delay, max(time.Until(nextOverdue), time.Second))
 }
 
 func (r *Prober) doReconcile(
@@ -186,13 +222,18 @@ func (r *Prober) SetupWithManager(mgr ctrl.Manager) error {
 		Named("etcd-prober").
 		WithOptions(controller.Options{MaxConcurrentReconciles: r.maxConcurrentReconciles()}).
 		For(&kubernetesimalv1alpha1.Etcd{}, builder.WithPredicates(probeTriggers())).
+		Owns(&corev1.Secret{}, builder.WithPredicates(clientCertificateChanged())).
+		Watches(&kubernetesimalv1alpha1.EtcdNode{}, handler.EnqueueRequestsFromMapFunc(etcdOfMember),
+			builder.WithPredicates(installedCertificatesChanged())).
 		Complete(r)
 }
 
 // probeTriggers is what makes the prober probe a cluster at once, rather than at the end of its interval: a new
 // object, and a change of the spec. A change of the status does not, so that neither the prober's own writes nor
 // those of the reconciler bring the next probe forward. The interval comes from RequeueAfter alone, and after a
-// restart every cluster is probed once.
+// restart every cluster is probed once. Besides, a replaced client certificate and a member whose installed
+// certificates change bring the next probe forward, so that the report of the certificates follows them (ETCD-217,
+// ETCD-220).
 func probeTriggers() predicate.Predicate {
 	return predicate.GenerationChangedPredicate{}
 }

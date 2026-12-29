@@ -346,7 +346,7 @@ func (r *Reconciler) reconcileExternalResources(
 	}
 	status.WithProvisioned(obj.GetGeneration(), true, "").DeepCopyInto(status)
 	status.ProvisionedVirtualMachineInstanceUID = vmi.UID
-	status.InstalledCertificateSerial = serialOf(tls.serverCertificate)
+	recordInstalled(status, tls)
 	logger.Info("Provisioning an etcd member was completed.")
 
 	return status, nil
@@ -375,7 +375,7 @@ func (r *Reconciler) comeBack(
 		return status, fmt.Errorf("unable to set up an etcd member that comes back: %w", err)
 	}
 	status.ProvisionedVirtualMachineInstanceUID = vmi.UID
-	status.InstalledCertificateSerial = serialOf(tls.serverCertificate)
+	recordInstalled(status, tls)
 	log.FromContext(ctx).Info("An etcd member came back in a new virtual machine.", "uid", vmi.UID)
 	return status, nil
 }
