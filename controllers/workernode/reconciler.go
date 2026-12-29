@@ -137,11 +137,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	// The cache may not show yet the status write of the reconciliation that created the virtual machine. Without
 	// status.virtualMachineInstanceRef, a virtual machine that is lost right after looks like one that was never
-	// created, and would be created again (NP-100). So a node without it is read from the API server.
+	// created, and would be created again (NP-100). So a node without it is read from the API server, into an
+	// object of its own, so that nothing of the cached copy is left in it.
 	if node.Status.VirtualMachineInstanceRef == nil {
-		if err := r.APIReader.Get(ctx, req.NamespacedName, &node); err != nil {
+		var stored kubernetesimalv1alpha1.WorkerNode
+		if err := r.APIReader.Get(ctx, req.NamespacedName, &stored); err != nil {
 			return ctrl.Result{}, client.IgnoreNotFound(err)
 		}
+		node = stored
 	}
 
 	status, err := r.doReconcile(ctx, &node)
