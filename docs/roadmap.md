@@ -251,10 +251,12 @@ All hold:
   ([#532](https://github.com/kkohtaka/kubernetesimal/issues/532)).
 - The shard `conformance` of the job "Run end-to-end tests" of the workflow `main` runs for every pull request.
   `TestConformance` in `test/e2e/conformance_test.go` builds a cluster of one etcd member, a control plane of two
-  replicas, two nodes, and flannel, and runs the tests of `hack/conformance/smoke-tests` against it, four at a time;
+  replicas, two nodes, and flannel, and runs the tests of `hack/conformance/smoke-tests` against it, two at a time;
   the shard fails when a test fails, or when the tests that ran are not exactly that list. One known flake of the
-  smoke subset is open: a 503 of the sample aggregated API server
-  ([#699](https://github.com/kkohtaka/kubernetesimal/issues/699)). The other, a webhook call refused just after its
+  smoke subset, a 503 of the sample aggregated API server
+  ([#699](https://github.com/kkohtaka/kubernetesimal/issues/699)), came from a node of one vCPU with no idle CPU
+  time while four tests ran at a time; two at a time is the fix
+  ([#803](https://github.com/kkohtaka/kubernetesimal/issues/803)). The other, a webhook call refused just after its
   Service was created ([#666](https://github.com/kkohtaka/kubernetesimal/issues/666)), is closed by CP-176. In the count
   on #666 on 2026-12-28, the two failed 2 of the 13 runs of the shard that had completed since the change of kube-proxy
   for #666.

@@ -108,6 +108,10 @@ itself, as the end-to-end tests of this repository already do for their own fail
 - It runs the image `registry.k8s.io/conformance` of the version of the cluster under test.
 - The full run, scheduled on the local dev machine, runs the tests one at a time, as a certification run asks.
   The smoke subset runs with `--parallel 4`, which is safe because the subset has no `[Serial]` test.
+  Correction of 2026-12-29: the smoke subset now runs with `--parallel 2`. With four at a time, a node of one vCPU
+  had no idle CPU time, and the readiness probe of the sample API server missed
+  ([#803](https://github.com/kkohtaka/kubernetesimal/issues/803)). The table below is what was measured with
+  `--parallel 4` at the time of this record.
 
 ### The smoke subset
 

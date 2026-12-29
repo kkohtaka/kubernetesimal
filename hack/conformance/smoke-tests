@@ -1,7 +1,7 @@
 # The smoke subset of the conformance tests, which hack/conformance/run.sh runs with E2E_CONFORMANCE=smoke: one test a
 # line, named exactly as the codename in test/conformance/testdata/conformance.yaml of the Kubernetes version under
 # test. A line that starts with # is a comment, and an empty line is ignored. Every test is [Conformance] and none is
-# [Serial], [Slow], or [Disruptive], because the subset runs with --parallel 4; 'go run ./hack/conformance check-list'
+# [Serial], [Slow], or [Disruptive], because the subset runs with --parallel 2; 'go run ./hack/conformance check-list'
 # checks that, and 'make test' runs it.
 #
 # The starting point is ADR 0012: each thing that is special about a cluster of kubernetesimal is exercised at least
