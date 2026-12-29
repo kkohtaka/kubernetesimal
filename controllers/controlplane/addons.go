@@ -26,9 +26,13 @@ package controlplane
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"path"
 	"slices"
@@ -83,6 +87,49 @@ const (
 	// token of the ServiceAccount of a Pod.
 	serviceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount"
 )
+
+// configChecksumAnnotation is the annotation of the Pod template of an add-on that the package builds, with the
+// checksum of the data of the ConfigMap that its Pods read, so that other data give another Pod template (CP-193).
+const configChecksumAnnotation = "kubernetesimal.kkohtaka.org/config-checksum"
+
+// configChecksum returns the SHA-256 checksum, in hexadecimal, of the data of a ConfigMap: its keys in byte order,
+// each key and each value as its length and its bytes, so that two different maps never give the same input.
+func configChecksum(data map[string]string) string {
+	h := sha256.New()
+	var length [8]byte
+	for _, key := range slices.Sorted(maps.Keys(data)) {
+		for _, s := range []string{key, data[key]} {
+			binary.BigEndian.PutUint64(length[:], uint64(len(s)))
+			h.Write(length[:])
+			h.Write([]byte(s))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// addonConfigMap returns the ConfigMap of kube-system of an add-on with its data, to which the keys of extra for its
+// name are added, and the annotations of the Pod template whose Pods read it, which carry the checksum of the same
+// data (CP-193).
+func addonConfigMap(
+	name string,
+	data map[string]string,
+	extra map[string]map[string]string,
+) (*corev1ac.ConfigMapApplyConfiguration, map[string]string) {
+	written := maps.Clone(data)
+	maps.Copy(written, extra[name])
+	return corev1ac.ConfigMap(name, addonNamespace).WithData(written),
+		map[string]string{configChecksumAnnotation: configChecksum(written)}
+}
+
+// oneNodeAtATime is the update strategy of the DaemonSets of the add-ons that the package builds: a ready Pod is
+// stopped only while every other node has one, and its replacement is created only after it is gone (CP-195).
+func oneNodeAtATime() *appsv1ac.DaemonSetUpdateStrategyApplyConfiguration {
+	return appsv1ac.DaemonSetUpdateStrategy().
+		WithType(appsv1.RollingUpdateDaemonSetStrategyType).
+		WithRollingUpdate(appsv1ac.RollingUpdateDaemonSet().
+			WithMaxUnavailable(intstr.FromInt32(1)).
+			WithMaxSurge(intstr.FromInt32(0)))
+}
 
 // The labels of the Pods of kube-proxy and CoreDNS, which kubeadm gives them.
 var (
@@ -187,6 +234,10 @@ func kubeProxyObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) 
 	if err != nil {
 		return nil, fmt.Errorf("unable to write the KubeProxyConfiguration: %w", err)
 	}
+	configMap, templateAnnotations := addonConfigMap(kubeProxyName, map[string]string{
+		"config.conf":     string(configDocument),
+		"kubeconfig.conf": string(kubeconfig),
+	}, p.configData)
 
 	container := corev1ac.Container().
 		WithName(kubeProxyName).
@@ -209,9 +260,10 @@ func kubeProxyObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) 
 		WithLabels(kubeProxyLabels).
 		WithSpec(appsv1ac.DaemonSetSpec().
 			WithSelector(metav1ac.LabelSelector().WithMatchLabels(kubeProxyLabels)).
-			WithUpdateStrategy(appsv1ac.DaemonSetUpdateStrategy().WithType(appsv1.RollingUpdateDaemonSetStrategyType)).
+			WithUpdateStrategy(oneNodeAtATime()).
 			WithTemplate(corev1ac.PodTemplateSpec().
 				WithLabels(kubeProxyLabels).
+				WithAnnotations(templateAnnotations).
 				WithSpec(corev1ac.PodSpec().
 					WithPriorityClassName("system-node-critical").
 					WithHostNetwork(true).
@@ -233,10 +285,7 @@ func kubeProxyObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) 
 			WithRoleRef(rbacv1ac.RoleRef().WithAPIGroup(rbacv1.GroupName).WithKind("ClusterRole").
 				WithName("system:node-proxier")).
 			WithSubjects(serviceAccountSubject(kubeProxyName)),
-		corev1ac.ConfigMap(kubeProxyName, addonNamespace).WithLabels(kubeProxyLabels).WithData(map[string]string{
-			"config.conf":     string(configDocument),
-			"kubeconfig.conf": string(kubeconfig),
-		}),
+		configMap.WithLabels(kubeProxyLabels),
 		daemonSet,
 	}, nil
 }
@@ -247,6 +296,7 @@ func coreDNSObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) {
 	if err != nil {
 		return nil, err
 	}
+	configMap, templateAnnotations := addonConfigMap(coreDNSName, map[string]string{"Corefile": corefile}, p.configData)
 	container := corev1ac.Container().
 		WithName(coreDNSName).
 		WithImage(coreDNSImage).
@@ -286,6 +336,7 @@ func coreDNSObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) {
 				WithRollingUpdate(appsv1ac.RollingUpdateDeployment().WithMaxUnavailable(intstr.FromInt32(1)))).
 			WithTemplate(corev1ac.PodTemplateSpec().
 				WithLabels(coreDNSLabels).
+				WithAnnotations(templateAnnotations).
 				WithSpec(corev1ac.PodSpec().
 					WithPriorityClassName("system-cluster-critical").
 					WithServiceAccountName(coreDNSName).
@@ -338,7 +389,7 @@ func coreDNSObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) {
 			WithRoleRef(rbacv1ac.RoleRef().WithAPIGroup(rbacv1.GroupName).WithKind("ClusterRole").
 				WithName(coreDNSClusterRole)).
 			WithSubjects(serviceAccountSubject(coreDNSName)),
-		corev1ac.ConfigMap(coreDNSName, addonNamespace).WithData(map[string]string{"Corefile": corefile}),
+		configMap,
 		deployment,
 		service,
 	}, nil
@@ -408,6 +459,7 @@ func (r *Reconciler) writeAddonObjects(
 		podCIDR:         spec.Network.PodCIDR,
 		plugin:          spec.Network.Plugin,
 		ciliumManifests: r.AddonSources.ciliumManifests(),
+		configData:      r.AddonSources.configData(),
 	})
 	if err != nil {
 		return err
