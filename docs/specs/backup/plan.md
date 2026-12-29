@@ -366,6 +366,29 @@ What backups need from it in particular:
 11. **The marker in a snapshot:** that the names of the provider and of the key can be read from a snapshot as
     BKP-033 assumes, for the provider that is chosen.
 
+**Answered on 2026-12-29** by the revision of the specification of control planes for issue #794
+([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md), CP-210 to CP-246), after the experiment of #778.
+Items 1 to 5 and 8 to 11 are requirements and known limitations there. Two became requirements here, in the same
+pull request:
+
+- **Item 7** is the reason `EncryptionKeyMissing` of BKP-051. The experiment showed why readiness cannot stand in
+  for it: after a restore of a snapshot whose key was gone, both API servers stayed ready while 425 of 449 rounds
+  of requests failed.
+- **Item 2** needed more than a report: BKP-094. A backup that is taken while the data of a cluster that exists
+  is still being written again would hold plain values, BKP-033 could not show it, and a restore of it after
+  `identity` is gone from the configuration gave lists that fail in the experiment. So no backup is taken until
+  the control plane reports `DataEncrypted`, and a restore never has to bring `identity` back. Not taken: a mark in
+  the backup and a restore that puts `identity` back.
+- **Item 6** is CP-233: a key stays for as long as a kept backup names it. The note of BKP-033 now says what the
+  experiment found about item 11: the scan of a snapshot finds every marker and also those of old revisions and
+  free pages, so the list names too much and never too little.
+- **Item 9:** plain copies stay in the database file until a defragmentation, which the operator does not do. A
+  known limitation here and there.
+
+The tests: BKP-051 and BKP-094 are envtest tests of the "Restore" and "Backup" groups, with a `ControlPlane`
+object and its Secret, and BKP-094 is also seen in the end-to-end test of a backup, which waits for
+`DataEncrypted` first.
+
 ## What the other specifications need
 
 This draft edits no other specification. These revisions have to be merged before the step that needs them.

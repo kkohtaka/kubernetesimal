@@ -212,6 +212,7 @@ runs and the API server of the management cluster accepts its writes.
   | `ControlPlane` | `spec.network.serviceCIDR` | `spec.network.serviceCIDR` |
   | `ControlPlane` | `spec.network.podCIDR` | `spec.network.podCIDR` |
   | `ControlPlane` | `spec.network.plugin`, the network plugin field | `spec.network.plugin` (CLUSTER-112) |
+  | `ControlPlane` | `spec.encryption.keyGeneration` | `spec.controlPlane.encryption.keyGeneration`, or absent (CLUSTER-140) |
   | `NodePool` | `spec.controlPlaneRef.name` | `<cluster>` |
   | `NodePool` | `spec.replicas` | `replicas` of the entry |
   | `NodePool` | `spec.bootImage` | `bootImage` of the entry |
@@ -447,6 +448,28 @@ accepts it, and the `Etcd` kind rejects the update of the `Etcd` object, because
   and `Ready` becomes `True` as CLUSTER-072 says once the user has installed one.
 - **CLUSTER-114**: The rejections of CLUSTER-110 and CLUSTER-111 also apply while the operator is not running.
 
+### The encryption of the data in etcd
+
+The API server of every control plane encrypts what it stores in the etcd cluster, as CP-210 to CP-246 of the
+[specification of control planes](../controlplane/spec.md) say, also for the `ControlPlane` object of a cluster. A
+`Cluster` object turns nothing of it on or off. The identifiers CLUSTER-130 to CLUSTER-139 are left to the revision
+of issue #790.
+
+- **CLUSTER-140**: Creating or updating a `Cluster` object is rejected when
+  `spec.controlPlane.encryption.keyGeneration` is less than one. Updating one is rejected when it lowers the field,
+  or removes it once it is set, as CP-230 says of the field of a `ControlPlane` object. The error names the field.
+  This also applies while the operator is not running (CLUSTER-012). A user asks for a rotation of the encryption
+  key of a cluster by raising the field (CP-231), and the `ControlPlane` object gets the value as CLUSTER-021 and
+  CLUSTER-030 say.
+- **CLUSTER-141**: A `Cluster` object has the condition `DataEncrypted`, which says what the condition
+  `DataEncrypted` of its `ControlPlane` object says (CP-240). While that condition is current, the condition of the
+  `Cluster` object has its `status` and its `reason`, and a message as CLUSTER-073 says. Otherwise it is `False`:
+  with the reason `Deleting` once deletion of the `Cluster` object has been requested, with `ControlPlaneLost` while
+  the `ControlPlane` object is lost, and with `NotReported` while the `ControlPlane` object does not exist yet, is
+  not owned, or has no current condition `DataEncrypted`. CLUSTER-074 and CLUSTER-075 apply to it. The conditions
+  `Available` and `Ready` do not depend on it: a cluster whose data is still being encrypted, as after an upgrade
+  of the operator, is `Ready` when CLUSTER-072 says so.
+
 ### Staying in operation
 
 - **CLUSTER-120**: When the operator cannot create, update, or delete a child, it tries again until it succeeds. The
@@ -476,6 +499,7 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `spec.etcd.dataDisk` | object | The user | Optional. The `DataDisk` type of `Etcd` (CLUSTER-007). |
 | `spec.etcd.loginPasswordSecretKeySelector` | object | The user | Optional. A key of a Secret in the namespace, as for `Etcd` (ETCD-023). |
 | `spec.controlPlane.replicas` | integer | The user | Default 1, minimum 1. `spec.controlPlane` may be omitted (CLUSTER-005). |
+| `spec.controlPlane.encryption.keyGeneration` | integer (64 bits) | The user | **Added by the revision of issue #794.** Optional, no default. Minimum 1. Cannot be lowered, and cannot be removed once set (CLUSTER-140). |
 | `spec.nodePools` | list, a map keyed by `name` | The user | Optional. At most 32 entries (CLUSTER-008). |
 | `spec.nodePools[].name` | string | The user | Required. A DNS label, and `<cluster>-<name>` has at most 40 characters (CLUSTER-009). |
 | `spec.nodePools[].replicas` | integer | The user | Default 1, minimum 0 (CLUSTER-010). |
@@ -484,7 +508,7 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `status.version` | string | The operator | Absent until the API server answered (CLUSTER-070). |
 | `status.initialization.etcdCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
 | `status.initialization.controlPlaneCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
-| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102). |
+| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102), and `DataEncrypted` (CLUSTER-141), added by the revision of issue #794. |
 
 - The name of a `Cluster` object is limited as CLUSTER-001 says, by a rule in the schema. A cluster whose name has
   more than 38 characters can have no node pool, because no `<cluster>-<pool>` of 40 characters is left.
@@ -708,6 +732,10 @@ CLUSTER-030, CLUSTER-040, and CLUSTER-073 were added on 2026-12-29 for
 [issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790), and the code meets them, as tests claim each of
 them. The envtests bring about a rejection with the rule of ETCD-201, the example of the issue, with a
 ValidatingAdmissionPolicy of the test, and with answers of the harness.
+
+CLUSTER-140, CLUSTER-141, and the row of CLUSTER-021 for `spec.encryption.keyGeneration` were added on 2026-12-29
+for issue #794, with the revision of the specification of control planes that has the API server encrypt the data
+in etcd ([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). Nothing of them exists in the code.
 
 ## Open questions
 

@@ -100,7 +100,8 @@ snapshot as etcd gives it (BKP-022), so whoever can read the bucket reads what e
   needs every key that the data of the backup was written with. A rotation of the keys therefore has to keep an old
   key for as long as a backup exists that needs it.
 - **What a user can see of this:** `status.snapshot.encryptionKeys` of a backup lists the keys of the API server
-  whose names appear in its snapshot (BKP-033). An empty list means that the backup is plain.
+  whose names appear in its snapshot (BKP-033). An empty list means that the backup is plain. No backup of an etcd
+  cluster with a control plane is taken before the control plane reports that its data is encrypted (BKP-094).
 
 ### What a backup and a restore need from their environment
 
@@ -215,8 +216,8 @@ the operator runs and the API server of the management cluster accepts its write
   the `metadata.uid` of the `EtcdBackup` object, owned by the `EtcdBackup` object, within one minute after all of
   this holds: the `Etcd` object exists and is not being deleted, has backup settings, and has the condition `Ready`
   with the status `True`; the cluster is not under restore; the Secret that `s3.credentialsSecretRef` names has the
-  keys `accessKeyID` and `secretAccessKey`; and no other backup of the same `Etcd` object that was created earlier
-  has a Job and has not ended. While one of them does not hold, the backup waits, with the reason that BKP-027
+  keys `accessKeyID` and `secretAccessKey`; the data is encrypted as BKP-094 says; and no other backup of the same
+  `Etcd` object that was created earlier has a Job and has not ended. While one of them does not hold, the backup waits, with the reason that BKP-027
   gives, for as long as it takes.
 - **BKP-021**: The Job takes a snapshot through the API of etcd, from one ready member that it reaches through the
   cluster Service, with the client certificate of the `Etcd` object, accepting only a server that ETCD-017
@@ -260,6 +261,7 @@ the operator runs and the API server of the management cluster accepts its write
   | `Complete` | `False` | `RestoreInProgress` | The cluster is under restore. |
   | `Complete` | `False` | `EtcdNotReady` | The condition `Ready` of the `Etcd` object is not `True`. |
   | `Complete` | `False` | `CredentialsNotFound` | The Secret of the credentials does not exist, or lacks a key. The message names the Secret and the key. |
+  | `Complete` | `False` | `DataNotEncrypted` | BKP-094. The message names the `ControlPlane` object and the reason of its condition `DataEncrypted`. |
   | `Complete` | `False` | `WaitingForAnotherBackup` | An earlier backup of the same `Etcd` object has not ended. The message names it. |
   | `Complete` | `False` | `Running` | The Job exists and has not ended. |
   | `Failed` | `True` | `EtcdDeleted` | The `Etcd` object began to be deleted, or was replaced by another object of its name, after the Job was created. |
@@ -296,10 +298,19 @@ the operator runs and the API server of the management cluster accepts its write
   without such a marker, as the snapshot of a cluster without encryption at rest or of an `Etcd` object without a
   control plane is. The Job finds the entries while it sends the snapshot, without more memory than BKP-024 allows.
 
-  Note: the list says which keys a restore of the backup needs at least, and whether anything in the backup is
-  encrypted at all. It does not say that everything is: data from before the encryption was turned on is plain next
-  to encrypted data. A name can also appear because a user stored that text in an object, or because the database
-  file still holds a value that was replaced.
+  Note: the list names every key that a restore of the backup needs, and it may name more. The experiment of
+  issue #778 found the markers by such a scan, and found that the scan also reads old revisions and pages that etcd
+  has freed: a snapshot in which every value was written with a second key still held 20,919 markers of the first.
+  A name can also appear because a user stored that text in an object. Naming too much is safe: the control plane
+  keeps a key for as long as a kept backup names it (CP-233 of the
+  [specification of control planes](../controlplane/spec.md)), so a key is kept longer than needed and never
+  shorter. The list does not say that everything in the backup is encrypted. BKP-094 is what keeps plain values of
+  a control plane out of a backup.
+- **BKP-094**: While a `ControlPlane` object has the etcd cluster of the `Etcd` object (CP-023) and its condition
+  `DataEncrypted` is not `True`, the operator creates no Job for a backup of that `Etcd` object, and the backup
+  waits (BKP-020, BKP-027). So no complete backup of an etcd cluster with a control plane holds a value that the
+  API server serves in plain form, and a restore never needs the configuration of the control plane to serve plain
+  data. An `Etcd` object that no `ControlPlane` object names is backed up as it is, and its backups are plain.
 
 ### The schedule, and how many backups are kept
 
@@ -365,6 +376,7 @@ the operator runs and the API server of the management cluster accepts its write
   | `BackupSettingsMissing` | The `Etcd` object has no backup settings, or the Secret of the credentials does not exist or lacks a key. |
   | `NeverReady` | `status.initialization.becameReady` of the `Etcd` object is not `true`. |
   | `VersionMismatch` | The minor version of `status.snapshot.etcdVersion` of the backup is not the minor version of `spec.version`. |
+  | `EncryptionKeyMissing` | A `ControlPlane` object has the etcd cluster (CP-023), and the Secret `<controlplane>-encryption-config` does not exist, is not owned by the `ControlPlane` object, or holds no key for an entry of `status.snapshot.encryptionKeys` of the backup: an entry `secretbox:<name>` needs the key of that name (CP-211), and an entry of another provider is never met. The same reason when the list of the backup is empty and the encryption configuration does not serve plain data. The message names the entries that are not met. |
   | `MembersChanging` | The cluster does not have exactly `spec.replicas` members that are all built from the current specification, which sets `spec.dataDisk`, as while members are added, removed, or replaced. A member whose PersistentVolumeClaim, virtual machine, or data is gone is still a member, and is not this case (BKP-093). |
 
 - **BKP-052**: A restore that passed BKP-051 prepares. It reads the stored snapshot from the storage that
@@ -788,10 +800,16 @@ These are true of this specification, are not requirements, and nobody should re
   on and not yet written again, and for the names and the namespaces of all objects, whoever can read the bucket
   reads the data. The bucket and its credentials have to be guarded accordingly. See
   [What can be read in a backup](#what-can-be-read-in-a-backup).
-- **A restore needs the keys of the encryption at rest that the backup was written with.** They are Secrets of the
-  management cluster and are not in a backup. Nothing in this specification checks that they are still there: the
-  specification of the encryption at rest has to say what a restore does when a key of
-  `status.snapshot.encryptionKeys` is gone.
+- **A restore needs the keys of the encryption at rest that the backup was written with.** They are in a Secret of
+  the management cluster and are not in a backup. A restore is refused before it changes anything when a key that
+  the backup names is not there (`EncryptionKeyMissing`, BKP-051), because the API servers stay ready while every
+  request fails when a key is missing. The check compares names. A name holds a part of the SHA-256 of its key
+  (CP-211), so it is a check of the keys as far as the Secret is one that the operator wrote or took over. When the
+  Secret is lost, every backup is lost with it: see the known limitations of the
+  [specification of control planes](../controlplane/spec.md#known-limitations).
+- **A backup can hold plain copies of data that is encrypted in etcd,** and values of a key that was rotated away,
+  in pages of the database file that etcd has freed. The operator does not defragment the members. The
+  specification of control planes says until when.
 - **A backup is checked, not rehearsed.** A complete backup was whole when etcd sent it and is in the storage as it
   was sent (BKP-025). That it restores is shown only by a restore.
 - **The time between two backups.** What was written after the last backup is gone after a restore.
@@ -869,8 +887,9 @@ be met as written. The [plan](plan.md#not-verified) lists what rests on what; in
 - **A real S3 service.** Only one server, SeaweedFS in the same cluster, was tried. The requirements name the S3
   API and no product, and the tests run against one server in the cluster of the tests. Nothing is promised about a
   particular provider.
-- **Encryption at rest.** Nothing was tried: not what a snapshot of a cluster with encryption at rest holds, not
-  that it restores, and not the markers that BKP-033 reads.
+- **Encryption at rest.** The experiment of issue #778 found the markers that BKP-033 reads by a scan of a
+  snapshot file, and restored a snapshot from before the encryption and one whose key was gone, by hand, with one
+  member and no node. The check of BKP-051 and the wait of BKP-094 were not tried.
 - **The restore by the operator, and bringing the snapshot into the member** were not tried at all.
 
 ## Differences from the current behavior
