@@ -96,9 +96,11 @@ var _ = Describe("Etcd objects of a release before the rules of the version", fu
 			}
 		})
 
-		By("creating a cluster of three members of 3.6.18, whose etcd answers")
+		// The operator of this tree runs during the earlier schema, which has no status.version to apply. The model
+		// of etcd reports no cluster version until the upgrade, so that the operator computes no status.version
+		// before, as a release that did not read the cluster version did not.
+		By("creating a cluster of three members of 3.6.18")
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3), harness.WithVersion("3.6.18"))
-		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.6.0" })
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.6.18"))
 
 		By("creating an object whose spec.version was lowered to 3.5.37, and one of a version that is not supported")
@@ -126,6 +128,7 @@ var _ = Describe("Etcd objects of a release before the rules of the version", fu
 			Expect(meta.FindStatusCondition(status.Conditions,
 				kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate)).To(BeNil())
 		}
+		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.6.0" })
 		harness.StartManager()
 
 		By("reporting the version of the cluster that answers within one minute")

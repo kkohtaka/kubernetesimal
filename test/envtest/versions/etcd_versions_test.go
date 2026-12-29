@@ -71,7 +71,7 @@ func haveVersionUpToDate(status metav1.ConditionStatus, reason string, message t
 // upToDate matches a status whose condition VersionUpToDate is True, and has observed the given generation.
 func upToDate(generation int64) types.GomegaMatcher {
 	return SatisfyAll(
-		haveVersionUpToDate(metav1.ConditionTrue, kubernetesimalv1alpha1.EtcdReasonUpToDate, Anything()),
+		haveVersionUpToDate(metav1.ConditionTrue, kubernetesimalv1alpha1.EtcdReasonUpToDate, Not(BeEmpty())),
 		HaveField("Conditions", ContainElement(SatisfyAll(
 			HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate),
 			HaveField("ObservedGeneration", generation),
@@ -353,8 +353,12 @@ var _ = Describe("The version of an etcd cluster", func() {
 		harness.ChangeEtcd(ctx, e, harness.WithVersion("3.7.5"))
 		generation := generationOf(ctx, e)
 		Eventually(func() error {
-			if names, err := nodesOfVersion(ctx, namespace, "3.6.18")(); err != nil || len(names) > 0 {
-				return fmt.Errorf("the members of 3.6.18 are %v (%v)", names, err)
+			names, err := nodesOfVersion(ctx, namespace, "3.6.18")()
+			if err != nil {
+				return err
+			}
+			if len(names) > 0 {
+				return fmt.Errorf("the members of 3.6.18 are %v", names)
 			}
 			return harness.HasLeft(m, lower[0], func() error { return nil })()
 		}, harness.BuildWithin, harness.Interval).Should(Succeed())
