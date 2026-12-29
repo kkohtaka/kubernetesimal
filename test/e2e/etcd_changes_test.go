@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/kkohtaka/kubernetesimal/test/e2e/readiness"
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -425,10 +426,11 @@ func followChange(t *testing.T, name string, p clientPod, c change) changeRecord
 	for _, n := range c.replaced {
 		f.replaced[n] = true
 	}
-	var report time.Time
-	deadline := time.Now().Add(changeTimeout)
-	for i := 0; ; i++ {
+	i := 0
+	wait.Poll{What: fmt.Sprintf("the Etcd object %s to change to %d members", name, c.replicas),
+		Within: changeTimeout, Every: time.Second}.Until(t, func() (bool, string) {
 		o := f.observe(i)
+		i++
 		if o.listErr != nil {
 			f.record.unreadable++
 			t.Logf("the member list of the Etcd object %s cannot be read: %v", name, o.listErr)
@@ -448,18 +450,11 @@ func followChange(t *testing.T, name string, p clientPod, c change) changeRecord
 				"read the member list, %d were out of date, and %d were the election of a new leader that ETCD-061 "+
 				"allows: %s", name, c.replicas, f.record.observations, f.record.unreadable, f.record.outOfDate,
 				f.record.leaderChanges, o.state)
-			return f.record
+			return true, o.state
 		}
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for the Etcd object %s to change to %d members: %s", name, c.replicas, o.state)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Etcd object %s did not change to %d members within %v: %s\nwhat went wrong before: %v",
-				name, c.replicas, changeTimeout, o.state, f.record.problems)
-		}
-		time.Sleep(time.Second)
-	}
+		return false, fmt.Sprintf("%s\nwhat went wrong before: %v", o.state, f.record.problems)
+	})
+	return f.record
 }
 
 // observe looks at the members once: at the EtcdNode objects and the virtual machines first, and then at the member

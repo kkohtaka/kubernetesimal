@@ -42,6 +42,7 @@ import (
 
 	"github.com/kkohtaka/kubernetesimal/etcdrelease"
 	"github.com/kkohtaka/kubernetesimal/test/e2e/election"
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // The end-to-end test of ETCD-193 to ETCD-196 of docs/specs/etcd/spec.md, the test of #505: the serving and peer
@@ -168,17 +169,12 @@ func virtualMachineUIDs(t *testing.T) map[string]string {
 func memberIDs(t *testing.T, p clientPod, name, clientSecret string) map[string]string {
 	t.Helper()
 	var list []listedMember
-	var err error
-	deadline := time.Now().Add(time.Minute)
-	for {
-		if list, err = readMemberList(p, name, clientSecret); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the member list of %s cannot be read: %v", name, err)
-		}
-		time.Sleep(5 * time.Second)
-	}
+	wait.Poll{What: "the member list of " + name,
+		Within: time.Minute, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		var err error
+		list, err = readMemberList(p, name, clientSecret)
+		return err == nil, fmt.Sprintf("it cannot be read: %v", err)
+	})
 	ids := map[string]string{}
 	for _, m := range list {
 		ids[m.Name] = m.ID

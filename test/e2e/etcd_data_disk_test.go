@@ -33,6 +33,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // The tests of this file look at the data disks of members (ETCD-172, ETCD-173, ETCD-179, and ETCD-180): the claims
@@ -251,17 +253,11 @@ func verifyClaimsOf(t *testing.T, members []machine) {
 		want = append(want, dataDiskClaimOf(m.Name))
 	}
 	sort.Strings(want)
-	deadline := time.Now().Add(time.Minute)
-	for {
+	wait.Poll{What: fmt.Sprintf("the claims %v", want),
+		Within: time.Minute, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		got := claims(t)
-		if fmt.Sprint(got) == fmt.Sprint(want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the claims are %v, want %v", got, want)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return fmt.Sprint(got) == fmt.Sprint(want), fmt.Sprintf("the claims are %v", got)
+	})
 }
 
 // verifyNoClaims checks, right after the Etcd object of the tests is gone, that no claim of a data disk is left
