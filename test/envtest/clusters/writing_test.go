@@ -102,6 +102,11 @@ var _ = Describe("A child that the operator created", func() {
 		cluster := newCluster(ctx, namespace, "applied", withPools())
 		waitForChildren(ctx, cluster)
 		waitForEndpoint(ctx, cluster)
+		// The Cluster controller puts back a ControlPlane object that differs from its Cluster object, with applies
+		// under the same field manager as the applies of this test. Its writes of the ControlPlane objects of the
+		// namespace fail during the test, so that only the test applies.
+		harness.Writes.Fail(namespace, "ControlPlane")
+		DeferCleanup(harness.Writes.Reset)
 
 		var created kubernetesimalv1alpha1.ControlPlane
 		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &created)).To(Succeed())
