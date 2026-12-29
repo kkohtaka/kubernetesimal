@@ -113,6 +113,7 @@ The owner answered four questions of the draft on 2026-12-29. Each answer is the
     somewhere else. Not taken: `--watch-cache=false` on `kube-apiserver`, which would meet the old wording but sends
     every list and watch of every cluster to etcd; and `watch-progress-notify-interval` on etcd, which makes the
     refusal rarer but cannot rule it out, since the last bookmark of the old Pod can come before the new Pod starts.
+    The owner chose this option on 2026-12-30, on #811.
 
 ## What the experiment found
 
