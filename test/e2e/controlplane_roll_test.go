@@ -51,7 +51,7 @@ const (
 	rollProbeMinimumRate = 5.0
 	// rollProbeTimeout is how long one request of the probe may take, as UPG-022 says.
 	rollProbeTimeout = 5 * time.Second
-	// rollWatchRestartTimeout is how long the new watch of UPG-023 is kept open to see that it is accepted.
+	// rollWatchRestartTimeout is how long the new watch of UPG-023 is kept open to see where it starts.
 	rollWatchRestartTimeout = 3 * time.Second
 	// slowRequestPadding and slowRequestRate make the slow request of UPG-023: a body of about 12.5 kB sent at 500
 	// bytes a second, so that the request takes about 25 seconds, longer than the Pod goes on accepting new requests
@@ -206,7 +206,9 @@ echo $? >%[1]s.exit`, w.file, w.resourceVersion)
 }
 
 // verifyEnded checks that the watch has ended, without an error other than the end of the stream, and that a new watch
-// from the last resource version that it saw is accepted. It waits until timeout for the end.
+// from the last resource version that it saw starts from that version, or is refused with 410 Expired by a Pod of the
+// API server whose cache begins later, after which a list and a watch from its version succeed (UPG-023). It waits
+// until timeout for the end.
 func (w *rollWatch) verifyEnded(t *testing.T, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -239,14 +241,114 @@ func (w *rollWatch) verifyEnded(t *testing.T, timeout time.Duration) {
 	t.Logf("the watch ended after %d bytes of events and bookmarks; it starts again from the resource version %s",
 		len(events), last)
 
-	// The new watch is open for a few seconds, and curl ends it with its own time limit, exit code 28.
-	restart := w.admin.mustRun(t, fmt.Sprintf(`out=$(curl -sS -N --max-time %d --cacert /tmp/ca.crt `+
+	// A Namespace created after the watch ended is a change after the version that it last saw: a new watch that
+	// starts from that version delivers it, and one that starts somewhere later does not.
+	marker := fmt.Sprintf("roll-watch-%d", time.Now().UnixNano())
+	w.admin.mustRun(t, adminCurl(10, `-X POST -H 'Content-Type: application/json' `+
+		`--data '{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "`+marker+`"}}' -o /dev/null`,
+		"/api/v1/namespaces"))
+	t.Cleanup(func() { _, _ = w.admin.run(adminCurl(10, "-X DELETE -o /dev/null", "/api/v1/namespaces/"+marker)) })
+
+	restart := w.watchFrom(t, last)
+	if restart.status == 200 && !restart.refused() {
+		if !restart.added(marker) {
+			t.Errorf("a new watch from the resource version %s was accepted, but did not deliver the Namespace %s "+
+				"that was created after it, so it did not start from that version:\n%s", last, marker, restart.out)
+		}
+		return
+	}
+	// UPG-023 allows one refusal: 410 Expired from a Pod of the API server whose cache begins at a later version.
+	expired := tooOldPattern.FindStringSubmatch(restart.out)
+	if !restart.expired() || expired == nil || expired[1] != last || !versionAfter(expired[2], last) {
+		t.Errorf("a new watch from the resource version %s was not accepted, and the refusal is not 410 Expired "+
+			"from a cache that begins after that version:\n%s", last, restart.out)
+		return
+	}
+	t.Logf("a new watch from the resource version %s was refused by a Pod of the API server whose cache begins at %s; "+
+		"the client lists again", last, expired[2])
+	list := w.admin.mustRun(t, adminCurl(10, "", "/api/v1/namespaces"))
+	match := resourceVersionPattern.FindStringSubmatch(list)
+	if match == nil || !namePattern(marker).MatchString(list) {
+		t.Errorf("the list after the refusal has no resource version or no Namespace %s:\n%s", marker, list)
+		return
+	}
+	if again := w.watchFrom(t, match[1]); again.status != 200 || again.refused() {
+		t.Errorf("a new watch from the resource version %s of the list after the refusal was not accepted:\n%s",
+			match[1], again.out)
+	}
+}
+
+// tooOldPattern finds the message of the refusal of a watch from a version older than the cache of the API server:
+// the version asked for, and the version at which the cache begins.
+var tooOldPattern = regexp.MustCompile(`too old resource version: ([0-9]+) \(([0-9]+)\)`)
+
+// expiredReasonPattern and expiredCodePattern find the reason and the code of a Status of 410 Expired, written compactly
+// in an event of a watch or indented in the body of an answer.
+var (
+	expiredReasonPattern = regexp.MustCompile(`"reason": *"Expired"`)
+	expiredCodePattern   = regexp.MustCompile(`"code": *410\b`)
+)
+
+// adminCurl is the command of curl in the client with the administrator's kubeconfig, for a path of the API server.
+func adminCurl(timeout int, options, path string) string {
+	return fmt.Sprintf(`curl -sS --max-time %d --cacert /tmp/ca.crt --cert /tmp/admin.crt --key /tmp/admin.key %s `+
+		`"$(cat /tmp/server)%s"`, timeout, options, path)
+}
+
+// watchAnswer is what a watch of the Namespaces answered within rollWatchRestartTimeout: the HTTP status, and the
+// events or the body followed by the status.
+type watchAnswer struct {
+	status int
+	out    string
+}
+
+// watchFrom opens a watch of the Namespaces from the resource version rv for a few seconds, after which curl ends it
+// with its own time limit, exit code 28.
+func (w *rollWatch) watchFrom(t *testing.T, rv string) watchAnswer {
+	t.Helper()
+	out := w.admin.mustRun(t, fmt.Sprintf(`out=$(curl -sS -N --max-time %d --cacert /tmp/ca.crt `+
 		`--cert /tmp/admin.crt --key /tmp/admin.key -w '\nHTTP %%{http_code}' `+
 		`"$(cat /tmp/server)/api/v1/namespaces?watch=1&allowWatchBookmarks=true&resourceVersion=%s" 2>/dev/null); echo "${out}"`,
-		int(rollWatchRestartTimeout.Seconds()), last))
-	if !strings.HasSuffix(strings.TrimSpace(restart), "HTTP 200") || strings.Contains(restart, `"type":"ERROR"`) {
-		t.Errorf("a new watch from the resource version %s was not accepted:\n%s", last, restart)
+		int(rollWatchRestartTimeout.Seconds()), rv))
+	a := watchAnswer{out: out}
+	trimmed := strings.TrimSpace(out)
+	if i := strings.LastIndex(trimmed, "HTTP "); i >= 0 {
+		a.status, _ = strconv.Atoi(strings.TrimSpace(trimmed[i+len("HTTP "):]))
 	}
+	return a
+}
+
+// refused tells whether the API server refused the watch, with an error event or with an error status.
+func (a watchAnswer) refused() bool {
+	return a.status != 200 || strings.Contains(a.out, `"type":"ERROR"`)
+}
+
+// expired tells whether the refusal is 410 with the reason Expired, either as the error event of a watch or as the
+// status of the answer.
+func (a watchAnswer) expired() bool {
+	return a.refused() && expiredReasonPattern.MatchString(a.out) && expiredCodePattern.MatchString(a.out)
+}
+
+// added tells whether the watch delivered the creation of the Namespace name.
+func (a watchAnswer) added(name string) bool {
+	for _, line := range strings.Split(a.out, "\n") {
+		if strings.Contains(line, `"type":"ADDED"`) && namePattern(name).MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// namePattern finds the name of an object in JSON, written compactly or indented as the API server answers curl.
+func namePattern(name string) *regexp.Regexp {
+	return regexp.MustCompile(`"name": *"` + regexp.QuoteMeta(name) + `"`)
+}
+
+// versionAfter tells whether the resource version a is later than b, both numbers as etcd writes them.
+func versionAfter(a, b string) bool {
+	x, errA := strconv.ParseUint(a, 10, 64)
+	y, errB := strconv.ParseUint(b, 10, 64)
+	return errA == nil && errB == nil && x > y
 }
 
 // podState is the state of the Pods of the control plane at one time, by the clock of the client.
