@@ -998,14 +998,14 @@ The revision of issue #675 groups the network settings of the `ControlPlane` kin
 - The condition types `Available` and `NameConflict` and the reasons of CP-064, and the condition types `AddonsReady`
   and `TunnelReady` and the reasons of CP-180, are part of the API.
 
+The etcd specification does not change. The operator reads the status of an `Etcd` object as that specification
+defines it (ETCD-013, ETCD-033, ETCD-041) and issues one more certificate from its authority (CP-015).
+
 ### The revision of issue #727: none
 
 The revision of issue #727 changes no kind, field, default, validation, condition, or reason. What CP-193 adds to the
 Pod templates of the add-ons, and the fields of CP-195, are contents of the add-on objects, which are not part of the
 API of the operator (see [Out of scope](#out-of-scope)). `make api-check` has nothing to report for it.
-
-The etcd specification does not change. The operator reads the status of an `Etcd` object as that specification
-defines it (ETCD-013, ETCD-033, ETCD-041) and issues one more certificate from its authority (CP-015).
 
 ## Permission changes
 
