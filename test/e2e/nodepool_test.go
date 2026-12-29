@@ -526,6 +526,13 @@ func TestNodePool(t *testing.T) {
 		verifyTunnelToNodes(t, s)
 	})
 
+	t.Run("[CP-193] [CP-194] [CP-195] [CP-197] when the operator starts with another configuration of kube-proxy "+
+		"than the running Pods have, they are replaced one node at a time within ten minutes, also while the "+
+		"operator restarts, and run with its configuration, and the annotation of a restart by a user stays",
+		func(t *testing.T) {
+			verifyAddonReplacement(t, s)
+		})
+
 	t.Run("[NP-020] [NP-021] [NP-022] a node of an image without a kubelet fails the check, does not join, is kept, "+
 		"and no second node is created from that image", func(t *testing.T) {
 		verifyFailedImageCheck(t, s)
