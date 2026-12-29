@@ -51,6 +51,8 @@ import (
 //   - Only the workflow conformance has a runs-on that comes from an input, the label that the timer passes.
 //   - The workflow conformance, when it exists, has workflow_dispatch as its only trigger, the one input
 //     runner-label, a required string, and a job with the ID conformance: what the timer dispatches and expects.
+//   - The workflow conformance-watch, when it exists, opens the issue that the job report of the workflow
+//     conformance opens: its job watch has the same TITLE, so that there is one issue for both.
 
 const (
 	// workflowsDir is the directory of the workflows, relative to the root of the repository.
@@ -61,6 +63,14 @@ const (
 	conformanceInput = "runner-label"
 	// conformanceJob is the ID of the job that runs on the runner of the timer.
 	conformanceJob = "conformance"
+	// reportJob is the ID of the job of the workflow conformance that opens the issue of a failure.
+	reportJob = "report"
+	// watchWorkflow is the file of the workflow that opens the issue when no run has succeeded lately.
+	watchWorkflow = "conformance-watch.yaml"
+	// watchJob is the ID of the job of the workflow conformance-watch that opens the issue.
+	watchJob = "watch"
+	// titleVariable is the environment variable of a job that holds the title of the issue.
+	titleVariable = "TITLE"
 )
 
 var (
@@ -79,7 +89,8 @@ type workflowFile struct {
 }
 
 type workflowJob struct {
-	RunsOn   yaml.Node `yaml:"runs-on"`
+	RunsOn   yaml.Node         `yaml:"runs-on"`
+	Env      map[string]string `yaml:"env"`
 	Strategy struct {
 		Matrix yaml.Node `yaml:"matrix"`
 	} `yaml:"strategy"`
@@ -141,6 +152,7 @@ func checkWorkflows(dir string) ([]string, error) {
 		return nil, err
 	}
 	var problems []string
+	workflows := map[string]*workflowFile{}
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || (filepath.Ext(name) != ".yaml" && filepath.Ext(name) != ".yml") {
@@ -164,8 +176,34 @@ func checkWorkflows(dir string) ([]string, error) {
 		if name == conformanceWorkflow {
 			problems = append(problems, checkConformanceWorkflow(name, &workflow)...)
 		}
+		workflows[name] = &workflow
+	}
+	if watch, ok := workflows[watchWorkflow]; ok {
+		problems = append(problems, checkWatchWorkflow(workflows[conformanceWorkflow], watch)...)
 	}
 	return problems, nil
+}
+
+// checkWatchWorkflow returns the problems of the workflow conformance-watch: it must open the same issue as the
+// job report of the workflow conformance, which is nil when that workflow does not exist.
+func checkWatchWorkflow(conformance, watch *workflowFile) []string {
+	var want string
+	if conformance != nil {
+		want = conformance.Jobs[reportJob].Env[titleVariable]
+	}
+	if want == "" {
+		return []string{fmt.Sprintf("%s: there is no %s of the job %s of %s to compare with", watchWorkflow,
+			titleVariable, reportJob, conformanceWorkflow)}
+	}
+	job, ok := watch.Jobs[watchJob]
+	if !ok {
+		return []string{fmt.Sprintf("%s: there is no job with the ID %s", watchWorkflow, watchJob)}
+	}
+	if got := job.Env[titleVariable]; got != want {
+		return []string{fmt.Sprintf("%s: the job %s opens the issue %q, not %q as the job %s of %s", watchWorkflow,
+			watchJob, got, want, reportJob, conformanceWorkflow)}
+	}
+	return nil
 }
 
 // checkLabel returns the problems of one label of the runs-on of the job id of the workflow in the file name.
@@ -231,7 +269,7 @@ func checkConformanceWorkflow(name string, workflow *workflowFile) []string {
 }
 
 // copyWorkflows copies the workflows of the repository into a new directory and returns it, without the workflow
-// conformance unless withConformance is set.
+// conformance, and the workflow conformance-watch that reports to its issue, unless withConformance is set.
 func copyWorkflows(t *testing.T, withConformance bool) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -245,7 +283,7 @@ func copyWorkflows(t *testing.T, withConformance bool) string {
 	entries, err := fs.ReadDir(from.FS(), ".")
 	require.NoError(t, err)
 	for _, entry := range entries {
-		if entry.Name() == conformanceWorkflow && !withConformance {
+		if (entry.Name() == conformanceWorkflow || entry.Name() == watchWorkflow) && !withConformance {
 			continue
 		}
 		data, err := from.ReadFile(entry.Name())
@@ -472,4 +510,74 @@ func TestCheckWorkflowsFailsForWhatItCannotRead(t *testing.T) {
 	problems, err := checkWorkflows(dir)
 	require.NoError(t, err)
 	assert.Empty(t, problems)
+}
+
+func TestCheckWorkflowsReportsAWatchWorkflowThatOpensAnotherIssue(t *testing.T) {
+	const title = "The scheduled full conformance run fails or does not run"
+	// watch is a workflow conformance-watch with the given job.
+	watch := func(job string) string {
+		return "name: conformance-watch\non:\n  schedule:\n    - cron: '41 0 * * *'\njobs:\n" + job
+	}
+	conformance, err := os.ReadFile(filepath.Join("..", "..", workflowsDir, conformanceWorkflow))
+	require.NoError(t, err)
+	require.Contains(t, string(conformance), "      TITLE: "+title+"\n")
+
+	for _, tc := range []struct {
+		name            string
+		withConformance bool
+		conformance     string
+		watch           string
+		wants           []string
+	}{
+		{
+			name:            "the job watch opens the issue of the job report",
+			withConformance: true,
+			watch:           watch("  watch:\n    runs-on: ubuntu-24.04\n    env:\n      TITLE: " + title + "\n"),
+		},
+		{
+			name:            "the job watch opens another issue",
+			withConformance: true,
+			watch:           watch("  watch:\n    runs-on: ubuntu-24.04\n    env:\n      TITLE: Conformance is broken\n"),
+			wants: []string{`conformance-watch.yaml: the job watch opens the issue "Conformance is broken", not "` +
+				title + `" as the job report of conformance.yaml`},
+		},
+		{
+			name:            "the job watch names no issue",
+			withConformance: true,
+			watch:           watch("  watch:\n    runs-on: ubuntu-24.04\n"),
+			wants: []string{`conformance-watch.yaml: the job watch opens the issue "", not "` + title +
+				`" as the job report of conformance.yaml`},
+		},
+		{
+			name:            "the job of the workflow conformance-watch has another ID",
+			withConformance: true,
+			watch:           watch("  check:\n    runs-on: ubuntu-24.04\n    env:\n      TITLE: " + title + "\n"),
+			wants:           []string{"conformance-watch.yaml: there is no job with the ID watch"},
+		},
+		{
+			name:  "the workflow conformance does not exist",
+			watch: watch("  watch:\n    runs-on: ubuntu-24.04\n    env:\n      TITLE: " + title + "\n"),
+			wants: []string{"conformance-watch.yaml: there is no TITLE of the job report of conformance.yaml to compare " +
+				"with"},
+		},
+		{
+			name:            "the job report of the workflow conformance names no issue",
+			withConformance: true,
+			conformance:     strings.Replace(string(conformance), "      TITLE: "+title+"\n", "", 1),
+			watch:           watch("  watch:\n    runs-on: ubuntu-24.04\n    env:\n      TITLE: " + title + "\n"),
+			wants: []string{"conformance-watch.yaml: there is no TITLE of the job report of conformance.yaml to compare " +
+				"with"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := copyWorkflows(t, tc.withConformance)
+			if tc.conformance != "" {
+				writeFile(t, filepath.Join(dir, conformanceWorkflow), tc.conformance)
+			}
+			writeFile(t, filepath.Join(dir, watchWorkflow), tc.watch)
+			problems, err := checkWorkflows(dir)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wants, problems)
+		})
+	}
 }
