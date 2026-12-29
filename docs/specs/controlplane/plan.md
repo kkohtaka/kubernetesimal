@@ -32,6 +32,15 @@ rendered on 2026-12-29 from the pinned chart of Cilium with the values of
 [Not verified by the revision of issue #675](#not-verified-by-the-revision-of-issue-675), and its steps are the last
 section, [Order of work for issue #676](#order-of-work-for-issue-676).
 
+The revision of M6 ([issue #727](https://github.com/kkohtaka/kubernetesimal/issues/727)), in which a change of the
+configuration of an add-on replaces its Pods, is based on D3 of the breakdown of M6 in issue #716, on
+[ADR 0019](../../adr/0019-in-place-upgrades-of-the-operator.md), on the requirements UPG-030 to UPG-034 of the
+[specification of upgrades](../upgrade/spec.md), on the measurement of issue #690, and on a reading of
+`controllers/controlplane` and of the values of the pinned chart of Cilium on 2026-12-29. No cluster was run and
+nothing was rendered for it. Its design is in [The revision of issue #727](#the-revision-of-issue-727), what it did
+not verify is in [Not verified by the revision of issue #727](#not-verified-by-the-revision-of-issue-727), and its
+steps are in [Order of work for issue #690](#order-of-work-for-issue-690).
+
 ## Decisions
 
 Each one is a choice between behaviors that a user can observe, so each one is the owner's to overrule before the
@@ -58,7 +67,8 @@ repeated here with what follows from them in the specification.
 6. **D6: any version of the form `vMAJOR.MINOR.PATCH` is accepted,** there is no default, the operator is tested with
    `v1.37.0`, and `spec.version` cannot be changed until M6 specifies upgrades (CP-002, CP-006).
 7. **D7: the administrator's certificate is valid for one year and renewed in M3** (CP-052, CP-054). The authorities
-   and the certificates of the components wait for M6.
+   and the certificates of the components wait for M6. Since 2026-12-29 they wait for a later milestone: the owner
+   moved their rotation out of M6 (decision 104).
 8. **D8: the Secrets have the names of Cluster API,** `<name>-ca`, `<name>-proxy`, `<name>-sa`,
    `<name>-kubeconfig` with the key `value`, and `<name>-apiserver-etcd-client`, without its Secret type and label.
    The Service is `<name>-apiserver`, because the cluster Service of an `Etcd` object is `<name>`.
@@ -113,10 +123,11 @@ repeated here with what follows from them in the specification.
     key pair is `Opaque` with the public key under `tls.crt` and the private key under `tls.key`, the keys Cluster
     API uses, and not `kubernetes.io/tls`, because it holds no certificate.
 22. **Validity (CP-010 to CP-017, CP-052, CP-054).** The authorities and the certificates of the components are valid
-    for ten years, as in the etcd layer, because nothing renews them before M6 and a shorter time would be a date on
-    which every control plane stops. The administrator's certificate is valid for 365 days and is replaced when
-    fewer than 180 days are left, so that a kubeconfig read from the Secret at any time is good for at least 180
-    days. The bound of ten minutes in CP-054 is the time the operator may take to notice.
+    for ten years, as in the etcd layer, because nothing renews them yet and a shorter time would be a date on which
+    every control plane stops. Their rotation was planned for M6 when this was decided, and the owner moved it out of M6
+    on 2026-12-29 (decision 104, issue #724). The administrator's certificate is valid for 365 days and is replaced when
+    fewer than 180 days are left, so that a kubeconfig read from the Secret at any time is good for at least 180 days.
+    The bound of ten minutes in CP-054 is the time the operator may take to notice.
 23. **The administrator is `kubernetes-admin` in the group `system:masters` (CP-052),** as in the kubeconfig that
     Cluster API's own control plane provider publishes. The alternative that kubeadm moved to, a group that a
     ClusterRoleBinding gives the role `cluster-admin`, needs the operator to write into the workload cluster, which
@@ -143,7 +154,7 @@ repeated here with what follows from them in the specification.
     condition `NameConflict` (CP-102, CP-103), as the owner decided for the etcd layer in issue #385.
 29. **A Secret that is deleted is created again with new keys,** as in the etcd layer. It is listed as a known
     limitation. Refusing to create an authority again once the control plane has been initialized would be safer,
-    and belongs with the rotation of M6.
+    and belongs with the rotation of the authorities, which is not part of M6 any more (decision 104, issue #724).
 
 **Waiting for etcd**
 
@@ -490,17 +501,17 @@ none after.
     pull request proves and does not remove the cause in the cluster.
 78. **The value is not `0`.** kube-proxy replaces a `minSyncPeriod` of 0 with one second, its default, so `0s` would
     not sync after every change but keep the window as it is. 100 ms is the value that issue #666 measured.
-79. **A running kube-proxy keeps the value it started with.** An update of the operator writes the new ConfigMap
-    `kube-proxy` within a minute (CP-190), and the kubelet updates the file in the Pods, but kube-proxy watches its
-    configuration file only for writes and renames, and the kubelet replaces the files of a ConfigMap volume by
-    swapping a symbolic link, so kube-proxy neither reads it again nor exits. The Pod template of the DaemonSet does
-    not change, so the DaemonSet does not roll either. Measured on one cluster upgraded from the operator before this
-    change: the file had `100ms`, `/configz` of kube-proxy on both nodes still said `1s`, and the reproduction of
-    issue #666 still took 1.3 to 2.1 seconds, until `kubectl -n kube-system rollout restart daemonset kube-proxy` in
-    the workload cluster, which the operator leaves as it is (CP-190). A new cluster, and a new or replaced node,
-    starts kube-proxy with the new value. The change file says so, with the command. The owner decided not to roll
-    kube-proxy by itself now, such as with a checksum of the configuration in the Pod template, because no release
-    contains the `ControlPlane` kind yet: issue #690 keeps the question for the upgrades of M6 (#543).
+79. **Replaced by decisions 103 and 105, for issue #727.** Until then, a running kube-proxy kept the value it
+    started with: an update of the operator wrote the new ConfigMap `kube-proxy` within a minute (CP-190), and the
+    kubelet updated the file in the Pods, but kube-proxy watches its configuration file only for writes and renames,
+    and the kubelet replaces the files of a ConfigMap volume by swapping a symbolic link, so kube-proxy neither read
+    it again nor exited, and the Pod template of the DaemonSet did not change, so the DaemonSet did not roll either.
+    Measured on one cluster upgraded from the operator before decision 77: the file had `100ms`, `/configz` of
+    kube-proxy on both nodes still said `1s`, and the reproduction of issue #666 still took 1.3 to 2.1 seconds, until
+    `kubectl -n kube-system rollout restart daemonset kube-proxy` in the workload cluster, which the operator leaves
+    as it is. The owner had decided not to roll kube-proxy then, because no release contained the `ControlPlane` kind,
+    and issue #690 kept the question for M6. With CP-193 the operator changes the Pod template with the
+    configuration, and nobody has to restart kube-proxy.
 
 ### Decided by the owner for issue #666, a second time
 
@@ -706,6 +717,115 @@ they would have cost, the cost that a user notices first.
      the chart of Cilium `1.20.6`, and against the experiment of ADR 0017. The ones that only a running cluster can
      show are under [Not verified](#not-verified-by-the-revision-of-issue-675), and the end-to-end tests of #676 show
      them.
+
+### Decided by the owner for the revision of issue #727
+
+103. **An upgrade of the operator may replace the add-ons (kube-proxy, CoreDNS, Cilium, the tunnel) one node at a
+     time, also when only their configuration changed** (CP-193 to CP-196). The owner decided this on 2026-12-29 as D3
+     of the breakdown of M6 (issue #716), which is option 1 of issue #690, and
+     [ADR 0019](../../adr/0019-in-place-upgrades-of-the-operator.md) records it with the options that were not taken.
+     It replaces decision 79. The specification of upgrades says what an upgrade as a whole may do to the add-ons
+     (UPG-031 to UPG-034); this revision says how the operator gets there, for an upgrade and for every other change
+     of what it writes.
+104. **The rotation of the certificate authorities of a control plane is not part of M6** (D7 of issue #716, decided
+     by the owner on 2026-12-29; issue #724, which has no milestone on purpose). The scope of the specification and
+     decisions 7, 22, and 29 said M6, and say so no more. Nothing else of them changes: the authorities are valid for
+     ten years, and a deleted Secret is created again with new keys.
+
+### Decided while drafting the revision of issue #727
+
+Each of these is a choice that the owner may overrule.
+
+105. **The Pod template says which configuration it belongs to** (CP-193). For kube-proxy, CoreDNS, and the agents of
+     the tunnel, the operator puts a checksum of the data that it writes into the ConfigMap into an annotation of the
+     Pod template, as the chart of Cilium does for `cilium-config` (decision 93). The checksum is computed from what
+     the operator writes, not from what the workload cluster holds, so the operator remembers nothing: the same data
+     give the same Pod template, after a restart and in every release. The ConfigMap is written before the DaemonSet
+     or the Deployment that reads it, and when that write fails, the DaemonSet or the Deployment is not written in
+     that pass, so that no Pod of the new Pod template starts with the old data. Not taken:
+     - **The operator deletes the Pods itself, one node at a time.** It would need an order, a memory of where it
+       stopped, and the right to delete Pods of the workload cluster, which CP-191 does not give it. A DaemonSet and
+       a Deployment already do this.
+     - **A new ConfigMap for each configuration, with the checksum in its name.** Every change would leave a retired
+       ConfigMap to delete (CP-208), and the names that kubeadm gives them, which decision 60 keeps, would go.
+     - **A time stamp in the Pod template,** as `kubectl rollout restart` writes it: a restart of the operator could
+       restart every add-on.
+106. **CoreDNS is replaced too,** although its `reload` plugin reads a changed Corefile by itself. D3 names CoreDNS,
+     one rule for every add-on is simpler to state and to test, and `reload` does not apply every change, such as a
+     change of the addresses that CoreDNS listens on. A changed Corefile is therefore read twice: by the Pods that
+     run, within about a minute, and by the Pods that replace them.
+107. **"Whatever causes the change" means: the rule is on the data that the operator writes** (CP-193). Today only a
+     release of the operator changes those data, because everything of a `ControlPlane` object that they are made
+     from (the name, the endpoint, `spec.version`, and the two ranges) cannot be changed. The change of the Kubernetes
+     version (issue #739) will be the first change of a user that changes them, and CP-193 and CP-194 then hold for it
+     without a revision. A change that someone makes to the ConfigMap in the workload cluster is not such a cause: the
+     operator puts the data back and replaces no Pod, as decision 93 and CP-207 already say of Cilium. The cost is a
+     known limitation: a Pod that started in the minute in between keeps the changed data. Not taken: replacing the
+     Pods whenever the operator puts data back. The operator would have to know which data the running Pods started
+     with, and anyone who may edit a ConfigMap of `kube-system` could restart an add-on on every node.
+108. **One node at a time is `maxUnavailable: 1` and `maxSurge: 0` of each DaemonSet, written by the operator**
+     (CP-195, CP-196). The DaemonSets `kube-proxy` and `konnectivity-agent` have these values today as the defaults of
+     Kubernetes. The operator writes them from now on, so that they are fields of the add-ons and a change by someone
+     else is put back. No surge, because the Pods run on the network of the node and two of them cannot hold the same
+     ports. **For Cilium this changes the rendering of decision 95:** the chart replaces the agents two nodes at a
+     time by default (`updateStrategy.rollingUpdate.maxUnavailable: 2` in the `values.yaml` of `cilium-1.20.6.tgz`),
+     which issue #675 took as it was and named as a known limitation. D3 and UPG-032, which the owner approved after
+     that revision, say one node at a time for every add-on that runs on every node, Cilium included, so the values
+     get one more line:
+
+     ```yaml
+     updateStrategy: {rollingUpdate: {maxUnavailable: 1}}
+     ```
+
+     Only the field `spec.updateStrategy.rollingUpdate.maxUnavailable` of the DaemonSet `cilium` should differ in the
+     rendering; the list of the objects, the permissions, the images, and the checksum of `cilium-config` stay. **This
+     revision did not render it** (see
+     [Not verified](#not-verified-by-the-revision-of-issue-727)). The Deployment `coredns` already keeps one of its
+     two Pods (`maxUnavailable: 1`). The Cilium operator has one replica and is replaced with an interruption, which
+     is the known limitation that it had. The cost of the choice: one node that is not ready stops the replacement on
+     all the others, which is a known limitation now. Not taken: two nodes at a time for Cilium only, which is
+     faster, survives one broken node, and contradicts UPG-032.
+109. **The time is ten minutes for up to ten nodes** (CP-194), the numbers of UPG-033, counted from the write of the
+     operator. UPG-033 counts from the beginning of an upgrade, so for exactly ten nodes it is the stricter of the
+     two, by the time that the new operator takes to start; the tests have two nodes. A minute for each node is
+     generous for kube-proxy and the agents of the tunnel, whose images are already on the node when only the
+     configuration changes, and was not measured for the Cilium agents. The bound holds for a workload cluster whose
+     nodes and add-ons were ready when the operator wrote, because otherwise CP-196 stops the replacement.
+110. **The annotation of a restart is kept without code** (CP-197). The operator writes the add-on objects with
+     server-side apply and owns only the fields that it writes; `kubectl.kubernetes.io/restartedAt` belongs to the
+     field manager of `kubectl`, and the checksum of decision 105 is another key. Issue #690 measured that the
+     operator leaves it. The requirement keeps a later change, such as an apply that replaces the whole map of
+     annotations, from losing it.
+111. **The first release with CP-193 replaces kube-proxy, CoreDNS, and the agents of the tunnel once in every cluster
+     that exists,** also where no configuration changes, because their Pod templates get the annotation. UPG-031
+     allows it (the release writes another Pod template), the record of UPG-050 names it, and it ends the mixed state
+     that #690 and #718 measured, in which the nodes of one cluster run two configurations. Not taken: writing the
+     annotation only once the data differ from those of the release before, which needs the operator to know what
+     that release wrote.
+112. **What UPG-034 needs in this specification is CP-208, with two additions.** UPG-034 requires that an object of
+     the control plane in the workload cluster that a new release no longer writes is deleted, and that a Secret and
+     a PersistentVolumeClaim never are. CP-208 already deletes retired add-on objects, within a minute after the
+     release starts and only where the operator's field manager has an entry, which is every object that the release
+     before wrote. The additions:
+     - **CP-208 never deletes a Secret or a PersistentVolumeClaim.** The operator writes neither into a workload
+       cluster today, and the rendering of Cilium has none (decision 92 removed the only ones). A later version that
+       adds one and drops it again leaves it behind, and the record of UPG-050 names it.
+     - **An object for joining can be retired too** (the Terms). Without that, a release that stops writing an object
+       of CP-150 to CP-153, such as a ClusterRoleBinding, could not delete it under CP-191, and UPG-034 would ask for
+       it. The list of decision 98 holds such an object like any other.
+
+     Nothing is added for the management cluster. The objects with expected names are deleted with the `ControlPlane`
+     object (CP-090), and what runs the components is not an interface of this specification (its Out of scope). A
+     release that stops writing one of them is held by UPG-034 itself, with the test of the stored objects of issue
+     #729, and needs no requirement here.
+113. **The numbers.** The new requirements are CP-193 to CP-197, next to CP-190 as issue #727 asks, in a section of
+     their own. CP-207 keeps its words, so the tests of issue #676 for it stay as they are, and CP-193 says the same
+     of the other add-ons. CP-208 and the term of a retired add-on object are revised in place: each keeps what it
+     said and adds a case, so their tests are extended, not replaced.
+114. **No experiment was run for this revision,** and no manifest was rendered: other work used the host for
+     end-to-end tests. What the revision relies on is what a DaemonSet and a Deployment of Kubernetes do with a new
+     Pod template, the measurement of issue #690, and the `values.yaml` of the pinned chart, whose checksum was
+     checked.
 
 ## Design
 
@@ -1258,6 +1378,64 @@ that no CustomResourceDefinition and no object of `cilium.io` is among them.
   `spec.network.plugin: Cilium` and install no plugin, and flannel leaves `test/e2e` and `hack/e2e` (decision 87).
   `TestNodePool` claims CP-205, CP-206, CP-209, CP-162, and the conditions with Cilium.
 
+### The revision of issue #727
+
+Everything is in `controllers/controlplane`, and the reconciler keeps its steps. No type, no field of the API, no
+permission, and no seam changes.
+
+#### The checksum of the configuration (CP-193)
+
+- **The annotation.** `addons.go` gets a function that returns the SHA-256 checksum, in hexadecimal, of the data of a
+  ConfigMap apply configuration: the keys in byte order, each with its value, in an encoding that cannot mix up two
+  maps. The functions that build kube-proxy, CoreDNS (`addons.go`), and the agents (`tunnel.go`) set it as the
+  annotation `kubernetesimal.kkohtaka.org/config-checksum` of the Pod template, from the same ConfigMap apply
+  configuration that they return, so the two cannot differ. Cilium keeps the annotation of its chart,
+  `cilium.io/cilium-configmap-checksum` (decision 93).
+- **The order of the write.** `addonObjects` already returns the ConfigMap of an add-on before its DaemonSet or
+  Deployment, and the rendering of Cilium has `cilium-config` before the DaemonSet and the Deployment. The pass stops
+  at the first write that fails and starts again from the top on the next one, which is the order of decision 105. A
+  unit test checks the order of the list, for the add-ons built in Go and for the rendering.
+- **Nothing else changes in the write.** The apply is the one of CP-190, with the same field manager. A Pod template
+  that is the same as before is an apply that changes nothing, so `metadata.generation` stays (CP-197).
+
+#### One node at a time (CP-195, CP-196)
+
+- The DaemonSets `kube-proxy` and `konnectivity-agent` get `updateStrategy.type: RollingUpdate` with
+  `rollingUpdate.maxUnavailable: 1` and `rollingUpdate.maxSurge: 0` in their apply configurations. The Deployment
+  `coredns` has `maxUnavailable: 1` already and keeps the default of `maxSurge`.
+- `hack/cilium/values.yaml` gets the line of decision 108, `make cilium-manifests` renders again, and the unit test of
+  the rendering also checks `maxUnavailable: 1` of the DaemonSet `cilium`. If issue #676 has not rendered yet when
+  this revision is approved, it renders with the line, and nothing is rendered twice.
+- CP-196 is what a DaemonSet does with these values: a Pod that is not available counts against `maxUnavailable`, so
+  no further Pod is stopped. Nothing is built for it.
+
+#### What is kept (CP-197)
+
+Nothing is built. The test of CP-197 guards that the apply configurations of the add-ons never own the whole map of
+the annotations of a Pod template.
+
+#### Retired objects (CP-208)
+
+The deletion of decision 98 skips an entry of the list whose kind is `Secret` or `PersistentVolumeClaim`, whatever its
+API version says, and the unit test of the list says so. The list may hold objects for joining; the deletion treats
+them as the entries that belong to every control plane. `docs/upgrade-effects.md` (UPG-050, issue #729) names a
+skipped entry as left behind, once the file exists.
+
+#### Seams for tests of the revision of issue #727
+
+- **envtest** runs no Pod, so it shows the Pod template and not the replacement. The Corefile, the configuration of
+  kube-proxy, and the kubeconfig of the agents are built by functions of the package; a test replaces a package
+  variable that one of them reads, as the test of CP-190 does for the version constant, restarts the manager, and
+  reads the ConfigMap and `metadata.generation` and the Pod template of the DaemonSet or the Deployment.
+- **The end-to-end test of node pools** (`TestNodePool`, two nodes) shows the replacement on a running cluster,
+  without a second build of the operator. It stops the operator (the Deployment scaled to zero), and gives the
+  workload cluster the state that a release with another configuration would have left: with the administrator's
+  kubeconfig it writes another value of one harmless field into `config.conf` of the ConfigMap `kube-proxy`, and
+  another checksum into the annotation of the Pod template, and waits until both Pods of kube-proxy run with it. Then
+  it starts the operator again. That is the case of a release that changes the configuration, seen from the workload
+  cluster: the ConfigMap and the Pod template differ from what the running operator writes, and the Pods run with the
+  other data. The test reads the configuration that kube-proxy runs with from its `/configz`, as issue #690 did.
+
 ## How each requirement is tested
 
 "envtest" is a test that runs the reconciler against the API server of envtest with the seams above. "end-to-end" is
@@ -1334,7 +1512,12 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-205 | end-to-end of node pools | With two nodes and Cilium: both nodes become `Ready` without the test installing a plugin; two agnhost Pods on different nodes have addresses inside the ranges of their nodes; each reaches the other at its address; a Pod reaches an HTTP server Pod of the management cluster, which reports the address of the node as the client. Then CP-162 as its row says. |
 | CP-206 | end-to-end of node pools | With two nodes and Cilium: a NetworkPolicy that selects a server Pod and allows ingress only from Pods with a label; a client without the label on each node is refused or times out within a few seconds, and a client with the label on each node is answered; the policy is created and changed while the clients run, and the bound of one minute is measured. |
 | CP-207 | envtest | Replaces the embedded rendering with one in which a key of `cilium-config` differs, as the make target would render it, and restarts the manager: within the bound of CP-190 the ConfigMap has the new key, and the Pod templates of the DaemonSet `cilium` and the Deployment `cilium-operator` have a new checksum, so their `metadata.generation` grows. Then a field of `cilium-config` changed by the test is put back, and neither Pod template nor `metadata.generation` changes. That the Pods are replaced is what a DaemonSet and a Deployment do with a new Pod template, and is not tested with nodes. |
-| CP-208 | envtest | Writes an object with the operator's field manager, and another one of a listed name without it, replaces the list of retired objects with both, and restarts the manager: the first is gone within the bound, the second stays. With `None`, a listed object of Cilium with the field manager stays. While the fake `ManagementAddresses` puts an address in a range, and while `Available` is `False`, nothing is deleted. |
+| CP-208 | envtest | Writes an object with the operator's field manager, and another one of a listed name without it, replaces the list of retired objects with both, and restarts the manager: the first is gone within the bound, the second stays. With `None`, a listed object of Cilium with the field manager stays. While the fake `ManagementAddresses` puts an address in a range, and while `Available` is `False`, nothing is deleted. For the revision of issue #727: a listed Secret with the field manager stays, and a listed object for joining with the field manager, such as a ClusterRoleBinding, is gone. |
+| CP-193 | envtest, and end-to-end of node pools | envtest, for each of kube-proxy, CoreDNS, and the agents: replaces what the operator writes into the ConfigMap, restarts the manager, and within the bound of CP-190 the ConfigMap has the new data, the Pod template has another checksum, and `metadata.generation` of the DaemonSet or the Deployment grew by one; the two other add-ons keep their generation. Then the test changes a key of the ConfigMap itself: the data come back, and neither the Pod template nor `metadata.generation` changes. A unit test shows that the ConfigMap comes before the object that reads it. End-to-end: after the operator starts again over the state of [the seam](#seams-for-tests-of-the-revision-of-issue-727), both Pods of kube-proxy are replaced and their `/configz` reports the value that the operator writes. |
+| CP-194 | end-to-end of node pools | In the same test: within ten minutes after the operator writes, each of the two nodes has one Pod of `kube-proxy`, created from the new Pod template (`controller-revision-hash`), ready, and reporting the new value, and no other Pod of the DaemonSet is left; nobody restarts anything. The operator is restarted once while the Pods are replaced, and the replacement completes. Shown for kube-proxy with two nodes only; ten nodes, CoreDNS, the agents, and Cilium are not run (see [Not verified](#not-verified-by-the-revision-of-issue-727)). `TestOperatorUpgrade` (UPG-033) shows them when a release changes them. |
+| CP-195 | envtest, and end-to-end of node pools | envtest reads the fields: `maxUnavailable: 1` and `maxSurge: 0` of the three DaemonSets (with `Cilium`, of `cilium` too, also in the unit test of the rendering) and `maxUnavailable: 1` of `coredns`, and that a change of one of them by the test is put back. End-to-end: a watch on the Pods of `kube-proxy` during the replacement of CP-194 never sees both nodes without a ready Pod, and sees the new Pod of a node only after the old one is gone. |
+| CP-196 | envtest for the fields, as CP-195 | That a Pod which does not become ready stops the replacement is what a DaemonSet of Kubernetes does with `maxUnavailable: 1`. No test breaks an add-on on a node to show it: it would need an image or a configuration that fails on one node only. The review of the pull request of #690 checks the fields. If the owner wants it shown, an end-to-end test can stop the kubelet of one node during the replacement, which costs a node of the shard. |
+| CP-197 | envtest, and end-to-end of node pools | envtest: `metadata.generation` of every DaemonSet and Deployment of the add-ons is the same after ten passes and after a restart of the manager; a test sets `kubectl.kubernetes.io/restartedAt` in each Pod template under another field manager, and it is still there, with the same value, after a pass, after a restart of the manager, and after a change of the configuration as in CP-193, which changes the generation once and not twice. End-to-end: the test of CP-194 sets the annotation on `kube-proxy` before it stops the operator, and finds it afterwards. |
 | CP-209 | envtest, and end-to-end of node pools | envtest creates a CustomResourceDefinition `ciliumnodes.cilium.io` and an object of its kind, replaces the rendering with another version, restarts the manager, and deletes the `ControlPlane` object: both stay, and neither has an entry of the field manager. With nodes and Cilium: once the Pods of `cilium` are ready, the CustomResourceDefinitions of `cilium.io` exist, and none of them and none of the CiliumNodes has an entry of the field manager. |
 
 The preconditions under "Background" of the specification are not verified automatically. The end-to-end test
@@ -1482,7 +1665,19 @@ What follows from the numbers:
 
 ## Risks
 
-The risks of the revision of issue #675 come first.
+The risks of the revision of issue #727 come first, then those of the revision of issue #675.
+
+- **A release restarts an add-on on every node of every cluster.** That is the decision (103), and a faulty
+  configuration now reaches running Pods instead of waiting for a restart. One node at a time limits it: a Pod that
+  does not become ready stops the replacement at the first node (CP-196), and the conditions name that node.
+- **One broken node holds back a configuration.** While a node is not ready, the other nodes keep the old
+  configuration (CP-196), and nothing but the conditions says so. A report of a replacement that does not finish
+  would be a new condition or reason, which is an API change that nobody asked for.
+- **Issue #676 and issue #690 change the same files,** and the rendering of Cilium changes by one value (decision
+  108). #690 comes after #676, and renders again.
+- **The end-to-end test stops the operator of the whole test cluster,** so it cannot run next to tests that need the
+  operator. It runs inside `TestNodePool`, whose shard has no other test at that time.
+
 
 - **The permissions of a new version of Cilium.** Each minor version of Cilium may add rules to its ClusterRoles. The
   unit test of the rendering compares them with the table of the specification, so a pull request that moves Cilium
@@ -1632,16 +1827,57 @@ say what the specification says, and #676 adds the plugin.
    `Cilium` installs, what it costs a node, and that users of builds of `main` delete and create their
    `ControlPlane` objects again.
 4. **The end-to-end tests move to Cilium.** `TestNodePool` and `TestConformance` set `Cilium` and install nothing, and
-   flannel leaves `test/e2e` and `hack/e2e`. Claims CP-205, CP-206, and the end-to-end parts of CP-162, CP-180,
-   CP-191, and CP-209. The README, the samples, and the pages of `docs/user` that say "you install the network
-   plugin" say what holds now, with one paragraph on `None`. The time and the memory of the shard of `TestNodePool`
-   are measured on a hosted runner before and after; the nodes of `TestNodePool` have 2 GiB, and if the shard does
-   not fit its time limit or its memory, the pull request reports it with the measurement and proposes a change of
-   the workflow as text for the owner, without changing `.github/`. The scheduled full conformance run uses `Cilium`
-   from here on (decision 86). After this step every requirement is claimed, and the specification is
-   `implemented`. A change file only if the documentation for users changed in a way the change file of step 3 does
-   not say.
+   flannel leaves `test/e2e` and `hack/e2e`. Claims CP-205, CP-206, and the end-to-end parts of CP-162, CP-180, CP-191,
+   and CP-209. The README, the samples, and the pages of `docs/user` that say "you install the network plugin" say what
+   holds now, with one paragraph on `None`. The time and the memory of the shard of `TestNodePool` are measured on a
+   hosted runner before and after; the nodes of `TestNodePool` have 2 GiB, and if the shard does not fit its time limit
+   or its memory, the pull request reports it with the measurement and proposes a change of the workflow as text for the
+   owner, without changing `.github/`. The scheduled full conformance run uses `Cilium` from here on (decision 86).
+   After this step every requirement of the revision of issue #675 is claimed. The specification stays `approved` until
+   issue #690 claims CP-193 to CP-197 ([Order of work for issue #690](#order-of-work-for-issue-690)). A change file only
+   if the documentation for users changed in a way the change file of step 3 does not say.
 
 Steps 3 and 4 may be one pull request if the time of the shard fits, which keeps `main` from having a `TestNodePool`
 with `None` and flannel in between. #677 starts after step 3, which gives the `ControlPlane` kind its field, and its
 `Cluster` can reuse the type `NetworkPlugin`.
+
+## Not verified by the revision of issue #727
+
+- **The rendering with `updateStrategy.rollingUpdate.maxUnavailable: 1`** (decision 108). The value is in the
+  `values.yaml` of `cilium-1.20.6.tgz`, whose checksum was checked on 2026-12-29, with the default 2. Nothing was
+  rendered: that only one field of the DaemonSet `cilium` differs is expected, not seen. The step that renders checks
+  it, and stops and reports if more differs.
+- **How long the replacement takes on a node,** for each add-on, and so whether ten minutes hold for ten nodes
+  (decision 109). Nothing was measured. Issue #690 measured that a restart by hand of kube-proxy on two nodes works,
+  not its time.
+- **What a node is like while its add-on is replaced:** connections through kube-proxy while it restarts, calls
+  through the tunnel while the agent of a node restarts, and Pods that start while the Cilium agent of their node
+  restarts. The known limitations say what is expected.
+- **That a new Pod reads the new ConfigMap.** The kubelet reads a ConfigMap when it starts a Pod, and the ConfigMap is
+  written before the Pod template (decision 105). The end-to-end test of CP-193 shows it for kube-proxy.
+- **The Deployment `cilium-operator` when its Pod template changes:** it has one replica on the network of its node,
+  and whether its new Pod starts before the old one is gone was not read from the rendering.
+- **That stopping the operator in an end-to-end test fits `TestNodePool`.** The upgrade tests plan the same
+  (UPG-042). If it does not fit, the test of CP-193 and CP-194 becomes a test of its own in the same shard.
+- **The stored objects of the release that closes M5.** Whether that release writes the add-ons as this plan assumes
+  is shown by issue #729, which also records the one replacement of decision 111.
+
+## Order of work for issue #690
+
+One pull request, after this revision is approved and after issue #676 is merged, because both change
+`controllers/controlplane/addons.go` and the rendering of Cilium. Tests first, each claiming the requirements of the
+table above, committed before the implementation.
+
+1. **envtest and the unit tests:** CP-193, CP-195, CP-196, and CP-197 for kube-proxy, CoreDNS, and the agents, the
+   fields of CP-195 for `cilium`, and the two additions to the test of CP-208.
+2. **The implementation:** the checksum and the fields of the DaemonSets ([the design](#the-revision-of-issue-727)),
+   the line of the values and the new rendering, and the kinds that the deletion skips.
+3. **The end-to-end test** in `TestNodePool`: CP-193, CP-194, CP-195, and CP-197 for kube-proxy. The time of the
+   shard is measured before and after, and reported if it does not fit, without changing `.github/`.
+4. **A change file:** a change of the configuration of an add-on by a release now reaches the running Pods without a
+   restart by hand; this release restarts kube-proxy, CoreDNS, and the agents of the tunnel once in every cluster,
+   one node at a time; with `Cilium`, the agents are replaced one node at a time. After this step every requirement
+   is claimed, and the specification is `implemented`, unless another revision is open.
+
+The record of UPG-050 (`docs/upgrade-effects.md`) comes with issue #729. If it exists when this is implemented, the
+same pull request names the three add-ons in it.
