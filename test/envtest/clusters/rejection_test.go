@@ -164,6 +164,45 @@ var _ = Describe("A Cluster object whose update of a child the API server reject
 		Consistently(rejectionEvents(ctx, cluster), noProgressFor, harness.Interval).Should(HaveLen(1))
 	})
 
+	It("[CLUSTER-130] [CLUSTER-131] [CLUSTER-133] [CLUSTER-135] reports a lower minor version of etcd that the "+
+		"Etcd kind rejects (ETCD-201), the example of issue #790", func() {
+		m := harness.NewMemberModel(ctx, namespace)
+		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.7.0" })
+		cluster := newCluster(ctx, namespace, "lowered", withPools(pool("a", 0)))
+		readyEtcdOf(ctx, m, cluster)
+		Eventually(func() (string, error) {
+			var etcd kubernetesimalv1alpha1.Etcd
+			err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &etcd)
+			return etcd.Status.Version, err
+		}, within, harness.Interval).Should(Equal("3.7.5"))
+		etcdBefore, err := etcdSpecOf(ctx, cluster)()
+		Expect(err).NotTo(HaveOccurred())
+
+		changeCluster(ctx, cluster, func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.Etcd.Version = "3.6.18"
+			c.Spec.Etcd.Replicas = ptr.To[int32](3)
+		})
+
+		etcd := child{"Etcd", "lowered"}
+		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(SatisfyAll(
+			rejectedWrite("update", etcd, "lowers the minor version: the cluster is at 3.7.5"),
+			ready(metav1.ConditionFalse, childWriteRejected, ContainSubstring("spec.version"))))
+		Consistently(etcdSpecOf(ctx, cluster), noProgressFor, harness.Interval).Should(Equal(etcdBefore))
+		Expect(rejectionEvents(ctx, cluster)()).To(ConsistOf(
+			SatisfyAll(naming(etcd), ContainSubstring("lowers the minor version"))))
+
+		// Changing the version back repairs it, and the held number of members arrives.
+		changeCluster(ctx, cluster, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.Version = "3.7.5" })
+		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(notRejected())
+		Eventually(func() (kubernetesimalv1alpha1.EtcdSpec, error) {
+			state, err := etcdSpecOf(ctx, cluster)()
+			return state.Spec, err
+		}, within, harness.Interval).Should(SatisfyAll(
+			HaveField("Version", HaveValue(Equal("3.7.5"))),
+			HaveField("Replicas", HaveValue(BeEquivalentTo(3))),
+		))
+	})
+
 	It("[CLUSTER-134] [CLUSTER-135] goes on without a change of the Cluster object once the cause is gone", func() {
 		cluster := newCluster(ctx, namespace, "unblocked", withPools(pool("a", 0)))
 		waitForChildren(ctx, cluster)

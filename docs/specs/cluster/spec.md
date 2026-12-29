@@ -711,9 +711,8 @@ The row of the network plugin field was added on 2026-12-29, when the `ControlPl
 CLUSTER-130 to CLUSTER-136, the row `ChildWriteRejected` of CLUSTER-072, and the changed sentences of CLUSTER-011,
 CLUSTER-030, CLUSTER-040, and CLUSTER-073 were added on 2026-12-29 for
 [issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790), and the code meets them, as tests claim each of
-them. The envtests bring about a rejection with a ValidatingAdmissionPolicy of the test and with answers of the
-harness. The example of ETCD-201 is not among them yet: the rules of the `Etcd` kind for the version are not in the
-code ([#735](https://github.com/kkohtaka/kubernetesimal/issues/735)), and that issue adds the case.
+them. The envtests bring about a rejection with the rule of ETCD-201, the example of the issue, with a
+ValidatingAdmissionPolicy of the test, and with answers of the harness.
 
 ## Open questions
 
