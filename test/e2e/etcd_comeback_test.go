@@ -170,6 +170,8 @@ func serializableGet(p clientPod, name, member, address, key, clientSecret strin
 // member came back.
 type comeback struct {
 	member string
+	// replicas is the number of members of the cluster.
+	replicas int
 	// oldAddress and address are the addresses of the virtual machine before and after.
 	oldAddress, address string
 	// problems are what broke ETCD-174 while the member came back.
@@ -200,7 +202,8 @@ func comeBack(t *testing.T, name string, replicas int, member machine, clientSec
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := comeback{member: member.Name, oldAddress: member.Address, before: readMemberTLSSecret(t, member.Name)}
+	result := comeback{member: member.Name, replicas: replicas, oldAddress: member.Address,
+		before: readMemberTLSSecret(t, member.Name)}
 	old := machineUID(t, member.Name)
 	start := time.Now()
 	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "virtualmachineinstance", member.Name, "--wait=false"))
@@ -264,6 +267,12 @@ func verifyCameBack(t *testing.T, c comeback) {
 	t.Logf("the cluster answered %d member lists while the member %s came back", c.lists, c.member)
 	if c.unanswered != nil {
 		t.Logf("the first read of the member list that got none: %v", c.unanswered)
+	}
+	// A cluster of more than one member keeps its quorum while one member is gone, so it has to answer. One of one
+	// member cannot answer until the member is back.
+	if c.replicas > 1 && c.lists == 0 {
+		t.Errorf("the cluster answered no member list while the member %s came back, so the identifiers were not "+
+			"checked throughout", c.member)
 	}
 	if c.valueErr != nil {
 		t.Errorf("the member %s that came back does not have the key written before: %v", c.member, c.valueErr)
