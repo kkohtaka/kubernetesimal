@@ -27,6 +27,7 @@ package controlplane
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 	appsv1 "k8s.io/api/apps/v1"
@@ -78,6 +79,18 @@ const (
 	serviceAccountJWKSURI = serviceAccountIssuer + "/openid/v1/jwks"
 	// nonRootID is the user and the group that the components run as.
 	nonRootID = 65534
+
+	// apiServerShutdownDelay is the time for which a Pod of the API server goes on accepting requests after it is
+	// asked to stop, while its endpoint leaves the Service (UPG-023). kube-proxy took about a second in the kind
+	// cluster of the end-to-end tests; the rest is a margin for a slower management cluster. See "Stopping a Pod of
+	// the API server" in docs/specs/upgrade/plan.md.
+	apiServerShutdownDelay = 10 * time.Second
+	// apiServerRequestTimeout is the time that kube-apiserver gives a request, as its flag --request-timeout has it by
+	// default, and also the time that it waits for the requests that it accepted once the delay is over.
+	apiServerRequestTimeout = 60 * time.Second
+	// apiServerGracePeriod is the time after which a Pod of the API server that was asked to stop is killed: the
+	// delay, the time to complete the requests, and a few seconds to exit.
+	apiServerGracePeriod = apiServerShutdownDelay + apiServerRequestTimeout + 5*time.Second
 )
 
 // componentLabels returns the labels of the Pods of a component of a control plane.
@@ -191,7 +204,7 @@ func ownerReference(obj client.Object) *metav1ac.OwnerReferenceApplyConfiguratio
 // apiServerDeployment returns the Deployment that runs the API server of a control plane, whose etcd cluster has the
 // authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-036, CP-050, CP-120,
 // CP-142), with a konnectivity server next to it, which it sends every connection into the workload cluster to
-// (CP-171).
+// (CP-171). A Pod that is asked to stop goes on accepting requests until its endpoint has left the Service (UPG-023).
 func apiServerDeployment(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
@@ -248,6 +261,9 @@ func apiServerDeployment(
 		// Webhooks and aggregated API servers are called at a ready endpoint of their Service, not at the address of
 		// the Service, so that the call does not depend on kube-proxy of the node of the agent (CP-176).
 		"--enable-aggregator-routing=true",
+		// The Pod goes on accepting requests while its endpoint leaves the Service, so that no new connection
+		// reaches a closed port (UPG-022, UPG-023).
+		"--shutdown-delay-duration=" + apiServerShutdownDelay.String(),
 	}
 
 	container := corev1ac.Container().
@@ -287,7 +303,12 @@ func apiServerDeployment(
 			corev1ac.Volume().WithName(konnectivitySocketVolume).WithEmptyDir(corev1ac.EmptyDirVolumeSource()),
 			kubeconfigVolume,
 		).
-		WithContainers(konnectivityServer(serving, konnectivityKubeconfig, socket))
+		// The konnectivity server stops at once when it is asked to, so it is asked only once the API server, which
+		// sends every call into the workload cluster through it, accepts no new requests (UPG-023).
+		WithContainers(konnectivityServer(serving, konnectivityKubeconfig, socket).
+			WithLifecycle(corev1ac.Lifecycle().WithPreStop(corev1ac.LifecycleHandler().
+				WithSleep(corev1ac.SleepAction().WithSeconds(int64(apiServerShutdownDelay / time.Second)))))).
+		WithTerminationGracePeriodSeconds(int64(apiServerGracePeriod / time.Second))
 	return deployment
 }
 
