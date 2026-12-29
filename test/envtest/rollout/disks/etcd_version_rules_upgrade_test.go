@@ -140,6 +140,18 @@ var _ = Describe("Etcd objects of a release before the rules of the version", fu
 				HaveField("Reason", kubernetesimalv1alpha1.EtcdReasonUpToDate),
 			))),
 		))
+		// The model of etcd serves only the cluster of e: the clusters of the other two objects do not answer, so
+		// ETCD-211 asks nothing of them. They still get the condition within the minute, False, and keep the
+		// status.version they had, none, as ETCD-205 says for a cluster that cannot be reached.
+		for _, object := range []*kubernetesimalv1alpha1.Etcd{lowered, unsupported} {
+			Eventually(harness.EtcdStatus(ctx, object), time.Minute, harness.Interval).Should(SatisfyAll(
+				HaveField("Version", BeEmpty()),
+				HaveField("Conditions", ContainElement(SatisfyAll(
+					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate),
+					HaveField("Status", metav1.ConditionFalse),
+				))),
+			), "the Etcd object %s", object.Name)
+		}
 		Consistently(unchanged(ctx, m, e, before, members, left), beyondReconciliation, harness.Interval).
 			Should(Succeed())
 		Expect(m.RecordedViolations()).To(BeEmpty())
