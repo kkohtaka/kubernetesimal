@@ -53,15 +53,15 @@ const (
 	rollProbeTimeout = 5 * time.Second
 	// rollWatchRestartTimeout is how long the new watch of UPG-023 is kept open to see that it is accepted.
 	rollWatchRestartTimeout = 3 * time.Second
-	// slowRequestPadding and slowRequestRate make the slow request of UPG-023: a body of about 20 kB sent at 500
-	// bytes a second, so that the request takes about 40 seconds, longer than the Pod goes on accepting new requests
-	// after it is asked to stop (10 seconds), and shorter than the time that kube-apiserver gives a request (60
-	// seconds).
-	slowRequestPadding = 20000
+	// slowRequestPadding and slowRequestRate make the slow request of UPG-023: a body of about 12.5 kB sent at 500
+	// bytes a second, so that the request takes about 25 seconds, longer than the Pod goes on accepting new requests
+	// after it is asked to stop (10 seconds). kube-apiserver answers a create whose body takes 40 seconds to arrive
+	// with 504 even when it is not stopping, and one of 30 seconds with 201.
+	slowRequestPadding = 12500
 	slowRequestRate    = 500
 	// slowRequestMinimum is how long the slow request has to have taken, so that it was still in flight when the Pod
-	// stopped accepting new requests.
-	slowRequestMinimum = 20 * time.Second
+	// stopped accepting new requests: it is sent within a few seconds after the Pod is asked to stop.
+	slowRequestMinimum = 15 * time.Second
 	// rollComponents are the components of the control plane whose Deployments the test changes.
 	rollComponents = "apiserver controller-manager scheduler"
 )
