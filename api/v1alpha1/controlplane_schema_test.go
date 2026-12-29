@@ -66,11 +66,13 @@ func newControlPlaneObject(spec map[string]any) *unstructured.Unstructured {
 // validControlPlaneSpec returns a spec that sets every field that has a default or a rule.
 func validControlPlaneSpec() map[string]any {
 	return map[string]any{
-		"version":     "v1.37.0",
-		"replicas":    int64(3),
-		"etcdRef":     map[string]any{"name": "example"},
-		"serviceCIDR": "10.96.0.0/16",
-		"podCIDR":     "10.244.0.0/16",
+		"version":  "v1.37.0",
+		"replicas": int64(3),
+		"etcdRef":  map[string]any{"name": "example"},
+		"network": map[string]any{
+			"serviceCIDR": "10.96.0.0/16",
+			"podCIDR":     "10.244.0.0/16",
+		},
 	}
 }
 
@@ -85,12 +87,25 @@ func controlPlaneSpecWith(field string, value any) map[string]any {
 	return spec
 }
 
+// controlPlaneSpecWithNetwork returns a valid spec with one field of spec.network replaced, or removed when the value
+// is nil.
+func controlPlaneSpecWithNetwork(field string, value any) map[string]any {
+	spec := validControlPlaneSpec()
+	network := spec["network"].(map[string]any)
+	if value == nil {
+		delete(network, field)
+	} else {
+		network[field] = value
+	}
+	return spec
+}
+
 // immutableFieldMessage is the end of the message of the rules of CP-006.
 const immutableFieldMessage = "cannot be changed"
 
 // expectRejectedByValueRule expects that a request was refused as invalid, with a cause on the given field that is
-// not the rule of CP-006 or CP-112. An update that changes spec.version, spec.etcdRef, spec.serviceCIDR, or
-// spec.podCIDR is rejected by that rule whatever the new value is, so only such a cause shows that the value itself
+// not the rule of CP-006 or CP-112. An update that changes spec.version, spec.etcdRef,
+// spec.network.serviceCIDR, or spec.network.podCIDR is rejected by that rule whatever the new value is, so only such a cause shows that the value itself
 // was rejected.
 func expectRejectedByValueRule(err error, field string) {
 	ExpectWithOffset(1, err).To(HaveOccurred(), "the request was accepted")
@@ -109,10 +124,10 @@ func expectRejectedByValueRule(err error, field string) {
 }
 
 // overlapMessage is what the error of CP-111 says.
-const overlapMessage = "spec.podCIDR overlaps spec.serviceCIDR"
+const overlapMessage = "spec.network.podCIDR overlaps spec.network.serviceCIDR"
 
 // expectOverlapRejected expects that a request was refused as invalid with the error of CP-111: a cause on
-// spec.podCIDR that says that it overlaps spec.serviceCIDR.
+// spec.network.podCIDR that says that it overlaps spec.network.serviceCIDR.
 func expectOverlapRejected(err error) {
 	ExpectWithOffset(1, err).To(HaveOccurred(), "the request was accepted")
 	ExpectWithOffset(1, apierrors.IsInvalid(err)).To(BeTrue(), "the request failed for another reason: %v", err)
@@ -122,18 +137,18 @@ func expectOverlapRejected(err error) {
 	ExpectWithOffset(1, details).NotTo(BeNil(), "the error has no details: %v", err)
 	var causes []string
 	for _, cause := range details.Causes {
-		if cause.Field == "spec.podCIDR" && strings.Contains(cause.Message, overlapMessage) {
+		if cause.Field == "spec.network.podCIDR" && strings.Contains(cause.Message, overlapMessage) {
 			causes = append(causes, cause.Message)
 		}
 	}
-	ExpectWithOffset(1, causes).NotTo(BeEmpty(), "no cause on spec.podCIDR that says %q: %v", overlapMessage, err)
+	ExpectWithOffset(1, causes).NotTo(BeEmpty(), "no cause on spec.network.podCIDR that says %q: %v", overlapMessage,
+		err)
 }
 
 // controlPlaneSpecWithRanges returns a valid spec with the given Service range and Pod range.
 func controlPlaneSpecWithRanges(serviceCIDR, podCIDR string) map[string]any {
 	spec := validControlPlaneSpec()
-	spec["serviceCIDR"] = serviceCIDR
-	spec["podCIDR"] = podCIDR
+	spec["network"] = map[string]any{"serviceCIDR": serviceCIDR, "podCIDR": podCIDR}
 	return spec
 }
 
@@ -148,6 +163,13 @@ func expectControlPlaneRejectedOnCreateAndUpdate(spec map[string]any, field stri
 	ExpectWithOffset(1, k8sClient.Create(ctx, object)).To(Succeed())
 	object.Object["spec"] = spec
 	expectRejectedByValueRule(k8sClient.Update(ctx, object), field)
+}
+
+// getControlPlaneNetwork reads the stored spec.network of an object.
+func getControlPlaneNetwork(object *unstructured.Unstructured) map[string]any {
+	network, ok := getControlPlaneSpec(object)["network"].(map[string]any)
+	ExpectWithOffset(1, ok).To(BeTrue(), "the stored object has no spec.network")
+	return network
 }
 
 // getControlPlaneSpec reads the stored spec of an object.
@@ -252,7 +274,8 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 
 	Describe("[CP-005] [CP-007] with a Service range that is missing or not an IPv4 network from /12 to /28", func() {
 		It("[CP-005] [CP-007] is rejected without a Service range", func() {
-			expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWith("serviceCIDR", nil), "spec.serviceCIDR")
+			expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWithNetwork("serviceCIDR", nil),
+				"spec.network.serviceCIDR")
 		})
 
 		for _, cidr := range []string{
@@ -273,13 +296,14 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 			"not-a-network",
 		} {
 			It(fmt.Sprintf("[CP-005] [CP-007] is rejected with the Service range %q", cidr), func() {
-				expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWith("serviceCIDR", cidr), "spec.serviceCIDR")
+				expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWithNetwork("serviceCIDR", cidr),
+					"spec.network.serviceCIDR")
 			})
 		}
 
 		for _, cidr := range []string{"10.96.0.0/16", "10.96.0.0/12", "10.96.0.0/28", "192.168.10.0/24", "172.16.0.0/12"} {
 			It(fmt.Sprintf("[CP-005] [CP-007] is accepted with the Service range %q", cidr), func() {
-				Expect(k8sClient.Create(ctx, newControlPlaneObject(controlPlaneSpecWith("serviceCIDR", cidr)))).
+				Expect(k8sClient.Create(ctx, newControlPlaneObject(controlPlaneSpecWithNetwork("serviceCIDR", cidr)))).
 					To(Succeed())
 			})
 		}
@@ -288,20 +312,20 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 	Describe("[CP-006] [CP-007] when an update changes a field that cannot be changed", func() {
 		for _, change := range []struct {
 			field string
-			value any
+			spec  map[string]any
 		}{
-			{field: "version", value: "v1.37.1"},
-			{field: "etcdRef", value: map[string]any{"name": "another"}},
-			{field: "serviceCIDR", value: "10.97.0.0/16"},
+			{field: "spec.version", spec: controlPlaneSpecWith("version", "v1.37.1")},
+			{field: "spec.etcdRef", spec: controlPlaneSpecWith("etcdRef", map[string]any{"name": "another"})},
+			{field: "spec.network.serviceCIDR", spec: controlPlaneSpecWithNetwork("serviceCIDR", "10.97.0.0/16")},
 		} {
-			It(fmt.Sprintf("[CP-006] [CP-007] rejects a change of spec.%s", change.field), func() {
+			It(fmt.Sprintf("[CP-006] [CP-007] rejects a change of %s", change.field), func() {
 				object := newControlPlaneObject(validControlPlaneSpec())
 				Expect(k8sClient.Create(ctx, object)).To(Succeed())
 
-				object.Object["spec"] = controlPlaneSpecWith(change.field, change.value)
+				object.Object["spec"] = change.spec
 				err := k8sClient.Update(ctx, object)
-				expectRejected(err, "spec."+change.field)
-				Expect(err.Error()).To(ContainSubstring("spec." + change.field + " " + immutableFieldMessage))
+				expectRejected(err, change.field)
+				Expect(err.Error()).To(ContainSubstring(change.field + " " + immutableFieldMessage))
 			})
 		}
 
@@ -364,7 +388,8 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 
 	Describe("[CP-110] [CP-113] with a Pod range that is missing or not an IPv4 network from /8 to /22", func() {
 		It("[CP-110] [CP-113] is rejected without a Pod range", func() {
-			expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWith("podCIDR", nil), "spec.podCIDR")
+			expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWithNetwork("podCIDR", nil),
+				"spec.network.podCIDR")
 		})
 
 		for _, cidr := range []string{
@@ -387,13 +412,14 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 			"not-a-network",
 		} {
 			It(fmt.Sprintf("[CP-110] [CP-113] is rejected with the Pod range %q", cidr), func() {
-				expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWith("podCIDR", cidr), "spec.podCIDR")
+				expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWithNetwork("podCIDR", cidr),
+					"spec.network.podCIDR")
 			})
 		}
 
 		for _, cidr := range []string{"10.244.0.0/16", "11.0.0.0/8", "10.244.0.0/22", "192.168.0.0/16", "172.16.0.0/12"} {
 			It(fmt.Sprintf("[CP-110] [CP-113] is accepted with the Pod range %q", cidr), func() {
-				Expect(k8sClient.Create(ctx, newControlPlaneObject(controlPlaneSpecWith("podCIDR", cidr)))).
+				Expect(k8sClient.Create(ctx, newControlPlaneObject(controlPlaneSpecWithNetwork("podCIDR", cidr)))).
 					To(Succeed())
 			})
 		}
@@ -450,16 +476,17 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 
 	Describe("[CP-112] [CP-113] when an update changes the Pod range", func() {
 		for _, podCIDR := range []string{"10.245.0.0/16", "10.244.0.0/15", "10.244.0.0/17"} {
-			It(fmt.Sprintf("[CP-112] [CP-113] rejects a change of spec.podCIDR to %q, which the error names", podCIDR),
+			It(fmt.Sprintf("[CP-112] [CP-113] rejects a change of spec.network.podCIDR to %q, which the error names",
+				podCIDR),
 				func() {
 					object := newControlPlaneObject(validControlPlaneSpec())
 					Expect(k8sClient.Create(ctx, object)).To(Succeed())
 
-					object.Object["spec"] = controlPlaneSpecWith("podCIDR", podCIDR)
+					object.Object["spec"] = controlPlaneSpecWithNetwork("podCIDR", podCIDR)
 					err := k8sClient.Update(ctx, object)
-					expectRejected(err, "spec.podCIDR")
-					Expect(err.Error()).To(ContainSubstring("spec.podCIDR " + immutableFieldMessage))
-					Expect(getControlPlaneSpec(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
+					expectRejected(err, "spec.network.podCIDR")
+					Expect(err.Error()).To(ContainSubstring("spec.network.podCIDR " + immutableFieldMessage))
+					Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
 				})
 		}
 
@@ -469,7 +496,7 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 
 			object.Object["spec"] = controlPlaneSpecWith("replicas", int64(5))
 			Expect(k8sClient.Update(ctx, object)).To(Succeed())
-			Expect(getControlPlaneSpec(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
+			Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
 		})
 	})
 })
