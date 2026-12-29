@@ -430,7 +430,8 @@ type nodePoolSuite struct {
 // and installs flannel into the workload cluster. It then verifies what the nodes do, and changes, replaces, and
 // deletes the node pools. The checks share the cluster, so their order matters.
 func TestNodePool(t *testing.T) {
-	startControlPlane(t, nodePoolEtcdReplicas)
+	// None until the end-to-end tests move to Cilium: the test installs flannel.
+	startControlPlane(t, nodePoolEtcdReplicas, "None")
 	// Registered after the deletion of the control plane, so that the node pools go first: their nodes are drained
 	// while the control plane is available.
 	t.Cleanup(func() {

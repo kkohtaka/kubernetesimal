@@ -85,6 +85,7 @@ func newControlPlane() *kubernetesimalv1alpha1.ControlPlane {
 			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
 				ServiceCIDR: "10.96.0.0/16",
 				PodCIDR:     "10.244.0.0/16",
+				Plugin:      kubernetesimalv1alpha1.NetworkPluginNone,
 			},
 		},
 	}

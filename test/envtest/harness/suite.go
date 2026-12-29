@@ -75,6 +75,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controllers/controlplane"
 	"github.com/kkohtaka/kubernetesimal/controllers/wiring"
 	//+kubebuilder:scaffold:imports
 )
@@ -112,6 +113,11 @@ var (
 	// certificateValidity is the validity that the reconcilers are given, as main.go gives them the value of
 	// --etcd-certificate-validity. Zero gives them none, which means the default of 365 days.
 	certificateValidity time.Duration
+
+	// addonSources replace the rendering of Cilium and the list of retired add-on objects that the control plane
+	// reconciler embeds, as a later release of the operator would bring other ones. Nil gives the embedded ones, as
+	// main.go does.
+	addonSources *controlplane.AddonSources
 )
 
 // startManager starts a manager with every controller of the operator, wired as main.go wires them, and the fake
@@ -156,6 +162,7 @@ func startManager() {
 		Clock:                       Clock,
 		CertificateValidity:         certificateValidity,
 		KeySize:                     2048,
+		ControlPlaneAddonSources:    addonSources,
 	})
 	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(), "unable to create %s %s", role, kind)
 
@@ -186,6 +193,16 @@ func RestartManager() {
 func RestartManagerWithValidity(validity time.Duration) {
 	stopManager()
 	certificateValidity = validity
+	startManager()
+}
+
+// RestartManagerWithAddonSources restarts the operator as RestartManager does, with a rendering of Cilium and a list of
+// retired add-on objects in place of those that the operator embeds, as a release of the operator with other ones
+// would start (CP-207, CP-208). A nil field of sources, or nil sources, gives the embedded one. The sources stay until a
+// test restarts the operator with other ones.
+func RestartManagerWithAddonSources(sources *controlplane.AddonSources) {
+	stopManager()
+	addonSources = sources
 	startManager()
 }
 
