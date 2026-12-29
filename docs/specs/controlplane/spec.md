@@ -1029,8 +1029,8 @@ defines it (ETCD-013, ETCD-033, ETCD-041) and issues one more certificate from i
 The condition type `EtcdClientCertificateUpToDate` is added to `status.conditions`, with the reasons `UpToDate` and
 `CertificateOverdue` (CP-250). The schema of the conditions does not change. Neither addition is incompatible in the
 sense of `make api-check`, and no permission changes: the operator already reads the Secret, patches the status of
-`ControlPlane` objects, and records events (CP-103). The names are the owner's to change, see the open questions of
-the [etcd specification](../etcd/spec.md#open-questions).
+`ControlPlane` objects, and records events (CP-103). The owner approved the names on 2026-12-30, as the
+[etcd specification](../etcd/spec.md#open-questions) records it.
 
 ### The revision of issue #727: none
 

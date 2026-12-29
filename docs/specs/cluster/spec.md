@@ -632,8 +632,9 @@ rely on them staying this way.
   change of `spec.etcd` has finished.
 - A certificate of the etcd layer whose replacement keeps failing is reported on the `Etcd` and the `ControlPlane`
   object of the cluster before it expires (ETCD-216, CP-250), and not on the `Cluster` object, whose conditions stay
-  as they are until the certificate has expired. Whether the `Cluster` object comes to show it is an open question
-  of the [etcd specification](../etcd/spec.md#open-questions).
+  as they are until the certificate has expired. The owner decided on 2026-12-30 that the `Cluster` object gets a
+  condition of its own for it, which a revision of this specification of its own specifies after pull request #797
+  is merged.
 - For up to a minute after a change of a `Cluster` object, `Ready` may still have the value from before. Compare its
   `observedGeneration` with `metadata.generation`.
 - A cluster without a node is not `Ready` (the reason `NoNodes`), also when its `Cluster` object declares no node
