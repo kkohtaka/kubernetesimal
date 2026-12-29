@@ -339,12 +339,12 @@ of a child keeps failing (CLUSTER-078, CLUSTER-120). A wait is a `RequeueError`.
   `spec.controlPlaneEndpoint` (E2, CLUSTER-041). The apply carries the UID of the object that was read; step 3 of the
   order of work shows in a test that an apply with the UID of another object is refused, and uses the
   `resourceVersion` instead if it is not.
-- **Removing a field that has to be absent** (decision 17): when the `Etcd` object has `spec.dataDisk`,
-  `spec.loginPasswordSecretKeySelector`, or `spec.imagePersistentVolumeClaimRef` and CLUSTER-021 says absent, the
-  operator sends one JSON merge patch that sets those fields to `null` and the other fields of CLUSTER-021 to their
-  values. It has to be one request: an `Etcd` object that a user moved from `bootImage` to
-  `imagePersistentVolumeClaimRef` is valid only with exactly one of the two, so setting one and removing the other
-  in two requests would be rejected. The same patch covers a field that the operator itself set with `Create` and
+- **Removing a field that has to be absent** (decision 17): when the `Etcd` object has `spec.dataDisk` or
+  `spec.loginPasswordSecretKeySelector` and CLUSTER-021 says absent, the operator sends one JSON merge patch that
+  sets those fields to `null` and the other fields of CLUSTER-021 to their values. It has to be one request: a
+  `bootImage` whose source a user changed is valid only with exactly one source, so setting one and removing the
+  other in two requests would be rejected. (Until issue #769 removed `spec.imagePersistentVolumeClaimRef` from
+  `Etcd`, the same held for that field and `bootImage`.) The same patch covers a field that the operator itself set with `Create` and
   that the `Cluster` object no longer has, which server-side apply would leave, because the manager of the `Create`
   still owns it. A `ControlPlane` and a `NodePool` object have no field of CLUSTER-021 that can be absent.
 
@@ -400,7 +400,7 @@ of #654.
 | CLUSTER-023 | envtest | Two clusters of one name in two namespaces, and two in one namespace. |
 | CLUSTER-030, CLUSTER-031 | envtest | Each field of the table changed on the `Cluster` object; the same manifest applied again leaves every `metadata.generation`. |
 | CLUSTER-032 to CLUSTER-034 | envtest | An entry added, removed, and renamed, and added again while the old `NodePool` object is held by a finalizer of the test. The drain of the removed pool is the fake's. |
-| CLUSTER-040, CLUSTER-041 | envtest, end-to-end | Each field of the table changed or removed with another field manager, `spec.dataDisk` and `spec.imagePersistentVolumeClaimRef` set on the child, `kubectl scale` of the `Etcd` object; a label, an annotation, and `spec.controlPlaneEndpoint` are left, and the kubeconfig keeps its contents. `TestCluster` changes the replicas of a pool directly and sees them put back. |
+| CLUSTER-040, CLUSTER-041 | envtest, end-to-end | Each field of the table changed or removed with another field manager, `spec.dataDisk` set on the child, `kubectl scale` of the `Etcd` object; a label, an annotation, and `spec.controlPlaneEndpoint` are left, and the kubeconfig keeps its contents. `TestCluster` changes the replicas of a pool directly and sees them put back. |
 | CLUSTER-060 | envtest | A `NodePool` object deleted directly comes back with a new UID, after the old one is gone. |
 | CLUSTER-061 to CLUSTER-064 | envtest, unit | The `Etcd` and the `ControlPlane` object deleted directly, each held by a finalizer of the test first: lost while being deleted and when gone, not created again after a restart of the manager, the event, the other children untouched. The status emptied while the children exist, and the fields come back. A child whose owner reference was removed. |
 | CLUSTER-070, CLUSTER-075, CLUSTER-076 | envtest | The fields follow the `ControlPlane` object; the status emptied with the status subresource is the same again. |

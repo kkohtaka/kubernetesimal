@@ -97,13 +97,6 @@ var _ = Describe("A child of a Cluster object that is changed directly", func() 
 		{"spec.loginPasswordSecretKeySelector of the Etcd object, removed", "Etcd", withLogin, func(o client.Object) {
 			etcdOf(o).Spec.LoginPasswordSecretKeySelector = nil
 		}},
-		{"spec.imagePersistentVolumeClaimRef of the Etcd object, set in place of spec.bootImage", "Etcd", nil,
-			func(o client.Object) {
-				etcdOf(o).Spec.BootImage = nil
-				etcdOf(o).Spec.ImagePersistentVolumeClaimRef = &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{
-					Name: "etcd-image",
-				}
-			}},
 		{"spec.replicas of the ControlPlane object", "ControlPlane", nil, func(o client.Object) {
 			o.(*kubernetesimalv1alpha1.ControlPlane).Spec.Replicas = ptr.To[int32](3)
 		}},

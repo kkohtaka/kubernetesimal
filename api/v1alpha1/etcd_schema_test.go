@@ -35,7 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// These tests claim ETCD-002 to ETCD-009 and ETCD-199 of docs/specs/etcd/spec.md. Every one of them also claims ETCD-006, which
+// These tests claim ETCD-002, ETCD-003, ETCD-005 to ETCD-009, and ETCD-199 of docs/specs/etcd/spec.md. Every one of them also claims ETCD-006, which
 // says that the others hold while the operator is not running: in this suite it never runs.
 //
 // The objects are built as unstructured data, so that a test decides which fields the request contains. The Go type
@@ -61,9 +61,9 @@ func newEtcdObject(spec map[string]any) *unstructured.Unstructured {
 // validSpec returns a spec that sets every field that has a default or a rule.
 func validSpec() map[string]any {
 	return map[string]any{
-		"version":                       "3.5.6",
-		"replicas":                      int64(3),
-		"imagePersistentVolumeClaimRef": map[string]any{"name": "boot-image"},
+		"version":   "3.5.6",
+		"replicas":  int64(3),
+		"bootImage": map[string]any{"persistentVolumeClaim": map[string]any{"name": "boot-image"}},
 	}
 }
 
@@ -73,17 +73,14 @@ const digest = "9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
 // validImage is a reference of a containerDisk by tag and digest, which ETCD-008 accepts.
 const validImage = "quay.io/containerdisks/ubuntu:26.04@sha256:" + digest
 
-// withBootImage returns a valid spec that names the boot image with spec.bootImage instead of
-// spec.imagePersistentVolumeClaimRef.
+// withBootImage returns a valid spec with another spec.bootImage.
 func withBootImage(bootImage map[string]any) map[string]any {
-	spec := with("imagePersistentVolumeClaimRef", nil)
-	spec["bootImage"] = bootImage
-	return spec
+	return with("bootImage", bootImage)
 }
 
 // withSource returns a valid spec without a boot image, with the fields of source added.
 func withSource(source map[string]any) map[string]any {
-	spec := with("imagePersistentVolumeClaimRef", nil)
+	spec := with("bootImage", nil)
 	for field, value := range source {
 		spec[field] = value
 	}
@@ -174,39 +171,32 @@ var _ = Describe("An Etcd object, while the operator is not running", func() {
 		}
 	})
 
-	Describe("[ETCD-004] [ETCD-006] without the name of the image", func() {
-		It("[ETCD-004] [ETCD-006] is rejected with a reference that has no name", func() {
-			expectRejectedOnCreateAndUpdate(
-				with("imagePersistentVolumeClaimRef", map[string]any{}),
-				"spec.imagePersistentVolumeClaimRef.name",
-			)
+	Describe("[ETCD-007] [ETCD-006] without a boot image", func() {
+		It("[ETCD-007] [ETCD-006] is rejected without spec.bootImage, on create and on an update that removes it, "+
+			"with an error that says that spec.bootImage is required", func() {
+			expectRejectedOnCreateAndUpdate(with("bootImage", nil), "spec.bootImage: Required value")
 		})
 
-		It("[ETCD-004] [ETCD-006] is rejected with a reference that has an empty name", func() {
-			expectRejectedOnCreateAndUpdate(
-				with("imagePersistentVolumeClaimRef", map[string]any{"name": ""}),
-				"spec.imagePersistentVolumeClaimRef.name",
-			)
-		})
-	})
-
-	Describe("[ETCD-007] [ETCD-006] with neither or both of the fields of the boot image", func() {
-		It("[ETCD-007] [ETCD-006] is rejected with neither field, with an error that names both", func() {
-			spec := with("imagePersistentVolumeClaimRef", nil)
-			expectRejectedOnCreateAndUpdate(spec, "spec.imagePersistentVolumeClaimRef")
-			expectRejectedOnCreateAndUpdate(spec, "spec.bootImage")
+		It("[ETCD-007] [ETCD-006] is rejected with spec.imagePersistentVolumeClaimRef in place of spec.bootImage, "+
+			"because spec.bootImage is missing", func() {
+			spec := with("bootImage", nil)
+			spec["imagePersistentVolumeClaimRef"] = map[string]any{"name": "boot-image"}
+			expectRejectedOnCreateAndUpdate(spec, "spec.bootImage: Required value")
 		})
 
-		It("[ETCD-007] [ETCD-006] is rejected with both fields, with an error that names both", func() {
-			spec := with("bootImage", map[string]any{"containerDisk": map[string]any{"image": validImage}})
-			expectRejectedOnCreateAndUpdate(spec, "spec.imagePersistentVolumeClaimRef")
-			expectRejectedOnCreateAndUpdate(spec, "spec.bootImage")
-		})
+		It("[ETCD-007] [ETCD-006] is accepted with spec.imagePersistentVolumeClaimRef next to spec.bootImage, and "+
+			"stored without it", func() {
+			spec := validSpec()
+			spec["imagePersistentVolumeClaimRef"] = map[string]any{"name": "boot-image"}
+			object := newEtcdObject(spec)
+			Expect(k8sClient.Create(ctx, object)).To(Succeed())
 
-		It("[ETCD-007] [ETCD-006] is rejected with both fields naming the same claim", func() {
-			spec := with("bootImage", map[string]any{"persistentVolumeClaim": map[string]any{"name": "boot-image"}})
-			expectRejectedOnCreateAndUpdate(spec, "spec.imagePersistentVolumeClaimRef")
-			expectRejectedOnCreateAndUpdate(spec, "spec.bootImage")
+			stored := &unstructured.Unstructured{}
+			stored.SetGroupVersionKind(object.GroupVersionKind())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(object), stored)).To(Succeed())
+			storedSpec, _, err := unstructured.NestedMap(stored.Object, "spec")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storedSpec).To(Equal(validSpec()))
 		})
 	})
 
@@ -307,7 +297,6 @@ var _ = Describe("An Etcd object, while the operator is not running", func() {
 	})
 
 	Describe("[ETCD-009] [ETCD-006] when it changes how it names the boot image", func() {
-		claimRef := map[string]any{"imagePersistentVolumeClaimRef": map[string]any{"name": "boot-image"}}
 		bootClaim := map[string]any{"bootImage": map[string]any{
 			"persistentVolumeClaim": map[string]any{"name": "other-image"},
 		}}
@@ -318,7 +307,6 @@ var _ = Describe("An Etcd object, while the operator is not running", func() {
 			"containerDisk": map[string]any{"image": "quay.io/containerdisks/fedora:45@sha256:" + digest},
 		}}
 		named := map[string]map[string]any{
-			"spec.imagePersistentVolumeClaimRef":   claimRef,
 			"spec.bootImage.persistentVolumeClaim": bootClaim,
 			"spec.bootImage.containerDisk":         bootDisk,
 			"another spec.bootImage.containerDisk": otherDisk,
