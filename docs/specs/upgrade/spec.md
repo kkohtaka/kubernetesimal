@@ -174,8 +174,9 @@ release accepts.
   API server issued before the upgrade began is accepted after it has settled.
 - **UPG-026**: For a settled cluster, the condition `Available` of the `ControlPlane` object, and of the `Cluster`
   object where there is one, stays `True` from the time the upgrade begins. The upgrade has settled within ten
-  minutes after it begins: the cluster is settled again, and `status.readyReplicas` of the `ControlPlane` object
-  equals `spec.replicas`.
+  minutes after it begins, or, where the Pods of an add-on are replaced because of the upgrade, within the time of
+  UPG-033: the cluster is settled again, and `status.readyReplicas` of the `ControlPlane` object equals
+  `spec.replicas`.
 
 ### The workload cluster
 
@@ -188,7 +189,7 @@ release accepts.
 - **UPG-032**: Where the Pods of an add-on are replaced because of the upgrade, an add-on that runs one Pod on every
   node has at most one node at a time on which its Pod is not ready, and an add-on that runs as a Deployment of more
   than one replica has at least one ready Pod at every moment.
-- **UPG-033**: Once the upgrade has settled, and within ten minutes after it begins for a cluster of up to ten nodes,
+- **UPG-033**: Once the upgrade has settled, and within 15 minutes after it begins for a cluster of up to ten nodes,
   every Pod of every add-on runs the image and the configuration that the new release writes: no node runs an add-on
   as the previous release configured it while another node runs it as the new release does.
 - **UPG-034**: An object that the previous release wrote for a cluster and that the new release no longer writes, in
@@ -235,6 +236,21 @@ cluster only when its machines are replaced (UPG-016), whether certificates are 
 changed (UPG-043), and what a user has to do before or after the upgrade. No test can show that the notes say so. The
 author of a change that alters the record adds it to the change file, and the review of the pull request checks it.
 
+For a release that replaces the Cilium agents, the record and the notes also say what the experiment of
+[#728](https://github.com/kkohtaka/kubernetesimal/issues/728) found, and the test of UPG-050 does not check it:
+
+- A release that replaces the Cilium agents, by another version or another configuration: a NetworkPolicy that is
+  created or changed during the upgrade is enforced late on the node whose agent is being replaced, and the
+  NetworkPolicies that exist stay enforced (CP-206).
+- A release that changes the version of Cilium, besides: the agents and the Cilium operator are both replaced;
+  Cilium, not the operator, changes the CustomResourceDefinitions of `cilium.io`, and they stay changed when an older
+  release of the operator is installed again; and the permissions of the ServiceAccounts of Cilium change, where
+  they do.
+- A release that moves the minor version of Cilium, besides: users who created CiliumNetworkPolicies validate them
+  before they upgrade the operator, because the operator does not run the pre-flight check of Cilium (a known
+  limitation of the [specification of control planes](../controlplane/spec.md#known-limitations)), and do what the
+  upgrade notes of that version of Cilium ask of objects that users may have created.
+
 ## API changes
 
 None. No kind, field, default, or validation changes.
@@ -265,10 +281,18 @@ These are true of an upgrade, are not requirements, and nobody should rely on th
   times (CP-054).
 - The times of UPG-026 and UPG-033 were measured for a cluster of three members, two replicas, and two nodes. A
   cluster with more than ten nodes takes longer in proportion, because the add-ons are replaced one node at a time.
+  The 15 minutes of UPG-033 for ten nodes are inferred, not measured: in the experiment of #728 the Cilium agents of
+  two nodes were ready 105 and 117 seconds after the operator wrote when the nodes pulled the new image, which makes
+  9 to 11 minutes for ten nodes, and longer with a slower registry.
+- A release that changes the version of Cilium pulls the new image on each node while that node has no agent, and
+  does not validate the CiliumNetworkPolicies of a user first: the operator does not run the pre-flight check of
+  Cilium. The [specification of control planes](../controlplane/spec.md#known-limitations) says what that means.
 - The requirements hold for a management cluster that works. An upgrade of the operator at the same time as an
   upgrade of the management cluster or of KubeVirt is not covered.
 
 ## Open questions
 
 None. The owner answered the four questions of the draft on 2026-12-29, and the [plan](plan.md#decisions) records
-the answers with the options that were not taken, and the decisions that were taken while drafting.
+the answers with the options that were not taken, and the decisions that were taken while drafting. UPG-026 and
+UPG-033, the paragraph about a release that replaces the Cilium agents, and two known limitations were revised on
+2026-12-30 for [#728](https://github.com/kkohtaka/kubernetesimal/issues/728) (decisions 21 to 24 of the plan).

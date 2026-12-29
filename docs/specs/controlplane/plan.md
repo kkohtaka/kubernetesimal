@@ -718,6 +718,7 @@ they would have cost, the cost that a user notices first.
     is told under Known limitations. Not taken: a requirement that the operator refuses to write a Cilium two minors
     ahead of the one in the workload cluster, which needs the operator to read the version of a running Cilium, and
     leaves a cluster without the add-ons of the new release until the user does what M6 has not specified yet.
+    Decision 161 adds what the experiment of issue #728 found for the release that moves the minor version.
 98. **Objects that a new release no longer writes are deleted from a list that the make target keeps** (CP-208). When
     the target renders a new version, it compares the new rendering with the file it replaces and adds each object that
     is gone, by kind, namespace, and name, to a list of retired add-on objects in the repository, which only grows. The
@@ -820,12 +821,14 @@ Each of these is a choice that the owner may overrule.
      is the known limitation that it had. The cost of the choice: one node that is not ready stops the replacement on
      all the others, which is a known limitation now. Not taken: two nodes at a time for Cilium only, which is
      faster, survives one broken node, and contradicts UPG-032.
-109. **The time is ten minutes for up to ten nodes** (CP-194), the numbers of UPG-033, counted from the write of the
+109. **The time is 15 minutes for up to ten nodes** (CP-194), the numbers of UPG-033, counted from the write of the
      operator. UPG-033 counts from the beginning of an upgrade, so for exactly ten nodes it is the stricter of the
-     two, by the time that the new operator takes to start; the tests have two nodes. A minute for each node is
-     generous for kube-proxy and the agents of the tunnel, whose images are already on the node when only the
-     configuration changes, and was not measured for the Cilium agents. The bound holds for a workload cluster whose
-     nodes and add-ons were ready when the operator wrote, because otherwise CP-196 stops the replacement.
+     two, by the time that the new operator takes to start; the tests have two nodes. The draft of this revision said
+     ten minutes, a minute for each node, without a measurement. The owner made it 15 for issue #728, after the
+     Cilium agents were measured (decision 158). A minute for each node is still generous for kube-proxy and the
+     agents of the tunnel, whose images are already on the node when only the configuration changes; they were not
+     measured. The bound holds for a workload cluster whose nodes and add-ons were ready when the operator wrote,
+     because otherwise CP-196 stops the replacement.
 110. **The annotation of a restart is kept without code** (CP-197). The operator writes the add-on objects with
      server-side apply and owns only the fields that it writes; `kubectl.kubernetes.io/restartedAt` belongs to the
      field manager of `kubectl`, and the checksum of decision 105 is another key. Issue #690 measured that the
@@ -1183,6 +1186,100 @@ Each of these is a choice that the owner may overrule.
      under restore, the check after a restore, and a backup that runs. Each is a moment at which one more change
      of every object, or of the configuration, would be on top of another. A rotation that is held back is not
      skipped: it begins when nothing holds it back, and an event tells after a day (CP-249).
+
+### Decided by the owner for the revision of issue #728
+
+The experiment of issue #728 moved the Cilium that the operator installed from 1.19.12 to 1.20.6 four times and back
+three times, on two nodes, by replacing the operator with a build that has the other rendering. Its result is a
+comment of that issue, and it marks what the documentation of Cilium says, what was seen, and what is inferred. The
+owner decided three things on it on 2026-12-30. The numbers of the three decisions below are from that comment.
+
+157. **The operator does not run the pre-flight check of Cilium** (option (a) of point 3 of the result). The
+     [upgrade guide of Cilium](https://docs.cilium.io/en/v1.20/operations/upgrade/#running-pre-flight-check-required) titles the
+     check "Required": a DaemonSet that pulls the new image on every node, "to reduce the downtime of the agent and
+     to prevent ErrImagePull errors during upgrade", and a Deployment that validates the CiliumNetworkPolicies that
+     exist ([CNP Validation](https://docs.cilium.io/en/v1.20/operations/upgrade/#cnp-validation)). The operator writes all add-on
+     objects in one pass (CP-190), has no step before that pass, and waits for nothing. Seen: no failure of the
+     experiment came from the longer time without an agent, and a check that was run by hand validated nothing,
+     because the cluster had no CiliumNetworkPolicy. The specification says under Known limitations that the check is
+     not run, and the notes of a release that moves the minor version of Cilium tell users who created
+     CiliumNetworkPolicies to validate them before they upgrade the operator. Not taken:
+     - **(b) The operator pulls the image first:** a DaemonSet with the new image, a wait until it is ready on every
+       node, then the write. A new step with a wait in the reconciler.
+     - **(c) The whole pre-flight check by the operator,** validation included: more objects and permissions in the
+       workload cluster, and a rule for what the operator does when the validation fails.
+158. **The bound of CP-194 and UPG-033 is 15 minutes for up to ten nodes, instead of ten** (point 2 of the result).
+     The operator does not pull the image before the rollout. Seen, on two nodes of 1 vCPU: a node was without a
+     ready agent for 50 to 65 seconds when it pulled the new image (the pull took 37 to 40 seconds, for 257 MB as
+     the node reports it), and for 15 to 28 seconds when the image was there; from the write of the operator until
+     both agents were ready it took 105 and 117 seconds with a pull, and 35 to 57 seconds without. Inferred for ten
+     nodes, one node at a time (CP-195), not measured: 9 to 11 minutes with a pull, 3 to 5 minutes without, and
+     longer with a slower registry. Ten minutes do not hold for certain; 15 leave about four minutes over what is
+     inferred. Not taken: pulling the image first (option (b) of decision 157); an exception to the bound for a
+     release that changes the image of Cilium; a precondition that the nodes pull the image within a given time.
+159. **CP-206 gets an exception** (point 1 of the result): on a node whose agent is being replaced, a NetworkPolicy
+     that is created or changed meanwhile is enforced only some time after the new agent is ready. NetworkPolicies
+     that exist stay enforced. The notes of a release that replaces the agents say it too. Seen: a NetworkPolicy
+     that was created a few seconds after the agent of a node was stopped was enforced on that node after 29, 37,
+     and 45 seconds, which was 17, 22, and 28 seconds after its new agent was ready, and on the node with a running
+     agent after 2 seconds each time; the third time the agent was deleted by hand, without a change of version. All
+     three had the image on the node. Inferred, not measured: with a pull of the image before it, it takes longer
+     than the minute that CP-206 gave it. A Pod that a NetworkPolicy which existed kept out tried 1,347 times during
+     the seven rollouts, from the same node and from the other, and never got through. The guide documents both
+     under [Upgrade Impact](https://docs.cilium.io/en/v1.20/operations/upgrade/#upgrade-impact): "Existing policy will remain effective
+     but implementation of new policy rules will be postponed to after the upgrade has been completed on a particular
+     node". Not taken: leaving CP-206 as it was and naming this as a known limitation only.
+
+### Decided while drafting the revision of issue #728
+
+Each of these is a choice that the owner may overrule. None of them is part of the three decisions above.
+
+160. **The exception of CP-206 has an end: one minute after the new agent is ready.** The owner decided "some time
+     after the new agent is ready", which no test can fail. The requirement keeps the minute and counts it from the
+     readiness of the new Pod of the DaemonSet `cilium` for a NetworkPolicy that falls under the exception. Seen: 17
+     to 28 seconds, in three tries. The exception is for the node whose agent is being replaced by the DaemonSet, as
+     the owner said it; an agent that restarts for another reason has the image on its node, and the 45 seconds of
+     the third try are within the minute as it was. The experiment created NetworkPolicies during a rollout and
+     changed none; the requirement says "created or changed", as the owner did and as the guide says of "new policy
+     rules". Not taken: no bound at all, which leaves a NetworkPolicy that is never enforced on that node within the
+     requirement.
+161. **Two more rules for the release that moves the minor version of Cilium,** next to decision 97, and like it
+     rules of the Background and not requirements, because they are about what a release does and no test of a
+     running operator can claim them (points 4 and 5 of the result):
+     - **The release before it pins the latest patch release of the minor version that is left.** The guide
+       recommends to ["upgrade to the latest patch release for a Cilium release series
+       first"](https://docs.cilium.io/en/v1.20/operations/upgrade/#step-1-upgrade-to-latest-patch-version). The operator
+       writes one version for each release and cannot make that step itself within one release, so it holds only
+       when the release before already has that patch. With the rule of the specification of upgrades that a
+       supported upgrade to the next minor release starts from the latest patch release of the operator, a user
+       then comes from that patch of Cilium. When Cilium publishes a later patch of the old minor version after
+       that release of the operator, a patch release of the operator pins it first.
+     - **The [upgrade notes of the version](https://docs.cilium.io/en/v1.20/operations/upgrade/#current-release-upgrade-notes) are
+       read also for what concerns objects that users may have created,** not only for the values that the operator
+       sets. Of the six actions that the notes of 1.20 require, none touches a feature that the values of the
+       operator switch on, and two concern objects of users: CiliumNetworkPolicies with `kafka`, `l7`, or `l7proto`
+       rules, and egress rules that combine `toServices` with `toPorts`. What the notes ask of such a user goes into
+       the notes of the release of the operator.
+     - **What the notes of that release and the record of UPG-050 name** is in the
+       [specification of upgrades](../upgrade/spec.md#what-a-release-records) and decision 24 of
+       [its plan](../upgrade/plan.md#decisions): that the agents and the Cilium operator are replaced, that Cilium
+       changes its CustomResourceDefinitions and they stay changed, that the permissions of the ServiceAccounts of
+       Cilium change, the late enforcement of decision 159, and the validation of decision 157.
+
+     Nothing is added for the order of the agents and the Cilium operator (the guide gives none, and the one write
+     of the operator worked in both directions), for `upgradeCompatibility` (decision 94; both charts render the
+     same bytes with `"1.19"` and with `"1.20"`), or for objects that are left (the two renderings have the same 16
+     objects, so CP-208 had nothing to delete and was not exercised).
+162. **The new parts of CP-206 get no test with this revision.** A test of them has to replace the agents while
+     clients run, which no test does: the end-to-end test of issue #690 changes the configuration of kube-proxy, and
+     the data of `cilium-config` cannot be changed through a `ControlPlane` object. The experiment of issue #728 is
+     the evidence until `TestOperatorUpgrade` (issue #731) runs with a release that changes Cilium. The table of
+     [the tests](#how-each-requirement-is-tested) and the Differences from the current behavior of the specification
+     say so. Not taken: a seam that changes `cilium-config` in an end-to-end test, which is a decision for the owner
+     if the part is to be shown before such a release.
+163. **Nothing was run for this revision.** It relies on the experiment of issue #728 and on the upgrade guide of
+     Cilium 1.20, which was read again for the quotations above on 2026-12-29. What that experiment did not try
+     stays unknown and is listed [below](#not-verified-by-the-revision-of-issue-728).
 
 ## Design
 
@@ -2028,11 +2125,11 @@ a `ControlPlane` object with two replicas and the version `v1.37.0`. Where both 
 | CP-203 | envtest, and the unit test of the rendering | envtest with `Cilium`: the 16 objects of CP-203 exist in the API server of envtest within the bound of CP-190, with the images, the keys of `cilium-config`, the replicas, the network of the node, and the tolerations that the requirement names, and the RBAC rules of the table of permissions; a deleted object and a changed field come back, as for CP-190; the add-on objects of kube-proxy, CoreDNS, and the agents are those of a control plane with `None`. The unit test checks the embedded file against the same lists. That the objects work is CP-205. |
 | CP-204 | envtest | With `None`, the add-on objects are exactly those of CP-160, CP-161, CP-172, and CP-173, and none of the 16 objects of CP-203 exists, also after the operator restarts and the bound of CP-190 has passed. A `cilium-config` that the test creates itself, without the field manager, is left as it is. Only envtest, by decision 87. |
 | CP-205 | end-to-end of node pools | With two nodes and Cilium: both nodes become `Ready` without the test installing a plugin; two agnhost Pods on different nodes have addresses inside the ranges of their nodes; each reaches the other at its address; a Pod reaches an HTTP server Pod of the management cluster, which reports the address of the node as the client. Then CP-162 as its row says. |
-| CP-206 | end-to-end of node pools | With two nodes and Cilium: a NetworkPolicy that selects a server Pod and allows ingress only from Pods with a label; a client without the label on each node is refused or times out within a few seconds, and a client with the label on each node is answered; the policy is created and changed while the clients run, and the bound of one minute is measured. |
+| CP-206 | end-to-end of node pools | With two nodes and Cilium: a NetworkPolicy that selects a server Pod and allows ingress only from Pods with a label; a client without the label on each node is refused or times out within a few seconds, and a client with the label on each node is answered; the policy is created and changed while the clients run, and the bound of one minute is measured. No agent is replaced during the test, so the exception and that a NetworkPolicy which exists stays enforced while an agent is replaced are not shown by it: the experiment of issue #728 saw both, and `TestOperatorUpgrade` (issue #731) can show them when a release changes Cilium (decision 162). |
 | CP-207 | envtest | Replaces the embedded rendering with one in which a key of `cilium-config` differs, as the make target would render it, and restarts the manager: within the bound of CP-190 the ConfigMap has the new key, and the Pod templates of the DaemonSet `cilium` and the Deployment `cilium-operator` have a new checksum, so their `metadata.generation` grows. Then a field of `cilium-config` changed by the test is put back, and neither Pod template nor `metadata.generation` changes. That the Pods are replaced is what a DaemonSet and a Deployment do with a new Pod template, and is not tested with nodes. |
 | CP-208 | envtest | Writes an object with the operator's field manager, and another one of a listed name without it, replaces the list of retired objects with both, and restarts the manager: the first is gone within the bound, the second stays. With `None`, a listed object of Cilium with the field manager stays. While the fake `ManagementAddresses` puts an address in a range, and while `Available` is `False`, nothing is deleted. For the revision of issue #727: a listed Secret with the field manager stays, and a listed object for joining with the field manager, such as a ClusterRoleBinding, is gone. |
 | CP-193 | envtest, and end-to-end of node pools | envtest, for each of kube-proxy, CoreDNS, and the agents: replaces what the operator writes into the ConfigMap, restarts the manager, and within the bound of CP-190 the ConfigMap has the new data, the Pod template has another checksum, and `metadata.generation` of the DaemonSet or the Deployment grew by one; the two other add-ons keep their generation. Then the test changes a key of the ConfigMap itself: the data come back, and neither the Pod template nor `metadata.generation` changes. A unit test shows that the ConfigMap comes before the object that reads it. End-to-end: after the operator starts again over the state of [the seam](#seams-for-tests-of-the-revision-of-issue-727), both Pods of kube-proxy are replaced and their `/configz` reports the value that the operator writes. |
-| CP-194 | end-to-end of node pools | In the same test: within ten minutes after the operator writes, each of the two nodes has one Pod of `kube-proxy`, created from the new Pod template (`controller-revision-hash`), ready, and reporting the new value, and no other Pod of the DaemonSet is left; nobody restarts anything. The operator is restarted once while the Pods are replaced, and the replacement completes. Shown for kube-proxy with two nodes only; ten nodes, CoreDNS, the agents, and Cilium are not run (see [Not verified](#not-verified-by-the-revision-of-issue-727)). `TestOperatorUpgrade` (UPG-033) shows them when a release changes them. |
+| CP-194 | end-to-end of node pools | In the same test: within 15 minutes after the operator writes, each of the two nodes has one Pod of `kube-proxy`, created from the new Pod template (`controller-revision-hash`), ready, and reporting the new value, and no other Pod of the DaemonSet is left; nobody restarts anything. The operator is restarted once while the Pods are replaced, and the replacement completes. Shown for kube-proxy with two nodes only; ten nodes, CoreDNS, the agents, and Cilium are not run (see [Not verified](#not-verified-by-the-revision-of-issue-727)). `TestOperatorUpgrade` (UPG-033) shows them when a release changes them. |
 | CP-195 | envtest, and end-to-end of node pools | envtest reads the fields: `maxUnavailable: 1` and `maxSurge: 0` of the three DaemonSets (with `Cilium`, of `cilium` too, also in the unit test of the rendering) and `maxUnavailable: 1` of `coredns`, and that a change of one of them by the test is put back. End-to-end: a watch on the Pods of `kube-proxy` during the replacement of CP-194 never sees both nodes without a ready Pod, and sees the new Pod of a node only after the old one is gone. |
 | CP-196 | envtest for the fields, as CP-195 | That a Pod which does not become ready stops the replacement is what a DaemonSet of Kubernetes does with `maxUnavailable: 1`. No test breaks an add-on on a node to show it: it would need an image or a configuration that fails on one node only. The review of the pull request of #690 checks the fields. If the owner wants it shown, an end-to-end test can stop the kubelet of one node during the replacement, which costs a node of the shard. |
 | CP-197 | envtest, and end-to-end of node pools | envtest: `metadata.generation` of every DaemonSet and Deployment of the add-ons is the same after ten passes and after a restart of the manager; a test sets `kubectl.kubernetes.io/restartedAt` in each Pod template under another field manager, and it is still there, with the same value, after a pass, after a restart of the manager, and after a change of the configuration as in CP-193, which changes the generation once and not twice. End-to-end: the test of CP-194 sets the annotation on `kube-proxy` before it stops the operator, and finds it afterwards. |
@@ -2367,7 +2464,8 @@ with `None` and flannel in between. #677 starts after step 3, which gives the `C
   it, and stops and reports if more differs.
 - **How long the replacement takes on a node,** for each add-on, and so whether ten minutes hold for ten nodes
   (decision 109). Nothing was measured. Issue #690 measured that a restart by hand of kube-proxy on two nodes works,
-  not its time.
+  not its time. The experiment of issue #728 has since measured it for the Cilium agents on two nodes, and the bound
+  became 15 minutes (decision 158).
 - **What a node is like while its add-on is replaced:** connections through kube-proxy while it restarts, calls
   through the tunnel while the agent of a node restarts, and Pods that start while the Cilium agent of their node
   restarts. The known limitations say what is expected.
@@ -2379,6 +2477,25 @@ with `None` and flannel in between. #677 starts after step 3, which gives the `C
   (UPG-042). If it does not fit, the test of CP-193 and CP-194 becomes a test of its own in the same shard.
 - **The stored objects of the release that closes M5.** Whether that release writes the add-ons as this plan assumes
   is shown by issue #729, which also records the one replacement of decision 111.
+
+## Not verified by the revision of issue #728
+
+What the experiment of issue #728 did not try, as far as this revision relies on it:
+
+- **Ten nodes.** The 15 minutes of CP-194 for ten nodes are inferred from two nodes of 1 vCPU and one registry.
+- **A NetworkPolicy that is created or changed while the node pulls the image,** and one that is changed, not
+  created, while an agent is replaced. The three measurements of decision 159 had the image on the node.
+- **A rollout that fails:** an image that cannot be pulled, or a new agent that does not become ready (CP-196).
+- **A cluster with CiliumNetworkPolicies.** The validation of the pre-flight check had nothing to check, and the two
+  actions of the notes of 1.20 that concern such objects were not tried.
+- **A Pod that is created, or a node that joins, while the agent of its node is being replaced.**
+- **A change of `cilium-config` alone** (CP-207), a patch release of Cilium, 1.20 to 1.21, and a skipped minor
+  version.
+- **A release in which an object of Cilium is retired,** so that CP-208 deletes it in a real cluster.
+- **A release of the operator that also replaces kube-proxy, CoreDNS, and the agents of the tunnel,** as the first
+  one with CP-193 does. The two builds of the experiment differed in the rendering of Cilium only, and were not
+  releases.
+- **UDP, long transfers, and throughput.** Only HTTP over TCP was probed.
 
 ## Order of work for issue #690
 
