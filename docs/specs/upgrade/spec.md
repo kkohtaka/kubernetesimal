@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 ---
 
 # Upgrading the operator
@@ -34,8 +34,8 @@ A **supported upgrade** of the operator, and the clusters that exist when it hap
   [specification of control planes](../controlplane/spec.md) gets that requirement with
   [#727](https://github.com/kkohtaka/kubernetesimal/issues/727). This specification says only what an upgrade as a
   whole may and may not do to the add-ons.
-- **An upgrade that skips a minor release, and going back to an older release.** Neither is supported, and this
-  specification requires nothing of them. See "Open questions".
+- **An upgrade that skips a minor release, and going back to an older release.** Neither is supported, the operator
+  does not detect them, and this specification requires nothing of them.
 - **An upgrade from a release older than the first supported one,** such as `v0.1.0`. The requirements of the etcd
   specification for single past changes (ETCD-068, ETCD-069, ETCD-123, ETCD-160, ETCD-181) stay as they are.
 - **The promotion of the API to `v1beta1`** and the conversion of stored objects. That is M6e.
@@ -265,28 +265,5 @@ These are true of an upgrade, are not requirements, and nobody should rely on th
 
 ## Open questions
 
-The owner is asked the four questions below. Until they are answered, the requirements are written for the first
-option of each, which is the one that this draft recommends.
-
-1. **For which number of replicas is UPG-022 promised?** `spec.replicas` of a control plane is one by default.
-   - (a) For one replica and for more, as UPG-022 says now. A Deployment adds a Pod before it removes one, so the
-     same mechanism serves both. The experiment measured two replicas only; one replica is shown for the first time by
-     the test of [#730](https://github.com/kkohtaka/kubernetesimal/issues/730).
-   - (b) For two replicas and more. With one replica, requests may fail for up to 30 seconds, and a user who does not
-     want that sets two.
-2. **Does the operator detect an upgrade that skips a minor release, or a move back?**
-   - (a) No. The documentation and the release notes say that upgrades go one minor release at a time, as the Known
-     limitations say now.
-   - (b) The operator records the release that last acted in the management cluster, and when it finds that a minor
-     release was skipped or that it is older, it changes nothing, does not become ready, and says why in its log and
-     in an event. This needs requirements here, one more permission, and a rule for builds that are not releases.
-3. **Which patch releases does a supported upgrade start from?**
-   - (a) From the latest patch release of a minor release to any release of the next, and to a later patch release of
-     the same minor release, as the Terms say now. A user on an older patch release first moves to the latest one.
-     Every pull request tests one pair: the latest release and the build under test.
-   - (b) From any patch release of a minor release to any release of the next. This promises pairs that no test runs.
-4. **What is promised for an upgrade during a change of a cluster?**
-   - (a) That no machine is created again holds in every state (UPG-010, UPG-045). That the cluster keeps answering
-     and has settled within ten minutes (UPG-022, UPG-026) is promised for a cluster that was settled when the upgrade
-     began, and the user documentation says to wait for that before upgrading.
-   - (b) Everything is promised in every state. This needs an end-to-end test for each kind of change in progress.
+None. The owner answered the four questions of the draft on 2026-12-29, and the [plan](plan.md#decisions) records
+the answers with the options that were not taken, and the decisions that were taken while drafting.

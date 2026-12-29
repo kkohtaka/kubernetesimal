@@ -25,18 +25,23 @@ Recorded in [ADR 0019](../../adr/0019-in-place-upgrades-of-the-operator.md), fro
    roll (UPG-020 to UPG-026). The add-ons may be replaced one node at a time, also when only their configuration
    changed (UPG-031 to UPG-033).
 
-### Asked of the owner, and assumed until the answer
+The owner answered four questions of the draft on 2026-12-29. Each answer is the option that the draft recommended.
 
-The four Open questions of the specification. The draft is written for the first option of each.
-
-3. **UPG-022 is promised for one replica and for more.** If the owner limits it to two and more, UPG-022 says so, and
-   a Known limitation gives the 30 seconds for one replica.
-4. **Nothing detects a skipped release.** If the owner wants it detected, the specification gets requirements for
-   it, a permission, and a rule for builds that are not releases.
-5. **A supported upgrade starts from the latest patch release of a minor release.** If the owner wants any patch
-   release, the Terms change, and nothing else.
-6. **During a change of a cluster, only "no machine is created again" is promised** (UPG-045). If the owner wants
-   everything in every state, UPG-022 and UPG-026 lose "settled", and #731 grows by a test for each kind of change.
+3. **UPG-022 is promised for one replica and for more.** `spec.replicas` of a control plane is one by default, and a
+   Deployment adds a Pod before it removes one, so the same mechanism serves both. Connections that are open are cut
+   and the clients connect again. Not taken: a promise for two replicas and more only, with up to 30 seconds of failed
+   requests for one replica. One replica was not measured by #718: the test of #730 has to show it.
+4. **Nothing detects a skipped release or a move back to an older release.** The documentation and the release notes
+   say that upgrades go one minor release at a time. Not taken: an operator that records the release that last acted
+   and refuses to act after a skipped or an older release, which would need requirements, a permission, and a rule for
+   builds that are not releases.
+5. **A supported upgrade starts from the latest patch release of a minor release** and goes to any release of the
+   next minor release, or to a later patch release of the same minor release. A user on an older patch release moves
+   to the latest one first. Not taken: from any patch release, which promises pairs that no test runs.
+6. **During a change of a cluster, "no machine is created again" is promised, and nothing more** (UPG-010, UPG-045).
+   That the API server keeps answering and that the cluster has settled within ten minutes (UPG-022, UPG-026) is
+   promised for a cluster that was settled when the upgrade began, and the user documentation says to wait for that.
+   Not taken: everything in every state, which needs an end-to-end test for each kind of change in progress.
 
 ### Decided by the coordinator of the work on 2026-12-29
 
@@ -233,9 +238,8 @@ request and the owner check it, and #732 puts it into `docs/releasing.md`.
 
 Each step is a pull request of its own and leaves the tests passing.
 
-1. ADR 0019 is merged ([#725](https://github.com/kkohtaka/kubernetesimal/issues/725)). This specification stays a
-   draft until then.
-2. The owner answers the Open questions, and this specification is merged as `approved`.
+1. ADR 0019 is merged ([#725](https://github.com/kkohtaka/kubernetesimal/issues/725)). Done.
+2. This specification is merged as `approved`.
 3. #727 revises the specification of control planes for the add-ons, after #675.
 4. #730: the Pod template of the API server, with the tests "Roll" first (UPG-021 to UPG-024). It needs no release.
 5. #729, after the release that closes M5: the stored objects, the record, and the tests of the table above. If a
@@ -271,4 +275,3 @@ Each step is a pull request of its own and leaves the tests passing.
 | The shutdown delay makes every roll of the API server slower, also a scale-down | The value is as small as the test of UPG-022 allows |
 | The test of UPG-022 is flaky on a hosted runner | The probe waits five seconds for an answer, so only a refused or reset connection fails it; #730 reports the failure rate over repeated runs before the test gates pull requests |
 | The stored objects go stale | They are produced by a script from the release, and the release process moves them (#732) |
-| The owner answers an Open question differently | Decisions 3 to 6 say what changes for each |
