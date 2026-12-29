@@ -770,6 +770,9 @@ type FakeWriteFailures struct {
 	// failingStatus and statusAttempts are as failing and attempts, for writes of the status.
 	failingStatus  map[string]bool
 	statusAttempts map[string]int
+	// failingDeletes and deleteAttempts are as failing and attempts, for deletes.
+	failingDeletes map[string]bool
+	deleteAttempts map[string]int
 	// beforeDelete is told about every object that the operator deletes, before the object is deleted.
 	beforeDelete func(client.Object)
 	// afterCreate is told about every object that the operator creates, once it is created.
@@ -825,6 +828,8 @@ func newFakeWriteFailures() *FakeWriteFailures {
 		attempts:       map[string]int{},
 		failingNames:   map[string]func(string) bool{},
 		failingStatus:  map[string]bool{},
+		failingDeletes: map[string]bool{},
+		deleteAttempts: map[string]int{},
 		statusAttempts: map[string]int{},
 	}
 }
@@ -872,6 +877,33 @@ func (w *FakeWriteFailures) StatusAttempts(namespace, kind string) int {
 	return w.statusAttempts[writeKey(namespace, kind)]
 }
 
+// FailDelete makes every delete of objects of a kind in a namespace fail, until Reset is called. The kind is the
+// name of the Go type, such as "NodePool". Other writes are not affected.
+func (w *FakeWriteFailures) FailDelete(namespace, kind string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failingDeletes[writeKey(namespace, kind)] = true
+}
+
+// DeleteAttempts returns how many deletes of a kind in a namespace have failed.
+func (w *FakeWriteFailures) DeleteAttempts(namespace, kind string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.deleteAttempts[writeKey(namespace, kind)]
+}
+
+// checkDelete fails a delete as FailDelete says.
+func (w *FakeWriteFailures) checkDelete(obj client.Object) error {
+	key := writeKey(obj.GetNamespace(), kindOf(obj))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.failingDeletes[key] {
+		return nil
+	}
+	w.deleteAttempts[key]++
+	return apierrors.NewInternalError(fmt.Errorf("the test makes deletes of the %s %s fail", kindOf(obj), obj.GetName()))
+}
+
 // Reset lets every write through again, and stops telling anyone about deletions.
 func (w *FakeWriteFailures) Reset() {
 	w.mu.Lock()
@@ -879,6 +911,7 @@ func (w *FakeWriteFailures) Reset() {
 	w.failing = map[string]bool{}
 	w.failingNames = map[string]func(string) bool{}
 	w.failingStatus = map[string]bool{}
+	w.failingDeletes = map[string]bool{}
 	w.beforeDelete = nil
 	w.afterCreate = nil
 	for _, hold := range w.holds {
@@ -1076,6 +1109,9 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			w.mu.Unlock()
 			if beforeDelete != nil {
 				beforeDelete(obj)
+			}
+			if err := w.checkDelete(obj); err != nil {
+				return err
 			}
 			return c.Delete(ctx, obj, opts...)
 		},
