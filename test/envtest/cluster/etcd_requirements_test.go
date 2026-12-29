@@ -42,6 +42,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -142,6 +143,14 @@ func withoutObservedGenerations(status *kubernetesimalv1alpha1.EtcdStatus) *kube
 	for i := range status.Conditions {
 		status.Conditions[i].ObservedGeneration = 0
 	}
+	return status
+}
+
+// withoutVersionUpToDate returns a status without the condition VersionUpToDate, which follows ETCD-206 also while
+// the operator cannot update an object of the cluster (ETCD-080).
+func withoutVersionUpToDate(status *kubernetesimalv1alpha1.EtcdStatus) *kubernetesimalv1alpha1.EtcdStatus {
+	status = status.DeepCopy()
+	meta.RemoveStatusCondition(&status.Conditions, kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate)
 	return status
 }
 
@@ -851,12 +860,22 @@ var _ = Describe("An etcd cluster", func() {
 				harness.Interval,
 			).Should(BeNumerically(">=", 4))
 			// The prober checks the cluster again for the new generation, and its conditions say so in their
-			// observedGeneration, as ETCD-112 requires. Every value of the status stays as it was.
-			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).
-				Should(HaveField("Conditions", HaveEach(HaveField("ObservedGeneration", current.Generation))))
+			// observedGeneration, as ETCD-112 requires. The condition VersionUpToDate shows the change of
+			// spec.version, as ETCD-206 requires: the member runs another version than 3.5.6. Every other value of
+			// the status stays as it was.
+			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
+				HaveField("Conditions", HaveEach(HaveField("ObservedGeneration", current.Generation))),
+				HaveField("Conditions", ContainElement(SatisfyAll(
+					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate),
+					HaveField("Status", metav1.ConditionFalse),
+					HaveField("Reason", kubernetesimalv1alpha1.EtcdReasonMembersOfAnotherVersion),
+					HaveField("Message", ContainSubstring("3.5.6")),
+				))),
+			))
 			after, err := harness.EtcdStatus(ctx, e)()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(withoutObservedGenerations(after)).To(Equal(withoutObservedGenerations(before)))
+			Expect(withoutVersionUpToDate(withoutObservedGenerations(after))).
+				To(Equal(withoutVersionUpToDate(withoutObservedGenerations(before))))
 
 			By("applying the version once it can, without another change to the Etcd object")
 			harness.Writes.Reset()
