@@ -127,7 +127,8 @@ func normalized(value any) any {
 // subsetOf returns "" when every field of want is in got with the same value, and otherwise the path of the first
 // field that differs. A list has to have as many elements as want has, each a subset of the element of want. A field
 // that want does not give, or gives as null, such as the spec of the Namespace or an empty map of annotations of the
-// rendering, may have any value in got: the API server fills some in, such as the finalizers of a Namespace.
+// rendering, may have any value in got: the API server fills some in, such as the finalizers of a Namespace. A field
+// that want gives with the zero value of its type may be left out of got.
 func subsetOf(want, got any, path string) string {
 	if want == nil {
 		return ""
@@ -156,6 +157,11 @@ func subsetOf(want, got any, path string) string {
 		}
 		return ""
 	default:
+		// The API server leaves out a field with the zero value of its type, such as an initialDelaySeconds of 0,
+		// which is what the field means when it is left out.
+		if got == nil && (want == false || want == "" || want == float64(0)) {
+			return ""
+		}
 		if fmt.Sprint(want) != fmt.Sprint(got) {
 			return fmt.Sprintf("%s: want %v, got %v", path, want, got)
 		}
@@ -455,6 +461,23 @@ func ciliumNodeCRD() *apiextensionsv1.CustomResourceDefinition {
 
 func ptrTo[T any](v T) *T { return &v }
 
+// expectOnEveryLinuxNode checks that a Pod template runs on every node, as CP-160 means it: it tolerates every taint.
+// Unlike kube-proxy, the agents of the rendering select the nodes that run Linux, which every node of a node pool
+// does, and keep to one Pod a node with an anti-affinity to each other, which keeps no node out.
+func expectOnEveryLinuxNode(template *corev1.PodTemplateSpec) {
+	ExpectWithOffset(1, template.Spec.Tolerations).To(ContainElement(corev1.Toleration{
+		Operator: corev1.TolerationOpExists,
+	}), "a toleration of every taint")
+	for key, value := range template.Spec.NodeSelector {
+		ExpectWithOffset(1, key+"="+value).To(Equal(corev1.LabelOSStable+"=linux"), "a selector of nodes")
+	}
+	if affinity := template.Spec.Affinity; affinity != nil {
+		ExpectWithOffset(1, affinity.NodeAffinity).To(BeNil())
+		ExpectWithOffset(1, affinity.PodAffinity).To(BeNil())
+	}
+	ExpectWithOffset(1, template.Spec.NodeName).To(BeEmpty())
+}
+
 // crdScheme returns a scheme with the kind CustomResourceDefinition.
 func crdScheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
@@ -504,7 +527,7 @@ var _ = Describe("The network plugin of a control plane", func() {
 			Expect(getWorkload(ctx, ds)).To(Succeed())
 			Expect(ds.Spec.Template.Spec.HostNetwork).To(BeTrue())
 			Expect(ds.Spec.Template.Spec.ServiceAccountName).To(Equal("cilium"))
-			expectEveryTaintTolerated(&ds.Spec.Template)
+			expectOnEveryLinuxNode(&ds.Spec.Template)
 			deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
 				Namespace: "kube-system", Name: "cilium-operator",
 			}}
