@@ -1,0 +1,274 @@
+# Plan for the specification of upgrades of the operator
+
+This plan belongs to the [specification of upgrades](spec.md). It is step A2 of the breakdown of M6
+([#716](https://github.com/kkohtaka/kubernetesimal/issues/716)), part of M6a, and its issue is
+[#726](https://github.com/kkohtaka/kubernetesimal/issues/726).
+
+The specification changes no code by itself. Its requirements are met by four later steps: the fixes of
+[#730](https://github.com/kkohtaka/kubernetesimal/issues/730), the test with the stored objects of the previous
+release ([#729](https://github.com/kkohtaka/kubernetesimal/issues/729)), the replacement of the add-ons
+([#727](https://github.com/kkohtaka/kubernetesimal/issues/727),
+[#690](https://github.com/kkohtaka/kubernetesimal/issues/690)), and the end-to-end test
+([#731](https://github.com/kkohtaka/kubernetesimal/issues/731)).
+
+## Decisions
+
+### Decided by the owner
+
+Recorded in [ADR 0019](../../adr/0019-in-place-upgrades-of-the-operator.md), from the breakdown of M6.
+
+1. **D2.** Upgrades of the operator are guaranteed from the release that closes M5
+   ([#662](https://github.com/kkohtaka/kubernetesimal/issues/662)) to the next minor release only, one at a time. No
+   release is skipped, and no end-to-end test starts from `v0.1.0`. The Terms of the specification turn this into
+   "supported upgrade".
+2. **D3.** An upgrade never creates a virtual machine again (UPG-010 to UPG-016). The Pods of the control plane may
+   roll (UPG-020 to UPG-026). The add-ons may be replaced one node at a time, also when only their configuration
+   changed (UPG-031 to UPG-033).
+
+### Asked of the owner, and assumed until the answer
+
+The four Open questions of the specification. The draft is written for the first option of each.
+
+3. **UPG-022 is promised for one replica and for more.** If the owner limits it to two and more, UPG-022 says so, and
+   a Known limitation gives the 30 seconds for one replica.
+4. **Nothing detects a skipped release.** If the owner wants it detected, the specification gets requirements for
+   it, a permission, and a rule for builds that are not releases.
+5. **A supported upgrade starts from the latest patch release of a minor release.** If the owner wants any patch
+   release, the Terms change, and nothing else.
+6. **During a change of a cluster, only "no machine is created again" is promised** (UPG-045). If the owner wants
+   everything in every state, UPG-022 and UPG-026 lose "settled", and #731 grows by a test for each kind of change.
+
+### Decided by the coordinator of the work on 2026-12-29
+
+7. **Certificates that an upgrade makes due are replaced on all members at once, as today (finding 6 of #730).** The
+   etcd specification already requires that a replacement restarts no etcd (ETCD-194) and fails no request
+   (ETCD-195), and it replaces the certificates of a member within one minute after they are due (ETCD-193), which
+   has no order between members. In run 2 of #718 the three members got new certificates within two seconds, and no
+   request failed. Replacing them one member at a time would limit the damage of a faulty replacement to one member,
+   and would cost a revision of ETCD-193 and an implementation. UPG-043 states what holds, and the record of UPG-050
+   and the release notes name a release that changes a validity. This is not the owner's decision; the owner can
+   overrule it.
+
+### Decided while drafting, for the owner to look at
+
+8. **No operator acts for up to a minute, and the Lease is not released (finding 5 of #730, UPG-041).** The old Pod
+   does not release the Lease of the leader election when it stops, so the new Pod waits until it expires: 16 to 21
+   seconds in #718, with the lease time of 15 seconds that controller-runtime has by default. Nothing was measured to
+   break in that time, and a cluster keeps working without an operator (UPG-040). Releasing the Lease on shutdown
+   (`LeaderElectionReleaseOnCancel`) would shorten the gap to a few seconds, and needs the operator to exit right
+   after its manager stops, or two operators could act. The gain is not worth that risk. UPG-041 allows 60 seconds, so
+   that a slow renewal does not fail the test.
+9. **The general rule for templates: a new build finds the set that exists (finding 2 of #730, UPG-012).** Both
+   Deployment controllers find the set of a template by comparing templates. The rule is on the result, not on the
+   comparison: for the objects that the previous release stored, no new set. How a release may change a template is
+   in the Design below.
+10. **What a release changes in a template reaches machines with the next replacement that the user starts
+    (UPG-016).** This follows from D3, and ADR 0019 names it as a consequence. The operator therefore has to work
+    with machines of the shape of the previous release until they are replaced.
+11. **The hash of the worker side is not pinned (finding 3 of #730, UPG-013).** The name of a set and the hash in
+    its labels are not stable across releases, and nothing may depend on them: the set of a template is found by
+    comparing templates. A changed hash alone replaces nothing, as #718 showed in a scratch copy. Pinning it as the
+    etcd side does (`hashshape`) would add a copy of the template types that has to be kept for every new field, for
+    a name that no requirement needs. The etcd side keeps `hashshape` for now: removing it is safe by the same
+    argument, and is left to a later cleanup, because it is not needed for M6a.
+12. **The times: ten minutes to settle (UPG-026, UPG-033, UPG-034).** In #718 the last old Pod of the API server
+    stopped 64 to 109 seconds after the manifests were applied. Ten minutes leaves room for three Deployments and for
+    the add-ons of a few nodes, and is short enough for a test.
+13. **The probe of UPG-022 asks five times a second on new connections.** In #718 one request a second missed the
+    window of about a second in which requests failed, and 2.3 requests a second caught it twice. A requirement that a
+    test at one request a second can pass by luck is not evidence.
+14. **UPG-022 and UPG-023 are in this specification, not in that of control planes.** #730 leaves the place open
+    ("#726 or #727"). The specification of control planes has an open revision
+    ([#675](https://github.com/kkohtaka/kubernetesimal/issues/675)), and the behavior matters most for upgrades. The
+    requirements hold for every roll of the Deployment, and the tests for them run without an upgrade.
+15. **The specification covers the layers without a `Cluster` too.** S4 of #716 gives the four public kinds the
+    promise of compatibility, and #718 upgraded `Etcd`, `ControlPlane`, and `NodePool` objects without a `Cluster` in
+    runs 1 to 3. The end-to-end test uses a `Cluster`; the test with stored objects covers the layers alone.
+16. **The record of UPG-050 is a file that a test checks.** What a release does to an existing cluster is otherwise
+    found by reading code. The file is read as a diff by the owner, as `docs/api-breaking-changes.md` is for the API,
+    and the test keeps it true in both directions. That the release notes repeat it for users cannot be tested, and
+    the specification says so instead of numbering it as a requirement.
+17. **Objects that are left behind (UPG-034).** A Secret and a PersistentVolumeClaim are never deleted because a
+    release no longer writes them: a key or data that is deleted cannot be brought back. The record names them, and
+    the release notes say that they can be deleted by hand.
+18. **The requirements on the add-ons here are about the upgrade as a whole.** How the operator makes the Pods of an
+    add-on pick up a new configuration is a requirement of the specification of control planes, which #727 adds next
+    to CP-190. UPG-031 to UPG-033 say what an upgrade may do and what the cluster looks like afterwards, and the
+    end-to-end test claims them.
+19. **One line of the installation specification changes.** Its "Out of scope" said that upgrading is not covered; it
+    now points here, as #726 asks. No requirement of it changes.
+
+## What the experiment found
+
+The findings of #718, as #730 lists them, and what this specification does with each.
+
+| # | Finding | Requirement | Carried out by |
+|---|---|---|---|
+| 1 | A request fails when a Pod of the API server stops: 2 of 601 on new connections | UPG-022, UPG-023 | #730 |
+| 2 | Nothing guards that a new build writes the same template | UPG-012, UPG-014, UPG-016 | #729, and the rule of the Design below |
+| 3 | The hash of the worker side is not pinned | UPG-013; decision 11 | #729 has the test; no change of the code |
+| 4 | The configuration of an add-on changes without a restart | UPG-031 to UPG-033 | #727, #690 |
+| 5 | No operator holds the Lease for 16 to 21 s | UPG-004, UPG-040, UPG-041; decision 8 | #731 measures it; no change of the code |
+| 6 | Certificates that an upgrade makes due are replaced on all members at once | UPG-043; decision 7 | #729 and #731; no change of the code |
+
+## Design
+
+### Stopping a Pod of the API server (UPG-022, UPG-023)
+
+`controllers/controlplane/apiserver.go` writes the Deployment `<name>-apiserver`. The container has no `preStop`
+hook, and `kube-apiserver` gets no `--shutdown-delay-duration`, so it closes its port at once when it is asked to
+stop, while the Service of the management cluster still sends connections to it.
+
+#730 changes the Pod template:
+
+- `kube-apiserver` gets `--shutdown-delay-duration`, so that it keeps serving for that time after it is asked to stop
+  while its readiness fails, and the endpoint leaves the Service first. The value starts at 10 seconds and is fixed
+  by the test of UPG-022 on a hosted runner; the time an endpoint takes to leave depends on the management cluster,
+  and a `preStop` sleep is the alternative if the flag does not behave as expected.
+- `terminationGracePeriodSeconds` of the Pod is the delay plus the time that `kube-apiserver` gives requests to end.
+- The konnectivity server is a container of the same Pod. It has to stay for as long as the API server serves, or the
+  calls of the last seconds into the workload cluster fail. #730 checks the order in which the two containers stop.
+
+This changes the Pod template, so the release that brings it rolls the API server of every control plane once, by
+UPG-020, and the record of UPG-050 says so.
+
+### The rule for templates (UPG-012 to UPG-016)
+
+`controllers/etcd` writes the template of an `EtcdNodeDeployment`, and `controllers/nodepool` that of a
+`WorkerNodeDeployment`. A template that the new build writes differently for the same public object creates a new
+set and replaces every machine. The rule for a change, checked by #729:
+
+- **A new field of a template is optional and stays absent** for an object that does not ask for it. An absent field
+  compares equal to what the previous release stored. `spec.bootImage` and `spec.dataDisk` of the etcd layer were
+  added this way.
+- **A value that the new build would write differently is taken from the template that exists.** When a release
+  changes a label, the name of a Secret, or a value that it derives, the controller keeps what the stored template of
+  the Deployment object has for as long as the user does not change the public object in a way that replaces the
+  machines. The new value is written together with the next such change, so the machines get it with a replacement
+  that the user started (UPG-016).
+- **A field that is added to the internal kinds for the bookkeeping of the operator goes into the status, or into the
+  object outside the template,** as `status.provisionedVirtualMachineInstanceUID` of an `EtcdNode` did in run 1 of
+  #718.
+- A change that fits none of these needs a revision of this specification before it is made.
+
+The comparison of templates itself (`equalIgnoreHash` on both sides) and `computeHash` do not change. The EtcdNode
+side and the WorkerNode side are ported from the same controllers, and the rule is the same for both.
+
+### The stored objects of the previous release (#729)
+
+Test data under `test/envtest/upgrade/testdata/<version>/`: the CustomResourceDefinitions of the previous release,
+and the objects as that release stored them for a `Cluster` with its children down to `EtcdNode` and `WorkerNode`,
+for the layers without a `Cluster`, with every optional field set and with none, and the Deployments, Secrets, and
+add-on objects that it wrote. The data are produced by running the previous release against envtest with a script
+that #729 adds, so that they move to the next release by running it again; #729 writes down how, for
+[#732](https://github.com/kkohtaka/kubernetesimal/issues/732). The script lives with the tests, not under `hack/`.
+
+The tests load the data into envtest with the current definitions, start the current controllers, and check
+UPG-002, UPG-003, UPG-012 to UPG-016, UPG-020, UPG-031, UPG-034, UPG-043, UPG-045, and UPG-050.
+
+The test data cannot exist before the release that closes M5. Until then #729 can be developed against data of the
+head of `main`, which shows the mechanism and nothing about a release.
+
+### The record of what an upgrade does (UPG-050)
+
+`docs/upgrade-effects.md`, created by #729, with one section for the build under development: the Deployments of the
+control plane whose Pod template changes, the add-ons that are replaced, the objects that are deleted and those left
+behind, and the certificates that become due. The test of #729 computes the same four lists from the stored objects
+and what the current controllers write over them, and compares. When a release is made, its section gets the version,
+and a new empty section starts; `docs/releasing.md` gets the step with #732.
+
+### The end-to-end test (#731)
+
+`TestOperatorUpgrade`, as the roadmap describes it: the `install.yaml` and the image of the previous release, pinned
+by version and checksum (S5 of #716); a `Cluster` from the sample of that release; a Deployment in the workload
+cluster; the manifests of the build under test. It watches the VirtualMachineInstances, the internal objects, the
+`Node` objects, and the Pods of the workload for the whole time, and runs the probe of UPG-022. Where it runs is D5
+of #716, which is open.
+
+A cluster of three members and two nodes does not fit a virtual machine of the end-to-end tests next to KubeVirt
+(#718). The test uses one member, two replicas, and two nodes, as `TestConformance` does.
+
+## How each requirement is tested
+
+"Stored objects" is the test of #729 in envtest. "Roll" is an end-to-end test of #730 in the shard of control planes
+that changes the Deployment of the API server without an upgrade, once with one replica and once with two.
+"Upgrade" is `TestOperatorUpgrade` of #731.
+
+| Requirement | Test | Notes |
+|---|---|---|
+| UPG-001 | Upgrade | |
+| UPG-002 | Stored objects | Reads and updates every stored object with the current definitions. |
+| UPG-003 | Stored objects, Upgrade | Compares `spec` and `metadata.generation`. |
+| UPG-004 | Upgrade | Watches the Lease: one holder at a time, and no write of the new Pod before it holds it. The second half is hard to see from outside in a cluster; a test of #729 in envtest with two managers shows it. |
+| UPG-010 | Upgrade | Watches the VirtualMachineInstances for the whole time. |
+| UPG-011 | Upgrade | Names, UIDs, member identifiers, boot IDs. |
+| UPG-012 | Stored objects, Upgrade | The general guard: no new set, for objects with every optional field set and with none. |
+| UPG-013 | Stored objects | A stored set whose name carries another hash than the current build computes. |
+| UPG-014 | Stored objects, Upgrade | Scales after the upgrade; the new machine is in the old set. |
+| UPG-015 | Stored objects | The fake `CommandRunner` records no command for a member that is set up or a node that has joined. |
+| UPG-016 | Stored objects | A change of ETCD-060 and of the node image after the upgrade creates machines of the new shape; before it, scaling, replacement of a lost machine, and deletion work on the stored shape. |
+| UPG-020 | Stored objects, Upgrade | Generations of the three Deployments against the record of UPG-050. |
+| UPG-021 | Roll, Upgrade | Ready Pods of each component, watched. |
+| UPG-022 | Roll, Upgrade | The probe on new connections, five times a second. "Roll" has one replica and two. |
+| UPG-023 | Roll | A watch that is open across the roll ends without an error and starts again from its resource version. |
+| UPG-024 | Roll | As the test of CP-071, with a roll instead of a loss. |
+| UPG-025 | Stored objects, Upgrade | Secrets compared byte by byte; a kubeconfig and a token from before the upgrade used after it. |
+| UPG-026 | Upgrade | Conditions watched; settled within ten minutes. |
+| UPG-030 | Upgrade | UIDs and restart counts of the Pods of the Deployment of the test. |
+| UPG-031 | Stored objects, Upgrade | Against the record of UPG-050. |
+| UPG-032 | Upgrade | Only when the build under test replaces an add-on. An end-to-end test of #690 changes a configuration without an upgrade, so that the requirement is shown in every run. |
+| UPG-033 | Upgrade, and the test of #690 | |
+| UPG-034 | Stored objects | An object of the stored data that the current build does not write is gone, or is named as left behind. |
+| UPG-040 | Upgrade | The probe and the Pods of the workload during the time without a holder of the Lease. A test that stops the operator for longer belongs to #731 if the time of the shard allows it. |
+| UPG-041 | Upgrade | The time from the readiness of the new Pod to its first renewal of the Lease. |
+| UPG-042 | Upgrade | `spec.replicas` of a node pool is changed while the operator is scaled to zero before the new manifests are applied. If D5 leaves no time for it, envtest of #729 covers it with stored objects that differ from their children. |
+| UPG-043 | Stored objects | Stored certificates that are valid for longer than the validity of the build, as in run 2 of #718, are replaced on all members, and the fake `CommandRunner` restarts no etcd. The end-to-end test of the rotation (`TestControlPlaneCertificateRotation`) already shows ETCD-194 and ETCD-195 for all members at once. |
+| UPG-045 | Stored objects | Stored objects of a cluster during a scale-up, during a rolling update, and during a deletion. |
+| UPG-050 | Stored objects | The test is the check. |
+
+Not verified automatically: that the release notes say what the record of UPG-050 says. The review of the pull
+request and the owner check it, and #732 puts it into `docs/releasing.md`.
+
+## Order of work
+
+Each step is a pull request of its own and leaves the tests passing.
+
+1. ADR 0019 is merged ([#725](https://github.com/kkohtaka/kubernetesimal/issues/725)). This specification stays a
+   draft until then.
+2. The owner answers the Open questions, and this specification is merged as `approved`.
+3. #727 revises the specification of control planes for the add-ons, after #675.
+4. #730: the Pod template of the API server, with the tests "Roll" first (UPG-021 to UPG-024). It needs no release.
+5. #729, after the release that closes M5: the stored objects, the record, and the tests of the table above. If a
+   test fails for the build of that day, the fix is part of #730.
+6. #690, after #727 and [#676](https://github.com/kkohtaka/kubernetesimal/issues/676).
+7. #731: `TestOperatorUpgrade`, after steps 4 to 6 and D5.
+8. #732: the user documentation and `docs/releasing.md`. The specification is set to `implemented` with the last of
+   these steps that claims a requirement.
+
+## Not verified
+
+- **A control plane of one replica.** #718 measured two. UPG-022 for one replica rests on how a Deployment replaces
+  Pods, and is shown for the first time by step 4.
+- **That `--shutdown-delay-duration` closes the window.** It is the documented way; nobody tried it here.
+- **Calls through the tunnel while the API server rolls,** and how the konnectivity server and its agents behave when
+  the Pod stops with a delay. A Known limitation says that such calls can fail.
+- **A roll of all three Deployments at once,** and a long-lived connection across a roll.
+- **Whether etcd restarted when the certificates of run 2 were replaced.** ETCD-194 requires that it does not, and
+  its end-to-end test shows it for a replacement that the validity alone causes.
+- **Removing an add-on object that a release no longer writes** (UPG-034). ADR 0017 asks #676 for it; #676 is not
+  merged, and this plan was not checked against its code.
+- **That envtest can run the previous release to produce the stored objects.** The alternative is to export them from
+  a cluster of the end-to-end tests once per release.
+- **An image and an `install.yaml` as a release publishes them.** #718 built its images from commits.
+- **The time of `TestOperatorUpgrade`.** #718 took 13 minutes to create the cluster and 109 seconds to settle, with
+  the images cached.
+
+## Risks
+
+| Risk | What is done about it |
+|---|---|
+| The first release that has to change a template | The rule of the Design; #729 fails the pull request that breaks it, before a virtual machine is started |
+| The shutdown delay makes every roll of the API server slower, also a scale-down | The value is as small as the test of UPG-022 allows |
+| The test of UPG-022 is flaky on a hosted runner | The probe waits five seconds for an answer, so only a refused or reset connection fails it; #730 reports the failure rate over repeated runs before the test gates pull requests |
+| The stored objects go stale | They are produced by a script from the release, and the release process moves them (#732) |
+| The owner answers an Open question differently | Decisions 3 to 6 say what changes for each |
