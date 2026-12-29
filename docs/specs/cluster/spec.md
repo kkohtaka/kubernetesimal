@@ -20,8 +20,9 @@ whole cluster ([issue #649](https://github.com/kkohtaka/kubernetesimal/issues/64
 The `Cluster` kind of the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, and everything a user can
 observe as a result of creating, changing, and deleting one: its specification and status, the `Etcd`, `ControlPlane`,
 and `NodePool` objects that the operator creates for it and their names, how a change of the `Cluster` object reaches
-them, what happens when one of them is changed or deleted directly, how a `Cluster` object is deleted, and objects
-with the name of a child that the operator does not own.
+them, what happens when one of them is changed or deleted directly, what the `Cluster` object shows when the API
+server rejects what the operator writes to one of them, how a `Cluster` object is deleted, and objects with the name
+of a child that the operator does not own.
 
 In this specification, the **management cluster** is the cluster the operator runs in, and the **workload cluster**
 is the cluster that a `Cluster` object describes.
@@ -42,6 +43,11 @@ is the cluster that a `Cluster` object describes.
   `Cluster` object (CLUSTER-100).
 - **Settings that the layers lack.** A `Cluster` object has no setting that an `Etcd`, a `ControlPlane`, or a
   `NodePool` object does not have.
+- **The rules of the `Etcd` kind for a change of the version, in the `Cluster` kind.** A change of
+  `spec.etcd.version` that ETCD-201 to ETCD-203 or ETCD-212 reject for the `Etcd` object is accepted for the
+  `Cluster` object and then reported (CLUSTER-130). Rejecting it for the `Cluster` object itself needs the version
+  that the cluster is at in the status of the `Cluster` object, and is a later revision
+  (see [Known limitations](#known-limitations)).
 - **A pause, autoscaling, and a scale subresource.** The kind has none.
 - **A copy of the kubeconfig.** The administrator's kubeconfig is the Secret `<cluster>-kubeconfig` of the
   `ControlPlane` object (CP-052). The `Cluster` object makes no other.
@@ -95,6 +101,20 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - The `Etcd` object or the `ControlPlane` object of a cluster is **lost** as CLUSTER-061 says.
 - The **network plugin field** of a `ControlPlane` object is its `spec.network.plugin`, which says which network
   plugin its workload cluster gets (CP-200 of the specification of control planes).
+- A **write** of a child is a request of the operator to the API server of the management cluster that creates a
+  child, updates the `spec` of a child, or deletes a child. Each of the three is an **operation**.
+- A write is **rejected** when the API server answers it with an HTTP status from 400 to 499, with these exceptions:
+  401 (Unauthorized), 404 (Not Found), 408 (Request Timeout), 409 (Conflict, which includes "already exists"), 429
+  (Too Many Requests), and the answer to an update that says that the object of that name has another
+  `metadata.uid` than the one the operator had read. A rejection is an answer that the same request gets again,
+  however often it is sent, until the `Cluster` object, the child, or the management cluster changes: a rule of the
+  schema of the child that the request breaks (422), or an admission policy, an admission webhook, a quota, or a
+  missing permission of the operator that refuses it (mostly 403 or 400).
+- Every other write that does not succeed **fails for a while**: one of the exceptions above, an HTTP status from
+  500 on, or no answer. Another attempt of the same request can succeed.
+- A write is **still needed** while the child that it would create does not exist and the operator would create it,
+  while the child that it would update differs from CLUSTER-021 in a field that the `Cluster` object sets, or while
+  the `NodePool` object that it would delete exists and is not being deleted.
 
 ### What a user sees when something is wrong
 
@@ -115,6 +135,7 @@ more.
 | A pool that was removed from the `Cluster` object cannot be drained | `Ready` is `False` with `NodePoolBeingRemoved`, and the message names the pool and its reason, `DrainBlocked` | Change what blocks the eviction, as for a `NodePool` object (NP-042). |
 | The `Etcd` or the `ControlPlane` object was deleted directly | `Ready` and `Available` are `False` with `EtcdLost` or `ControlPlaneLost`, with a `Warning` event. It is not created again (CLUSTER-061) | Delete the `Cluster` object and create it again. The cluster that comes is a new one, with empty data and new authorities. |
 | A `NodePool` object was deleted directly | It is created again, with new nodes (CLUSTER-060). `Ready` is `False` with `NodePoolNotReady` meanwhile | Nothing. |
+| The API server rejects a change of a child, such as a `spec.etcd.version` that the `Etcd` kind does not allow from the version that the cluster is at | `Ready` is `False` with `ChildWriteRejected`, with a `Warning` event. The message names the child and holds the message of the API server. No change of that child is applied meanwhile (CLUSTER-130 to CLUSTER-136) | Correct the `Cluster` object, or what refuses the write in the management cluster. The operator goes on within one minute. |
 | A child was changed directly | The fields that the `Cluster` object sets are put back within one minute (CLUSTER-040) | Change the `Cluster` object instead. |
 | The deletion of the `Cluster` object does not finish | `Ready` is `False` with `Deleting`, and the message names the children that are left (CLUSTER-092) | Read the conditions of those children. |
 
@@ -161,7 +182,10 @@ runs and the API server of the management cluster accepts its writes.
   An update may change both.
 - **CLUSTER-011**: Every `Cluster` object that CLUSTER-001 to CLUSTER-010 accept leads to children that the schemas
   of the `Etcd`, `ControlPlane`, and `NodePool` kinds accept, and every update of a `Cluster` object that they accept
-  leads to updates of its children that those schemas accept.
+  leads to updates of its children that those schemas accept. The only exception is a change of `spec.etcd.version`
+  that ETCD-201 to ETCD-203 or ETCD-212 reject: those rules compare with the status of the `Etcd` object, which the
+  schema of the `Cluster` kind does not see. Such a change is accepted for the `Cluster` object, and CLUSTER-130 to
+  CLUSTER-136 say what happens then.
 - **CLUSTER-012**: The defaults and the rejections of CLUSTER-001 to CLUSTER-010 also apply while the operator is
   not running.
 
@@ -203,8 +227,9 @@ runs and the API server of the management cluster accepts its writes.
 ### Changing a cluster
 
 - **CLUSTER-030**: Within one minute after a field of a `Cluster` object changes, the child that CLUSTER-021 names
-  for it has the new value. What the child then does, such as replacing members or nodes, is what the specification
-  of its layer says.
+  for it has the new value, unless the update of that child is rejected (CLUSTER-133) or fails for a while
+  (CLUSTER-120). What the child then does, such as replacing members or nodes, is what the specification of its
+  layer says.
 - **CLUSTER-031**: An update of a `Cluster` object that changes no field of its `spec`, such as applying the same
   manifest again, changes no child: the `metadata.generation` of every child stays as it is.
 - **CLUSTER-032**: Within one minute after an entry is added to `spec.nodePools`, the operator creates its `NodePool`
@@ -221,7 +246,8 @@ runs and the API server of the management cluster accepts its writes.
 
 - **CLUSTER-040**: Within one minute after something other than the operator changes or removes a field that the
   `Cluster` object sets on a child, or sets a field that CLUSTER-021 says is absent, the field has the value of
-  CLUSTER-021 again, without any change to the `Cluster` object.
+  CLUSTER-021 again, without any change to the `Cluster` object, unless the update of that child is rejected
+  (CLUSTER-133) or fails for a while (CLUSTER-120).
 - **CLUSTER-041**: The operator leaves every other field of a child as it is: `spec.controlPlaneEndpoint` of the
   `ControlPlane` object, which the operator writes for the control plane (CP-051), the status, the finalizers, the
   owner references that others set, and the labels and annotations of the child. In particular,
@@ -277,6 +303,7 @@ runs and the API server of the management cluster accepts its writes.
   | `False` | `Deleting` | Deletion of the `Cluster` object has been requested. The message is as CLUSTER-092 says. |
   | `False` | `EtcdLost` | The `Etcd` object is lost. The message names it. |
   | `False` | `ControlPlaneLost` | The `ControlPlane` object is lost. The message names it. |
+  | `False` | `ChildWriteRejected` | A write of a child is reported as rejected, as CLUSTER-130 and CLUSTER-135 say. The message is as CLUSTER-131 says. |
   | `False` | `EtcdNotReady` | The condition `Ready` of the `Etcd` object is not both true and current. |
   | `False` | `ControlPlaneNotAvailable` | The condition `Available` of the `ControlPlane` object is not both true and current. |
   | `False` | `AddonsNotReady` | The condition `AddonsReady` of the `ControlPlane` object is not both true and current, and its reason is not `NoNodes`. |
@@ -291,7 +318,8 @@ runs and the API server of the management cluster accepts its writes.
   and is not owned; that the object is being deleted; that it has not reported on its latest `spec` yet, when the
   condition is not current; or, otherwise, the type and the `reason` of the condition of the child that the row is
   about. The message does not repeat the message of the child's condition, and holds nothing that differs between
-  two reconciliations while the case and the `reason` of the child stay the same.
+  two reconciliations while the case and the `reason` of the child stay the same. The message of the reason
+  `ChildWriteRejected` is not one of these: CLUSTER-131 says what it holds.
 - **CLUSTER-074**: Every condition in `status.conditions` has a `type`, a `status` of `True` or `False`, a `reason`
   that is not empty, a `message`, a `lastTransitionTime` that changes only when the `status` of the condition
   changes, and an `observedGeneration` that is the `metadata.generation` of the `Cluster` object that the operator
@@ -309,6 +337,54 @@ runs and the API server of the management cluster accepts its writes.
   specification of node pools says.
 - **CLUSTER-078**: When the operator cannot write the status of a `Cluster` object, it tries again until the write
   succeeds, and keeps running.
+
+### A write of a child that is rejected
+
+The terms **write**, **operation**, **rejected**, **fails for a while**, and **still needed** are defined under
+[Terms](#terms). The example that led to these requirements: a cluster whose etcd cluster is at `3.7.5` gets
+`spec.etcd.version: 3.6.18` and `spec.etcd.replicas: 3` in one change of its `Cluster` object. The `Cluster` kind
+accepts it, and the `Etcd` kind rejects the update of the `Etcd` object, because it lowers the minor version
+(ETCD-201).
+
+- **CLUSTER-130**: Within one minute after a write of a child was rejected, the condition `Ready` of the `Cluster`
+  object is `False` with the reason `ChildWriteRejected`, unless a row above it in the table of CLUSTER-072 applies.
+  The condition `Available` and every other field of the status are not changed by a rejected write. When the writes
+  of several children are rejected, the condition is about the first of them in this order: the `Etcd` object, the
+  `ControlPlane` object, the node pools of the entries of `spec.nodePools` in their order, and then the node pools
+  that are not declared, in the byte order of their names.
+- **CLUSTER-131**: The message of `Ready` with the reason `ChildWriteRejected` names the operation, as one of the
+  words `create`, `update`, and `delete`, and the kind and the name of the child, and holds the message of the
+  answer of the API server to the latest rejected attempt, cut off after its first 1,024 characters. For an update it
+  also says that no change of that child is applied until the update is accepted. The message holds nothing else
+  that differs between two attempts.
+- **CLUSTER-132**: When the write that CLUSTER-130 puts first comes to be rejected, and whenever that comes to be the
+  write of another child, the operator records an event of the type `Warning` with the reason `ChildWriteRejected`
+  for the `Cluster` object, whose note names the operation, the kind, and the name of the child and holds the message
+  of the answer of the API server. It records no further event while the same write of the same child stays rejected,
+  whatever the answers say. This also holds while the `Cluster` object is being deleted and the deletion of a child
+  is rejected: the event is recorded, and the condition `Ready` stays as CLUSTER-092 says.
+- **CLUSTER-133**: An update of a child that is rejected changes nothing of that child: every field of its `spec` and
+  its `metadata.generation` stay as they were, also the fields whose new values the API server would have accepted
+  alone. The operator does not send a part of the fields of CLUSTER-021 in place of all of them, and does not try
+  which field the rejection is about. So while the update of a child is rejected, no other change of the `Cluster`
+  object reaches that child (CLUSTER-030), and a direct change of that child is not put back (CLUSTER-040). The other
+  children are created, updated, and deleted as this specification says (CLUSTER-120). While the creation of the
+  `Etcd` object is rejected, the operator creates neither the `ControlPlane` object nor a `NodePool` object, and
+  while the creation of the `ControlPlane` object is rejected, it creates no `NodePool` object.
+- **CLUSTER-134**: While a write is rejected and still needed, the operator sends it again at least once a minute,
+  with the values that the `Cluster` object has then, and within one minute after the `spec` of the `Cluster` object
+  or the child changes. While neither changes, it sends the write no more often than once in 10 seconds, whatever the
+  answers say. So a rejection ends without a change of the `Cluster` object when the cause is gone in another way,
+  such as when the `Etcd` object comes to report its `status.version` (ETCD-212), or when a quota is raised.
+- **CLUSTER-135**: The condition `Ready` has the reason `ChildWriteRejected` for a child from the rejected attempt
+  until that write succeeds or is no longer needed, such as after `spec.etcd.version` is changed back. Within one
+  minute after that, the condition is what the other rows of CLUSTER-072 say, or is about the next rejected write in
+  the order of CLUSTER-130. An update that succeeds gives the child every value of CLUSTER-021, also the ones that
+  were held up (CLUSTER-133). An attempt in between that fails for a while does not end the report. The operator
+  records no event for the end.
+- **CLUSTER-136**: A write that fails for a while is not reported as rejected: the condition `Ready` does not get
+  the reason `ChildWriteRejected` for it, and no event of CLUSTER-132 is recorded. The operator tries again as
+  CLUSTER-120 says.
 
 ### Deleting
 
@@ -460,6 +536,33 @@ spec:
           image: ghcr.io/kkohtaka/kubernetesimal/node-image:v1.37.0-20261227@sha256:<64 digits>
 ```
 
+### A rejected write (CLUSTER-130 to CLUSTER-136)
+
+These requirements change the API of the `Cluster` kind as follows.
+
+- **No field is added, changed, or removed,** in the `spec` or in the status. The schema of the kind, and with it
+  the generated CRD, stays as it is: the reasons of the conditions are not part of the schema. `make api-check`
+  reports nothing.
+- **The condition `Ready` gets the reason `ChildWriteRejected`,** with the status `False` (CLUSTER-072,
+  CLUSTER-130). It comes after `ControlPlaneLost` and before `EtcdNotReady`. A cluster whose child cannot be written
+  is therefore not `Ready`, where it could be `Ready` before: a client that waits for `Ready` waits longer, and is
+  right to.
+- **No condition type is added.** `Available` and `NameConflict` keep their reasons.
+- **An event of the type `Warning` with the reason `ChildWriteRejected`** is recorded for the `Cluster` object
+  (CLUSTER-132). The reason is part of the API, like `EtcdLost`, `ControlPlaneLost`, and `NameConflict`.
+- **The message of `Ready` with this reason holds a text of the API server** (CLUSTER-131), which the other messages
+  of the kind do not (CLUSTER-073). A message as the API server gives it for the example above:
+
+  ```
+  The update of the Etcd object sample was rejected: Etcd.kubernetesimal.kkohtaka.org "sample" is invalid:
+  spec.version: Invalid value: lowers the minor version: the cluster is at 3.7.5. No change of this object is
+  applied until the update is accepted.
+  ```
+
+  The wording outside the text of the API server is not part of the requirements beyond what CLUSTER-131 says.
+- **CLUSTER-011 gets an exception** for the changes of `spec.etcd.version` that the rules of the `Etcd` kind reject
+  by the status of the `Etcd` object. No rule of the schema of the `Cluster` kind changes.
+
 ### The children
 
 The operator sets on every child an owner reference to the `Cluster` object with `controller: true`. The `Etcd`,
@@ -480,6 +583,9 @@ The operator gets these new permissions, in its ClusterRole:
 It already has every verb it needs on `etcds`, and on events. A `Cluster` object gives the operator no new
 permission on Secrets, Services, virtual machines, or anything in a workload cluster: the operator reaches a workload
 cluster only for a `ControlPlane` or a `NodePool` object, as their specifications say.
+
+CLUSTER-130 to CLUSTER-136 need no new permission: the operator already writes the status of `Cluster` objects and
+records events for them.
 
 A user who may create `Cluster` objects in a namespace thereby has the operator create `Etcd`, `ControlPlane`, and
 `NodePool` objects there, without needing permissions on those kinds.
@@ -546,6 +652,31 @@ rely on them staying this way.
   the layer meanwhile: a changed `spec.bootImage` of a `NodePool` object may start a replacement that the operator
   then turns back.
 
+**A rejected write**
+
+- The answer to `kubectl apply` of a `Cluster` object does not show that a child will reject the change. The
+  rejection shows on the `Cluster` object up to a minute later (CLUSTER-130). A tool that applies manifests and
+  looks only at the answer reports success.
+- The rules of ETCD-201 to ETCD-203 and ETCD-212 are not in the schema of the `Cluster` kind. A rule of a schema
+  sees only its own object, and the `Cluster` object does not hold the version that the cluster is at. Putting the
+  rules there needs a copy of the `status.version` of the `Etcd` object in the status of the `Cluster` object, and
+  the copy can be behind, so a change can be rejected by the `Etcd` kind all the same. That is a later revision
+  (decision 99 of the [plan of etcd clusters](../etcd/plan.md)).
+- The text of the API server names the field of the child, such as `spec.version` of the `Etcd` object, and not the
+  field of the `Cluster` object that it comes from. The table of CLUSTER-021 says which one that is.
+- The operator does not know which field a rejection is about. One field that is rejected holds up every other
+  change of the same child, and the putting back of a direct change of it (CLUSTER-133).
+- A rejection that ends by itself after a short time is reported all the same, with an event: a change of the minor
+  version of etcd in the first minute of a cluster, before its `Etcd` object has a `status.version` (ETCD-212).
+- When the deletion of a child is rejected while the `Cluster` object is being deleted, only the event says why
+  (CLUSTER-132), and events are kept for a limited time. The condition `Ready` names the children that are left
+  (CLUSTER-092).
+- A write that fails for a while shows only in the log of the operator, however long it fails (CLUSTER-136): an
+  admission webhook that cannot be reached, an API server that is overloaded, credentials of the operator that are
+  not accepted.
+- A text of the API server that differs with every attempt, such as one of an admission webhook that puts the time
+  into it, is written to the status with every attempt, at most once in 10 seconds (CLUSTER-134).
+
 **Security**
 
 - Whoever may create a `Cluster` object in a namespace gets virtual machines, Secrets with the keys of authorities,
@@ -561,7 +692,40 @@ The row of CLUSTER-021 for `spec.imagePersistentVolumeClaimRef` of the `Etcd` ob
 always absent, was removed on 2026-12-29 for issue #769, when the field was removed from the `Etcd` kind (see the
 [specification of etcd clusters](../etcd/spec.md)). The `Cluster` object never set it.
 
+CLUSTER-130 to CLUSTER-136, the row `ChildWriteRejected` of CLUSTER-072, and the changed sentences of CLUSTER-011,
+CLUSTER-030, CLUSTER-040, and CLUSTER-073 were added on 2026-12-29 for
+[issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790). The code does not meet CLUSTER-130 to
+CLUSTER-132, CLUSTER-134, and CLUSTER-135: a rejected write of a child is an error in the log of the operator and
+nothing else, the condition `Ready` stays what the conditions of the children say, which can be `True`, no event is
+recorded, and the operator sends the write again with a delay that grows up to one minute. The code already does
+what CLUSTER-133 and CLUSTER-136 say, and no test claims them yet.
+
 ## Open questions
 
-None. The decisions of the owner and the decisions that were taken while drafting are listed in the
-[plan](plan.md#decisions), so that they can be overruled.
+The owner decides these. Each has a recommendation, and the draft is written as the recommendation says. The
+[plan](plan.md#decided-for-issue-790-for-the-owner-to-look-at) has the reasons at length.
+
+1. **A report alone, or also the rules of the `Etcd` kind in the `Cluster` kind?** (a) The `Cluster` object reports
+   a rejected write of any child, and the rules for `spec.etcd.version` stay a later revision. (b) Both now: the
+   report, and the four rules of ETCD-201 to ETCD-203 and ETCD-212 on `spec.etcd.version`, with a new
+   `status.etcdVersion` for them to compare with. (c) The rules alone. **Recommended: (a).** The report is needed in
+   every case, because the copy of the version can be behind and because other things reject writes too. The rules
+   add a status field and four rules that have to stay equal to those of the `Etcd` kind.
+2. **What happens to the other changes of a child whose update is rejected?** (a) Nothing of that child is changed
+   until the update is accepted, and the other children go on (CLUSTER-133). (b) The operator sends the fields one
+   by one and applies the ones that are accepted. (c) The operator leaves out the field that the answer names.
+   **Recommended: (a).** With (b) and (c) the cluster gets a combination of settings that no manifest ever
+   described, and rules that span fields, such as the two sources of a boot image, make "the field at fault"
+   ambiguous.
+3. **The name and the place of the reason.** One reason `ChildWriteRejected` of `Ready` for all three kinds, placed
+   before the reasons of the layers, and an event of the same name. The other ways: one reason per kind
+   (`EtcdRejected`, `ControlPlaneRejected`, `NodePoolRejected`), as for `EtcdLost` and `ControlPlaneLost`; or a new
+   condition type, which `kubectl wait` can wait for alone. **Recommended: the one reason.** The message names the
+   kind, and no client has to tell the kinds apart by the reason.
+4. **What counts as rejected.** Every answer with an HTTP status from 400 to 499 but 401, 404, 408, 409, and 429,
+   so also a write that a quota, an admission policy, or a missing permission of the operator refuses, not only one
+   that a rule of our own schemas rejects (422). The other way: 422 alone. **Recommended: the wide one,** because
+   the user of a `Cluster` object cannot see the log of the operator in either case.
+5. **Is this part of M5, before the release that closes it (#662)?** The issue asks. **Recommended: yes,** if #735
+   is part of that release: from #735 on, one plausible change of a `Cluster` object leads to the state of the
+   issue, and `Ready` can stay `True` in it.
