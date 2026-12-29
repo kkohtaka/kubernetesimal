@@ -177,10 +177,10 @@ func getUnstructured(ctx context.Context, obj *unstructured.Unstructured) (*unst
 	return got, err
 }
 
-// hasManager says whether an object has an entry of a field manager in metadata.managedFields.
-func hasManager(obj metav1.Object, manager string) bool {
+// hasManager says whether an object has an entry of the operator's field manager in metadata.managedFields.
+func hasManager(obj metav1.Object) bool {
 	for _, entry := range obj.GetManagedFields() {
-		if entry.Manager == manager {
+		if entry.Manager == joiningFieldManager {
 			return true
 		}
 	}
@@ -221,7 +221,7 @@ func ciliumObjectsAsRendered(ctx context.Context, rendering []*unstructured.Unst
 			if err != nil {
 				return err
 			}
-			if hasFieldsOfTheAddons(want) && !hasManager(got, joiningFieldManager) {
+			if hasFieldsOfTheAddons(want) && !hasManager(got) {
 				return fmt.Errorf("%s %s has no entry of the operator", want.GetKind(), want.GetName())
 			}
 			if diff := subsetOf(normalized(want.Object["spec"]), normalized(got.Object["spec"]), "spec"); diff != "" {
@@ -293,7 +293,7 @@ func ciliumObjectsWithEntryOfTheOperator(ctx context.Context) func() ([]string, 
 				}
 				return nil, err
 			}
-			if hasManager(obj, joiningFieldManager) {
+			if hasManager(obj) {
 				names = append(names, workloadObjectName(obj))
 			}
 		}
@@ -337,10 +337,11 @@ func newRetiredObject(kind, name, plugin string) retiredObject {
 // writeRetiredObject writes an object into the workload cluster with an apply of a field manager, as an earlier
 // release of the operator or someone else would have, and returns its UID.
 func writeRetiredObject(ctx context.Context, r retiredObject, manager string) types.UID {
-	obj := r.obj.DeepCopy()
-	ExpectWithOffset(1, workload().Patch(ctx, obj, client.Apply, client.FieldOwner(manager),
-		client.ForceOwnership)).To(Succeed())
-	return obj.GetUID()
+	ExpectWithOffset(1, workload().Apply(ctx, client.ApplyConfigurationFromUnstructured(r.obj.DeepCopy()),
+		client.FieldOwner(manager), client.ForceOwnership)).To(Succeed())
+	written, err := getUnstructured(ctx, r.obj)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	return written.GetUID()
 }
 
 // uidOf returns a function that returns the UID of an object of the workload cluster, or "" while it does not exist.
@@ -430,7 +431,7 @@ func managedByTheOperator(ctx context.Context) []string {
 			objects, err := metadataClient.Resource(gv.WithResource(res.Name)).List(ctx, metav1.ListOptions{})
 			ExpectWithOffset(1, err).NotTo(HaveOccurred(), "listing %s", res.Name)
 			for _, obj := range objects.Items {
-				if hasManager(&obj, joiningFieldManager) {
+				if hasManager(&obj) {
 					managed = append(managed, gv.Group+" "+harness.WorkloadObjectName(res.Kind, obj.Namespace, obj.Name))
 				}
 			}
@@ -717,8 +718,8 @@ var _ = Describe("The network plugin of a control plane", func() {
 				"spec":     map[string]any{"addresses": []any{map[string]any{"type": "InternalIP", "ip": "192.0.2.10"}}},
 			}}
 			Eventually(func() error {
-				return workload().Patch(ctx, ciliumNode.DeepCopy(), client.Apply, client.FieldOwner("cilium-operator"),
-					client.ForceOwnership)
+				return workload().Apply(ctx, client.ApplyConfigurationFromUnstructured(ciliumNode.DeepCopy()),
+					client.FieldOwner("cilium-operator"), client.ForceOwnership)
 			}, harness.Timeout, harness.Interval).Should(Succeed())
 			node, err := getUnstructured(ctx, ciliumNode)
 			Expect(err).NotTo(HaveOccurred())
@@ -731,7 +732,8 @@ var _ = Describe("The network plugin of a control plane", func() {
 					"annotations": map[string]any{"example.cilium.io/written-by": "cilium-agent"},
 				},
 			}}
-			Expect(workload().Patch(ctx, annotation, client.Apply, client.FieldOwner("cilium-agent"))).To(Succeed())
+			Expect(workload().Apply(ctx, client.ApplyConfigurationFromUnstructured(annotation),
+				client.FieldOwner("cilium-agent"))).To(Succeed())
 
 			By("letting the operator write the objects again")
 			Expect(workload().Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
@@ -764,7 +766,7 @@ var _ = Describe("The network plugin of a control plane", func() {
 
 			By("finding what Cilium created and wrote as it was")
 			Expect(crdClient.Get(ctx, client.ObjectKeyFromObject(crd), crd)).To(Succeed())
-			Expect(hasManager(crd, joiningFieldManager)).To(BeFalse())
+			Expect(hasManager(crd)).To(BeFalse())
 			gotNode, err := getUnstructured(ctx, ciliumNode)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(gotNode.GetResourceVersion()).To(Equal(node.GetResourceVersion()))
