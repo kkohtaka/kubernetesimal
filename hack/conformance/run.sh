@@ -29,7 +29,7 @@
 # Usage: run.sh NAMESPACE CONTROLPLANE
 #
 # Environment:
-#   E2E_CONFORMANCE           smoke, for the tests of hack/conformance/smoke-tests with --parallel 4, or full, for
+#   E2E_CONFORMANCE           smoke, for the tests of hack/conformance/smoke-tests with --parallel 2, or full, for
 #                             every [Conformance] test one at a time, as a certification run asks (default: smoke)
 #   E2E_CONFORMANCE_FOCUS     a regular expression for --focus instead of the tests of the mode, for example to run
 #                             the tests that failed again; the tests that ran are then not checked against the list
@@ -65,7 +65,7 @@ denylist=${E2E_CONFORMANCE_DENYLIST:-}
 
 case "${mode}" in
   smoke)
-    parallel=4
+    parallel=2
     timeout=${E2E_CONFORMANCE_TIMEOUT:-3600}
     ;;
   full)
