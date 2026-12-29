@@ -49,8 +49,10 @@ import (
 const ReconcilerFieldManager = "kubernetesimal-controlplane-reconciler"
 
 // ownedStatus returns the fields of a status that the reconciler writes: the number of ready replicas, the version,
-// the initialization, and the conditions Available, NameConflict, AddonsReady, and TunnelReady. Every field that has
-// been set once is sent again on every write, so that a write never removes it (CP-063, CP-180).
+// the initialization, the end of the etcd client certificate, and the conditions Available, NameConflict,
+// AddonsReady, TunnelReady, and EtcdClientCertificateUpToDate. Every field that has been set once is sent again on
+// every write, so that a write never removes it (CP-063, CP-180), except the end of the etcd client certificate, which
+// is absent while the Secret holds no certificate (CP-251).
 func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
 	owned := ac.ControlPlaneStatus().WithReadyReplicas(status.ReadyReplicas)
 	if status.Version != nil {
@@ -59,11 +61,15 @@ func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlP
 	if status.Initialization != nil && ptr.Deref(status.Initialization.ControlPlaneInitialized, false) {
 		owned.WithInitialization(ac.ControlPlaneInitializationStatus().WithControlPlaneInitialized(true))
 	}
+	if status.EtcdClientCertificateExpirationTime != nil {
+		owned.WithEtcdClientCertificateExpirationTime(*status.EtcdClientCertificateExpirationTime)
+	}
 	owned.WithConditions(conditions.ApplyConfigurations(status.Conditions,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeNameConflict,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeTunnelReady,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeEtcdClientCertificateUpToDate,
 	)...)
 	return owned
 }

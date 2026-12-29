@@ -123,6 +123,12 @@ type EtcdNodeStatus struct {
 	// number.
 	// +optional
 	InstalledCertificateSerial string `json:"installedCertificateSerial,omitempty"`
+	// InstalledCertificateNotAfter is the earlier end of the validity of the serving and the peer certificate that
+	// were last installed in the virtual machine of the etcd node, recorded with installedCertificateSerial. For an
+	// etcd node that etcdadm set up and whose certificates the operator has not replaced yet, it is the end of the
+	// certificate that the etcd node presents.
+	// +optional
+	InstalledCertificateNotAfter *metav1.Time `json:"installedCertificateNotAfter,omitempty"`
 
 	// Initialization records what has happened to the member at least once. Its fields are never cleared.
 	//+optional

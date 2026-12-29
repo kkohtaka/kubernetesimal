@@ -54,10 +54,12 @@ Use `cluster "$CLUSTER"`, `controlplane "$CP"`, or `nodepool "$POOL"` instead of
 | `Etcd` | `Ready` | etcd answers its health check. |
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
+| | `CertificatesUpToDate` | No certificate that the operator replaces is overdue. See [A certificate is not replaced](#a-certificate-is-not-replaced-certificatesuptodate). |
 | `ControlPlane` | `Available` | The API server answers that it is ready. |
 | | `AddonsReady` | kube-proxy runs on every node of the workload cluster, and so does Cilium with `spec.network.plugin: Cilium`, and cluster DNS answers. It exists once `Available` has been `True`. |
 | | `TunnelReady` | The konnectivity agent runs on every node. It exists once `Available` has been `True`. |
 | | `NameConflict` | As for `Etcd`. |
+| | `EtcdClientCertificateUpToDate` | The etcd client certificate of the API server is not overdue. See [A certificate is not replaced](#a-certificate-is-not-replaced-certificatesuptodate). |
 | `NodePool` | `Ready` | The pool has the number of nodes that you asked for, all of them ready, and none is being removed. |
 | | `BootImageUpToDate` | Every node boots from `spec.bootImage` and is ready. |
 | | `NameConflict` | As for `Etcd`. |
@@ -578,6 +580,44 @@ wk get poddisruptionbudgets --all-namespaces
 For example, add replicas to the application so that one Pod can go, or change or delete the PodDisruptionBudget for
 the time of the change. A PodDisruptionBudget whose `ALLOWED DISRUPTIONS` stays `0` blocks the drain for good. The
 operator goes on by itself once the eviction is allowed.
+
+### A certificate is not replaced: `CertificatesUpToDate`
+
+**What you see.** An `Etcd` object has the condition `CertificatesUpToDate` `False`, with the reason
+`MemberCertificatesOverdue` or `ClientCertificateOverdue`, or a `ControlPlane` object has the condition
+`EtcdClientCertificateUpToDate` `False`, with the reason `CertificateOverdue`. The message names the certificates and
+when the first of them expires, for example:
+
+```text
+the certificates of the member etcd-sample-7c9f4-abcde have not been replaced: the first of them expires at 2027-12-29T09:00:00Z; the operator keeps trying, and its log has the cause
+```
+
+The operator also records an event of the type `Warning` with the reason `CertificatesOverdue` for the `Etcd` object,
+or `CertificateOverdue` for the `ControlPlane` object, when the condition becomes `False`. `Ready`, `MembersHealthy`,
+and `Available` stay as they are: the cluster works until the certificate expires.
+
+**Why.** The operator replaces the certificates of an etcd cluster, of its members, and the etcd client certificate of
+the API server once less than a third of their validity is left (the flag `--etcd-certificate-validity`, 365 days by
+default). A replacement takes a minute. The condition becomes `False` when a certificate is still in use an hour after
+that, or a twelfth of the validity when that is less: with the default validity, about 121 days before it expires.
+The replacement of the certificates of a member goes over SSH into its virtual machine, so an SSH server that does not
+answer or a command that fails keeps them from being replaced. A Secret that the API server does not let the operator
+update keeps the client certificates from being replaced.
+
+**What to do.**
+
+- Read the log of the operator for the cause. Search for the name in the message.
+- For a member, check that its virtual machine runs and that its SSH server answers. The operator keeps trying, and
+  the condition becomes `True` within five minutes after the certificates are installed.
+- If the member cannot be repaired, replace it: a change of the `Etcd` object that replaces its members, such as a new
+  `spec.version`, gives the new members new certificates.
+- For a control plane, check that its `Etcd` object exists and is ready, and that nothing rejects the update of the
+  Secret `<name>-apiserver-etcd-client`.
+
+`status.certificatesExpirationTime` of an `Etcd` object, and `status.etcdClientCertificateExpirationTime` of a
+`ControlPlane` object, say when the first certificate that the operator replaces expires. They stay true while the
+operator does not run, when the conditions are no longer kept up to date, so a monitoring system can compare them with
+the clock. The `Cluster` object does not show either report yet: look at its `Etcd` and its `ControlPlane` object.
 
 ### An object is in the way: `NameConflict`
 

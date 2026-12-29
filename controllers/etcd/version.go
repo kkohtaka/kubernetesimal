@@ -126,8 +126,8 @@ func versionStatus(version string, members []string, clusterVersion string, repo
 	if clusterKnown && versionKnown {
 		if higher, _ := etcdrelease.CompareVersions(clusterMinor+".0", versionMinor+".0"); higher > 0 {
 			return written, kubernetesimalv1alpha1.EtcdReasonClusterVersionHigher, fmt.Sprintf(
-				"etcd reports the cluster version %s, of a higher minor version than spec.version %s: etcd cannot "+
-					"go back to an earlier minor version, so change spec.version to a version of %s",
+				"etcd reports the cluster version %s, of a higher minor version than spec.version %s: the operator "+
+					"does not take a cluster back to an earlier minor version, so change spec.version to a version of %s",
 				clusterVersion, version, clusterMinor)
 		}
 	}

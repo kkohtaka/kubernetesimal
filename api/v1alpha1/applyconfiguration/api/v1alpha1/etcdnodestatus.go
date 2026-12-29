@@ -28,8 +28,9 @@ package v1alpha1
 import (
 	apiv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	types "k8s.io/apimachinery/pkg/types"
-	metav1 "k8s.io/client-go/applyconfigurations/meta/v1"
+	applyconfigurationsmetav1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
 // EtcdNodeStatusApplyConfiguration represents a declarative configuration of the EtcdNodeStatus type for use
@@ -60,6 +61,11 @@ type EtcdNodeStatusApplyConfiguration struct {
 	// member-tls-MEMBER, where MEMBER is the name of the member, whenever its serving certificate has another serial
 	// number.
 	InstalledCertificateSerial *string `json:"installedCertificateSerial,omitempty"`
+	// InstalledCertificateNotAfter is the earlier end of the validity of the serving and the peer certificate that
+	// were last installed in the virtual machine of the etcd node, recorded with installedCertificateSerial. For an
+	// etcd node that etcdadm set up and whose certificates the operator has not replaced yet, it is the end of the
+	// certificate that the etcd node presents.
+	InstalledCertificateNotAfter *metav1.Time `json:"installedCertificateNotAfter,omitempty"`
 	// Initialization records what has happened to the member at least once. Its fields are never cleared.
 	Initialization *EtcdNodeInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
 	// Conditions are the conditions of the member. Ready is True, with the reason HealthCheckSucceeded, while the etcd
@@ -68,7 +74,7 @@ type EtcdNodeStatusApplyConfiguration struct {
 	// the reason ProvisioningFailed and the last error in its message while setting it up fails. MemberFinalized is
 	// True once the member has left the member list as it is removed. NameConflict is True while an object that the
 	// operator would create for the member under its name exists and is not owned by the operator.
-	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	Conditions []applyconfigurationsmetav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
 // EtcdNodeStatusApplyConfiguration constructs a declarative configuration of the EtcdNodeStatus type for use with
@@ -141,6 +147,14 @@ func (b *EtcdNodeStatusApplyConfiguration) WithInstalledCertificateSerial(value 
 	return b
 }
 
+// WithInstalledCertificateNotAfter sets the InstalledCertificateNotAfter field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the InstalledCertificateNotAfter field is set to the value of the last call.
+func (b *EtcdNodeStatusApplyConfiguration) WithInstalledCertificateNotAfter(value metav1.Time) *EtcdNodeStatusApplyConfiguration {
+	b.InstalledCertificateNotAfter = &value
+	return b
+}
+
 // WithInitialization sets the Initialization field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Initialization field is set to the value of the last call.
@@ -152,7 +166,7 @@ func (b *EtcdNodeStatusApplyConfiguration) WithInitialization(value *EtcdNodeIni
 // WithConditions adds the given value to the Conditions field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Conditions field.
-func (b *EtcdNodeStatusApplyConfiguration) WithConditions(values ...*metav1.ConditionApplyConfiguration) *EtcdNodeStatusApplyConfiguration {
+func (b *EtcdNodeStatusApplyConfiguration) WithConditions(values ...*applyconfigurationsmetav1.ConditionApplyConfiguration) *EtcdNodeStatusApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
 			panic("nil value passed to WithConditions")

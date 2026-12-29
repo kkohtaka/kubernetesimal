@@ -40,6 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -124,6 +125,13 @@ const (
 	// maxConcurrentReconciles is how many control planes are reconciled at the same time, so that an API server that
 	// does not answer does not hold up the others.
 	maxConcurrentReconciles = 4
+
+	// minRetryDelay and maxRetryDelay bound the delay before a reconciliation that failed is tried again. The delay
+	// doubles with each failure in a row, as with the default rate limiter of controller-runtime, whose cap of 1000
+	// seconds is lowered so that an etcd client certificate that becomes overdue while every pass fails is reported
+	// within the minute of CP-250.
+	minRetryDelay = 5 * time.Millisecond
+	maxRetryDelay = 30 * time.Second
 )
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -148,10 +156,24 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	status, err := r.doReconcile(ctx, &cp, cp.Spec.DeepCopy(), cp.Status.DeepCopy())
+	// The etcd client certificate is reported first, from the cache alone, so that no step that fails keeps the
+	// report from being written. It is not kept up to date while the object is being deleted (CP-250).
+	status := cp.Status.DeepCopy()
+	var overdue bool
+	if cp.DeletionTimestamp.IsZero() {
+		overdue = r.reportEtcdClientCertificate(ctx, &cp, status)
+	}
+	status, err := r.doReconcile(ctx, &cp, cp.Spec.DeepCopy(), status)
 	r.recordNameConflict(&cp, status)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
-	err = errors.WithStatusError(err, r.updateStatus(ctx, &cp, status))
+	statusErr := r.updateStatus(ctx, &cp, status)
+	if overdue && statusErr == nil && r.Recorder != nil {
+		condition := meta.FindStatusCondition(status.Conditions,
+			kubernetesimalv1alpha1.ControlPlaneConditionTypeEtcdClientCertificateUpToDate)
+		r.Recorder.Eventf(&cp, nil, corev1.EventTypeWarning, CertificateOverdueEventReason, "Reconcile", "%s",
+			condition.Message)
+	}
+	err = errors.WithStatusError(err, statusErr)
 	if err != nil {
 		return errors.Result(ctx, err, waitDelay)
 	}
@@ -363,7 +385,11 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("controlplane-reconciler").
-		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
+		WithOptions(controller.Options{
+			MaxConcurrentReconciles: maxConcurrentReconciles,
+			RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[ctrl.Request](
+				minRetryDelay, maxRetryDelay),
+		}).
 		For(
 			&kubernetesimalv1alpha1.ControlPlane{},
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),

@@ -106,11 +106,14 @@ func Register(mgr ctrl.Manager, deps Dependencies) (role, kind string, err error
 			CertificateValidity: deps.CertificateValidity,
 		}},
 		{"prober", "Etcd", &etcd.Prober{
-			Client: mgr.GetClient(),
-			Scheme: mgr.GetScheme(),
-			Tracer: tracer("etcd-prober"),
+			Client:   mgr.GetClient(),
+			Scheme:   mgr.GetScheme(),
+			Tracer:   tracer("etcd-prober"),
+			Recorder: mgr.GetEventRecorder("etcd-prober"),
 
 			EtcdClient: deps.EtcdClient,
+
+			CertificateValidity: deps.CertificateValidity,
 		}},
 		{"controller", "EtcdNode", &etcdnode.Reconciler{
 			Client: mgr.GetClient(),

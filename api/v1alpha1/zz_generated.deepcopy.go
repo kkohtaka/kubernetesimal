@@ -456,6 +456,10 @@ func (in *ControlPlaneStatus) DeepCopyInto(out *ControlPlaneStatus) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.EtcdClientCertificateExpirationTime != nil {
+		in, out := &in.EtcdClientCertificateExpirationTime, &out.EtcdClientCertificateExpirationTime
+		*out = (*in).DeepCopy()
+	}
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))
@@ -915,6 +919,10 @@ func (in *EtcdNodeStatus) DeepCopyInto(out *EtcdNodeStatus) {
 		*out = new(v1.LocalObjectReference)
 		**out = **in
 	}
+	if in.InstalledCertificateNotAfter != nil {
+		in, out := &in.InstalledCertificateNotAfter, &out.InstalledCertificateNotAfter
+		*out = (*in).DeepCopy()
+	}
 	if in.Initialization != nil {
 		in, out := &in.Initialization, &out.Initialization
 		*out = new(EtcdNodeInitializationStatus)
@@ -1053,6 +1061,10 @@ func (in *EtcdStatus) DeepCopyInto(out *EtcdStatus) {
 		in, out := &in.Initialization, &out.Initialization
 		*out = new(EtcdInitializationStatus)
 		(*in).DeepCopyInto(*out)
+	}
+	if in.CertificatesExpirationTime != nil {
+		in, out := &in.CertificatesExpirationTime, &out.CertificatesExpirationTime
+		*out = (*in).DeepCopy()
 	}
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions

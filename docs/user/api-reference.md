@@ -1182,7 +1182,20 @@ AddonsReady, True while kube-proxy runs on every node and CoreDNS runs, and Tunn
 the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
 missing. NameConflict exists once an object that the operator would create under its name was found and not
 owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
-False with the reason NoConflict.<br/>
+False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
+API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
+certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>etcdClientCertificateExpirationTime</b></td>
+        <td>string</td>
+        <td>
+          EtcdClientCertificateExpirationTime is the end of the validity of the etcd client certificate of the API server,
+in the Secret NAME-apiserver-etcd-client. The operator replaces the certificate before then. It is absent while
+the Secret holds no certificate that can be read, and stays, in the past, after the certificate has expired.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -2794,6 +2807,18 @@ name of the member. It is absent when the member has no data disk.<br/>
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b>installedCertificateNotAfter</b></td>
+        <td>string</td>
+        <td>
+          InstalledCertificateNotAfter is the earlier end of the validity of the serving and the peer certificate that
+were last installed in the virtual machine of the etcd node, recorded with installedCertificateSerial. For an
+etcd node that etcdadm set up and whose certificates the operator has not replaced yet, it is the end of the
+certificate that the etcd node presents.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>installedCertificateSerial</b></td>
         <td>string</td>
         <td>
@@ -4235,6 +4260,18 @@ Secret ca-NAME, where NAME is the name of the Etcd object. Clients verify the me
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b>certificatesExpirationTime</b></td>
+        <td>string</td>
+        <td>
+          CertificatesExpirationTime is the earliest end of the validity among the certificates that the operator replaces
+and reports: the client certificate, and the serving and the peer certificate that each member that is set up
+uses. The operator replaces each of them before then. It is absent while there is none, and stays, in the
+past, after a certificate has expired. It does not count the authority, which is not replaced.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b><a href="#etcdstatusclientcertificateref">clientCertificateRef</a></b></td>
         <td>object</td>
         <td>
@@ -4265,7 +4302,11 @@ the reason ObjectNotOwned and the object in its message while it is there, then 
 VersionUpToDate is True with the reason UpToDate when every member runs spec.version and etcd reports the cluster
 version of its minor version. Otherwise it is False with the reason ClusterVersionHigher when etcd reports a
 higher minor version than spec.version, MembersOfAnotherVersion while a member runs another version, or
-ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.<br/>
+ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.
+CertificatesUpToDate exists once the client certificate does: True with the reason UpToDate, and False with
+the reason ClientCertificateOverdue or MemberCertificatesOverdue while a certificate that the operator replaces
+is still in use an hour after it became due, or a twelfth of the validity when that is less. Its message names
+the certificates and the earliest end of their validity; the cause is in the log of the operator.<br/>
         </td>
         <td>false</td>
       </tr><tr>

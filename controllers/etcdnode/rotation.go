@@ -35,6 +35,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -87,6 +88,32 @@ func serialOf(certificate []byte) string {
 	return parsed.SerialNumber.Text(16)
 }
 
+// notAfterOf returns the earliest end of the validity of the certificates in PEM that parse, or nil when none does.
+func notAfterOf(certificates ...[]byte) *metav1.Time {
+	var earliest *metav1.Time
+	for _, certificate := range certificates {
+		block, _ := pem.Decode(certificate)
+		if block == nil {
+			continue
+		}
+		parsed, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			continue
+		}
+		if earliest == nil || parsed.NotAfter.Before(earliest.Time) {
+			earliest = &metav1.Time{Time: parsed.NotAfter}
+		}
+	}
+	return earliest
+}
+
+// recordInstalled records the certificates of a member as the ones that were installed last: the serial number of the
+// serving certificate, and the earlier end of the validity of the serving and the peer certificate (ETCD-217).
+func recordInstalled(status *kubernetesimalv1alpha1.EtcdNodeStatus, tls *memberTLS) {
+	status.InstalledCertificateSerial = serialOf(tls.serverCertificate)
+	status.InstalledCertificateNotAfter = notAfterOf(tls.serverCertificate, tls.peerCertificate)
+}
+
 // newWaitForDueError returns the RequeueError with which the reconciler looks at the certificates of a member again
 // when they become due.
 func newWaitForDueError(dueAt time.Time) *errors.RequeueError {
@@ -132,10 +159,15 @@ func (r *Reconciler) rotateMemberCertificates(
 		if err := k8s_object.CheckOwned("Secret", &secret, obj); err != nil {
 			return status, err
 		}
-		if status.InstalledCertificateSerial == "" {
+		switch {
+		case status.InstalledCertificateSerial == "":
 			// A member that a version before this one set up has the certificates of its Secret, which its setup
 			// installed (decision 56).
-			status.InstalledCertificateSerial = serialOf(secret.Data[memberTLSServerCertificateKey])
+			recordInstalled(status, memberTLSOfSecret(&secret))
+		case status.InstalledCertificateNotAfter == nil:
+			// A member that a version before the report of ETCD-216 set up has the serial number of its installed
+			// certificates and not their end (ETCD-223).
+			r.recordInstalledEnd(ctx, obj, spec, status, &secret)
 		}
 		if memberTLSOfSecret(&secret).isDue(validity, now) && secret.DeletionTimestamp.IsZero() {
 			updated, err := reissueMemberCertificates(ctx, r.Client, obj, spec, &secret, address, r.KeySize,
@@ -154,6 +186,8 @@ func (r *Reconciler) rotateMemberCertificates(
 			return status, errors.NewRequeueError("waiting for the etcd member to present its certificate").
 				Wrap(err).WithDelay(unansweredCertificateDelay)
 		}
+		// The certificate that it presents is the one that it uses (ETCD-217).
+		status.InstalledCertificateNotAfter = &metav1.Time{Time: presented.NotAfter}
 		if !pki.IsDue(presented, validity, now) {
 			return status, newWaitForDueError(pki.DueAt(presented, validity))
 		}
@@ -184,10 +218,38 @@ func (r *Reconciler) rotateMemberCertificates(
 			return status, errors.NewRequeueError("waiting to install the certificates of the etcd member again").
 				Wrap(err).WithDelay(failedInstallationDelay)
 		}
-		status.InstalledCertificateSerial = serial
+		recordInstalled(status, tls)
 		logger.Info("The new certificates of an etcd member were installed.", "serial", serial)
 	}
 	return status, newWaitForDueError(tls.dueAt(validity, time.Now()))
+}
+
+// recordInstalledEnd records the end of the validity of the certificates that were recorded as installed in a member
+// whose status has their serial number and not their end, as a version before the report of ETCD-216 left it
+// (ETCD-223). They are those of the Secret member-tls-<member> when its serving certificate has the recorded serial
+// number. Otherwise an installation was failing when the operator was upgraded, and they are read from what the member
+// presents, when its serial number is the recorded one. A member that does not answer is looked at again on the next
+// pass, and is not reported until then.
+func (r *Reconciler) recordInstalledEnd(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+	secret *corev1.Secret,
+) {
+	tls := memberTLSOfSecret(secret)
+	if serialOf(tls.serverCertificate) == status.InstalledCertificateSerial {
+		status.InstalledCertificateNotAfter = notAfterOf(tls.serverCertificate, tls.peerCertificate)
+		return
+	}
+	presented, err := r.presentedCertificate(ctx, obj, spec, status)
+	if err != nil {
+		log.FromContext(ctx).V(2).Info("The certificate that an etcd member uses is not known yet.", "reason", err)
+		return
+	}
+	if presented.SerialNumber.Text(16) == status.InstalledCertificateSerial {
+		status.InstalledCertificateNotAfter = &metav1.Time{Time: presented.NotAfter}
+	}
 }
 
 // presentedCertificate returns the serving certificate that a member presents on port 2379, verified against the

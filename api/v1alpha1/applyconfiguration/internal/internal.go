@@ -258,6 +258,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - type
+    - name: etcdClientCertificateExpirationTime
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
     - name: initialization
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneInitializationStatus
@@ -496,6 +499,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: initialization
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodeInitializationStatus
+    - name: installedCertificateNotAfter
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
     - name: installedCertificateSerial
       type:
         scalar: string
@@ -557,6 +563,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: caPrivateKeyRef
       type:
         namedType: io.k8s.api.core.v1.SecretKeySelector
+    - name: certificatesExpirationTime
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
     - name: clientCertificateRef
       type:
         namedType: io.k8s.api.core.v1.SecretKeySelector

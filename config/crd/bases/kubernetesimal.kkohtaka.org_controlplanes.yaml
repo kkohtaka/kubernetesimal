@@ -191,7 +191,9 @@ spec:
                   the tunnel (konnectivity-agent) runs on every node. When either is False, its reason and message say what is
                   missing. NameConflict exists once an object that the operator would create under its name was found and not
                   owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
-                  False with the reason NoConflict.
+                  False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
+                  API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
+                  certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -250,6 +252,13 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              etcdClientCertificateExpirationTime:
+                description: |-
+                  EtcdClientCertificateExpirationTime is the end of the validity of the etcd client certificate of the API server,
+                  in the Secret NAME-apiserver-etcd-client. The operator replaces the certificate before then. It is absent while
+                  the Secret holds no certificate that can be read, and stays, in the past, after the certificate has expired.
+                format: date-time
+                type: string
               initialization:
                 description: Initialization records what has happened to the control
                   plane at least once. Its fields are never cleared.
