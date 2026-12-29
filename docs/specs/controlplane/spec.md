@@ -1326,11 +1326,11 @@ PersistentVolumeClaim, were removed, and the rows of CP-191 and of CP-203, CP-20
 what the end-to-end tests still have to show, on 2026-12-29, when the operator came to install Cilium and to delete
 retired add-on objects (step 3 of issue #676).
 
-The rows of CP-205 and CP-206, and of CP-180, CP-191, and CP-209, were removed on 2026-12-30, when the end-to-end
+The rows of CP-205 and CP-206, and of CP-180, CP-191, and CP-209, were removed on 2026-12-29, when the end-to-end
 tests of node pools and conformance came to set `Cilium` and to install no plugin, and the end-to-end test of node
 pools came to claim them with real nodes and a running Cilium (step 4 of issue #676). On the same day the known
-limitation about retired add-on objects without an entry of the field manager was added, when the owner decided that
-CP-208 stays as it is.
+limitation about retired add-on objects without an entry of the field manager was added, as the owner had decided in
+the review of the pull request of step 3 (#801) that CP-208 stays as it is.
 
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.
