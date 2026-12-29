@@ -316,8 +316,9 @@ While it is `False`, its reason says why: `MembersOfAnotherVersion` while member
 `ClusterVersionNotReported` while etcd has not raised its cluster version or cannot be reached, and
 `ClusterVersionHigher` when `spec.version` is of a lower minor version than etcd, which it can never reach: change
 `spec.version` to a version of the minor version that the message names. The operator takes no backup of etcd
-before an update. A `Cluster` object does not check these rules yet: a change of `spec.etcd.version` that they reject
-is not carried out to the `Etcd` object until you correct it.
+before an update. A `Cluster` object does not check these rules yet: it accepts a change of `spec.etcd.version` that
+they reject, and its `Etcd` object keeps its version and every other change of `spec.etcd` until the `Etcd` kind
+accepts the update, such as after you change `spec.etcd.version` back.
 
 ## Creating and deleting the layers
 
