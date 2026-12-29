@@ -3886,6 +3886,21 @@ them.
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>version</b></td>
+        <td>enum</td>
+        <td>
+          Version is the version of etcd that the members run, in the form MAJOR.MINOR.PATCH. It must be one of the
+versions listed here: the operator knows the checksum of their release archives and installs no other. An object
+that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
+sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
+Do not lower the version: etcd does not support that, and the operator does not prevent it. It is required and
+has no default. Earlier releases gave an object without it the version 3.5.1, which that object keeps.<br/>
+          <br/>
+            <i>Enum</i>: 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7, 3.5.8, 3.5.9, 3.5.10, 3.5.11, 3.5.12, 3.5.13, 3.5.14, 3.5.15, 3.5.16, 3.5.17, 3.5.18, 3.5.19, 3.5.20, 3.5.21, 3.5.22, 3.5.23, 3.5.24, 3.5.25, 3.5.26, 3.5.27, 3.5.28, 3.5.29, 3.5.30, 3.5.31, 3.5.32, 3.5.33, 3.5.34, 3.5.35, 3.5.36, 3.5.37, 3.6.0, 3.6.1, 3.6.2, 3.6.3, 3.6.4, 3.6.5, 3.6.6, 3.6.7, 3.6.8, 3.6.9, 3.6.10, 3.6.11, 3.6.12, 3.6.13, 3.6.14, 3.6.15, 3.6.16, 3.6.17, 3.6.18, 3.7.0, 3.7.1, 3.7.2, 3.7.3, 3.7.4, 3.7.5<br/>
+            <i>Pattern</i>: <code>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
         <td><b><a href="#etcdspecbootimage">bootImage</a></b></td>
         <td>object</td>
         <td>
@@ -3938,21 +3953,6 @@ each after the one before is ready. When it shrinks, the operator removes member
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
             <i>Minimum</i>: 1<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>version</b></td>
-        <td>enum</td>
-        <td>
-          Version is the version of etcd that the members run, in the form MAJOR.MINOR.PATCH. It must be one of the
-versions listed here: the operator knows the checksum of their release archives and installs no other. An object
-that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
-sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
-Do not lower the version: etcd does not support that, and the operator does not prevent it.<br/>
-          <br/>
-            <i>Enum</i>: 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7, 3.5.8, 3.5.9, 3.5.10, 3.5.11, 3.5.12, 3.5.13, 3.5.14, 3.5.15, 3.5.16, 3.5.17, 3.5.18, 3.5.19, 3.5.20, 3.5.21, 3.5.22, 3.5.23, 3.5.24, 3.5.25, 3.5.26, 3.5.27, 3.5.28, 3.5.29, 3.5.30, 3.5.31, 3.5.32, 3.5.33, 3.5.34, 3.5.35, 3.5.36, 3.5.37, 3.6.0, 3.6.1, 3.6.2, 3.6.3, 3.6.4, 3.6.5, 3.6.6, 3.6.7, 3.6.8, 3.6.9, 3.6.10, 3.6.11, 3.6.12, 3.6.13, 3.6.14, 3.6.15, 3.6.16, 3.6.17, 3.6.18, 3.7.0, 3.7.1, 3.7.2, 3.7.3, 3.7.4, 3.7.5<br/>
-            <i>Default</i>: "3.5.1"<br/>
-            <i>Pattern</i>: <code>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
         </td>
         <td>false</td>
       </tr></tbody>

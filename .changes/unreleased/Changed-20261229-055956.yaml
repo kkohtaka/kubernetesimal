@@ -1,0 +1,3 @@
+kind: Changed
+body: 'An Etcd object must now set spec.version: the default version 3.5.1 is gone, because Kubernetes v1.37.0 does not support it. The API server rejects an Etcd object without spec.version, with the error spec.version: Required value. If a manifest written for v0.1.0 leaves the version out, add it before you apply the manifest again: set a version that your Kubernetes version supports, such as 3.7.5, or set 3.5.1 to keep what the default gave. An Etcd object that exists keeps its version, and upgrading the operator replaces none of its members. A Cluster object is not affected: its spec.etcd.version was already required.'
+time: 2026-12-29T05:59:56.912075038Z

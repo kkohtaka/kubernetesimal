@@ -20,6 +20,20 @@ This file is also the history of how the API broke, so entries are never removed
   because ... Existing objects that omit the field have to set it before upgrading.
 -->
 
+### 2026-12-29
+
+For the kind `Etcd`, whose `spec.version` no longer has a default (ETCD-199 and ETCD-200 of the
+[specification of etcd clusters](specs/etcd/spec.md), decision 86 of its [plan](specs/etcd/plan.md), issue #756):
+
+- `etcds.kubernetesimal.kkohtaka.org/v1alpha1: .spec.version: became required`: The default version, `3.5.1`, was
+  removed, because Kubernetes v1.37.0 does not support it, and the `ControlPlane` and `Cluster` kinds have no default
+  for their versions either. The owner decided it on 2026-12-29 (finding 1 of the review of the API in #717), before
+  the first release from which upgrades are guaranteed. A manifest that omits `spec.version`, as one written for
+  v0.1.0 may, is now rejected: set `spec.version` to the version you want, such as `3.7.5`, or to `3.5.1` to get what
+  the default gave. An object that exists keeps its version, because the API server stored the default when it
+  created the object, so the upgrade changes no object and replaces no member. A `Cluster` object is not affected:
+  its `spec.etcd.version` was already required, and the operator passes it on.
+
 ### 2026-12-25
 
 For the kind `Etcd`, whose members are set up without etcdadm, with an etcd that is downloaded against a pinned

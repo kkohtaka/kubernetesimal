@@ -53,9 +53,9 @@ func Etcd(cluster *kubernetesimalv1alpha1.Cluster) *kubernetesimalv1alpha1.Etcd 
 			LoginPasswordSecretKeySelector: spec.LoginPasswordSecretKeySelector,
 		},
 	}
-	// The schema of Cluster requires spec.etcd.version (CLUSTER-004), and spec.version of an Etcd object is optional,
-	// so a version that the Cluster object does not have stays absent from the child as well. Only a Cluster object
-	// that the API server has not accepted has none, as in the test of CLUSTER-011.
+	// The schemas of both kinds require the version (CLUSTER-004, ETCD-199), so a version that the Cluster object
+	// does not have stays absent from the child as well, which the API server then rejects. Only a Cluster object that
+	// the API server has not accepted has none, as in the test of CLUSTER-011.
 	if spec.Version != "" {
 		etcd.Spec.Version = &spec.Version
 	}

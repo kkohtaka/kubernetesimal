@@ -36,8 +36,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// The API server fills in the version and the number of replicas of every Etcd object, see the tests of ETCD-001
-// and ETCD-002. An object that the operator builds or reads in another way may still lack them.
+// The API server requires the version of every Etcd object and fills in its number of replicas, see the tests of
+// ETCD-199 and ETCD-002. An object that the operator builds or reads in another way may still lack them.
 
 func TestEtcdSpecVersionOrDefault(t *testing.T) {
 	version := "3.5.6"

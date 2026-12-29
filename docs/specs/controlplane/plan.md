@@ -1546,6 +1546,7 @@ The risks of M3:
 - **The etcd version.** `Etcd` objects default to `3.5.1`, which Kubernetes `v1.37.0` does not support. A user who
   keeps the default gets a control plane that starts, with the degraded reads that issue #438 saw. The specification
   has no requirement on the etcd version, so this is a known limitation until the etcd layer changes its default.
+  Issue #756 removed that default (ETCD-199): an `Etcd` object now names its version, so a user chooses it.
 - **The losses of CP-070.** The bound of 30 seconds assumes that the management cluster takes a deleted Pod out of
   the Service quickly and that clients reconnect. If the end-to-end test of #448 shows longer gaps, the requirement
   is reported, not loosened in passing.
