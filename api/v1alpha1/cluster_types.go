@@ -209,6 +209,8 @@ const (
 	ClusterReasonEtcdLost = "EtcdLost"
 	// ClusterReasonControlPlaneLost is the reason of Available and Ready while the ControlPlane object is lost.
 	ClusterReasonControlPlaneLost = "ControlPlaneLost"
+	// ClusterReasonChildWriteRejected is the reason of Ready while the API server rejects a write of a child.
+	ClusterReasonChildWriteRejected = "ChildWriteRejected"
 	// ClusterReasonControlPlaneAvailable is the reason of Available when it is True.
 	ClusterReasonControlPlaneAvailable = "ControlPlaneAvailable"
 	// ClusterReasonControlPlaneNotAvailable is the reason of Available and Ready while the condition Available of the
@@ -237,7 +239,7 @@ const (
 	ClusterReasonNoConflict = "NoConflict"
 )
 
-// The reasons of the events of a cluster (CLUSTER-063, CLUSTER-102).
+// The reasons of the events of a cluster (CLUSTER-063, CLUSTER-102, CLUSTER-132).
 const (
 	// ClusterEventReasonEtcdLost is the reason of the event that is recorded when the Etcd object becomes lost.
 	ClusterEventReasonEtcdLost = "EtcdLost"
@@ -247,6 +249,9 @@ const (
 	// ClusterEventReasonNameConflict is the reason of the event that is recorded when an object with an expected name
 	// is found that the Cluster object does not own.
 	ClusterEventReasonNameConflict = "NameConflict"
+	// ClusterEventReasonChildWriteRejected is the reason of the event that is recorded when a write of a child comes
+	// to be rejected by the API server.
+	ClusterEventReasonChildWriteRejected = "ChildWriteRejected"
 )
 
 //+kubebuilder:object:root=true

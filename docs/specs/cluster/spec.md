@@ -710,11 +710,10 @@ The row of the network plugin field was added on 2026-12-29, when the `ControlPl
 
 CLUSTER-130 to CLUSTER-136, the row `ChildWriteRejected` of CLUSTER-072, and the changed sentences of CLUSTER-011,
 CLUSTER-030, CLUSTER-040, and CLUSTER-073 were added on 2026-12-29 for
-[issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790). The code does not meet CLUSTER-130 to
-CLUSTER-132, CLUSTER-134, and CLUSTER-135: a rejected write of a child is an error in the log of the operator and
-nothing else, the condition `Ready` stays what the conditions of the children say, which can be `True`, no event is
-recorded, and the operator sends the write again with a delay that grows up to one minute. The code already does
-what CLUSTER-133 and CLUSTER-136 say, and no test claims them yet.
+[issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790), and the code meets them, as tests claim each of
+them. The envtests bring about a rejection with a ValidatingAdmissionPolicy of the test and with answers of the
+harness. The example of ETCD-201 is not among them yet: the rules of the `Etcd` kind for the version are not in the
+code ([#735](https://github.com/kkohtaka/kubernetesimal/issues/735)), and that issue adds the case.
 
 ## Open questions
 

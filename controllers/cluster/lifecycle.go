@@ -107,17 +107,30 @@ func (r *Reconciler) finalize(
 	if err != nil {
 		return nil, err
 	}
-	var errs []error
+	failedDeletes := map[client.Object]error{}
 	for _, obj := range owned.inDeletionOrder() {
 		if obj.GetDeletionTimestamp().IsZero() {
-			if err := r.deleteChild(ctx, obj); err != nil {
-				errs = append(errs, err)
+			if err := r.deleteChild(ctx, cluster, obj); err != nil {
+				failedDeletes[obj] = err
 			}
 		}
 	}
+	// A deletion that is rejected is reported with an event, in the order of CLUSTER-130, and Ready stays as
+	// CLUSTER-092 says (CLUSTER-132). It does not fail the round, which is tried again after rejectionDelay.
+	var errs []error
+	for _, obj := range owned.inReportOrder() {
+		if err, ok := failedDeletes[obj]; ok {
+			errs = append(errs, err)
+		}
+	}
+	report, failures := r.report(ctx, cluster, errs, nil)
+	if len(failures) == 0 && report != nil {
+		failures = append(failures, controllererrors.NewRequeueError("waiting for a deletion of a child that the "+
+			"API server rejects to be accepted").WithDelay(rejectionDelay))
+	}
 	left, err := r.ownedChildren(ctx, cluster)
 	if err != nil {
-		return nil, errors.Join(append(errs, err)...)
+		return nil, errors.Join(append(failures, err)...)
 	}
 	if left.empty() && len(errs) == 0 {
 		if err := finalizer.UnsetFinalizer(ctx, r.Client, cluster); err != nil && !apierrors.IsNotFound(err) {
@@ -137,7 +150,7 @@ func (r *Reconciler) finalize(
 		deleting: true, left: left.names(),
 	})
 	// The watch of the children starts the next round when one of them is gone.
-	return status, errors.Join(errs...)
+	return status, errors.Join(failures...)
 }
 
 // ownedSet is the children that a Cluster object owns, as they were read.
@@ -197,6 +210,22 @@ func (s *ownedSet) inDeletionOrder() []client.Object {
 	return objects
 }
 
+// inReportOrder returns the children in the order of CLUSTER-130: the Etcd object, the ControlPlane object, and the
+// NodePool objects in the byte order of their names.
+func (s *ownedSet) inReportOrder() []client.Object {
+	var objects []client.Object
+	if s.etcd != nil {
+		objects = append(objects, s.etcd)
+	}
+	if s.controlPlane != nil {
+		objects = append(objects, s.controlPlane)
+	}
+	for _, pool := range s.pools {
+		objects = append(objects, pool)
+	}
+	return objects
+}
+
 func (s *ownedSet) empty() bool {
 	return s.etcd == nil && s.controlPlane == nil && len(s.pools) == 0
 }
@@ -232,11 +261,17 @@ func (s *ownedSet) expected(cluster *kubernetesimalv1alpha1.Cluster) (*expected,
 
 // deleteChild deletes a child that the Cluster object owns with an ordinary delete and the UID that was read as a
 // precondition, so that an object that took its place since it was read is not deleted (CLUSTER-095). A child that
-// is gone is no error.
-func (r *Reconciler) deleteChild(ctx context.Context, obj client.Object) error {
+// is gone is no error. A deletion that the API server rejects is returned as a *rejectedError.
+func (r *Reconciler) deleteChild(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, obj client.Object) error {
 	uid := obj.GetUID()
-	if err := r.Delete(ctx, obj, client.Preconditions{UID: &uid}); err != nil {
+	kind := kindName(obj)
+	err := r.send(clusterOwner(cluster), operationDelete, kind, obj.GetName(), operationDelete+" "+string(uid), "",
+		obj.GetGeneration(), func() error { return r.Delete(ctx, obj, client.Preconditions{UID: &uid}) })
+	if err != nil {
+		var rejection *rejectedError
 		switch {
+		case errors.As(err, &rejection):
+			return failed(operationDelete, kind, obj.GetName(), err)
 		case apierrors.IsNotFound(err):
 			return nil
 		case apierrors.IsConflict(err):
@@ -247,4 +282,15 @@ func (r *Reconciler) deleteChild(ctx context.Context, obj client.Object) error {
 	}
 	log.FromContext(ctx).Info("Requested the deletion of a child of the Cluster object.", "name", obj.GetName())
 	return nil
+}
+
+// kindName returns the kind of a child of a Cluster object.
+func kindName(obj client.Object) string {
+	switch obj.(type) {
+	case *kubernetesimalv1alpha1.Etcd:
+		return "Etcd"
+	case *kubernetesimalv1alpha1.ControlPlane:
+		return "ControlPlane"
+	}
+	return "NodePool"
 }

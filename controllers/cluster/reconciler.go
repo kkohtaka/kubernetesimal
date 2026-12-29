@@ -44,6 +44,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -94,6 +95,41 @@ type Reconciler struct {
 	// etcdLosses and controlPlaneLosses hold, for each Cluster object, the loss that the last event was recorded for.
 	etcdLosses         lastreport.Record
 	controlPlaneLosses lastreport.Record
+	// rejections holds, for each Cluster object, the rejected write that the last event was recorded for.
+	rejections lastreport.Record
+	// sentWrites holds the writes of children that were rejected, so that they are not sent again too often.
+	sentWrites writeRecord
+
+	// clock tells the time of the record of the writes that were rejected. Nil is the clock of the machine.
+	clock clock.PassiveClock
+}
+
+// now returns the time of the clock of the reconciler.
+func (r *Reconciler) now() time.Time {
+	if r.clock == nil {
+		return time.Now()
+	}
+	return r.clock.Now()
+}
+
+// send sends a write of a child, unless the same write to the same child was rejected less than 10 seconds ago,
+// and then returns that rejection without sending it (CLUSTER-134). child names the child, sent is a hash of what
+// the write sends, and generation is the generation of the child that was read. A rejection is returned as a
+// *rejectedError, and every other error as write returned it.
+func (r *Reconciler) send(
+	cluster owner, operation, kind, name, child, sent string, generation int64, write func() error,
+) error {
+	if rejection := r.sentWrites.remembered(cluster, child, sent, generation, r.now()); rejection != nil {
+		return rejection
+	}
+	err := write()
+	var rejection *rejectedError
+	if err != nil && isRejected(err) {
+		rejection = newRejection(operation, kind, name, err)
+		err = rejection
+	}
+	r.sentWrites.remember(cluster, child, sent, generation, r.now(), rejection)
+	return err
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters,verbs=get;list;watch;patch
@@ -117,6 +153,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			r.nameConflicts.Forget(req.NamespacedName)
 			r.etcdLosses.Forget(req.NamespacedName)
 			r.controlPlaneLosses.Forget(req.NamespacedName)
+			r.rejections.Forget(req.NamespacedName)
+			r.sentWrites.forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -149,13 +187,22 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return result(ctx, err)
 }
 
-// result turns the error of a round into its result: a RequeueError requeues the Cluster object after its delay and
-// is not returned.
+// requeueDelay is the delay of a RequeueError that has none, such as the one of a child that changed since it was
+// read. A result without a delay would not requeue the Cluster object at all, and the write would not be tried
+// again unless something else started a round (CLUSTER-120, CLUSTER-136).
+const requeueDelay = time.Second
+
+// result turns the error of a round into its result: a RequeueError requeues the Cluster object after its delay, or
+// after requeueDelay when it has none, and is not returned.
 func result(ctx context.Context, err error) (ctrl.Result, error) {
 	if err != nil {
 		if controllererrors.ShouldRequeue(err) {
 			log.FromContext(ctx).V(2).Info("Reconciliation will be requeued.", "reason", err)
-			return ctrl.Result{RequeueAfter: controllererrors.GetDelay(err)}, nil
+			delay := controllererrors.GetDelay(err)
+			if delay == 0 {
+				delay = requeueDelay
+			}
+			return ctrl.Result{RequeueAfter: delay}, nil
 		}
 		return ctrl.Result{}, err
 	}
@@ -213,15 +260,16 @@ func (r *Reconciler) doReconcile(
 	// names the Etcd object, and a NodePool object the ControlPlane object (CLUSTER-101). An owned child is written
 	// when it differs from the Cluster object (CLUSTER-030, CLUSTER-040), unless it is being deleted: a NodePool object
 	// of an entry that was added again is created only after the old one is gone (CLUSTER-034). A failure to write one
-	// child does not keep the controller from writing the others (CLUSTER-120).
+	// child does not keep the controller from writing the others (CLUSTER-120). The errors are collected in the order
+	// of CLUSTER-130, in which the first rejection is reported.
 	var errs []error
 	write := func(e *expected, mayCreate bool) {
 		var err error
 		switch {
 		case e.state == childMissing && mayCreate:
-			err = r.create(ctx, cluster, e)
+			err = failed(operationCreate, e.kind, e.object.GetName(), r.create(ctx, cluster, e))
 		case e.state == childOwned && e.existing.GetDeletionTimestamp().IsZero():
-			err = r.update(ctx, e)
+			err = failed(operationUpdate, e.kind, e.object.GetName(), r.update(ctx, e))
 		}
 		if err != nil {
 			errs = append(errs, err)
@@ -246,20 +294,32 @@ func (r *Reconciler) doReconcile(
 	if err := r.deleteRemovedPools(ctx, cluster); err != nil {
 		errs = append(errs, err)
 	}
+	// A write that is rejected is reported, and does not fail the round: it is sent again after rejectionDelay
+	// (CLUSTER-134). A write that failed for a while fails the round, so that it is tried again with backoff
+	// (CLUSTER-120).
+	report, failures := r.report(ctx, cluster, errs, readyOf(&cluster.Status))
 	// The conditions are set from what the round read and wrote, also when a child could not be written. Without the
 	// list of the NodePool objects, a removed pool could not be told from none, and they are left as they are.
 	var pools kubernetesimalv1alpha1.NodePoolList
 	if err := r.List(ctx, &pools, client.InNamespace(cluster.Namespace)); err != nil {
-		errs = append(errs, fmt.Errorf("unable to list NodePools: %w", err))
+		failures = append(failures, fmt.Errorf("unable to list NodePools: %w", err))
 	} else {
-		setStatus(status, cluster.Generation, children{
+		c := children{
 			etcd: etcd, controlPlane: controlPlane, pools: all[2:], removed: removedPools(cluster, pools.Items),
 			etcdCreated: etcdCreated, controlPlaneCreated: controlPlaneCreated,
-		})
+		}
+		if report != nil {
+			c.rejected = report.message()
+		}
+		setStatus(status, cluster.Generation, c)
 	}
 
-	if err := errors.Join(errs...); err != nil {
+	if err := errors.Join(failures...); err != nil {
 		return status, err
+	}
+	if report != nil {
+		return status, controllererrors.NewRequeueError("waiting for a write of a child that the API server " +
+			"rejects to be accepted").WithDelay(rejectionDelay)
 	}
 	if conflict != "" {
 		return status, controllererrors.NewRequeueError("waiting for an object that the Cluster object does not own " +
@@ -344,7 +404,14 @@ func (r *Reconciler) create(ctx context.Context, cluster *kubernetesimalv1alpha1
 	if err := controllerutil.SetControllerReference(cluster, e.object, r.Scheme); err != nil {
 		return fmt.Errorf("unable to set the owner reference of the %s %s: %w", e.kind, e.object.GetName(), err)
 	}
-	if err := r.Create(ctx, e.object, client.FieldOwner(ReconcilerFieldManager)); err != nil {
+	err := r.send(clusterOwner(cluster), operationCreate, e.kind, e.object.GetName(),
+		operationCreate+" "+e.kind+" "+e.object.GetName(), hashOf(specOf(e.object)), 0,
+		func() error { return r.Create(ctx, e.object, client.FieldOwner(ReconcilerFieldManager)) })
+	if err != nil {
+		var rejection *rejectedError
+		if errors.As(err, &rejection) {
+			return err
+		}
 		if apierrors.IsAlreadyExists(err) {
 			return controllererrors.NewRequeueError(
 				fmt.Sprintf("the %s %s was created by someone else", e.kind, e.object.GetName()))
@@ -365,24 +432,27 @@ func (r *Reconciler) deleteRemovedPools(ctx context.Context, cluster *kubernetes
 	if err := r.List(ctx, &pools, client.InNamespace(cluster.Namespace)); err != nil {
 		return fmt.Errorf("unable to list NodePools: %w", err)
 	}
-	declared := map[string]bool{}
-	for _, pool := range cluster.Spec.NodePools {
-		declared[NodePoolName(cluster.Name, pool.Name)] = true
-	}
 	var errs []error
-	for i := range pools.Items {
-		pool := &pools.Items[i]
-		if declared[pool.Name] || !metav1.IsControlledBy(pool, cluster) || !pool.DeletionTimestamp.IsZero() {
+	// In the byte order of the names, in which the first rejection is reported (CLUSTER-130).
+	for _, pool := range removedPools(cluster, pools.Items) {
+		if !pool.DeletionTimestamp.IsZero() {
 			continue
 		}
-		if err := r.Delete(ctx, pool, client.Preconditions{UID: &pool.UID}); err != nil {
+		err := r.send(clusterOwner(cluster), operationDelete, "NodePool", pool.Name,
+			operationDelete+" "+string(pool.UID), "", pool.Generation,
+			func() error { return r.Delete(ctx, pool, client.Preconditions{UID: &pool.UID}) })
+		if err != nil {
+			var rejection *rejectedError
 			switch {
+			case errors.As(err, &rejection):
+				errs = append(errs, failed(operationDelete, "NodePool", pool.Name, err))
 			case apierrors.IsNotFound(err):
 			case apierrors.IsConflict(err):
-				errs = append(errs, controllererrors.NewRequeueError(
-					fmt.Sprintf("the NodePool %s was replaced since it was read", pool.Name)))
+				errs = append(errs, failed(operationDelete, "NodePool", pool.Name, controllererrors.NewRequeueError(
+					fmt.Sprintf("the NodePool %s was replaced since it was read", pool.Name))))
 			default:
-				errs = append(errs, fmt.Errorf("unable to delete the NodePool %s: %w", pool.Name, err))
+				errs = append(errs, failed(operationDelete, "NodePool", pool.Name,
+					fmt.Errorf("unable to delete the NodePool %s: %w", pool.Name, err)))
 			}
 			continue
 		}

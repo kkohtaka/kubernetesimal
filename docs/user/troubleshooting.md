@@ -103,7 +103,8 @@ The API reference describes the conditions of [`EtcdNode`](api-reference.md#etcd
 
 ### Events
 
-The operator itself records one kind of event: a `Warning` with the reason `NameConflict`, for your object. Most
+The operator itself records events of the type `Warning` for your object: `NameConflict`, and for a `Cluster` object
+also `ChildWriteRejected` (see [A change is not applied](#a-change-is-not-applied-childwriterejected)). Most
 other events that help come from Kubernetes and KubeVirt: the kubelet records that an image cannot be pulled, and
 KubeVirt records what happens to a virtual machine. They are recorded for the Pods of KubeVirt, named
 `virt-launcher-<virtual machine>-...`, and for the VirtualMachineInstances. List the warnings of the namespace, the
@@ -413,6 +414,49 @@ another tool, or be left over from an earlier object of the same name.
 
 Do not add an owner reference to the object in the way by hand to make the operator take it: the operator would then
 use what it holds, such as keys that it did not create.
+
+### A change is not applied: `ChildWriteRejected`
+
+**What you see.** A `Cluster` object has the condition `Ready` `False` with the reason `ChildWriteRejected`. The
+message names what the operator could not do (`create`, `update`, or `delete`), the kind and the name of the object
+that it creates for the cluster, and the answer of the API server, for example:
+
+```text
+The update of the Etcd object sample was rejected: Etcd.kubernetesimal.kkohtaka.org "sample" is invalid:
+spec.version: Invalid value: lowers the minor version: the cluster is at 3.7.5. No change of this object is
+applied until the update is accepted.
+```
+
+The operator also records an event of the type `Warning` with the reason `ChildWriteRejected` for the `Cluster`
+object when this begins, and when it comes to be about another object:
+
+```sh
+kubectl -n "$NS" get events --field-selector reason=ChildWriteRejected
+```
+
+**Why.** A `Cluster` object is accepted when it is valid by itself, and the operator then writes its `Etcd`,
+`ControlPlane`, and `NodePool` objects from it. The API server can still refuse such a write: a rule of the kind of
+that object that depends on its current state, such as a `spec.etcd.version` that the etcd cluster cannot go to from
+the version that it is at, or a policy, a webhook, or a quota of your management cluster. `kubectl apply` of the
+`Cluster` object reports success all the same, and the condition shows the refusal up to a minute later.
+
+The operator writes each of these objects as a whole. While the update of one of them is refused, **none of your
+changes reaches that object**, also those that would be accepted alone, and a direct change of that object is not
+put back. The other objects of the cluster get your changes as usual. The text of the API server names the field of
+that object, such as `spec.version` of the `Etcd` object, and not the field of the `Cluster` object that it comes
+from.
+
+**What to do.**
+
+- Correct the `Cluster` object, for example change `spec.etcd.version` back. Within a minute the operator writes the
+  object, with every change that was held up, and the reason goes away.
+- If a policy, a webhook, or a quota of the management cluster refuses the write, change it. The operator tries
+  again at least once a minute, without a change of the `Cluster` object.
+
+A refusal that ends by itself, such as a change of the minor version of etcd in the first minute of a new cluster,
+before the etcd cluster has reported its version, is reported all the same. A write that fails for a while, because
+the API server or a webhook does not answer, is not reported on the `Cluster` object: it shows only in the log of the
+operator, and the operator tries again.
 
 ### Address ranges overlap
 

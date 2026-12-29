@@ -55,6 +55,15 @@ type entry struct {
 // that was deleted and created again under the same name is another object. A nil recorder records no event, but
 // the message is remembered all the same.
 func (r *Record) Warn(recorder events.EventRecorder, obj client.Object, reason, action, read, message string) {
+	r.WarnWithNote(recorder, obj, reason, action, read, message, message)
+}
+
+// WarnWithNote is Warn with a note of the event that is not what is compared: message says what there is to report,
+// and note is what the event says of it. A note that changes while the message stays the same records nothing. It
+// returns whether there was something new to report, also when recorder is nil.
+func (r *Record) WarnWithNote(
+	recorder events.EventRecorder, obj client.Object, reason, action, read, message, note string,
+) bool {
 	key := client.ObjectKeyFromObject(obj)
 
 	r.mu.Lock()
@@ -64,13 +73,16 @@ func (r *Record) Warn(recorder events.EventRecorder, obj client.Object, reason, 
 	}
 	last := r.last[key]
 	r.last[key] = entry{uid: obj.GetUID(), message: message}
-	if recorder == nil || message == "" || message == read {
-		return
+	if message == "" || message == read {
+		return false
 	}
 	if last.uid == obj.GetUID() && last.message == message {
-		return
+		return false
 	}
-	recorder.Eventf(obj, nil, corev1.EventTypeWarning, reason, action, "%s", message)
+	if recorder != nil {
+		recorder.Eventf(obj, nil, corev1.EventTypeWarning, reason, action, "%s", note)
+	}
+	return true
 }
 
 // Forget forgets what was reported for the object with key, once it is gone.

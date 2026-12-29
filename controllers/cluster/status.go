@@ -41,7 +41,8 @@ import (
 // NodePool objects of the entries of spec.nodePools in their order, and the NodePool objects that the Cluster object
 // owns and that no entry declares, in the byte order of their names. etcdCreated and controlPlaneCreated are what
 // status.initialization says after the round (CLUSTER-062). deleting says that the Cluster object is being deleted,
-// and left names the children that still exist then, as "<kind> <name>".
+// and left names the children that still exist then, as "<kind> <name>". rejected is the message of a write of a
+// child that is reported as rejected (CLUSTER-130, CLUSTER-131), or "".
 type children struct {
 	etcd         *expected
 	controlPlane *expected
@@ -53,6 +54,8 @@ type children struct {
 
 	deleting bool
 	left     []string
+
+	rejected string
 }
 
 // Messages of the conditions of a Cluster object (CLUSTER-073). They are built from the kind, the name, the type, and
@@ -189,6 +192,9 @@ func readyCondition(c children) metav1.Condition {
 			Reason:  reason,
 			Message: message,
 		}
+	}
+	if c.rejected != "" {
+		return notReady(kubernetesimalv1alpha1.ClusterReasonChildWriteRejected, c.rejected)
 	}
 	if ok, message, _ := check(c.etcd, kubernetesimalv1alpha1.EtcdConditionTypeReady, true); !ok {
 		return notReady(kubernetesimalv1alpha1.ClusterReasonEtcdNotReady, message)
