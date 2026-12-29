@@ -1,0 +1,71 @@
+name: cilium-manifests
+
+# Checks, on a pull request that changes the rendering of Cilium or what decides it, that
+# controllers/controlplane/cilium/manifests.yaml is what 'make cilium-manifests' renders, and that
+# controllers/controlplane/retired-addons.yaml lists every object of Cilium that the pull request takes out of the
+# rendering and removes none from it (decisions 96 and 98 of docs/specs/controlplane/plan.md). It puts back the rendering of the base branch
+# before it runs the target, so that the target appends the objects that are gone, as it did for the author, and then
+# compares the result with the pull request.
+#
+# It downloads helm and the chart of Cilium, so it runs only when one of the files below changes, and it is not a
+# required check: a required check that a filter on paths skips would block every other pull request.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cilium-manifests.yaml
+      - Makefile
+      # The list of retired objects is kept by a Go command, hack/cilium/retired, which builds with these.
+      - go.mod
+      - go.sum
+      - hack/cilium/**
+      - controllers/controlplane/cilium/**
+      - controllers/controlplane/retired-addons.yaml
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the rendering of Cilium
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit of the pull request, and its first parent, the head of the base branch.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check that no line of the list of retired objects is removed
+        run: |
+          removed=$(git diff -U0 HEAD^1 HEAD -- controllers/controlplane/retired-addons.yaml | grep -E '^-- ' || true)
+          if [ -n "${removed}" ]; then
+            echo "${removed}"
+            echo "::error::The pull request removes lines from controllers/controlplane/retired-addons.yaml. No line is ever removed (decision 98 of docs/specs/controlplane/plan.md)."
+            exit 1
+          fi
+      - name: Put back the rendering of the base branch
+        run: |
+          rendering=controllers/controlplane/cilium/manifests.yaml
+          if git cat-file -e "HEAD^1:${rendering}" 2>/dev/null; then
+            git show "HEAD^1:${rendering}" >"${rendering}"
+          fi
+      - run: make cilium-manifests
+      - name: Check that the rendering and the list of retired objects are those of the pull request
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff
+            echo "::error::The rendering of Cilium or the list of retired add-on objects differs from what 'make cilium-manifests' writes. Put back the rendering of the base branch (git checkout origin/main -- controllers/controlplane/cilium/manifests.yaml), run 'make cilium-manifests', and commit the result."
+            exit 1
+          fi
