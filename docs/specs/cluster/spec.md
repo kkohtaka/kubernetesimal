@@ -94,8 +94,8 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - A condition of a child **is true** when the child exists, is owned, is not being deleted, and has that condition with
   the status `True`. It **is current** when its `observedGeneration` is the `metadata.generation` of the child.
 - The `Etcd` object or the `ControlPlane` object of a cluster is **lost** as CLUSTER-061 says.
-- The **network plugin field** of a `ControlPlane` object is the field of its `spec` that says which network plugin
-  its workload cluster gets, under the name that the specification of control planes gives it.
+- The **network plugin field** of a `ControlPlane` object is its `spec.network.plugin`, which says which network
+  plugin its workload cluster gets (CP-200 of the specification of control planes).
 
 ### What a user sees when something is wrong
 
@@ -187,9 +187,9 @@ runs and the API server of the management cluster accepts its writes.
   | `ControlPlane` | `spec.version` | `spec.version` |
   | `ControlPlane` | `spec.replicas` | `spec.controlPlane.replicas` |
   | `ControlPlane` | `spec.etcdRef.name` | `<cluster>` |
-  | `ControlPlane` | `spec.serviceCIDR` | `spec.network.serviceCIDR` |
-  | `ControlPlane` | `spec.podCIDR` | `spec.network.podCIDR` |
-  | `ControlPlane` | The network plugin field | `spec.network.plugin` (CLUSTER-112) |
+  | `ControlPlane` | `spec.network.serviceCIDR` | `spec.network.serviceCIDR` |
+  | `ControlPlane` | `spec.network.podCIDR` | `spec.network.podCIDR` |
+  | `ControlPlane` | `spec.network.plugin`, the network plugin field | `spec.network.plugin` (CLUSTER-112) |
   | `NodePool` | `spec.controlPlaneRef.name` | `<cluster>` |
   | `NodePool` | `spec.replicas` | `replicas` of the entry |
   | `NodePool` | `spec.bootImage` | `bootImage` of the entry |

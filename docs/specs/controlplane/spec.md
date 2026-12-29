@@ -41,15 +41,16 @@ the cluster whose control plane a `ControlPlane` object describes.
 - **Nodes themselves.** This specification says what a control plane offers a node that joins, not how a node comes
   to exist. Creating the virtual machines of nodes, creating the bootstrap token that a node joins with, and running
   `kubeadm join` belong to the [specification of node pools](../nodepool/spec.md).
-- **A network plugin other than Cilium.** With `spec.networkPlugin` set to `None`, the user installs a plugin in the
+- **A network plugin other than Cilium.** With `spec.network.plugin` set to `None`, the user installs a plugin in the
   workload cluster, and what it must do is a precondition under
   [What a workload cluster needs from its environment](#what-a-workload-cluster-needs-from-its-environment). Until one
   is installed, a node that joins does not become ready, and a Pod that is created in the workload cluster is never
   run. No test of this specification runs a cluster with a plugin of the user's (decision 87 of the
   [plan](plan.md#decisions)).
 - **Cilium in place of kube-proxy, and the parts of Cilium that are switched off.** Cilium runs next to the kube-proxy
-  of CP-160, without Envoy, Hubble, encryption, or BGP.
-  [ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md) says what a revision that replaces kube-proxy would have to change.
+  of CP-160, without Envoy, Hubble, encryption, or BGP. [ADR
+  0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md) says what a revision that replaces
+  kube-proxy would have to change.
 - **The objects that run the components.** The components run as Pods in the management cluster
   ([ADR 0006](../../adr/0006-control-plane-as-pods-in-the-management-cluster.md)). The kinds, names, labels, and
   contents of the objects that run them are how the operator is built, not an interface. They may change, and a later
@@ -68,7 +69,7 @@ the cluster whose control plane a `ControlPlane` object describes.
   bootstrap token, the size of the range of Pod addresses of a node, the signers and the validity of the certificates
   that the controller manager signs, the contents of the objects of CP-150 to CP-153, and a cluster domain other than
   `cluster.local` cannot be set. Nor can the add-ons be chosen or set, except whether Cilium is installed
-  (`spec.networkPlugin`): whether kube-proxy, CoreDNS, and the tunnel are installed, their versions, the mode of
+  (`spec.network.plugin`): whether kube-proxy, CoreDNS, and the tunnel are installed, their versions, the mode of
   kube-proxy, the configuration of CoreDNS, the number of its replicas, the version and the configuration of Cilium,
   and the contents of the add-on objects are fixed.
 - **Upgrading Cilium as an operation.** A release of the operator may bring another version of Cilium (CP-190), and
@@ -88,8 +89,8 @@ These are preconditions, not requirements. When one does not hold, the behavior 
   exist with the tag of `spec.version`, and the nodes of the management cluster can pull them.
 - Pods of the management cluster resolve the names of its Services and reach its Services and the cluster Service of
   the `Etcd` object.
-- `spec.serviceCIDR` and `spec.podCIDR` do not overlap with the addresses of the Services, the Pods, and the nodes of
-  the management cluster. CP-163 checks a part of this, the management addresses, and nothing more.
+- `spec.network.serviceCIDR` and `spec.network.podCIDR` do not overlap with the addresses of the Services, the Pods, and
+  the nodes of the management cluster. CP-163 checks a part of this, the management addresses, and nothing more.
 - Pods of the management cluster reach the addresses that the nodes of the workload cluster report in their `Node`
   objects, on the port of their kubelet.
 - The images of the add-ons, as the table below lists them, exist, and the nodes of the management cluster can pull
@@ -100,7 +101,7 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 These are preconditions too. When one does not hold, the requirements of CP-162 and CP-174 do not apply, and the
 behavior of the workload cluster is unspecified. The conditions of CP-180 still report what they see.
 
-- **With `spec.networkPlugin` set to `Cilium`, what Cilium needs of the nodes** (decision 85 of the
+- **With `spec.network.plugin` set to `Cilium`, what Cilium needs of the nodes** (decision 85 of the
   [plan](plan.md#decisions)):
   - The nodes can pull the images of Cilium of the table below from `quay.io`.
   - Their kernel has what Cilium `1.20` asks for: Linux 5.10 or later, or an equivalent, with the options of eBPF,
@@ -114,20 +115,20 @@ behavior of the workload cluster is unspecified. The conditions of CP-180 still 
     and ICMP echo requests and replies.
   - No other network plugin runs on the nodes. Cilium removes the configuration of other plugins from
     `/etc/cni/net.d` of each node.
-- **With `spec.networkPlugin` set to `None`, a network plugin that the user installs.** It gives each Pod an address
+- **With `spec.network.plugin` set to `None`, a network plugin that the user installs.** It gives each Pod an address
   from the range of its node (CP-114), lets Pods on different nodes reach each other by those addresses over a network
   that only routes the addresses of the nodes, and translates the source address of traffic from a Pod to an address
-  outside `spec.podCIDR` into the address of the node. Before M5 the operator was tested with flannel `v0.29.0` with
-  the backend `vxlan` and `Network` set to `spec.podCIDR` (decision 57 of the [plan](plan.md#decisions)); no test of
-  this revision installs a plugin of the user's (decision 87). flannel's backend `host-gw` does not work on the
-  network of the virtual machines.
+  outside `spec.network.podCIDR` into the address of the node. Before M5 the operator was tested with flannel `v0.29.0`
+  with the backend `vxlan` and `Network` set to `spec.network.podCIDR` (decision 57 of the [plan](plan.md#decisions));
+  no test of this revision installs a plugin of the user's (decision 87). flannel's backend `host-gw` does not work on
+  the network of the virtual machines.
 - **The nodes.** Each node resolves the names of the Services of the management cluster with its own resolver, and
   reaches the Services and the Pods of the management cluster. The virtual machines of the
   [node pools](../nodepool/spec.md), on the Pod network of the management cluster, do. The nodes can pull the images of
   `kube-proxy`, `coredns`, and `proxy-agent` of the table below.
-- **The ranges.** `spec.serviceCIDR` and `spec.podCIDR` do not overlap each other (CP-111), nor the ranges of the
-  management cluster, as the first list says. When they do, a workload cluster does not work at all: with an
-  overlapping range of Services, cluster DNS takes the address of the management cluster's DNS, and the nodes stop
+- **The ranges.** `spec.network.serviceCIDR` and `spec.network.podCIDR` do not overlap each other (CP-111), nor the
+  ranges of the management cluster, as the first list says. When they do, a workload cluster does not work at all: with
+  an overlapping range of Services, cluster DNS takes the address of the management cluster's DNS, and the nodes stop
   resolving names.
 - **What a user does not change in the workload cluster.** The add-on objects (CP-160, CP-161, CP-172, CP-173) are
   not changed or deleted for good: the operator writes them again (CP-190), and a change of a field that it writes
@@ -209,19 +210,19 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)). The i
   agent**, or **agent**, runs on each node of the workload cluster, connects to the servers, and opens the connections
   that they ask for. An agent is **connected** to a server while it holds a connection that the server accepted.
 - The **add-on objects** are the objects of the workload cluster that CP-160, CP-161, CP-172, and CP-173 describe,
-  and, while `spec.networkPlugin` is `Cilium`, the objects of Cilium (CP-203). A **retired add-on object** is an
+  and, while `spec.network.plugin` is `Cilium`, the objects of Cilium (CP-203). A **retired add-on object** is an
   object that an earlier release of the operator wrote as an add-on object and that the running release does not
   write, such as an object that a new version of Cilium no longer has (CP-208). The **objects of the control plane in
   the workload cluster** are the objects for joining (CP-150 to CP-153), the add-on objects, and the retired add-on
   objects.
-- The **network plugin** of a control plane is the value of `spec.networkPlugin`, `Cilium` or `None`. The **objects
+- The **network plugin** of a control plane is the value of `spec.network.plugin`, `Cilium` or `None`. The **objects
   that Cilium creates** are the CustomResourceDefinitions of the API group `cilium.io` and the objects of their kinds,
   which the Cilium agents and the Cilium operator create while they run.
 - The **management addresses** are the address of the Pod of the operator, the address of the Service `kubernetes` of
   the namespace `default` of the management cluster, and the addresses of the name servers that the Pod of the
   operator uses.
-- The **DNS address** is the tenth address of `spec.serviceCIDR` after the network address, such as `10.96.0.10` for
-  `10.96.0.0/16`, the address that `clusterDNS` of CP-152 lists.
+- The **DNS address** is the tenth address of `spec.network.serviceCIDR` after the network address, such as `10.96.0.10`
+  for `10.96.0.0/16`, the address that `clusterDNS` of CP-152 lists.
 
 ## Requirements
 
@@ -239,11 +240,11 @@ what the API server of that control plane serves.
   error names the field `spec.replicas`.
 - **CP-004**: Creating or updating a `ControlPlane` object is rejected when `spec.etcdRef.name` is missing or empty.
   The error names the field.
-- **CP-005**: Creating or updating a `ControlPlane` object is rejected when `spec.serviceCIDR` is missing, or is not
-  an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix, such as
-  `10.96.0.0/16`. The error names the field `spec.serviceCIDR`.
+- **CP-005**: Creating or updating a `ControlPlane` object is rejected when `spec.network.serviceCIDR` is missing, or is
+  not an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix, such as
+  `10.96.0.0/16`. The error names the field `spec.network.serviceCIDR`.
 - **CP-006**: Updating a `ControlPlane` object is rejected when it changes `spec.version`, `spec.etcdRef`, or
-  `spec.serviceCIDR`. The error names the field that was changed.
+  `spec.network.serviceCIDR`. The error names the field that was changed.
 - **CP-007**: The default of CP-001 and the rejections of CP-002 to CP-006 and of CP-008 also apply while the operator
   is not running.
 - **CP-008**: Creating a `ControlPlane` object is rejected when its name is longer than 53 characters, or is not made
@@ -267,7 +268,7 @@ five minutes before, until ten years later.
   a certificate that is signed by the cluster authority, valid for ten years, and valid for server authentication
   under the names `<name>-apiserver`, `<name>-apiserver.<namespace>`, `<name>-apiserver.<namespace>.svc`,
   `kubernetes`, `kubernetes.default`, `kubernetes.default.svc`, and `kubernetes.default.svc.cluster.local`, and under
-  the first address of `spec.serviceCIDR` after the network address, such as `10.96.0.1` for `10.96.0.0/16`. Its
+  the first address of `spec.network.serviceCIDR` after the network address, such as `10.96.0.1` for `10.96.0.0/16`. Its
   `tls.key` is the matching private key.
 - **CP-014**: The operator creates the Secret `<name>-front-proxy-client` of the type `kubernetes.io/tls`. Its
   `tls.crt` is a certificate with the common name `front-proxy-client` that is signed by the front proxy authority,
@@ -344,8 +345,8 @@ five minutes before, until ten years later.
   `extension-apiserver-authentication` of the namespace `kube-system` holds the certificate of the cluster authority
   under `client-ca-file`, the certificate of the front proxy authority under `requestheader-client-ca-file`, and
   `["front-proxy-client"]` under `requestheader-allowed-names`.
-- **CP-035**: The API server gives Services of the workload cluster addresses from `spec.serviceCIDR`. The Service
-  `kubernetes` of the namespace `default` has the first address after the network address, the one that the
+- **CP-035**: The API server gives Services of the workload cluster addresses from `spec.network.serviceCIDR`. The
+  Service `kubernetes` of the namespace `default` has the first address after the network address, the one that the
   certificate of CP-013 names.
 - **CP-036**: The discovery document of the service account issuer of CP-033, which the API server serves at
   `/.well-known/openid-configuration`, has the `issuer` `https://kubernetes.default.svc.cluster.local` and the
@@ -507,18 +508,19 @@ fails.
 
 ### The Pod network range
 
-- **CP-110**: Creating or updating a `ControlPlane` object is rejected when `spec.podCIDR` is missing, or is not an
-  IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix, such as
-  `10.244.0.0/16`. The error names the field `spec.podCIDR`.
-- **CP-111**: Creating or updating a `ControlPlane` object is rejected when `spec.podCIDR` and `spec.serviceCIDR`
-  overlap, that is, when one of the two networks contains the network address of the other. The error names the
-  field `spec.podCIDR` and says that it overlaps `spec.serviceCIDR`.
-- **CP-112**: Updating a `ControlPlane` object is rejected when it changes `spec.podCIDR`. The error names the field.
+- **CP-110**: Creating or updating a `ControlPlane` object is rejected when `spec.network.podCIDR` is missing, or is not
+  an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix, such as
+  `10.244.0.0/16`. The error names the field `spec.network.podCIDR`.
+- **CP-111**: Creating or updating a `ControlPlane` object is rejected when `spec.network.podCIDR` and
+  `spec.network.serviceCIDR` overlap, that is, when one of the two networks contains the network address of the other.
+  The error names the field `spec.network.podCIDR` and says that it overlaps `spec.network.serviceCIDR`.
+- **CP-112**: Updating a `ControlPlane` object is rejected when it changes `spec.network.podCIDR`. The error names the
+  field.
 - **CP-113**: The rejections of CP-110 to CP-112 also apply while the operator is not running.
 - **CP-114**: Within one minute after a node is created in the workload cluster without `spec.podCIDR`, its
-  `spec.podCIDR` and `spec.podCIDRs` hold one network with the prefix length 24 that lies inside the `spec.podCIDR`
-  of the `ControlPlane` object. No two nodes that exist at the same time hold overlapping networks. A network of a
-  node that is deleted may be given to a node that is created later.
+  `spec.podCIDR` and `spec.podCIDRs` hold one network with the prefix length 24 that lies inside the
+  `spec.network.podCIDR` of the `ControlPlane` object. No two nodes that exist at the same time hold overlapping
+  networks. A network of a node that is deleted may be given to a node that is created later.
 
 ### Bootstrap tokens
 
@@ -597,16 +599,16 @@ its ClusterRoleBinding, have the same name unless the requirement says otherwise
   `ClusterConfiguration` holds a YAML document of the `apiVersion` `kubeadm.k8s.io/v1beta4` and the `kind`
   `ClusterConfiguration` with these fields and no others: `clusterName` is the name of the `ControlPlane` object,
   `kubernetesVersion` is `spec.version`, `controlPlaneEndpoint` is the host and the port of the endpoint joined by a
-  colon, and `networking` has `serviceSubnet` set to `spec.serviceCIDR`, `podSubnet` set to `spec.podCIDR`, and
-  `dnsDomain` set to `cluster.local`. The Role `kubeadm:nodes-kubeadm-config` of the namespace `kube-system` allows
-  `get` on that ConfigMap and nothing else, and its RoleBinding gives it to the joining group and to the group
-  `system:nodes`.
+  colon, and `networking` has `serviceSubnet` set to `spec.network.serviceCIDR`, `podSubnet` set to
+  `spec.network.podCIDR`, and `dnsDomain` set to `cluster.local`. The Role `kubeadm:nodes-kubeadm-config` of the
+  namespace `kube-system` allows `get` on that ConfigMap and nothing else, and its RoleBinding gives it to the joining
+  group and to the group `system:nodes`.
 - **CP-152**: The workload cluster has the ConfigMap `kubelet-config` of the namespace `kube-system`. Its key
   `kubelet` holds a YAML document of the `apiVersion` `kubelet.config.k8s.io/v1beta1` and the `kind`
   `KubeletConfiguration` with these fields and no others: `authentication.anonymous.enabled` is `false`,
   `authentication.webhook.enabled` is `true`, `authentication.x509.clientCAFile` is `/etc/kubernetes/pki/ca.crt`,
   `authorization.mode` is `Webhook`, `cgroupDriver` is `systemd`, `clusterDNS` lists the tenth address of
-  `spec.serviceCIDR` after the network address, such as `10.96.0.10` for `10.96.0.0/16`, `clusterDomain` is
+  `spec.network.serviceCIDR` after the network address, such as `10.96.0.10` for `10.96.0.0/16`, `clusterDomain` is
   `cluster.local`, and `rotateCertificates` is `true`. The Role `kubeadm:kubelet-config` of the namespace
   `kube-system` allows `get` on that ConfigMap and nothing else, and its RoleBinding gives it to the joining group and
   to the group `system:nodes`.
@@ -642,11 +644,11 @@ In CP-160 and CP-161, an object of the namespace `kube-system` of the workload c
 namespace, and a ClusterRole and its ClusterRoleBinding have the same name unless the requirement says otherwise. "On
 every node" means that the DaemonSet tolerates every taint, so that it has a Pod on each node, whatever its taints.
 
-- **CP-160**: The workload cluster has the DaemonSet `kube-proxy`, which runs kube-proxy of the image and the version
-  of [the table of the add-ons](#what-a-control-plane-needs-from-its-environment) on every node, on the network of the
-  node. kube-proxy runs in the mode `iptables`, with `clusterCIDR` set to `spec.podCIDR`, and reads its configuration
-  from the ConfigMap `kube-proxy`. It reaches the API server at the endpoint, accepts only a server whose certificate
-  the cluster authority signed, and authenticates with a token of the ServiceAccount `kube-proxy`. The
+- **CP-160**: The workload cluster has the DaemonSet `kube-proxy`, which runs kube-proxy of the image and the version of
+  [the table of the add-ons](#what-a-control-plane-needs-from-its-environment) on every node, on the network of the
+  node. kube-proxy runs in the mode `iptables`, with `clusterCIDR` set to `spec.network.podCIDR`, and reads its
+  configuration from the ConfigMap `kube-proxy`. It reaches the API server at the endpoint, accepts only a server whose
+  certificate the cluster authority signed, and authenticates with a token of the ServiceAccount `kube-proxy`. The
   ClusterRoleBinding `kubeadm:node-proxier` gives that ServiceAccount the ClusterRole `system:node-proxier`.
 - **CP-161**: The workload cluster has the Deployment `coredns` with two replicas, which runs CoreDNS of the image and
   the version of the table of the add-ons with the ServiceAccount `coredns`, and the Service `kube-dns` of the type
@@ -664,11 +666,11 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   - resolves a name outside `cluster.local` that the name servers of its node resolve, to the same addresses;
   - reaches the API server at `https://kubernetes.default.svc`, accepts its certificate with the `ca.crt` of its
     ServiceAccount, and is authenticated with the token of its ServiceAccount.
-- **CP-163**: While `spec.serviceCIDR` or `spec.podCIDR` contains one of the management addresses, the operator writes
-  no add-on object into the workload cluster, and leaves the add-on objects that are already there as they are. The
-  condition of CP-180 says which address it is. The objects for joining are written as CP-154 says. Within one minute
-  after no management address is contained any more, such as after the operator moved to another Pod, the operator
-  writes the add-on objects as CP-190 says.
+- **CP-163**: While `spec.network.serviceCIDR` or `spec.network.podCIDR` contains one of the management addresses, the
+  operator writes no add-on object into the workload cluster, and leaves the add-on objects that are already there as
+  they are. The condition of CP-180 says which address it is. The objects for joining are written as CP-154 says. Within
+  one minute after no management address is contained any more, such as after the operator moved to another Pod, the
+  operator writes the add-on objects as CP-190 says.
 
 ### The tunnel
 
@@ -738,7 +740,7 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   | `AddonsReady`, `TunnelReady` | `False` | `AddressRangeOverlap` | A management address is in a range, as CP-163 says. The message names the address and the field. |
   | `AddonsReady`, `TunnelReady` | `False` | `NoNodes` | The workload cluster has no node. |
   | `AddonsReady` | `False` | `KubeProxyNotReady` | A node has no ready Pod of the DaemonSet `kube-proxy`. |
-  | `AddonsReady` | `False` | `NetworkPluginNotReady` | `spec.networkPlugin` is `Cilium`, and a node has no ready Pod of the DaemonSet `cilium`, or no Pod of the Deployment `cilium-operator` is ready. |
+  | `AddonsReady` | `False` | `NetworkPluginNotReady` | `spec.network.plugin` is `Cilium`, and a node has no ready Pod of the DaemonSet `cilium`, or no Pod of the Deployment `cilium-operator` is ready. |
   | `AddonsReady` | `False` | `ClusterDNSNotReady` | No Pod of the Deployment `coredns` is ready. One ready Pod is enough for `True`: cluster DNS then answers. |
   | `AddonsReady` | `True` | `AddonsReady` | None of the above. |
   | `TunnelReady` | `False` | `AgentsNotReady` | A node has no ready Pod of the DaemonSet `konnectivity-agent`. |
@@ -749,7 +751,7 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
   DaemonSet, the `reason` of the waiting or terminated state of a container of that Pod, such as `ErrImagePull` or
   `CrashLoopBackOff`, or that the containers run but the Pod is not ready. When the reason is `NetworkPluginNotReady`
   and no Pod of `cilium-operator` is ready, the message also says that, and why, in the same way. When the reason is
-  `ClusterDNSNotReady`, the message says the same of the Pods of `coredns`, and, while `spec.networkPlugin` is `None`,
+  `ClusterDNSNotReady`, the message says the same of the Pods of `coredns`, and, while `spec.network.plugin` is `None`,
   that a network plugin may be missing when no node is ready. The operator reads all of it from the API server,
   without the tunnel.
 - **CP-182**: While the condition `Available` is `True`, the conditions of CP-180 show a change in the workload cluster
@@ -781,11 +783,12 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
 ### The network plugin
 
 In CP-200 to CP-209, an object of the namespace `kube-system` of the workload cluster is named without its namespace,
-as in CP-160. "With `Cilium`" means while `spec.networkPlugin` is `Cilium`, and "with `None`" while it is `None`.
+as in CP-160. "With `Cilium`" means while `spec.network.plugin` is `Cilium`, and "with `None`" while it is `None`.
 
-- **CP-200**: Creating or updating a `ControlPlane` object is rejected when `spec.networkPlugin` is missing, or is not
-  one of `Cilium` and `None`. The field has no default. The error names the field `spec.networkPlugin`.
-- **CP-201**: Updating a `ControlPlane` object is rejected when it changes `spec.networkPlugin`. The error names the
+- **CP-200**: Creating or updating a `ControlPlane` object is rejected when `spec.network.plugin` is missing, or is not
+  one of `Cilium` and `None`. The field has no default. The error names the field `spec.network.plugin`. A
+  `ControlPlane` object without `spec.network` is rejected with an error that names `spec.network`.
+- **CP-201**: Updating a `ControlPlane` object is rejected when it changes `spec.network.plugin`. The error names the
   field.
 - **CP-202**: The rejections of CP-200 and CP-201 also apply while the operator is not running.
 - **CP-203**: With `Cilium`, the add-on objects include the **objects of Cilium**, and the operator writes them as
@@ -815,8 +818,8 @@ as in CP-160. "With `Cilium`" means while `spec.networkPlugin` is `Cilium`, and 
   - has an address from the `spec.podCIDR` of its node (CP-114);
   - reaches a Pod on another node at that Pod's address, over the network of the nodes, which routes only the
     addresses of the nodes;
-  - reaches an address outside `spec.podCIDR` and `spec.serviceCIDR` that its node reaches, such as a Pod of the
-    management cluster, which sees the address of the node as the source.
+  - reaches an address outside `spec.network.podCIDR` and `spec.network.serviceCIDR` that its node reaches, such as a
+    Pod of the management cluster, which sees the address of the node as the source.
 
   CP-162 then holds, without the precondition of a network plugin that the user installs.
 - **CP-206**: With `Cilium`, a NetworkPolicy of the workload cluster is enforced: once a NetworkPolicy that selects a
@@ -873,18 +876,25 @@ promises:
 
 `make api-check` has nothing to report for it: the CRD does not change.
 
-### The revision of M5: `spec.networkPlugin`
+### The revision of M5: `spec.network`
 
-The revision of issue #675 adds one field, `spec.networkPlugin`, to the `ControlPlane` kind (decisions 84, 88, and 89
-of the [plan](plan.md#decisions)):
+The revision of issue #675 groups the network settings of the `ControlPlane` kind under `spec.network`, as the
+`Cluster` kind has them, and adds the network plugin there (decisions 84, 88, and 89 of the
+[plan](plan.md#decisions)):
 
-- It is a string, **required**, has **no default**, takes the values **`Cilium`** and **`None`**, and **cannot be
-  changed** (CP-200 to CP-202). All three rules are in the schema, as markers and a CEL rule.
-- **It breaks existing `ControlPlane` objects,** as `spec.podCIDR` did: an object that was created before the field
-  existed has no `spec.networkPlugin`, so the API server rejects every update of its specification from then on. No
-  release contains the `ControlPlane` kind yet, and none is made before the field and the installation of Cilium are
-  merged (ADR 0017), so only clusters that run an unreleased build of `main` can have such objects. `make api-check`
-  reports the new required field, and the pull request that adds it records it in
+- **`spec.serviceCIDR` moves to `spec.network.serviceCIDR`, and `spec.podCIDR` to `spec.network.podCIDR`,** with
+  their rules unchanged (CP-005, CP-006, CP-110 to CP-113). The fields at the top level of `spec` are removed. The
+  owner decided this on 2026-12-29 (issue #717).
+- **`spec.network.plugin` is new:** a string, **required**, with **no default**, the values **`Cilium`** and
+  **`None`**, and it **cannot be changed** (CP-200 to CP-202). `spec.network` is required as a whole. All the rules
+  are in the schema, as markers and CEL rules.
+- **It breaks existing `ControlPlane` objects and manifests,** more than `spec.podCIDR` did in M4: a manifest with
+  `spec.serviceCIDR` or `spec.podCIDR` is rejected, and an object that was created before the move has no
+  `spec.network`, so the API server rejects every update of its specification, and it has to be deleted and created
+  again. No release contains
+  the `ControlPlane` kind yet, and none is made before the move, the field, and the installation of Cilium are merged
+  (ADR 0017), so only clusters that run an unreleased build of `main` can have such objects. `make api-check` reports
+  the removed fields and the new required field, and the pull requests that make them record them in
   [`docs/api-breaking-changes.md`](../../api-breaking-changes.md).
 - It adds the reason `NetworkPluginNotReady` to the condition `AddonsReady` (CP-180), which is part of the API as the
   other reasons are.
@@ -895,9 +905,9 @@ of the [plan](plan.md#decisions)):
 | `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH` (CP-002). Cannot be changed (CP-006). |
 | `spec.replicas` | integer | The user | Default 1, minimum 1 (CP-001, CP-003). One number for all three components. |
 | `spec.etcdRef.name` | string | The user | Required, not empty (CP-004). Names an `Etcd` object in the same namespace. Cannot be changed (CP-006). |
-| `spec.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28 (CP-005). Cannot be changed (CP-006). |
-| `spec.podCIDR` | string | The user | Added in M4. Required, no default. An IPv4 network with a prefix length from 8 to 22 (CP-110) that does not overlap `spec.serviceCIDR` (CP-111). Cannot be changed (CP-112). |
-| `spec.networkPlugin` | string | The user | Added in M5. Required, no default. `Cilium` or `None` (CP-200). Cannot be changed (CP-201). |
+| `spec.network.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28 (CP-005). Cannot be changed (CP-006). `spec.serviceCIDR` until M5. |
+| `spec.network.podCIDR` | string | The user | Added in M4 as `spec.podCIDR`, moved in M5. Required, no default. An IPv4 network with a prefix length from 8 to 22 (CP-110) that does not overlap `spec.network.serviceCIDR` (CP-111). Cannot be changed (CP-112). |
+| `spec.network.plugin` | string | The user | Added in M5. Required, no default. `Cilium` or `None` (CP-200). Cannot be changed (CP-201). |
 | `spec.controlPlaneEndpoint.host` | string | The operator | Optional as a whole. `host` is not empty when the field is present (CP-051, CP-055). |
 | `spec.controlPlaneEndpoint.port` | integer | The operator | 1 to 65535 when the field is present. |
 | `status.initialization.controlPlaneInitialized` | boolean | The operator | Absent until `true` (CP-063). |
@@ -1089,7 +1099,7 @@ should rely on them staying this way.
 - With `None`, nodes join, but become ready only once the user installs a network plugin. Until then, Pods other than
   those on the network of the node are not run, and `coredns` is not ready (CP-180). No test of this specification
   runs a plugin of the user's.
-- `spec.networkPlugin` cannot be changed (CP-201). Another plugin needs a new control plane and a new etcd cluster,
+- `spec.network.plugin` cannot be changed (CP-201). Another plugin needs a new control plane and a new etcd cluster,
   that is, a new cluster.
 - With `Cilium`, a node needs more than with flannel: on nodes of 1 vCPU and 1.85 GiB of allocatable memory, about
   180 to 260 MiB more memory and 1.2 GB more disk, and it became ready about 70 seconds later after it registered
@@ -1113,7 +1123,7 @@ should rely on them staying this way.
 - The configuration of CoreDNS and kube-proxy cannot be changed: the operator writes it again (CP-190).
 - CoreDNS and the konnectivity components keep their versions of the table of the add-ons whatever `spec.version` is.
   For another Kubernetes version than the tested one, they may not fit.
-- The ranges of CP-114 have the prefix length 24, so `spec.podCIDR` with the prefix length `n` has room for
+- The ranges of CP-114 have the prefix length 24, so `spec.network.podCIDR` with the prefix length `n` has room for
   2^(24−n) nodes at a time, from 4 for a /22 to 65536 for a /8. A node that is created when no range is left gets
   none, and the controller manager records an event of the reason `CIDRNotAvailable` for it.
 - The objects for joining are written once the API server answers, and a node that starts to join earlier fails its
@@ -1153,7 +1163,8 @@ claimed by a test that passes.
 
 | Requirement | Current behavior |
 |---|---|
-| CP-200 to CP-202 | The `ControlPlane` kind has no `spec.networkPlugin`. |
+| CP-005, CP-006, CP-110 to CP-113, and every requirement that names `spec.network.serviceCIDR` or `spec.network.podCIDR` | The fields are `spec.serviceCIDR` and `spec.podCIDR`, at the top level of `spec`, with the same rules and the same behavior. |
+| CP-200 to CP-202 | The `ControlPlane` kind has no `spec.network.plugin`. |
 | CP-203, CP-205 to CP-207, CP-209 | The operator installs no network plugin. The user installs one, and the tests install flannel `v0.29.0`. |
 | CP-204 | Holds, since the operator writes no object of a network plugin, but no test claims it. |
 | CP-208 | The operator deletes no add-on object that a release no longer writes. |
@@ -1194,7 +1205,9 @@ between two syncs, since the calls of the API server no longer wait for it (deci
 request implemented both.
 The rows of CP-180, CP-181, CP-191, and CP-200 to CP-209 were added on 2026-12-29 for issue #675, when the owner had
 decided that a `ControlPlane` says which network plugin its workload cluster gets and that the operator installs
-Cilium (D2 of issue #656, ADR 0017). Issue #676 implements them.
+Cilium (D2 of issue #656, ADR 0017). Issue #676 implements them. The row of the fields under `spec.network` was added
+on the same day, when the owner decided for issue #717 that the network settings of a `ControlPlane` are grouped as
+those of a `Cluster`; the pull request that moves them implements it, before #676.
 
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.
