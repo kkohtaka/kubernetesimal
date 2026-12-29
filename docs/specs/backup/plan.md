@@ -367,7 +367,7 @@ What backups need from it in particular:
     BKP-033 assumes, for the provider that is chosen.
 
 **Answered on 2026-12-29** by the revision of the specification of control planes for issue #794
-([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md), CP-210 to CP-246), after the experiment of #778.
+([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md), CP-210 to CP-249), after the experiment of #778.
 Items 1 to 5 and 8 to 11 are requirements and known limitations there. Two became requirements here, in the same
 pull request:
 
@@ -384,7 +384,8 @@ pull request:
 - **Item 1:** the keys are in the Secret `encryption-config-<name>`, which belongs to the `Etcd` object and not to
   the `ControlPlane` object (CP-210, CP-239), so the backups of an etcd cluster stay usable when its control plane
   is deleted and created again, and BKP-051 checks the Secret also when no control plane exists.
-- **Item 6** is CP-233: a key stays for as long as a kept backup names it. The note of BKP-033 now says what the
+- **Item 6** was CP-233 as it was then: a key stays for as long as a kept backup names it. The revision of
+  2026-12-30, [below](#the-revision-of-issue-794), replaced that with the list of BKP-096. The note of BKP-033 now says what the
   experiment found about item 11: the scan of a snapshot finds every marker and also those of old revisions and
   free pages, so the list names too much and never too little.
 - **Item 9:** plain copies stay in the database file until a defragmentation, which the operator does not do. A
@@ -393,6 +394,60 @@ pull request:
 The tests: BKP-051 and BKP-094 are envtest tests of the "Restore" and "Backup" groups, with a `ControlPlane`
 object and its Secret, and BKP-094 is also seen in the end-to-end test of a backup, which waits for
 `DataEncrypted` first.
+
+## The revision of issue #794
+
+On 2026-12-30 the owner decided that every backup carries a copy of the keys of the encryption at rest, wrapped
+with a public recovery key of the user, and that backup settings without a recovery key are not accepted. The
+decisions, with what was not taken and with what was checked of age, are decisions 141 to 156 of the
+[plan of control planes](../controlplane/plan.md#decided-on-2026-12-30-for-the-revision-of-issue-794).
+[ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md) records them, and says which part of decision 5 of
+ADR 0020 it replaces: "a backup holds the snapshot of etcd and nothing else". Decisions 13 and 17 of this plan
+stay, with one change: the list of BKP-033 is for display, and BKP-096 is what a restore and the control plane
+read.
+
+**The design.**
+
+- **The types.** `EtcdBackupSpec` of the settings gets `RecoveryKeys []string` (`listType=set`, 1 to 8 items, a
+  pattern and a maximum length for each). `EtcdBackupStatus` gets `RequiredEncryptionKeys []string`, which is
+  written as an empty list and never left out once it is recorded, and `RecoveryBundle` with the fields of
+  BKP-097.
+- **A package `recoverybundle`** builds the list of Secrets from the Secret of the keys, and encrypts it with
+  `filippo.io/age` to recipients that `age.ParsePostQuantumRecipients` accepted. It has no reader: the operator
+  never decrypts a bundle. Its unit tests decrypt with identities that the tests generate. The plain document
+  lives in memory for the length of one call.
+- **The `EtcdBackup` controller,** before it creates the Job: reads the Secret `encryption-config-<name>` from the
+  API server; writes `status.requiredEncryptionKeys`; reads the Secret again and starts over when a key of the
+  list is retired or gone
+  ([why](../controlplane/plan.md#why-no-key-is-dropped-too-early)); encrypts the bundle from that second read;
+  creates the Secret `backup-<uid>-recovery`; and creates the Job, whose Pod mounts `bundle.age`. A Secret
+  `backup-<uid>-recovery` that exists is used as it is, so a restart encrypts no second bundle for a Job that
+  runs. When the Job has succeeded, it reads the Secret of the keys once more for the rule on the write key
+  (BKP-096), and only then sets `Complete`.
+- **The program of the Job** uploads `bundle.age` first, as one part, reads it back, and reports its key, size,
+  and checksum next to those of the snapshot. It has no code of age.
+- **The schedule** (BKP-098) reads the same Secret: a key that is younger than the write key and that no complete
+  backup names makes a scheduled backup due.
+- **Removing a backup** (BKP-044) removes two objects, the bundle last, so that a snapshot is never in the
+  storage without its keys because of the operator.
+
+**The tests.**
+
+| Requirements | Test | Notes |
+|---|---|---|
+| BKP-095 | envtest | Schema tests without a controller: no key, nine keys, the same key twice, a recipient of the earlier kind, an upper-case letter, 4,097 characters; and the same through a `Cluster` object. |
+| BKP-096 | envtest | The list with keys in use and retired keys, without the Secret, with a Secret of a user, and with a Secret that changes between the two reads; a backup whose write key changes while the Job runs is failed. The fake of the Job succeeds on request. |
+| BKP-097 | unit, envtest, Backup | Unit: the document, and a round trip with two generated identities, each alone. envtest: the Secret holds only what age wrote, the bundle is encrypted before the Job exists, a recovery key with a wrong checksum makes the backup wait, and no log line or event holds a byte of a key. "Backup": the bundle is read from the storage, decrypted with the identity of the test, and compared with the Secret of the cluster. |
+| BKP-098 | envtest | On the fake clock: a key that is younger than the write key makes a backup due before the interval, once. |
+
+**Not verified.** Nothing of this was run. What is said of age comes from its repository and its documentation.
+The first step of the [order of work](../controlplane/plan.md#order-of-work-for-the-revision-of-issue-794) of the
+encryption tries one round trip before any code depends on it.
+
+**The order.** BKP-095 to BKP-098 are implemented with the first and second part of #748 (steps 4 and 5 of the
+[order of work](#order-of-work)): the recovery keys with the types, the list and the bundle with the `EtcdBackup`
+controller and the program of the Job, and BKP-098 with the schedule. The check of BKP-051 reads the list with
+#749.
 
 ## What the other specifications need
 
