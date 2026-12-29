@@ -307,6 +307,7 @@ func (r *Reconciler) doReconcile(
 		c := children{
 			etcd: etcd, controlPlane: controlPlane, pools: all[2:], removed: removedPools(cluster, pools.Items),
 			etcdCreated: etcdCreated, controlPlaneCreated: controlPlaneCreated,
+			plugin: cluster.Spec.Network.Plugin,
 		}
 		if report != nil {
 			c.rejected = report.message()

@@ -29,13 +29,12 @@ its etcd members and its nodes as virtual machines, and its API server, controll
 
 > **Not in a release yet.** The `Cluster` kind is on the `main` branch only, and no release contains it. The operator
 > built from `main` creates the parts of a `Cluster` object, keeps them, reports their state in its conditions, and
-> deletes them with it, as this section says. It does not install a network plugin for a `Cluster` object yet, so
-> the nodes become ready only once you have installed one in the workload cluster.
+> deletes them with it, as this section says.
 
 A `Cluster` object is the way in to a whole workload cluster. It holds the settings of the three layers that the rest
-of this page describes, in one manifest: the Kubernetes version and the address ranges of the cluster, the settings of
-its etcd cluster, of its control plane, and of each of its node pools. The operator creates the three kinds from
-it. They are the parts of the cluster:
+of this page describes, in one manifest: the Kubernetes version, the address ranges, and the network plugin of the
+cluster, the settings of its etcd cluster, of its control plane, and of each of its node pools. The operator creates
+the three kinds from it. They are the parts of the cluster:
 
 ```text
 Cluster <cluster>
@@ -47,8 +46,13 @@ Cluster <cluster>
 Because the control plane has the name of the cluster, its Secrets and its Service have it too: the administrator's
 kubeconfig is in the Secret `<cluster>-kubeconfig`, as for any `ControlPlane` object. The `Cluster` object makes no
 copy of it. The [sample](../../config/samples/kubernetesimal_v1alpha1_cluster.yaml) describes a cluster of three etcd
-members, two replicas of the control plane, and one pool of two nodes, and the
+members, two replicas of the control plane, and one pool of two nodes, with Cilium as its network plugin, and the
 [API reference](api-reference.md#cluster) lists every field.
+
+`spec.network.plugin` is required and cannot be changed. With `Cilium`, the operator installs Cilium in the workload
+cluster, as for a `ControlPlane` object with that plugin. With `None`, it installs none, and the nodes become ready
+only once you have installed one in the workload cluster; until then the condition `Ready` of the `Cluster` object
+says so.
 
 How a `Cluster` object keeps its parts:
 

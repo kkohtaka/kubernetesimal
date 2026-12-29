@@ -25,10 +25,15 @@ SOFTWARE.
 
 package v1alpha1
 
+import (
+	apiv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+)
+
 // ClusterNetworkSpecApplyConfiguration represents a declarative configuration of the ClusterNetworkSpec type for use
 // with apply.
 //
-// ClusterNetworkSpec holds the ranges of addresses of the workload cluster of a Cluster object.
+// ClusterNetworkSpec holds the ranges of addresses and the network plugin of the workload cluster of a Cluster
+// object.
 type ClusterNetworkSpecApplyConfiguration struct {
 	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
 	// cluster get their addresses. It cannot be changed.
@@ -36,6 +41,9 @@ type ClusterNetworkSpecApplyConfiguration struct {
 	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
 	// their ranges of Pod addresses, a /24 each. It must not overlap ServiceCIDR, and it cannot be changed.
 	PodCIDR *string `json:"podCIDR,omitempty"`
+	// Plugin says which network plugin the workload cluster gets: Cilium, which the operator installs, or None, for a
+	// plugin that you install yourself. It has no default, and it cannot be changed.
+	Plugin *apiv1alpha1.NetworkPlugin `json:"plugin,omitempty"`
 }
 
 // ClusterNetworkSpecApplyConfiguration constructs a declarative configuration of the ClusterNetworkSpec type for use with
@@ -57,5 +65,13 @@ func (b *ClusterNetworkSpecApplyConfiguration) WithServiceCIDR(value string) *Cl
 // If called multiple times, the PodCIDR field is set to the value of the last call.
 func (b *ClusterNetworkSpecApplyConfiguration) WithPodCIDR(value string) *ClusterNetworkSpecApplyConfiguration {
 	b.PodCIDR = &value
+	return b
+}
+
+// WithPlugin sets the Plugin field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Plugin field is set to the value of the last call.
+func (b *ClusterNetworkSpecApplyConfiguration) WithPlugin(value apiv1alpha1.NetworkPlugin) *ClusterNetworkSpecApplyConfiguration {
+	b.Plugin = &value
 	return b
 }
