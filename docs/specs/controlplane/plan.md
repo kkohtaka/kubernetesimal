@@ -668,9 +668,13 @@ they would have cost, the cost that a user notices first.
     2026-12-29: the 16 objects of CP-203, 44,124 bytes, with the images by digest. No value depends on the cluster.
 96. **The rendered manifests are a file in the repository, made by a make target, and embedded into the operator**
     (see [The objects of Cilium](#the-objects-of-cilium-cp-203-cp-207)). A change of version or of a value is a pull
-    request whose diff is the diff of the manifests. A test checks that the file parses into the objects of CP-203, and
-    nothing checks in CI that the file is what the target renders: such a check would run `helm` in a check target
-    or a workflow, which are guardrails. #676 proposes it as text if the owner wants it. Not taken:
+    request whose diff is the diff of the manifests. A test checks that the file parses into the objects of CP-203.
+    The workflow `cilium-manifests` checks that the file is what the target renders: on a pull request that changes
+    the rendering, `hack/cilium/`, the list of retired add-on objects, the `Makefile`, or `go.mod`, it puts back the
+    rendering of the base branch, runs the target, and fails when the rendering or the list differs from the pull
+    request, so that it also finds a retired object that the pull request did not list. It fails too when the pull
+    request removes a line of the list. It is not a required check, because a filter on paths would leave it pending
+    on every other pull request. The owner decided it on 2026-12-29, after #676 proposed it. Not taken:
     - **The Helm SDK in the operator** (option B of ADR 0017): rejected by that record.
     - **Rendering at build time** (`go generate` in the image build): the reviewed manifests would not be in the
       repository.
@@ -1316,7 +1320,8 @@ and the check of CP-163.
   `cilium-<version>.tgz` from `https://helm.cilium.io/` into `bin/`, checks its checksum, runs `helm template` of a
   pinned `helm` that the `Makefile` installs into `bin/` like its other tools, and writes
   `controllers/controlplane/cilium/manifests.yaml`. It also updates the list of retired add-on objects (decision 98).
-  It is not part of `make manifests generate`, so CI needs no network for it (decision 96).
+  It is not part of `make manifests generate`, so the checks of every pull request need no network for it; the
+  workflow `cilium-manifests` runs it only on the pull requests that change what it renders (decision 96).
 - **The objects.** `controllers/controlplane/cilium.go` embeds the file with `go:embed`, and parses it once into
   `unstructured.Unstructured` objects, in the order of the file, which puts the Namespace before what is in it. Each
   becomes an apply configuration with `client.ApplyConfigurationFromUnstructured`, and is written by the existing
