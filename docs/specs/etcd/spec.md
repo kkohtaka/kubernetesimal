@@ -628,7 +628,8 @@ version.
 - **ETCD-080**: When the operator cannot create or update an object that belongs to an `Etcd` object, it tries again
   until it succeeds. The operator keeps running, and the status of the `Etcd` object keeps the values it had.
   Note: the `observedGeneration` of a condition still follows ETCD-112, so it changes when the operator checks the
-  cluster again after a change of the `Etcd` object, while the other values of the status stay as they were.
+  cluster again after a change of the `Etcd` object, and the condition `VersionUpToDate` still follows ETCD-206, so it
+  shows a change of `spec.version`, while the other values of the status stay as they were.
 - **ETCD-081**: An `Etcd` object whose virtual machines do not answer does not hold up other `Etcd` objects. A
   cluster that is created while another one is in that state becomes ready as it would otherwise.
 - **ETCD-082**: When the operator restarts, the clusters keep running, and no member is replaced or removed because of
@@ -1260,7 +1261,9 @@ and the known limitations on the version revised, on 2026-12-29 for issue #734, 
 minor version is rejected. The owner decided on 2026-12-29 what a change is compared with and that the minimum patch
 versions are required (see [Open questions](#open-questions)), and that the limitation on the authority no longer
 names M6 (decision D7 of #716). The decisions that were taken while drafting are decisions 87 to 99 of the
-[plan](plan.md#decisions).
+[plan](plan.md#decisions). The note of ETCD-080 was revised in the pull request of issue #735, which the owner
+approves, because the condition `VersionUpToDate` of ETCD-206 shows a change of `spec.version` also while the
+operator cannot update the objects of the cluster.
 
 ETCD-028, ETCD-029, ETCD-069, and ETCD-155 and the term "first member" were added, ETCD-065, ETCD-150, and ETCD-151
 were revised, ETCD-177 and ETCD-178 got the exception of ETCD-029, and the known limitation that the first member
