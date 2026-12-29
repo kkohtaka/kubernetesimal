@@ -681,3 +681,28 @@ ADR 0016 do not fit this draft as they are written. None of them holds up the im
 | A text of the API server that changes with every attempt makes the controller write the status and start a round without end | The record of the last rejection and CLUSTER-134, with an envtest that counts the attempts. |
 | A failure for a while is taken for a rejection, or the other way round | The rule is one function with a table of answers as its test (CLUSTER-136). Taken for a rejection, a write is still sent again at least once a minute, so nothing is given up. |
 | `Ready` turns `False` for clusters that were `True` | Only where a child differs from its `Cluster` object and cannot be written. The change file says so. |
+
+## The revision of issue #794
+
+The specification of control planes has the API server encrypt the data in etcd
+([its plan](../controlplane/plan.md#the-revision-of-issue-794), decisions 126 and 134 there). Two things reach the
+`Cluster` kind, and both were decided while drafting, for the owner to look at:
+
+- **The field passes through** (CLUSTER-140). A rotation is asked for with a number that can only grow, so that
+  the `Cluster` object can set it like every other field of a child: an annotation of the `ControlPlane` object
+  would be put back by CLUSTER-040 or be outside the `Cluster` object. `ClusterControlPlane` gets
+  `Encryption *ControlPlaneEncryption`, the type of the `ControlPlane` kind, with the same CEL rules, and the
+  function that builds the `ControlPlane` object copies it.
+- **The condition is copied, and `Ready` does not wait for it** (CLUSTER-141). An upgrade of the operator has to
+  settle within ten minutes (UPG-026), and the rewrite of the data of a larger cluster takes longer. A user of a
+  `Cluster` object reads one condition there instead of looking for the child. It is a fourth condition type; the
+  reasons are those of CP-240 and three of this kind (`Deleting`, `ControlPlaneLost`, `NotReported`).
+
+| Requirements | Test | Notes |
+|---|---|---|
+| CLUSTER-140 | envtest | Schema tests with no manager running, and the field of the `ControlPlane` object after a change and after a direct change of the child. |
+| CLUSTER-141 | envtest | Each case, with a `ControlPlane` object whose status the test writes. `TestCluster` reads the condition once it is `True`. |
+
+It is implemented with step 2 (the field) and step 4 (the condition) of the
+[order of work](../controlplane/plan.md#order-of-work-for-the-revision-of-issue-794) of the control plane. The
+revision of issue #790, which is open at the same time, uses CLUSTER-130 to CLUSTER-136.
