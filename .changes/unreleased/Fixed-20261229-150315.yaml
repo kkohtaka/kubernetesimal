@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'kubectl apply -f config/samples/ no longer fails. The samples of EtcdNode, EtcdNodeSet, and EtcdNodeDeployment are gone: the operator creates these objects from an Etcd object, and a user does not, and the API server rejected the EtcdNode sample. config/samples now has the samples of Etcd, ControlPlane, NodePool, and Cluster, and a test checks that the API server accepts each of them.'
+time: 2026-12-29T15:03:15.56918655Z
