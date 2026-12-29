@@ -303,6 +303,13 @@ func readyAPIServers(t *testing.T) []componentPod {
 // and its key to /tmp/admin.crt and /tmp/admin.key.
 func startAdminClient(t *testing.T) clientPod {
 	t.Helper()
+	return startAdminClientOf(t, controlPlaneName)
+}
+
+// startAdminClientOf starts the client of startAdminClient for the ControlPlane object controlPlane of etcdNamespace,
+// with the Secret <controlPlane>-kubeconfig.
+func startAdminClientOf(t *testing.T, controlPlane string) clientPod {
+	t.Helper()
 	name := fmt.Sprintf("cp-admin-%d", time.Now().UnixNano())
 	script := `set -e
 case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
@@ -321,7 +328,7 @@ exec sleep 7200`
 	if err != nil {
 		t.Fatal(err)
 	}
-	kubeconfigSecret := controlPlaneName + "-kubeconfig"
+	kubeconfigSecret := controlPlane + "-kubeconfig"
 	pod := fmt.Sprintf(`{"apiVersion": "v1", "kind": "Pod",
 		"metadata": {"name": %q, "namespace": %q},
 		"spec": {"restartPolicy": "Never", "terminationGracePeriodSeconds": 0,
