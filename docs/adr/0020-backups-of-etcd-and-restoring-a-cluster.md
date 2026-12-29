@@ -22,8 +22,8 @@ Five questions shape more than the specification
 5. What is not in a backup?
 
 The first two are D6 of #716. The owner decided them on 2026-12-29, after the experiment of
-[#720](https://github.com/kkohtaka/kubernetesimal/issues/720). The other three follow from that decision and from the
-experiment. They are proposed here, and the owner confirms or changes them with this record.
+[#720](https://github.com/kkohtaka/kubernetesimal/issues/720). The other three came up while the specification was
+drafted, and the owner decided them on the same day.
 
 ### What a restore has to fit into
 
@@ -156,19 +156,40 @@ client certificate of the `Etcd` object.
 
 ### 4. Encryption
 
-A snapshot holds every Secret of the workload cluster, and the API server does not encrypt them in etcd (a known
-limitation of the specification of control planes).
+A snapshot holds every Secret of the workload cluster, and the API server does not encrypt them in etcd today (a
+known limitation of the specification of control planes).
 
-- **(a) The writer encrypts every backup before it leaves the Pod, to public keys that the user names.** The private
+- **(a) The data is encrypted where it is: the API server encrypts what it writes to etcd** (encryption at rest),
+  with keys that are Secrets of the management cluster. A backup then holds ciphertext, and the writer of a backup
+  does not encrypt it again. The same step also protects the data disks of the members and the etcd API, which a
+  backup's own encryption does not. The user gets no key to keep. It costs a step of its own before backups, with
+  questions that nothing has answered yet: a cluster that exists has to have its data written again, a rotation of
+  the key has to keep every key that a backup still needs, and several replicas of the API server have to stay able
+  to read each other's writes while the configuration changes. It does not cover everything that a backup holds:
+  the names and the namespaces of objects are part of the keys of etcd and stay readable, an `Etcd` object without a
+  control plane has nobody who encrypts its data, and data from before the encryption was turned on is plain until
+  it is written again.
+- **(b) The writer encrypts every backup before it leaves the Pod, to public keys that the user names.** The private
   key is not in the management cluster between restores, so neither the Pod that writes a backup nor someone who reads
-  the Secrets of the namespace can read a backup. The user has to keep the private key, and nothing can check before
-  a restore that the user still has it.
-- **(b) The writer encrypts with a key that is kept in a Secret of the namespace.** The writer can read a backup back
+  the Secrets of the namespace can read a backup, and the names of objects and an `Etcd` object without a control
+  plane are covered too. The user has to keep the private key, its loss makes every backup worthless, and nothing
+  can check before a restore that the user still has it. The data in etcd itself stays plain.
+- **(c) The writer encrypts with a key that is kept in a Secret of the namespace.** The writer can read a backup back
   and decrypt it. Whoever reads the Secrets of the namespace reads every backup, and a copy of that key has to exist
   outside the management cluster too, or a backup is lost with it.
-- **(c) Encryption is left to the storage** (server-side encryption of the bucket). It needs nothing in the operator.
+- **(d) Encryption is left to the storage** (server-side encryption of the bucket). It needs nothing in the operator.
   The storage, and everyone who has its credentials, reads the Secrets of the workload cluster.
-- **(d) Encryption is optional.** A user who leaves it out stores the Secrets of the cluster in plain form.
+- **(e) Encryption by the writer is optional.** A user who leaves it out stores the Secrets of the cluster in plain
+  form.
+
+Within (a): **all resources, or Secrets only.** With Secrets only, every other object is plain in etcd and in a
+backup: ConfigMaps, the specifications of Pods with their environment variables, and custom resources. With all
+resources, every write and read of the API server is encrypted and decrypted, at a cost that has not been measured.
+
+And: **before the release that closes M5, or in M6 before the backups.** Before the release, no released `Cluster`
+would ever have plain data, and no existing cluster would have to be converted; it would hold that release up for a
+step that is not specified. In M6, the clusters of the release that closes M5 exist with plain data, and the step
+has to convert them.
 
 ### 5. What a backup holds
 
@@ -187,17 +208,21 @@ The owner decided on 2026-12-29 (D6 of #716):
    and the Secrets of the management cluster have to be there. Creating a new cluster from a backup, which also covers
    the loss of the management cluster, is a later step.
 
-Proposed with this record, for the owner to confirm:
+The owner decided on 2026-12-29, on the questions of the draft of the specification:
 
-3. **A Job takes the snapshot** (option 3 (b)), as the experiment recommends. It gets the storage credentials from a
-   Secret that the user names, and the client certificate of the `Etcd` object. It gets no credentials of the
-   Kubernetes API, and never the private key of an authority or an SSH key. The upload has a bounded part size. The
-   operator itself fetches a backup for a restore and removes backups that are no longer kept: both are small or
-   rare, and a restore ends in a virtual machine that only the operator reaches.
-4. **Every backup is encrypted by the writer, to public keys that the user names** (option 4 (a)). There is no backup
-   without encryption. The user gives the private key only for a restore.
+3. **A Job takes the snapshot** (option 3 (b)), as the experiment recommends, with the two new permissions of the
+   operator. It gets the storage credentials from a Secret that the user names, and the client certificate of the
+   `Etcd` object. It gets no credentials of the Kubernetes API, and never the private key of an authority or an SSH
+   key. The upload has a bounded part size. The operator itself fetches a backup for a restore and removes backups
+   that are no longer kept: both are small or rare, and a restore ends in a virtual machine that only the operator
+   reaches.
+4. **The data in etcd is encrypted by the API server, and the writer of a backup does not encrypt it** (option
+   4 (a)). **All resources** are encrypted, not only Secrets. The encryption at rest is a step of its own **in M6,
+   before the backups** ([#748](https://github.com/kkohtaka/kubernetesimal/issues/748)), and not before the release
+   that closes M5. This record does not decide how it works: its experiment is
+   [#778](https://github.com/kkohtaka/kubernetesimal/issues/778), and a specification follows it.
 5. **A backup holds the snapshot of etcd and nothing else** (option 5 (a)). The Secrets and the objects of the
-   management cluster are not in it.
+   management cluster are not in it, and neither are the keys of the encryption at rest.
 
 How a restore works follows the experiment:
 
@@ -218,8 +243,10 @@ The reasons, in the order of their weight:
    without an API.
 4. **A backup must not be what stops the operator.** A Job keeps the memory and the time of a snapshot away from the
    one process that every cluster depends on.
-5. **A backup is as sensitive as the cluster, and it leaves the cluster.** Encrypting to a public key means that the
-   place where backups are written every few hours holds nothing that can read them.
+5. **Data that is encrypted where it is stays encrypted wherever it goes.** The encryption at rest protects a
+   backup, a data disk, and a snapshot that someone takes by hand alike, with one set of keys that the operator
+   keeps, and without a key that only the user has and can lose. A backup that is encrypted a second time would add
+   that key for what the first encryption leaves open, which the owner judged not worth it in M6.
 
 **How this meets decision 3 of ADR 0016.** A restore fills the gap only where the `Etcd` object still exists: its
 members have lost their data, or hold data that nobody wants. That is the common case of the table in #599, and the
@@ -240,9 +267,20 @@ streamed to S3-compatible storage within 256Mi. It did not try what is listed un
 - **The loss of the management cluster is not covered in M6.** A user who loses the objects or the Secrets of a
   cluster cannot restore it with the operator, whatever is in the storage. The user documentation has to say so
   plainly ([#751](https://github.com/kkohtaka/kubernetesimal/issues/751)).
-- **The user keeps what the operator does not.** The private key of the encryption is the user's alone: without it no
-  backup can be read, by anyone. For the later step a user would also need the manifests and the Secrets of the
-  management cluster; nothing in M6 makes use of a copy of them, and nothing in M6 makes one.
+- **Nothing in M6 makes a copy of what a restore needs from the management cluster.** For the later step a user
+  would need the manifests and the Secrets of the management cluster, the keys of the encryption at rest among
+  them; nothing in M6 makes use of a copy of them.
+- **The encryption at rest becomes part of M6d, before the backups.** After its experiment (#778) come a
+  specification, which revises the specification of control planes, where it is out of scope today, and an
+  implementation. #748 depends on them. It has to say how a cluster that exists gets its data written again, how a
+  key is rotated, and what several replicas of the API server need while the configuration changes.
+- **A restore needs every key that the data of the backup was written with.** The keys are Secrets of the management
+  cluster and are not in a backup, so a rotation has to keep an old key for as long as a backup exists that needs
+  it.
+- **A backup is as readable as etcd is.** The names and the namespaces of objects can be read in every backup. A
+  backup of an `Etcd` object without a control plane is plain, and so is what was written before the encryption was
+  turned on, until it is written again. The specification says how a user sees which keys a backup was written
+  with. The bucket and its credentials have to be guarded with that in mind.
 - **The operator gets new permissions and a second program in its image.** It manages Jobs and reads Pods, in every
   namespace, as it manages Deployments today. A human reviews both in the specification.
 - **Whoever may create an `Etcd` or a `Cluster` object can make a Pod of the namespace connect to an endpoint that
@@ -275,7 +313,8 @@ apart from what it promises.
 - Cilium, which the operator installs for a `Cluster` object. Only flannel was tried.
 - A real S3 service, and more than one kind of server. Only SeaweedFS inside the same cluster was tried. An upload
   over a slow or failing link.
-- Encryption of a snapshot, in any form.
+- Encryption at rest: what a snapshot of a cluster with it holds, whether it restores, and everything else that
+  #778 asks.
 - Getting the snapshot from the storage into the member.
 - Restoring every member from the snapshot file, which is what the documentation of etcd describes. Restoring one
   member and adding the others as learners rests on the seven runs.
