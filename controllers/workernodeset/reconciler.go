@@ -89,13 +89,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	status, err := r.reconcileWorkerNodes(ctx, &set)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
 	err = errors.WithStatusError(err, r.updateStatus(ctx, &set, status))
-	if err != nil {
-		if errors.ShouldRequeue(err) {
-			return ctrl.Result{RequeueAfter: errors.GetDelay(err)}, nil
-		}
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{}, nil
+	return errors.Result(ctx, err, 0)
 }
 
 // reconcileWorkerNodes brings the number of WorkerNode objects of a set to its replicas. It creates all of the missing

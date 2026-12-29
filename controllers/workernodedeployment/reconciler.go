@@ -84,13 +84,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	status, err := reconcileWorkerNodeSets(ctx, r.Client, &deployment, deployment.Status.DeepCopy())
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
 	err = errors.WithStatusError(err, r.updateStatus(ctx, &deployment, status))
-	if err != nil {
-		if errors.ShouldRequeue(err) {
-			return ctrl.Result{RequeueAfter: errors.GetDelay(err)}, nil
-		}
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{}, nil
+	return errors.Result(ctx, err, 0)
 }
 
 func (r *Reconciler) updateStatus(

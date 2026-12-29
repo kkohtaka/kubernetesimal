@@ -139,18 +139,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	status, err := r.doReconcile(ctx, &node)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
 	err = errors.WithStatusError(err, r.applyStatus(ctx, &node, status))
-	if err != nil {
-		if errors.ShouldRequeue(err) {
-			delay := errors.GetDelay(err)
-			if delay <= 0 {
-				delay = waitDelay
-			}
-			logger.V(2).Info("Reconciliation will be requeued.", "reason", err, "delay", delay)
-			return ctrl.Result{RequeueAfter: delay}, nil
-		}
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{}, nil
+	return errors.Result(ctx, err, waitDelay)
 }
 
 func (r *Reconciler) doReconcile(
