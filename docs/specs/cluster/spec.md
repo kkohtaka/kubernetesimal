@@ -685,8 +685,11 @@ rely on them staying this way.
 
 ## Differences from the current behavior
 
-The `Cluster` kind does not exist in the code. No requirement of this specification is met. The
-[plan](plan.md#order-of-work) gives the order in which issues #650 to #653, #677, and #654 implement them.
+The `Cluster` kind and its controller are in the code: issues #650 to #653 implemented CLUSTER-001 to CLUSTER-103
+and CLUSTER-120 to CLUSTER-122, and tests claim each of them. Not met yet are CLUSTER-110 to CLUSTER-114, the network
+plugin, which issue #677 implements: the `Cluster` kind has no `spec.network.plugin`, and the row of the network
+plugin field in the table of CLUSTER-021 does not apply. The end-to-end test `TestCluster` of issue #654 does not
+exist yet. The [plan](plan.md#order-of-work) gives the order of the steps that are left.
 
 The row of CLUSTER-021 for `spec.imagePersistentVolumeClaimRef` of the `Etcd` object, which said that the field is
 always absent, was removed on 2026-12-29 for issue #769, when the field was removed from the `Etcd` kind (see the
@@ -702,30 +705,7 @@ what CLUSTER-133 and CLUSTER-136 say, and no test claims them yet.
 
 ## Open questions
 
-The owner decides these. Each has a recommendation, and the draft is written as the recommendation says. The
-[plan](plan.md#decided-for-issue-790-for-the-owner-to-look-at) has the reasons at length.
-
-1. **A report alone, or also the rules of the `Etcd` kind in the `Cluster` kind?** (a) The `Cluster` object reports
-   a rejected write of any child, and the rules for `spec.etcd.version` stay a later revision. (b) Both now: the
-   report, and the four rules of ETCD-201 to ETCD-203 and ETCD-212 on `spec.etcd.version`, with a new
-   `status.etcdVersion` for them to compare with. (c) The rules alone. **Recommended: (a).** The report is needed in
-   every case, because the copy of the version can be behind and because other things reject writes too. The rules
-   add a status field and four rules that have to stay equal to those of the `Etcd` kind.
-2. **What happens to the other changes of a child whose update is rejected?** (a) Nothing of that child is changed
-   until the update is accepted, and the other children go on (CLUSTER-133). (b) The operator sends the fields one
-   by one and applies the ones that are accepted. (c) The operator leaves out the field that the answer names.
-   **Recommended: (a).** With (b) and (c) the cluster gets a combination of settings that no manifest ever
-   described, and rules that span fields, such as the two sources of a boot image, make "the field at fault"
-   ambiguous.
-3. **The name and the place of the reason.** One reason `ChildWriteRejected` of `Ready` for all three kinds, placed
-   before the reasons of the layers, and an event of the same name. The other ways: one reason per kind
-   (`EtcdRejected`, `ControlPlaneRejected`, `NodePoolRejected`), as for `EtcdLost` and `ControlPlaneLost`; or a new
-   condition type, which `kubectl wait` can wait for alone. **Recommended: the one reason.** The message names the
-   kind, and no client has to tell the kinds apart by the reason.
-4. **What counts as rejected.** Every answer with an HTTP status from 400 to 499 but 401, 404, 408, 409, and 429,
-   so also a write that a quota, an admission policy, or a missing permission of the operator refuses, not only one
-   that a rule of our own schemas rejects (422). The other way: 422 alone. **Recommended: the wide one,** because
-   the user of a `Cluster` object cannot see the log of the operator in either case.
-5. **Is this part of M5, before the release that closes it (#662)?** The issue asks. **Recommended: yes,** if #735
-   is part of that release: from #735 on, one plausible change of a `Cluster` object leads to the state of the
-   issue, and `Ready` can stay `True` in it.
+None. The owner answered the five questions of the revision for issue #790 on 2026-12-30, each as it was
+recommended, and the [plan](plan.md#decided-by-the-owner-for-issue-790) records the answers with their reasons
+(decisions 46 to 49 and 52). The other decisions of the owner and the decisions that were taken while drafting are
+listed in the [plan](plan.md#decisions) too, so that they can be overruled.

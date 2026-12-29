@@ -202,12 +202,15 @@ issue of the documentation) are not about this specification.
     `main` between the steps has a `Cluster` kind that does less than this specification says. No release is made
     before step 6 (#656, "What M5 needs from M4 first").
 
-### Decided for issue #790, for the owner to look at
+### Decided by the owner for issue #790
 
-Taken on 2026-12-29 while drafting CLUSTER-130 to CLUSTER-136 for
-[issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790). Decisions 46 to 49 and 52 are the
-[open questions](spec.md#open-questions) of the specification: the draft follows the recommendation, and the owner
-decides.
+Drafted on 2026-12-29 with CLUSTER-130 to CLUSTER-136 for
+[issue #790](https://github.com/kkohtaka/kubernetesimal/issues/790). Decisions 46 to 49 and 52 were the five open
+questions of the draft. The owner answered them on 2026-12-30, each as it was recommended, and approved the
+specification as drafted: a report alone and the rules for `spec.etcd.version` later (46), nothing of a child
+changed while its update is rejected (47), the one reason `ChildWriteRejected` of `Ready` (48), the wide rule for
+what counts as rejected (49), and the implementation before the release that closes M5 (52). Decisions 50 and 51
+were taken while drafting.
 
 46. **The `Cluster` object reports a rejected write of any child, and the rules for `spec.etcd.version` stay a later
     revision (open question 1).** The issue asks to weigh three ways.
@@ -269,8 +272,8 @@ decides.
     (CLUSTER-134, CLUSTER-135).** It does not end when a later attempt fails for a while, so that `Ready` does not
     turn `True` in between. It ends without an event: the condition shows it. One event when the report begins and
     one when it comes to name another child, as for `NameConflict` (CLUSTER-102), and none for a text that changes.
-52. **Part of M5 (open question 5),** recommended because the release of #662 would otherwise ship the state of the
-    issue with #735.
+52. **Part of M5 (open question 5):** the implementation comes before the release that closes M5 (#662), which
+    would otherwise ship the state of the issue with #735.
 
 ### Decided for issue #790: the rest
 
@@ -633,8 +636,7 @@ ADR 0016 do not fit this draft as they are written. None of them holds up the im
 10. **BKP-074 and the new row (issue #790).** Both are "after `ControlPlaneLost`". Decision 57 gives the order, and
     the specification of backups can say so when it is revised next.
 11. **"The `Cluster` kind does not exist in the code"** under "Differences from the current behavior" of the
-    specification is out of date: steps 2 to 5 are merged. The sentence is left for the pull request that sets the
-    status, and the paragraph that issue #790 added there says what the code does today.
+    specification was out of date, because steps 2 to 5 are merged. The revision for issue #790 corrected it.
 
 ## Not verified
 
