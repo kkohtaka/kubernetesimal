@@ -1251,11 +1251,11 @@ that no CustomResourceDefinition and no object of `cilium.io` is among them.
   replaces them with a rendering in which `cilium-config` differs (CP-207) or an object is gone and listed (CP-208),
   and restarts the manager, as the test of CP-190 does for the version constant. A test creates a
   CustomResourceDefinition of `cilium.io` itself, as the Cilium operator would, for CP-209.
-- **The end-to-end test of the control plane** has no node. It sets `networkPlugin: Cilium`, and claims nothing of
+- **The end-to-end test of the control plane** has no node. It sets `spec.network.plugin: Cilium`, and claims nothing of
   Cilium: without a node the DaemonSet has no Pod and the Cilium operator cannot be scheduled, which `AddonsReady`
   reports as `NoNodes`.
 - **The end-to-end test of node pools** (`TestNodePool`) and the conformance test (`TestConformance`) set
-  `networkPlugin: Cilium` and install no plugin, and flannel leaves `test/e2e` and `hack/e2e` (decision 87).
+  `spec.network.plugin: Cilium` and install no plugin, and flannel leaves `test/e2e` and `hack/e2e` (decision 87).
   `TestNodePool` claims CP-205, CP-206, CP-209, CP-162, and the conditions with Cilium.
 
 ## How each requirement is tested
