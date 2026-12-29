@@ -148,21 +148,29 @@ func methodFor(existing, desired client.Object) (writeMethod, error) {
 }
 
 // update writes an existing child that the Cluster object owns, if it differs from the desired one. A child that was
-// replaced or changed since it was read is not written, and the round is requeued.
+// replaced or changed since it was read is not written, and the round is requeued. A write that the API server
+// rejects is returned as a *rejectedError (CLUSTER-133).
 func (r *Reconciler) update(ctx context.Context, e *expected) error {
 	method, err := methodFor(e.existing, e.object)
 	if err != nil {
 		return fmt.Errorf("unable to compare the %s %s: %w", e.kind, e.object.GetName(), err)
 	}
-	switch method {
-	case writeNone:
+	if method == writeNone {
 		return nil
-	case writeApply:
-		err = r.apply(ctx, e)
-	case writeMergePatch:
-		err = r.mergePatch(ctx, e)
 	}
+	err = r.send(ownerOf(e.existing), operationUpdate, e.kind, e.object.GetName(),
+		operationUpdate+" "+string(e.existing.GetUID()), hashOf(specOf(e.object)), e.existing.GetGeneration(),
+		func() error {
+			if method == writeApply {
+				return r.apply(ctx, e)
+			}
+			return r.mergePatch(ctx, e)
+		})
 	if err != nil {
+		var rejection *rejectedError
+		if errors.As(err, &rejection) {
+			return err
+		}
 		if apierrors.IsConflict(err) || isUIDMismatch(err) {
 			return controllererrors.NewRequeueError(
 				fmt.Sprintf("the %s %s changed or was replaced since it was read", e.kind, e.object.GetName()))
