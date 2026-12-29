@@ -121,7 +121,7 @@ func memberStarted(
 	}
 	members, err := etcd.MemberList(ctx, address, tlsConfig)
 	if err != nil {
-		return false, newClusterUnreachableError(err)
+		return false, newClusterUnreachableError(actionAnswer, err)
 	}
 	name := newPeerServiceName(obj)
 	for _, member := range members {
