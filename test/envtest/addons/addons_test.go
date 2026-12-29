@@ -427,34 +427,34 @@ var _ = Describe("kube-proxy and cluster DNS in the workload cluster of a contro
 
 			By("changing fields of the add-ons, and adding keys, labels, and annotations")
 			ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "kube-proxy"}}
-			Expect(getWorkload(ctx, ds)).To(Succeed())
-			ds.Spec.Template.Spec.Containers[0].Image = kubeProxyImage + ":v1.0.0"
-			ds.Labels = map[string]string{"example.com/added": "label"}
-			Expect(workload().Update(ctx, ds)).To(Succeed())
+			harness.Change(ctx, workload(), ds, func() {
+				ds.Spec.Template.Spec.Containers[0].Image = kubeProxyImage + ":v1.0.0"
+				ds.Labels = map[string]string{"example.com/added": "label"}
+			})
 
-			corefile, err := kubeSystemConfigMap(ctx, "coredns")
-			Expect(err).NotTo(HaveOccurred())
-			corefile.Data["Corefile"] = ".:53 {\n    forward . 192.0.2.1\n}\n"
-			corefile.Data["other"] = "kept"
-			Expect(workload().Update(ctx, corefile)).To(Succeed())
+			corefile := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "coredns"}}
+			harness.Change(ctx, workload(), corefile, func() {
+				corefile.Data["Corefile"] = ".:53 {\n    forward . 192.0.2.1\n}\n"
+				corefile.Data["other"] = "kept"
+			})
 
 			deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "coredns"}}
-			Expect(getWorkload(ctx, deployment)).To(Succeed())
-			deployment.Spec.Replicas = ptr.To(int32(3))
-			deployment.Annotations = map[string]string{"example.com/added": "annotation"}
-			Expect(workload().Update(ctx, deployment)).To(Succeed())
+			harness.Change(ctx, workload(), deployment, func() {
+				deployment.Spec.Replicas = ptr.To(int32(3))
+				deployment.Annotations = map[string]string{"example.com/added": "annotation"}
+			})
 
 			service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "kube-dns"}}
-			Expect(getWorkload(ctx, service)).To(Succeed())
-			service.Spec.Ports = service.Spec.Ports[:1]
-			Expect(workload().Update(ctx, service)).To(Succeed())
+			harness.Change(ctx, workload(), service, func() {
+				service.Spec.Ports = service.Spec.Ports[:1]
+			})
 
 			role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "system:coredns"}}
-			Expect(getWorkload(ctx, role)).To(Succeed())
-			role.Rules = append(role.Rules, rbacv1.PolicyRule{
-				Verbs: []string{"list"}, APIGroups: []string{""}, Resources: []string{"secrets"},
+			harness.Change(ctx, workload(), role, func() {
+				role.Rules = append(role.Rules, rbacv1.PolicyRule{
+					Verbs: []string{"list"}, APIGroups: []string{""}, Resources: []string{"secrets"},
+				})
 			})
-			Expect(workload().Update(ctx, role)).To(Succeed())
 
 			deadline = time.Now().Add(writtenWithin)
 			Eventually(addonObjectsAsSpecified(ctx, namespace), time.Until(deadline), harness.Interval).Should(Succeed())
