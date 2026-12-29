@@ -9,7 +9,7 @@ create a cluster step by step.
 > release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has only the `Etcd` kind.
 > `ControlPlane` and `NodePool` are not released yet; to try them, build the operator from a checkout as the
 > [README](../../README.md#try-a-control-plane) shows. Where v0.1.0 differs in a way that matters, this page says so.
-> The `Cluster` kind is newer still: on `main` the API server accepts it, but the operator does nothing with it yet.
+> The `Cluster` kind is newer still: on `main` the operator creates, keeps, and deletes the parts of a cluster from it.
 > See [One object for a whole cluster](#one-object-for-a-whole-cluster-the-cluster-kind).
 
 ## Two clusters
@@ -89,7 +89,7 @@ version and its network plugin cannot be changed after it is created. The design
 ## Three layers
 
 A workload cluster is made of objects of three kinds in the management cluster. Each kind is one layer, and each layer
-builds on the one below it. A `Cluster` object is meant to create them for you; today you create them yourself.
+builds on the one below it. A `Cluster` object creates them for you, and you can also create them yourself.
 
 ```text
 NodePool  ──controlPlaneRef──▶  ControlPlane  ──etcdRef──▶  Etcd
@@ -336,12 +336,13 @@ the update, such as after you change `spec.etcd.version` back.
 
 ## Creating and deleting the layers
 
-Until the operator handles `Cluster` objects, you create the three objects yourself: an `Etcd` object, a
+A `Cluster` object creates and deletes the three objects for you, as
+[above](#one-object-for-a-whole-cluster-the-cluster-kind) says. You can also create them yourself: an `Etcd` object, a
 `ControlPlane` object that names it, and a `NodePool` object that names the control plane. You can create them at the
 same time. A control plane waits until its etcd cluster is ready, and a node pool creates no nodes until its control
 plane is available.
 
-Deleting works layer by layer too, and no layer deletes the one below it:
+Objects that you created yourself are deleted layer by layer, and no layer deletes the one below it:
 
 - Deleting a `NodePool` object drains and removes its nodes. If the control plane is not available while the node
   pool is being deleted, the operator deletes the virtual machines without draining them.
@@ -364,6 +365,6 @@ while its virtual machines or Pods still run, instead of in the order of the ope
   about common failures.
 - The specifications say exactly what the operator does, as requirements:
   [etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md),
-  [node pools](../specs/nodepool/spec.md), and [clusters](../specs/cluster/spec.md), which the operator does not
-  meet yet. Each one also lists its known limitations.
+  [node pools](../specs/nodepool/spec.md), and [clusters](../specs/cluster/spec.md), whose encryption of the data in
+  etcd the operator does not have yet. Each one also lists its known limitations.
 - The [roadmap](../roadmap.md) says what comes next.
