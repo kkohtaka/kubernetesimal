@@ -347,10 +347,11 @@ func foreignChild(ctx context.Context, namespace string, c child) client.Object 
 
 // foreignState is what the operator must leave as it is of an object that it does not own, apart from what the
 // controller of the object's own kind writes: the specification, the labels, the annotations, and the owner
-// references, and whether the field manager of the Cluster controller has written any field of it.
+// references, and whether the field manager of the Cluster controller has written any field of it. The controller of
+// control planes writes spec.controlPlaneEndpoint of every ControlPlane object (CP-051), so that field is left out of
+// the specification.
 type foreignState struct {
-	Generation      int64
-	Spec            any
+	Spec            map[string]any
 	Labels          map[string]string
 	Annotations     map[string]string
 	OwnerReferences []metav1.OwnerReference
@@ -369,9 +370,10 @@ func stateOf(ctx context.Context, obj client.Object) func() (*foreignState, erro
 		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
 			return nil, err
 		}
+		spec, _ := current.Object["spec"].(map[string]any)
+		delete(spec, "controlPlaneEndpoint")
 		state := &foreignState{
-			Generation:      current.GetGeneration(),
-			Spec:            current.Object["spec"],
+			Spec:            spec,
 			Labels:          current.GetLabels(),
 			Annotations:     current.GetAnnotations(),
 			OwnerReferences: current.GetOwnerReferences(),
@@ -394,12 +396,17 @@ func apiutilGVK(obj client.Object) (schema.GroupVersionKind, error) {
 	return gvks[0], nil
 }
 
-// remove deletes an object and waits until it is gone.
+// remove deletes an object and waits until it is gone. An object of the same name that the operator creates in its
+// place, with another UID, does not count as the object.
 func remove(ctx context.Context, obj client.Object) {
 	ExpectWithOffset(1, harness.K8sClient.Delete(ctx, obj)).To(Succeed())
-	EventuallyWithOffset(1, func() bool {
+	EventuallyWithOffset(1, func() (bool, error) {
 		current := obj.DeepCopyObject().(client.Object)
-		return apierrors.IsNotFound(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(obj), current))
+		err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(obj), current)
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return err == nil && current.GetUID() != obj.GetUID(), err
 	}, harness.Timeout, harness.Interval).Should(BeTrue())
 }
 

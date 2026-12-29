@@ -198,7 +198,7 @@ var _ = Describe("A Cluster object whose children do not come", func() {
 	It("[CLUSTER-122] does not hold up another Cluster object, nor objects of the layers that no Cluster object owns",
 		func() {
 			other := harness.NewNamespace(ctx)
-			harness.Writes.Fail(namespace, "Etcd")
+			harness.Writes.FailNamed(namespace, "Etcd", func(name string) bool { return name == "stuck" })
 			stuck := newCluster(ctx, namespace, "stuck")
 			conflicted := foreignChild(ctx, namespace, child{"Etcd", "conflicted"})
 			held := newCluster(ctx, namespace, "conflicted")
