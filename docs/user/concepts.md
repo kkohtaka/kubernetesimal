@@ -82,8 +82,7 @@ object adds nodes to that cluster, but the `Cluster` object does not own it, doe
 it in `Ready`.
 
 What a `Cluster` object cannot do: it has no setting that the three kinds lack, and it has fewer. Its Kubernetes
-version cannot be changed after it is created, and the network plugin is not part of it yet: you install one, as
-[below](#what-the-operator-installs-in-the-workload-cluster-and-what-you-install) says. The design is recorded in
+version and its network plugin cannot be changed after it is created. The design is recorded in
 [ADR 0016](../adr/0016-the-cluster-kind-and-what-it-owns.md), and exactly what the operator is to do is in the
 [specification of clusters](../specs/cluster/spec.md).
 

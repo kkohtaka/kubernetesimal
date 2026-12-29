@@ -1,14 +1,15 @@
 # Troubleshooting
 
-This page says where to look when an etcd cluster, a control plane, or a node pool does not become ready, and what
-to do about the failures that users meet most often. It assumes that you know the parts that [Concepts](concepts.md)
-describes, and that the operator is installed as [Installing the operator](installation.md) says.
+This page says where to look when a cluster, an etcd cluster, a control plane, or a node pool does not become ready, and
+what to do about the failures that users meet most often. It assumes that you know the parts that
+[Concepts](concepts.md) describes, and that the operator is installed as [Installing the operator](installation.md)
+says.
 
 > [!NOTE]
 > The latest release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has etcd clusters
 > (the kind `Etcd`) only. The sections on control planes (`ControlPlane`) and node pools (`NodePool`) apply to the
 > operator built from the `main` branch, and to the next release. Where v0.1.0 is different for an etcd cluster, the
-> page says so.
+> page says so. The `Cluster` kind is newer still: it is on the `main` branch only, and no release contains it yet.
 
 The commands on this page work on Linux and macOS. They use shell variables for the namespace and the names of your
 objects. Set them to your own values first. The values below are those of the samples in
@@ -19,7 +20,12 @@ NS=kubernetesimal-test
 ETCD=etcd-sample
 CP=controlplane-sample
 POOL=nodepool-sample
+CLUSTER=cluster-sample
 ```
+
+For the parts of a `Cluster` object, the `Etcd` and the `ControlPlane` object have the name of the cluster, and each
+node pool is named `<cluster>-<pool>`: set `ETCD="$CLUSTER"`, `CP="$CLUSTER"`, and `POOL="$CLUSTER-workers"` for the
+sample.
 
 ## Where to look
 
@@ -37,11 +43,14 @@ kubectl -n "$NS" get etcd "$ETCD" \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
-Use `controlplane "$CP"` or `nodepool "$POOL"` instead of `etcd "$ETCD"` for the other kinds. `kubectl describe`
-shows the conditions too, together with the events of the object.
+Use `cluster "$CLUSTER"`, `controlplane "$CP"`, or `nodepool "$POOL"` instead of `etcd "$ETCD"` for the other kinds.
+`kubectl describe` shows the conditions too, together with the events of the object.
 
 | Kind | Conditions | `True` when |
 |---|---|---|
+| `Cluster` | `Available` | The API server of the cluster answers: `Available` of its `ControlPlane` object is `True`. |
+| | `Ready` | The cluster is as the `Cluster` object describes it and can run workloads. Look at it first: see [A cluster](#a-cluster-the-cluster-kind). |
+| | `NameConflict` | As for `Etcd`. |
 | `Etcd` | `Ready` | etcd answers its health check. |
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
@@ -53,12 +62,13 @@ shows the conditions too, together with the events of the object.
 | | `BootImageUpToDate` | Every node boots from `spec.bootImage` and is ready. |
 | | `NameConflict` | As for `Etcd`. |
 
-The API reference describes the conditions of each kind and all their reasons: [`Etcd`](api-reference.md#etcdstatus),
+The API reference describes the conditions of each kind and all their reasons:
+[`Cluster`](api-reference.md#clusterstatus), [`Etcd`](api-reference.md#etcdstatus),
 [`ControlPlane`](api-reference.md#controlplanestatus), and [`NodePool`](api-reference.md#nodepoolstatus).
 
 An `Etcd` object also has `status.phase`: `Creating`, `Running`, `Deleting`, or `Error`. `kubectl get` shows the
-phase of an `Etcd` object, the condition `Available` of a `ControlPlane` object, and `BootImageUpToDate` and the number
-of ready nodes of a `NodePool` object.
+conditions `Available` and `Ready` of a `Cluster` object, the phase of an `Etcd` object, the condition `Available` of a
+`ControlPlane` object, and `BootImageUpToDate` and the number of ready nodes of a `NodePool` object.
 
 ### The objects that the operator creates
 
@@ -104,11 +114,12 @@ The API reference describes the conditions of [`EtcdNode`](api-reference.md#etcd
 ### Events
 
 The operator itself records events of the type `Warning` for your object: `NameConflict`, and for a `Cluster` object
-also `ChildWriteRejected` (see [A change is not applied](#a-change-is-not-applied-childwriterejected)). Most
-other events that help come from Kubernetes and KubeVirt: the kubelet records that an image cannot be pulled, and
-KubeVirt records what happens to a virtual machine. They are recorded for the Pods of KubeVirt, named
-`virt-launcher-<virtual machine>-...`, and for the VirtualMachineInstances. List the warnings of the namespace, the
-newest last:
+also `ChildWriteRejected` (see [A change is not applied](#a-change-is-not-applied-childwriterejected)), `EtcdLost`, and
+`ControlPlaneLost` (see [The etcd cluster or the control plane is
+lost](#the-etcd-cluster-or-the-control-plane-is-lost-etcdlost-controlplanelost)). Most other events that help come from
+Kubernetes and KubeVirt: the kubelet records that an image cannot be pulled, and KubeVirt records what happens to a
+virtual machine. They are recorded for the Pods of KubeVirt, named `virt-launcher-<virtual machine>-...`, and for the
+VirtualMachineInstances. List the warnings of the namespace, the newest last:
 
 ```sh
 kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp
@@ -146,6 +157,172 @@ wk get nodes
 ```
 
 The kubeconfig gives full access to the workload cluster. Keep the file private, and delete it when you are done.
+
+## A cluster: the `Cluster` kind
+
+> [!NOTE]
+> The `Cluster` kind is on the `main` branch only, and no release contains it yet.
+
+A `Cluster` object has no virtual machines or Pods of its own. The operator creates its parts from it, the `Etcd`
+object `<cluster>`, the `ControlPlane` object `<cluster>`, and one `NodePool` object `<cluster>-<pool>` for each entry
+of `spec.nodePools`, and reports their state in the conditions of the `Cluster` object. So a failure of a cluster is
+nearly always a failure of one of its parts, and this page describes it in the section of that layer. The conditions
+of the `Cluster` object say which part to look at.
+
+### What `Ready` says
+
+Look at `Ready` of the `Cluster` object first:
+
+```sh
+kubectl -n "$NS" get cluster "$CLUSTER" \
+  -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
+```
+
+While it is `False`, its reason names the part that holds the cluster up, and its message names the object to look
+at next and says why, in one of these forms:
+
+```text
+The Etcd object cluster-sample does not exist yet.
+The ControlPlane object cluster-sample exists and is not owned by the Cluster object.
+The NodePool object cluster-sample-workers is being deleted.
+The ControlPlane object cluster-sample has not reported on its latest spec yet.
+The condition AddonsReady of the ControlPlane object cluster-sample is False with the reason NetworkPluginNotReady.
+```
+
+The last form gives the reason of the condition of the part, and not its message: read the message on the part
+itself. Search this page for that reason. When two things are wrong, `Ready` shows the first one in the order of this
+table:
+
+| Reason of `Ready` | What it means | Where to look next |
+|---|---|---|
+| `Deleting` | The `Cluster` object is being deleted. | [A deletion does not finish](#a-deletion-of-a-cluster-does-not-finish-deleting). |
+| `EtcdLost`, `ControlPlaneLost` | The `Etcd` or the `ControlPlane` object of the cluster was deleted or taken away, and the operator does not create it again. | [The etcd cluster or the control plane is lost](#the-etcd-cluster-or-the-control-plane-is-lost-etcdlost-controlplanelost). |
+| `ChildWriteRejected` | The API server of the management cluster refused what the operator wrote to a part. | [A change is not applied](#a-change-is-not-applied-childwriterejected). |
+| `EtcdNotReady` | `Ready` of the `Etcd` object `<cluster>` is not `True`, or is about an older `spec`. | The conditions of the `Etcd` object and of its `EtcdNode` objects, and [An etcd member is not set up](#an-etcd-member-is-not-set-up-provisioningfailed). |
+| `ControlPlaneNotAvailable` | `Available` of the `ControlPlane` object `<cluster>` is not `True`, or is about an older `spec`. `Available` of the `Cluster` object has the same reason. | The conditions of the `ControlPlane` object and its Pods. While the etcd cluster is not ready, the reason is `EtcdNotReady` instead. |
+| `AddonsNotReady` | `AddonsReady` of the `ControlPlane` object is not `True`, or is about an older `spec`, and its reason is not `NoNodes`. | The message of `AddonsReady` of the `ControlPlane` object. With `spec.network.plugin: None`, see [Nodes do not become ready](#nodes-do-not-become-ready-the-network-plugin). |
+| `TunnelNotReady` | `TunnelReady` of the `ControlPlane` object is not `True`, or is about an older `spec`, and its reason is not `NoNodes`. | [`kubectl logs` and `exec` fail](#kubectl-logs-and-exec-fail-tunnelready). |
+| `NodePoolNotReady` | A node pool of `spec.nodePools` does not exist yet, is not owned by the `Cluster` object, or its `Ready` is not `True` or is about an older `spec`. The message is about the first such pool in the order of `spec.nodePools`. | The conditions of the `NodePool` object that the message names: [an image](#an-image-cannot-be-pulled), [`ImageCheckFailed`](#the-node-image-fails-its-check-imagecheckfailed), [`JoinFailed`](#a-node-does-not-join-joinfailed), or [the network plugin](#nodes-do-not-become-ready-the-network-plugin). |
+| `NodePoolBeingRemoved` | A pool that you removed from `spec.nodePools` is still there, while its nodes are drained and removed. The message gives the reason of its `Ready`. | With the reason `DrainBlocked`, [A drain does not finish](#a-drain-does-not-finish-drainblocked). |
+| `NoNodes` | Everything else is ready, and `AddonsReady` or `TunnelReady` of the `ControlPlane` object has the reason `NoNodes`: the workload cluster has no node. | Add an entry to `spec.nodePools`, or give a pool more than zero `replicas`. |
+
+`Ready` is `True` with the reason `ClusterReady` when none of these holds. `Available` is `True` with the reason
+`ControlPlaneAvailable` while `Available` of the `ControlPlane` object is `True`, unless the `Cluster` object is being
+deleted or a part is lost. It can be `True` while `Ready` is `False`, such as while nodes join.
+
+What to keep in mind when you read the conditions:
+
+- **They can be up to a minute old.** After you change the `Cluster` object, compare `observedGeneration` of `Ready`
+  with `metadata.generation` of the object before you trust it.
+- **`Ready` says no more than the parts do.** `Ready` of an `Etcd` object stays `True` while its members are
+  replaced, so `Ready` of the `Cluster` object does not show that a change of `spec.etcd` has finished. Look at
+  `VersionUpToDate` of the `Etcd` object for a change of `spec.etcd.version`, as
+  [Updating the version of etcd](concepts.md#updating-the-version-of-etcd) says.
+- **A cluster without nodes is never `Ready`**, also when you declared no node pool on purpose. `Available` says
+  whether its API server answers.
+- **Change the `Cluster` object, not its parts.** A field of a part that the `Cluster` object sets, such as
+  `spec.replicas` of the `Etcd` object or `spec.bootImage` of a node pool, is put back within a minute, and
+  `kubectl scale` of the `Etcd` object is undone too. A `NodePool` object that you create yourself and that names the
+  control plane of the cluster is not counted in `Ready`.
+
+An object with the name of a part that the `Cluster` object did not create is a name conflict:
+[NameConflict](#an-object-is-in-the-way-nameconflict) says what you see and what to do.
+
+### The etcd cluster or the control plane is lost: `EtcdLost`, `ControlPlaneLost`
+
+**What you see.** `Available` and `Ready` of the `Cluster` object are `False` with the reason `EtcdLost` or
+`ControlPlaneLost`, and the message says how the object is lost, for example:
+
+```text
+The Etcd object cluster-sample is lost: it does not exist anymore.
+```
+
+The other forms end with `it exists and is not owned by the Cluster object` and `it is being deleted`. The operator
+also records an event of the type `Warning` with the same reason for the `Cluster` object when the loss begins, with a
+note such as `The Etcd object cluster-sample is lost.`:
+
+```sh
+kubectl -n "$NS" get events --field-selector reason=EtcdLost
+kubectl -n "$NS" get events --field-selector reason=ControlPlaneLost
+```
+
+**Why.** The `Etcd` or the `ControlPlane` object of the cluster was deleted directly, someone removed the owner
+reference to the `Cluster` object from it, or it was deleted and created again by someone other than the operator.
+The operator remembers that it created them in `status.initialization` of the `Cluster` object, and from then on
+treats each one that is gone, not owned, or being deleted as lost, also after it restarts.
+
+**What the operator does, and does not do.**
+
+- It does not create the lost object again, however long it is lost. A new `Etcd` object would hold an empty etcd
+  cluster, and a new `ControlPlane` object would have new certificate authorities that no node and no kubeconfig
+  matches: neither would be the same cluster.
+- It neither deletes nor changes the other parts because of the loss, and keeps them as the `Cluster` object says.
+  What they do then is what their layers do: while the etcd cluster is lost, the replicas of the control plane keep
+  running, and its API server does not answer; while the control plane is lost, the nodes keep running without an API
+  server.
+- The reason stays as long as the `Cluster` object exists.
+
+**What to do.** A lost etcd cluster or control plane cannot be brought back. Delete the `Cluster` object and create it
+again: the operator then creates a new cluster, with empty data and new certificate authorities, and the old
+administrator's kubeconfig no longer works. The deletion completes also while a part is lost, and also when a part
+was never ready. The objects of the old workload cluster are gone with it.
+
+An `Etcd` or a `ControlPlane` object that you create under the name of the lost one does not end the loss. The
+`Cluster` object does not take it over, so the reason stays, and `NameConflict` names the object as well. The
+operator does not stop the remaining parts from using it either: while the control plane is lost, a `ControlPlane`
+object that names the `Etcd` object of the cluster gets an API server on its data, and while the etcd cluster is lost,
+the control plane of the cluster uses an `Etcd` object that someone creates under its name.
+
+Do not remove `status.initialization` from a `Cluster` object, and do not restore a `Cluster` object from a backup
+without its status while one of its parts is missing. Without that record, the operator takes a missing `Etcd` or
+`ControlPlane` object for one that it never created, and creates it: an empty etcd cluster, or a control plane with new
+authorities. `kubectl apply`, `kubectl replace`, and `kubectl edit` keep the status.
+
+A node pool that you delete directly is not lost: the operator creates it again within a minute after it is gone,
+with new nodes, and `Ready` is `False` with the reason `NodePoolNotReady` meanwhile.
+
+### A deletion of a cluster does not finish: `Deleting`
+
+**What you see.** The `Cluster` object stays after `kubectl delete`. `Available` is `False` with the reason
+`Deleting`, and `Ready` is `False` with the reason `Deleting` and a message that names every part that is left, for
+example:
+
+```text
+The Cluster object is being deleted, and these children are left: Etcd cluster-sample, NodePool cluster-sample-workers.
+```
+
+**Why.** The operator requests the deletion of all parts at once, the control plane no later than the node pools,
+and removes the `Cluster` object only once all of its parts are gone. Each part is deleted as its layer deletes
+it: an `Etcd` or a `NodePool` object is gone only after its virtual machines are gone, and a `ControlPlane` object
+after its Pods, its Service, and its Secrets. The nodes are not drained, and a drain that had begun, such as for a pool
+that you removed before, is given up: a PodDisruptionBudget does not hold the deletion up. Neither does a lost part
+or a name conflict. What does hold it up:
+
+- The API server of the management cluster refuses the deletion of a part, for example because of a policy or an
+  admission webhook. Only an event of the type `Warning` with the reason `ChildWriteRejected` says so, with the answer
+  of the API server; `Ready` keeps the reason `Deleting`. Events are kept for a limited time, so look soon:
+
+  ```sh
+  kubectl -n "$NS" get events --field-selector reason=ChildWriteRejected
+  ```
+
+- A part does not finish its own deletion. Its condition and the objects below it say why, for example a
+  VirtualMachineInstance that KubeVirt does not remove.
+- The operator does not run.
+
+**What to do.**
+
+1. Read the message of `Ready`, and look at each part that it names: `kubectl -n "$NS" describe <kind> <name>`, and
+   the VirtualMachineInstances and Pods of that part, as [Where to look](#the-objects-that-the-operator-creates) says.
+2. If the deletion of a part is refused, change the policy, the webhook, or the quota that refuses it. The operator
+   tries again by itself.
+3. Check that the operator runs, and read its log for the name of the cluster.
+
+Delete a `Cluster` object with a plain `kubectl delete`. A deletion in the foreground (`--cascade=foreground`) is not
+supported: Kubernetes then deletes what the parts own at once, without waiting for the order of the operator. Objects
+with the name of a part that the `Cluster` object does not own, and `NodePool` objects that you created yourself for
+the cluster, are not deleted with it, and the deletion does not wait for them. Such a `NodePool` object keeps its nodes
+until you delete it.
 
 ## Common failures
 
@@ -336,7 +513,15 @@ same message comes back:
   ```
 
 - with `spec.network.plugin: None`, `AddonsReady` is `False` with the reason `ClusterDNSNotReady`, and its message
-  ends with `No node is ready, so a network plugin may be missing`.
+  ends with `No node is ready, so a network plugin may be missing`;
+- for a `Cluster` object, `Ready` is `False` with the reason `AddonsNotReady`, or `NodePoolNotReady` when a node
+  pool is the first part that is not ready, and its message names the condition of the part and its reason. With
+  `spec.network.plugin: None` of the `Cluster` object, the message also says that a plugin is missing, until one runs
+  on the nodes, for example:
+
+  ```text
+  The condition AddonsReady of the ControlPlane object cluster-sample is False with the reason ClusterDNSNotReady. The spec.network.plugin of the Cluster object is None, so the nodes become ready only once a network plugin is installed in the workload cluster.
+  ```
 
 When you change `spec.bootImage`, the replacement stops at the first new node, because it waits for that node to be
 ready.
@@ -345,7 +530,8 @@ ready.
 that the nodes cannot pull from `quay.io`, a node without the memory or the disk that Cilium needs, and a network
 between the nodes that does not carry the tunnel of Cilium, UDP port 8472, or its health checks, TCP port 4240 and
 ICMP. The Cilium operator has one replica: while it does not run, a new node gets no network. With `None`, no network
-plugin runs, because the operator installs none: you install it.
+plugin runs, because the operator installs none: you install it. This holds for a `Cluster` object with `None` too;
+with `Cilium`, the operator installs Cilium for a `Cluster` object as for a `ControlPlane` object.
 
 **What to do.** With `Cilium`, look at the Pods of Cilium and their events:
 
@@ -362,7 +548,8 @@ With `None`, install a network plugin in the workload cluster with the administr
 each Pod an address from the range of its node (`spec.podCIDR` of the `Node`, a /24 of `spec.network.podCIDR`), and
 connect Pods across nodes over a network that routes only the addresses of the nodes, for example with a VXLAN
 tunnel. No plugin of your own is tested. The nodes become ready once it runs on them, and the conditions follow within
-a minute. `spec.network.plugin` cannot be changed: to get Cilium instead, create the cluster again.
+a minute, those of a `Cluster` object too. `spec.network.plugin` cannot be changed, of a `ControlPlane` object or of a
+`Cluster` object: to get Cilium instead, create the cluster again.
 
 ### A drain does not finish: `DrainBlocked`
 
@@ -374,7 +561,9 @@ was refused, and what the API server of the workload cluster answered, for examp
 the drain of the node nodepool-sample-6b7c9d8f5-x2k4q is blocked: the eviction of the Pods default/web-5d8f7c9b4-q8w2n on the node nodepool-sample-6b7c9d8f5-x2k4q was refused: Cannot evict pod as it would violate the pod's disruption budget.
 ```
 
-The `WorkerNode` has `Draining` `True` with the reason `DrainBlocked`.
+The `WorkerNode` has `Draining` `True` with the reason `DrainBlocked`. When you removed the pool from
+`spec.nodePools` of a `Cluster` object, `Ready` of the `Cluster` object is `False` with the reason
+`NodePoolBeingRemoved`, and its message ends with `its condition Ready is False with the reason DrainBlocked`.
 
 **Why.** Before the operator removes a node, it marks the node unschedulable and evicts its Pods. It respects
 PodDisruptionBudgets, and an eviction that a PodDisruptionBudget does not allow is refused. The operator tries again,
@@ -392,8 +581,8 @@ operator goes on by itself once the eviction is allowed.
 
 ### An object is in the way: `NameConflict`
 
-**What you see.** An `Etcd`, `ControlPlane`, or `NodePool` object has the condition `NameConflict` `True`, with the
-reason `ObjectNotOwned`. The message names the kind and the name of the object in the way, for example:
+**What you see.** A `Cluster`, `Etcd`, `ControlPlane`, or `NodePool` object has the condition `NameConflict` `True`,
+with the reason `ObjectNotOwned`. The message names the kind and the name of the object in the way, for example:
 
 ```text
 the Secret kubernetesimal-test/controlplane-sample-kubeconfig exists and is not owned by the operator
@@ -407,18 +596,26 @@ kubectl -n "$NS" get events --field-selector reason=NameConflict
 ```
 
 The `EtcdNode` and `WorkerNode` objects have the same condition when the object in the way belongs to one member or
-one node.
+one node. For a `Cluster` object, the object in the way is an `Etcd`, a `ControlPlane`, or a `NodePool` object with the
+name of one of its parts, for example `the Etcd kubernetesimal-test/cluster-sample exists and is not owned by the
+operator`. The condition names the first one, in the order `Etcd`, `ControlPlane`, and then the pools of
+`spec.nodePools`.
 
 **Why.** The operator creates Secrets, Services, virtual machines, and other objects under names that it derives from
 the name of your object, such as the Secret `<name>-kubeconfig` of a control plane or the Secret `ssh-keypair-<name>`
 of an etcd cluster. When an object with such a name already exists and the operator does not own it, the operator
-leaves it as it is, does not use it, and does not go on past it. Such an object may have been created by hand, by
-another tool, or be left over from an earlier object of the same name.
+leaves it as it is, does not use it, and does not go on past it. For a `Cluster` object, it creates no part in its
+place, and no part that would name it: while the `Etcd` object is in the way, no `ControlPlane` and no `NodePool`
+object, and while the `ControlPlane` object is in the way, no `NodePool` object. A `NodePool` object in the way holds
+up only its own pool. Such an object may have been created by hand, by another tool, or be left over from an earlier
+object of the same name.
 
 **What to do.**
 
 - If you do not need the object in the way, delete it. Within a minute, the operator creates its own object in its
-  place and goes on, and the condition becomes `False` with the reason `NoConflict`.
+  place and goes on, and the condition becomes `False` with the reason `NoConflict`. For a `Cluster` object, it does
+  not create an `Etcd` or a `ControlPlane` object that is lost, see
+  [The etcd cluster or the control plane is lost](#the-etcd-cluster-or-the-control-plane-is-lost-etcdlost-controlplanelost).
 - If you need it, delete your object and create it again under another name.
 
 Do not add an owner reference to the object in the way by hand to make the operator take it: the operator would then
@@ -680,5 +877,5 @@ contents of a Secret.
 
 The [API reference](api-reference.md) lists every field of the kinds, with its default and its rules. The
 specifications say exactly what the operator does and list its known limitations:
-[etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md), and
-[node pools](../specs/nodepool/spec.md).
+[etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md),
+[node pools](../specs/nodepool/spec.md), and [clusters](../specs/cluster/spec.md).
