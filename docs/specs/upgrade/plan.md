@@ -78,7 +78,8 @@ The owner answered four questions of the draft on 2026-12-29. Each answer is the
     argument, and is left to a later cleanup, because it is not needed for M6a.
 12. **The times: ten minutes to settle (UPG-026, UPG-033, UPG-034).** In #718 the last old Pod of the API server
     stopped 64 to 109 seconds after the manifests were applied. Ten minutes leaves room for three Deployments and for
-    the add-ons of a few nodes, and is short enough for a test.
+    the add-ons of a few nodes, and is short enough for a test. Since the revision of #728 the time of UPG-033 is 15
+    minutes, and UPG-026 follows it where add-ons are replaced (decisions 21 and 23).
 13. **The probe of UPG-022 asks five times a second on new connections.** In #718 one request a second missed the
     window of about a second in which requests failed, and 2.3 requests a second caught it twice. A requirement that a
     test at one request a second can pass by luck is not evidence.
@@ -114,6 +115,49 @@ The owner answered four questions of the draft on 2026-12-29. Each answer is the
     every list and watch of every cluster to etcd; and `watch-progress-notify-interval` on etcd, which makes the
     refusal rarer but cannot rule it out, since the last bookmark of the old Pod can come before the new Pod starts.
     The owner chose this option on 2026-12-30, on #811.
+
+### Decided by the owner for the revision of #728
+
+The experiment of [#728](https://github.com/kkohtaka/kubernetesimal/issues/728) upgraded the Cilium that the operator
+installed by one minor version and back, by replacing the operator. The owner decided three things on its result on
+2026-12-30. The [plan of control planes](../controlplane/plan.md#decisions) records them with the numbers and the
+options that were not taken (decisions 157 to 159 there); what they change here is:
+
+21. **The time of UPG-033 is 15 minutes for up to ten nodes, instead of ten.** The operator does not pull the image
+    of an add-on before the rollout. Seen for two nodes: both Cilium agents were ready 105 and 117 seconds after the
+    write of the operator when the nodes pulled the image, and 35 to 57 seconds after it when they had it; the
+    operator wrote 30 to 32 seconds after the manifests were applied. Inferred for ten nodes, not measured: 9 to 11
+    minutes with a pull, 3 to 5 without.
+22. **The notes of a release carry two things that the operator does not do.** The operator does not run the
+    pre-flight check of Cilium, so the notes of a release that moves the minor version of Cilium tell users who
+    created CiliumNetworkPolicies to validate them before they upgrade the operator. And the notes of a release that
+    replaces the agents say that a NetworkPolicy which is created or changed during the upgrade is enforced late on
+    the node whose agent is being replaced, while the NetworkPolicies that exist stay enforced (CP-206).
+
+### Decided while drafting the revision of #728
+
+Each of these is a choice that the owner may overrule. None of them is part of the decisions above.
+
+23. **UPG-026 follows UPG-033 where add-ons are replaced.** An upgrade has settled only when every object has the
+    conditions that it had before, and `AddonsReady` of a `ControlPlane` object, and with it `Ready` of its
+    `Cluster` object, is `False` while a node has no ready Pod of an add-on. In the experiment `AddonsReady` left
+    `True` during every rollout. An upgrade that replaces an add-on on ten nodes can therefore not have settled
+    before the add-on is replaced, and ten minutes in UPG-026 would contradict the 15 of UPG-033. UPG-026 keeps its
+    ten minutes for an upgrade that replaces no add-on, and takes the time of UPG-033 otherwise. Decision 6 says
+    "within ten minutes" of UPG-026 and is read with this. UPG-034 keeps its ten minutes: the operator deletes
+    retired objects with its first write, and waits for no rollout. Not taken: 15 minutes for every upgrade, which
+    loosens what the owner did not decide; and taking `AddonsReady` out of "settled", which changes a term that
+    other requirements use.
+24. **What the record of UPG-050 and the notes name for a release that replaces the Cilium agents** is a paragraph
+    under UPG-050 and not a requirement, by decision 16: no test can show that the notes say it, and the test of
+    UPG-050 computes four lists, none of which holds these. From the result of the experiment (its point 4): the
+    agents and the Cilium operator are replaced; Cilium changes the CustomResourceDefinitions of `cilium.io` in
+    place, and they stay at the newer schema when the older build is installed again (seen: the agents of 1.19.12
+    ran with them); the permissions of the ServiceAccounts of Cilium change with a minor version (seen for 1.19 to
+    1.20); and a NetworkPolicy that is created during the upgrade is enforced late. Which add-on is replaced is
+    already one of the four lists. The paragraph sorts these by what the release changes, because the late
+    enforcement comes with every replacement of the agents, the first three with a change of version, and the
+    validation of decision 22 with a move of the minor version.
 
 ## What the experiment found
 
@@ -272,11 +316,11 @@ two replicas and once with one.
 | UPG-023 | Roll, envtest of #730 | A watch that is open across the roll ends without an error. A Namespace is created after it ends, and a new watch from its last resource version has to deliver it, or be refused with `410 Expired` and a version of the cache later than its own, after which a list has the Namespace and a watch from the version of the list is accepted. A slow request sent to a Pod that is being deleted completes after the Pod has stopped accepting new ones. envtest reads the Pod template: the time a stopping Pod goes on accepting requests, its grace period, and the `preStop` hook of the konnectivity server. |
 | UPG-024 | Roll | As the test of CP-071, with a roll instead of a loss. |
 | UPG-025 | Stored objects, Upgrade | Secrets compared byte by byte; a kubeconfig and a token from before the upgrade used after it. |
-| UPG-026 | Upgrade | Conditions watched; settled within ten minutes. |
+| UPG-026 | Upgrade | Conditions watched; settled within ten minutes, or within 15 when the build under test replaces an add-on. |
 | UPG-030 | Upgrade | UIDs and restart counts of the Pods of the Deployment of the test. |
 | UPG-031 | Stored objects, Upgrade | Against the record of UPG-050. |
 | UPG-032 | Upgrade | Only when the build under test replaces an add-on. An end-to-end test of #690 changes a configuration without an upgrade, so that the requirement is shown in every run. |
-| UPG-033 | Upgrade, and the test of #690 | |
+| UPG-033 | Upgrade, and the test of #690 | Within 15 minutes; both have two nodes. Ten nodes are not run. |
 | UPG-034 | Stored objects | An object of the stored data that the current build does not write is gone, or is named as left behind. |
 | UPG-040 | Upgrade | The probe and the Pods of the workload during the time without a holder of the Lease. A test that stops the operator for longer belongs to #731 if the time of the shard allows it. |
 | UPG-041 | Upgrade | The time from the readiness of the new Pod to its first renewal of the Lease. |
@@ -317,6 +361,7 @@ Each step is a pull request of its own and leaves the tests passing.
 - **That envtest can run the previous release to produce the stored objects.** The alternative is to export them from
   a cluster of the end-to-end tests once per release.
 - **An image and an `install.yaml` as a release publishes them.** #718 built its images from commits.
+- **The 15 minutes of UPG-033 for ten nodes.** They are inferred from two nodes (decision 21).
 - **The time of `TestOperatorUpgrade`.** #718 took 13 minutes to create the cluster and 109 seconds to settle, with
   the images cached.
 

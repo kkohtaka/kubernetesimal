@@ -195,7 +195,9 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)). The i
 
 - **A release of the operator moves Cilium by at most one minor version** from the previous release, because Cilium
   supports an upgrade and a rollback only between consecutive minor versions. Each release that moves it reads the
-  upgrade notes of Cilium for that minor first (decision 97 of the [plan](plan.md#decisions)).
+  upgrade notes of Cilium for that minor first, also for what they say about objects that users may have created,
+  and the release before it pins the latest patch release of the minor version that it leaves (decisions 97 and 161
+  of the [plan](plan.md#decisions)).
 - **Its Kubernetes versions are checked by kubernetesimal, not by the range that Cilium tests.** Kubernetesimal moves
   to a new Kubernetes minor version when its own full conformance run
   ([ADR 0011](../../adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md)) passes with it and with this
@@ -878,7 +880,7 @@ created it from that Pod template as it is now, and not from an earlier one.
   by CP-207, or because a release of the operator or a change of the `ControlPlane` object changes something else of
   the Pod template, such as the image, the Pods are replaced without anything done by the user, such as a restart. In
   a workload cluster of up to ten nodes in which, when the operator makes the write, every node is `Ready` and every
-  Pod of the DaemonSet or the Deployment is ready, this holds within ten minutes after the write: every node has a
+  Pod of the DaemonSet or the Deployment is ready, this holds within 15 minutes after the write: every node has a
   Pod of the DaemonSet, or the Deployment has the number of its replicas, every such Pod is of the Pod template, is
   ready, and runs with the configuration that the operator wrote, and no other Pod of the DaemonSet or the Deployment
   is left. The replacement does not need the operator once the write is made: it goes on while the operator restarts
@@ -961,7 +963,13 @@ as in CP-160. "With `Cilium`" means while `spec.network.plugin` is `Cilium`, and
 - **CP-206**: With `Cilium`, a NetworkPolicy of the workload cluster is enforced: once a NetworkPolicy that selects a
   Pod and allows ingress only from Pods with a given label exists, a Pod without that label, on the same node or on
   another, cannot connect to the selected Pod, and a Pod with that label can. A new or changed NetworkPolicy is
-  enforced within one minute.
+  enforced within one minute, with one exception. On a node whose Pod of the DaemonSet `cilium` is being replaced as
+  CP-195 says, a NetworkPolicy that is created or changed after that Pod was stopped and before the Pod that replaces
+  it is ready is enforced on that node only some time after the new Pod is ready, and within one minute after it is
+  ready. Until then, a connection to or from a Pod of that node that the new or changed NetworkPolicy forbids may
+  still be made. On every other node the one minute holds. A NetworkPolicy that existed when the Pod was stopped, and
+  is not changed meanwhile, stays enforced on that node while the Pod is replaced: at no moment does a Pod that it
+  keeps out connect.
 - **CP-207**: With `Cilium`, when the data that the operator writes into the ConfigMap `cilium-config` differs from the
   data it wrote there before, such as after a release of the operator changed the configuration, the operator changes
   the Pod templates of the DaemonSet `cilium` and of the Deployment `cilium-operator` in the same write of the add-on
@@ -1658,9 +1666,31 @@ should rely on them staying this way.
 - With `Cilium`, the Cilium operator has one replica. While it is not running, such as while its node is drained or
   replaced, `AddonsReady` is `False` with the reason `NetworkPluginNotReady`, and no CustomResourceDefinition of
   CP-209 is created again. Pods that run keep their network.
-- With `Cilium`, a release that changes the configuration of Cilium replaces the Pods of the agents (CP-207), one
-  node at a time (CP-195). Meanwhile new Pods on that node wait for their network, and new NetworkPolicies are
-  enforced there only once the agent runs again. How long that takes was not measured.
+- With `Cilium`, a release that changes the version or the configuration of Cilium replaces the Pods of the agents
+  (CP-194, CP-207), one node at a time (CP-195). Meanwhile new Pods on that node wait for their network, and a new or
+  changed NetworkPolicy is enforced there only some time after the new agent is ready (CP-206). The experiment of
+  issue #728 moved Cilium between 1.19.12 and 1.20.6 seven times on two nodes of 1 vCPU. A node was without a ready
+  agent for 15 to 28 seconds when the new image was on the node, and for 50 to 65 seconds when the node pulled it. A
+  NetworkPolicy that was created a few seconds after the agent of a node was stopped, with the image on the node, was
+  enforced on that node 29 to 45 seconds after it was created, which was 17 to 28 seconds after the new agent was
+  ready, and on the other node after 2 seconds; the same was seen when an agent was deleted by hand without a change
+  of version. With a pull of the image it was not measured, and is then expected to take longer than a minute after
+  the NetworkPolicy is created. A NetworkPolicy that existed was enforced the whole time, no open connection between
+  Pods broke, and 24 of 9,522 new connections were not answered within their timeout of one to three seconds, which
+  is not clearly more than on the same nodes without a rollout. This is what the
+  [upgrade guide of Cilium](https://docs.cilium.io/en/v1.20/operations/upgrade/#upgrade-impact) says to expect. How long a new Pod waits
+  for its network was not measured, and neither was a NetworkPolicy that is changed, not created, meanwhile.
+- With `Cilium`, the operator does not run the pre-flight check that the upgrade guide of Cilium asks for
+  [before an upgrade](https://docs.cilium.io/en/v1.20/operations/upgrade/#running-pre-flight-check-required). The owner decided so for
+  issue #728 (decision 157 of the [plan](plan.md#decisions)). Two things follow for a release of the operator that
+  changes the version of Cilium. The new image of the agent is pulled on each node during the rollout, after the old
+  agent of that node was stopped, so the node is without an agent for longer, by the 37 to 40 seconds that the pull
+  took in the experiment of issue #728, and an image that cannot be pulled is found only then, on the first node,
+  where the rollout stops (CP-196); the experiment did not try that. And the CiliumNetworkPolicies and CiliumClusterwideNetworkPolicies that a user created
+  are not validated against the new version first. The operator creates none, so this concerns only a user who
+  created some: before installing a release of the operator that moves the minor version of Cilium, such a user
+  runs the validation of Cilium themselves, as the guide describes it under
+  [CNP Validation](https://docs.cilium.io/en/v1.20/operations/upgrade/#cnp-validation), and the notes of that release say so.
 - While the Pod of an add-on is replaced on a node (CP-195), that node is without it for a moment. Without
   kube-proxy, the rules of the node stay as they are, and a new or changed Service works there only once kube-proxy
   runs again. Without the agent of the tunnel, the API server does not reach the kubelet of that node, so
@@ -1672,8 +1702,13 @@ should rely on them staying this way.
 - One node that is not `Ready`, or one Pod of an add-on that does not become ready, stops the replacement of that
   add-on on every other node (CP-196). Those nodes keep the old configuration until the node is ready again or is
   removed, and only the conditions of CP-180 show it, by naming the node.
-- The ten minutes of CP-194 are for up to ten nodes. A workload cluster with more nodes takes longer in proportion.
-  The time was not measured.
+- The 15 minutes of CP-194 are for up to ten nodes. A workload cluster with more nodes takes longer in proportion.
+  The time was measured for the Cilium agents on two nodes only (issue #728): from the write of the operator until
+  both agents were ready, 105 and 117 seconds when the nodes pulled the new image, and 35 to 57 seconds when they had
+  it. For ten nodes that is 9 to 11 minutes with a pull and 3 to 5 minutes without, by reasoning from the time of one
+  node, not by a measurement. Nodes that pull the image more slowly than the 37 to 40 seconds of that experiment
+  take longer, and nothing in the operator makes up for it. For kube-proxy, CoreDNS, and the agents of the tunnel the
+  time was not measured.
 - The first release of the operator that meets CP-193 replaces the Pods of kube-proxy, CoreDNS, and the agents of the
   tunnel once in every workload cluster, also where it changes no configuration.
 - When someone changes the configuration of an add-on in the workload cluster, the operator puts the data back within
@@ -1758,6 +1793,7 @@ claimed by a test that passes.
 | CP-197 | Holds: issue #690 measured that the operator leaves the annotation of a restart as it is. No test claims it. |
 | CP-210 to CP-249 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `encryption-config-<etcd>`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, the operator reads no value of an etcd cluster, and no key is rotated. |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
+| CP-206, while the agent of a node is replaced | Holds as far as the experiment of issue #728 saw it: a NetworkPolicy that existed stayed enforced, and one that was created meanwhile was enforced 17 to 28 seconds after the new agent was ready. The test that claims CP-206 replaces no agent, so no test shows this part. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -1832,6 +1868,14 @@ CP-210 to CP-249 were added, CP-090, the terms, the scope, and the known limitat
 API server encrypts all resources in etcd, in M6 and before backups (decision 4 of ADR 0020), after the experiment
 of issue #778 ([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). The issues that implement them
 follow from the [plan](plan.md#order-of-work-for-the-revision-of-issue-794).
+
+CP-194 and CP-206 were revised, the row of CP-206 added, the known limitations about the Cilium agents and about the
+time of CP-194 given the numbers that were measured, and the known limitation about the pre-flight check of Cilium
+added, on 2026-12-30 for issue #728. Its experiment had moved the Cilium of the operator by one minor version and
+back, and the owner had decided three things on its result: the bound of CP-194 is 15 minutes instead of ten, CP-206
+gets an exception for a node whose agent is being replaced, and the operator does not run the pre-flight check of
+Cilium (decisions 157 to 159 of the [plan](plan.md#decisions)). The rule of the Background for a release that moves
+the minor version of Cilium got its two additions on the same day (decision 161).
 
 ## Open questions
 
