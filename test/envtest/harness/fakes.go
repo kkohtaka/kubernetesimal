@@ -809,6 +809,8 @@ type FakeWriteFailures struct {
 	holds []*StatusWriteHold
 	// failures are the writes of the status that tests make fail once.
 	failures []*statusFailure
+	// answers holds, for a kind in a namespace, what answers the writes of its objects (Answer).
+	answers map[string]func(Write) error
 }
 
 // statusFailure is one write of the status that fails.
@@ -859,6 +861,7 @@ func newFakeWriteFailures() *FakeWriteFailures {
 		failingDeletes: map[string]bool{},
 		deleteAttempts: map[string]int{},
 		statusAttempts: map[string]int{},
+		answers:        map[string]func(Write) error{},
 	}
 }
 
@@ -940,6 +943,7 @@ func (w *FakeWriteFailures) Reset() {
 	w.failingNames = map[string]func(string) bool{}
 	w.failingStatus = map[string]bool{}
 	w.failingDeletes = map[string]bool{}
+	w.answers = map[string]func(Write) error{}
 	w.beforeDelete = nil
 	w.afterCreate = nil
 	for _, hold := range w.holds {
@@ -1043,6 +1047,10 @@ func (w *FakeWriteFailures) writeStatus(
 func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 	return interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if err := w.answer(WriteCreate, obj.GetNamespace(), kindOf(obj), obj.GetName(), createManager(opts),
+				obj); err != nil {
+				return err
+			}
 			if err := w.check(obj); err != nil {
 				return err
 			}
@@ -1058,6 +1066,10 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			return nil
 		},
 		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if err := w.answer(WriteUpdate, obj.GetNamespace(), kindOf(obj), obj.GetName(), updateManager(opts),
+				obj); err != nil {
+				return err
+			}
 			if err := w.check(obj); err != nil {
 				return err
 			}
@@ -1070,6 +1082,10 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			patch client.Patch,
 			opts ...client.PatchOption,
 		) error {
+			if err := w.answer(WritePatch, obj.GetNamespace(), kindOf(obj), obj.GetName(), patchManager(opts),
+				obj); err != nil {
+				return err
+			}
 			if err := w.check(obj); err != nil {
 				return err
 			}
@@ -1081,8 +1097,11 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			obj runtime.ApplyConfiguration,
 			opts ...client.ApplyOption,
 		) error {
-			namespace, _, kind, err := applyTarget(obj)
+			namespace, name, kind, err := applyTarget(obj)
 			if err != nil {
+				return err
+			}
+			if err := w.answer(WriteApply, namespace, kind, name, applyManager(opts), obj); err != nil {
 				return err
 			}
 			if err := w.checkKind(namespace, kind); err != nil {
@@ -1137,6 +1156,9 @@ func (w *FakeWriteFailures) Funcs() interceptor.Funcs {
 			w.mu.Unlock()
 			if beforeDelete != nil {
 				beforeDelete(obj)
+			}
+			if err := w.answer(WriteDelete, obj.GetNamespace(), kindOf(obj), obj.GetName(), "", nil); err != nil {
+				return err
 			}
 			if err := w.checkDelete(obj); err != nil {
 				return err

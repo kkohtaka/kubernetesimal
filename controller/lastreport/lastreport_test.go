@@ -141,3 +141,20 @@ func TestRecordForget(t *testing.T) {
 
 	assert.Equal(t, []string{"Warning Reason one", "Warning Reason one"}, recorded(recorder))
 }
+
+func TestRecordWarnWithNote(t *testing.T) {
+	var record lastreport.Record
+	a := object("a", "uid-a")
+	recorder := events.NewFakeRecorder(3)
+
+	assert.True(t, record.WarnWithNote(recorder, a, "Reason", "Action", "", "one", "the first text"))
+	assert.False(t, record.WarnWithNote(recorder, a, "Reason", "Action", "", "one", "another text"),
+		"a note that changes while the message stays the same records nothing")
+	assert.True(t, record.WarnWithNote(recorder, a, "Reason", "Action", "", "two", "a text of two"))
+	assert.False(t, record.WarnWithNote(recorder, a, "Reason", "Action", "", "", "no text"))
+	assert.False(t, record.WarnWithNote(nil, a, "Reason", "Action", "two", "two", "read"),
+		"a message that the object as read already says is nothing new")
+	assert.True(t, record.WarnWithNote(nil, a, "Reason", "Action", "", "three", "without a recorder"))
+
+	assert.Equal(t, []string{"Warning Reason the first text", "Warning Reason a text of two"}, recorded(recorder))
+}
