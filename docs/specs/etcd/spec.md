@@ -153,6 +153,23 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
 - The **certificates of a member** are the serving and the peer certificate in its Secret `member-tls-<member>`. For
   an etcdadm member that has no such Secret, it is the certificate that the member presents on port 2379. The
   certificates of a member are due when one of them is due.
+- The **certificates that a member uses** are the serving and the peer certificate in the files
+  `/etc/etcd/pki/server.crt` and `/etc/etcd/pki/peer.crt` in its virtual machine: the ones that the operator
+  installed last, when it set the member up or as ETCD-193 says. For an etcdadm member whose certificates the
+  operator has not replaced yet, it is the certificate that the member presents on port 2379. A certificate that is
+  in the Secret `member-tls-<member>` and has not been installed is not one that the member uses.
+- The **grace period** is one hour, or a twelfth of the validity when the validity is less than twelve hours.
+- A certificate is **overdue** when the time that is left until the end of its validity is less than a third of the
+  validity minus the grace period, and it stays overdue after it has expired. A certificate that became due because
+  less than a third of the validity was left is therefore overdue once it has been due for the grace period. A
+  certificate that is due only because the end of its validity is more than the validity after the current time is
+  not overdue. With the validity of 365 days, a certificate is due 121 days and 16 hours before it expires, and
+  overdue one hour later.
+- The **reported certificates** of a cluster are the client certificate, and the certificates that a member uses for
+  every member that is set up and whose certificates ETCD-198 does not keep the operator from replacing: one that is
+  not being removed, and whose virtual machine is the one that it was set up in. A Secret that holds no certificate
+  that can be read has no reported certificate, and neither has an etcdadm member that has not presented its
+  certificate to the operator yet.
 - The **minor version** of a version `MAJOR.MINOR.PATCH` is `MAJOR.MINOR`. The parts of a version are compared as
   numbers, so `3.5.9` is lower than `3.5.10`. The **next minor version** after `3.5` is `3.6`, and after `3.6` it is
   `3.7`.
@@ -359,7 +376,8 @@ write fails, and when both parts write at the same time.
   Once a write succeeds, the status shows the state of the cluster at the time of that write. The operator keeps
   running while it tries.
 - **ETCD-111**: A write of one part of the status does not change another part. The conditions `Ready`,
-  `MembersHealthy`, and `VersionUpToDate`, `status.version`, and `status.initialization.becameReady` keep their
+  `MembersHealthy`, `VersionUpToDate`, and `CertificatesUpToDate`, `status.version`,
+  `status.certificatesExpirationTime`, and `status.initialization.becameReady` keep their
   values when the operator writes `status.phase`,
   `status.replicas`, `status.readyReplicas`, a reference, or the condition `NameConflict`, and the reverse. This also
   holds when the two writes happen at the same time, and when each of them was computed from a copy of the status
@@ -381,11 +399,14 @@ write fails, and when both parts write at the same time.
   | `MembersHealthy` | `False` | `MemberNotAnswering` | The message names a member that is in the member list and does not answer a status request, including one whose certificate ETCD-018 does not accept. |
   | `MembersHealthy` | `False` | `MemberMissing` | The message names a member that the operator runs and that is not in the member list. |
   | `VersionUpToDate` | `True` | `UpToDate` | Every member runs `spec.version`, and etcd reports the cluster version of its minor version, as ETCD-206 says. |
-  | `VersionUpToDate` | `False` | `ClusterVersionHigher` | etcd reports a cluster version whose minor version is higher than that of `spec.version`. The message names both versions, and says that etcd cannot go back to an earlier minor version and that `spec.version` has to be changed to a version of the minor version that etcd reports. |
+  | `VersionUpToDate` | `False` | `ClusterVersionHigher` | etcd reports a cluster version whose minor version is higher than that of `spec.version`. The message names both versions, and says that the operator does not take a cluster back to an earlier minor version and that `spec.version` has to be changed to a version of the minor version that etcd reports. |
   | `VersionUpToDate` | `False` | `MembersOfAnotherVersion` | Otherwise, when a member runs a version other than `spec.version`. The message names `spec.version`, the number of members that run it, and the number of members that run another version. |
   | `VersionUpToDate` | `False` | `ClusterVersionNotReported` | Otherwise: every member runs `spec.version`, or there is no member yet, and etcd does not report the cluster version of the minor version of `spec.version`, because it cannot be reached, has not decided its cluster version, or has not raised it yet. The message says which. |
   | `NameConflict` | `True` | `ObjectNotOwned` | An object with an expected name is not owned by the operator, as ETCD-103 says. |
   | `NameConflict` | `False` | `NoConflict` | No such object is left. |
+  | `CertificatesUpToDate` | `False` | `ClientCertificateOverdue` | The client certificate is overdue, as ETCD-217 says. |
+  | `CertificatesUpToDate` | `False` | `MemberCertificatesOverdue` | Otherwise, when the certificates that a member uses are overdue. |
+  | `CertificatesUpToDate` | `True` | `UpToDate` | Otherwise: no reported certificate is overdue. |
 
 - **ETCD-114**: `status.initialization.becameReady` is set to `true` when the condition `Ready` is `True` for the first
   time. Before that, it is absent. Once set, it is never cleared or set to `false`, also when `Ready` becomes `False`
@@ -967,10 +988,90 @@ the upgrade the operator replaces each of them once, as ETCD-192 and ETCD-193 sa
 The certificates that etcdadm issued for an etcdadm member are valid for one year, so they are replaced once less
 than a third of the validity is left on them.
 
-A user notices a replacement that keeps failing only before a certificate expires by reading the log of the operator,
-or by comparing the end of the validity of the certificates in the Secrets with the current time. The status of the
-`Etcd` object says nothing about it until a certificate has expired. From then on, ETCD-017 and ETCD-018 make the
-condition `Ready` or `MembersHealthy` `False`, because the operator does not accept an expired certificate.
+A replacement that does not succeed is reported in the status of the `Etcd` object before the certificate expires, as
+the next section says. Once a certificate has expired, ETCD-017 and ETCD-018 also make the condition `Ready` or
+`MembersHealthy` `False`, because the operator does not accept an expired certificate.
+
+### Reporting a certificate that is not replaced
+
+The terms **certificates that a member uses**, **grace period**, **overdue**, and **reported certificates** are
+defined under [Terms](#terms). A replacement takes a minute when it works (ETCD-192, ETCD-193). When it keeps
+failing, the certificate stays in use until it expires, a third of the validity later, and from then on the cluster
+or the operator's access to it is broken. These requirements make the `Etcd` object say so while most of that time is
+still left: with the validity of 365 days, about 121 days before the certificate expires.
+
+What is reported is the state of the certificates, not an attempt that failed. A certificate that is still in use an
+hour after it became due is reported whatever the cause is, also when the operator never tried to replace it, and a
+replacement that fails once and succeeds on the next attempt is not reported at all.
+
+- **ETCD-216**: Within one minute after the Secret `api-client-<name>` holds the client certificate for the first
+  time, the `Etcd` object has the condition `CertificatesUpToDate`. It is `False` while a reported certificate is
+  overdue, and `True` otherwise, with the reasons of ETCD-113. ETCD-112 holds for it as for every other condition.
+  ETCD-217 to ETCD-221 do not hold for an `Etcd` object that is being deleted, for which nothing is replaced
+  (ETCD-198): the operator then records no event of ETCD-219, and the condition and the field need not be right.
+- **ETCD-217**: Within one minute after a reported certificate becomes overdue, the condition `CertificatesUpToDate`
+  is `False`. This holds whatever keeps the certificate from being replaced, and whether or not the operator has
+  tried: while the SSH server of a member does not answer or presents another host key (ETCD-092), while the command
+  that installs the certificates fails, while the API server rejects the update of a Secret, while the Secret of the
+  authority is gone, and while an object with an expected name that is not owned keeps the operator from making
+  progress (ETCD-102). When a certificate became overdue while the operator did not run, the condition is `False`
+  within one minute after the operator runs again. While a new certificate is in the Secret `member-tls-<member>` and
+  is not installed in the virtual machine of the member, the certificates that the member uses are the old ones, and
+  the condition is about them.
+- **ETCD-218**: While the condition `CertificatesUpToDate` is `False`, its message names every reported certificate
+  that is overdue: the client certificate by the name of its Secret, and the certificates of a member by the name of
+  the member, the members in the byte order of their names. It gives the earliest end of the validity among them, as
+  a time in UTC in the format of RFC 3339, and says that the operator keeps trying and that the cause is in its log.
+  It holds no time that is left and nothing else that differs between two checks while the same certificates are
+  overdue with the same ends of their validity, and no private key.
+- **ETCD-219**: When the condition `CertificatesUpToDate` becomes `False`, and whenever its message comes to name a
+  certificate that it did not name before, the operator records an event of the type `Warning` with the reason
+  `CertificatesOverdue` for the `Etcd` object, whose note names the same certificates and the same end of the
+  validity as the message. It records no further event while the message names the same certificates or fewer, also
+  after a restart of the operator, and none when the condition becomes `True`.
+- **ETCD-220**: Within five minutes after no reported certificate is overdue any more, the condition
+  `CertificatesUpToDate` is `True`, without a restart of the operator and without a change of the `Etcd` object.
+  That is so once the Secret `api-client-<name>` holds a client certificate that is not overdue, and once every
+  member whose certificates were overdue either uses certificates that are not overdue, because an installation
+  succeeded (ETCD-193), or is no longer a member with reported certificates, because it was removed or replaced
+  (ETCD-051, ETCD-060) or waits to be set up again (ETCD-174). It is not so earlier: issuing new certificates into
+  the Secret of a member does not make the condition `True` while they are not installed.
+- **ETCD-221**: `status.certificatesExpirationTime` is the earliest end of the validity among the reported
+  certificates, as a time in the format of RFC 3339. It is absent while the cluster has no reported certificate. It
+  follows within five minutes when a reported certificate is replaced, and when a member comes to have reported
+  certificates or stops having them. It does not change because time passes, and it stays, in the past, after the
+  certificate has expired. The field says when the first certificate expires unless something replaces it, so it
+  stays true while the operator does not run, when the condition of ETCD-216 is no longer kept up to date.
+- **ETCD-222**: A reported certificate that is overdue changes nothing else: the conditions `Ready` and
+  `MembersHealthy`, `status.phase`, and `status.readyReplicas` are what they are without it, no member stops being
+  ready, and no member is added, removed, or replaced because of it. The operator keeps trying to replace the
+  certificate as ETCD-192 and ETCD-193 say, for as long as it is due, also after it has expired.
+- **ETCD-223**: When the operator is upgraded from a version that did not have ETCD-216 to ETCD-222, every `Etcd`
+  object whose Secret `api-client-<name>` holds the client certificate has the condition `CertificatesUpToDate` and
+  `status.certificatesExpirationTime` within five minutes, without a change of the object. For a member that the
+  earlier version set up, the certificates that it uses are those of its Secret `member-tls-<member>` when the
+  earlier version recorded them as installed, and otherwise the certificate that the member presents on port 2379.
+  The upgrade replaces no certificate and no member, and runs no command in a virtual machine, beyond what ETCD-192,
+  ETCD-193, and UPG-043 of the [specification of upgrades](../upgrade/spec.md) say.
+
+The etcd client certificate of the API server of a control plane is not a certificate of the `Etcd` object: the
+`ControlPlane` object owns its Secret, and the `Etcd` object does not know which control planes use the cluster. The
+[control plane specification](../controlplane/spec.md) reports it in the same way on the `ControlPlane` object
+(CP-250, CP-251).
+
+A `Cluster` object shows neither report: its conditions follow `Ready` of the `Etcd` object and `Available` of the
+`ControlPlane` object, which stay `True` until a certificate has expired. A user who looks only at the `Cluster`
+object does not find an overdue certificate before that, and has to look at the `Etcd` and the `ControlPlane` object
+of the cluster, which have its name (see [Known limitations](#known-limitations) and
+[Open questions](#open-questions)).
+
+The report is made so that it does not fail together with the replacement. It is computed from the certificates and
+the clock, by the part of the operator that checks the health of etcd, not by the part that replaces certificates,
+so it does not need SSH, etcd, or a reconciliation that succeeds. It is raised while the certificate is still valid,
+so the API server that stores it still works, also when that API server keeps its own data in the reported cluster,
+as in a management cluster that runs on itself (#403). And the time of ETCD-221 is a fact that stays true without
+the operator. Once the certificate of such a cluster has expired, nothing can be written any more, so the report has
+to be read before.
 
 ## API changes
 
@@ -1102,6 +1203,35 @@ ETCD-190 to ETCD-198 change no field of the `Etcd` kind. The validity is a flag 
 applies. The [configuration specification](../configuration/spec.md) lists it in CONF-003. The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateSerial`, as the plan
 describes, which is not incompatible in the sense of `make api-check`.
 
+ETCD-216 to ETCD-223 change the `Etcd` kind as follows, for issue #723. The names are the owner's to change (see
+[Open questions](#open-questions)).
+
+- The condition type `CertificatesUpToDate` is added to `status.conditions` (ETCD-216), with the reasons `UpToDate`,
+  `ClientCertificateOverdue`, and `MemberCertificatesOverdue` (ETCD-113). The schema of the conditions does not
+  change.
+- `status.certificatesExpirationTime` is added (ETCD-221): an optional time (`metav1.Time`), which the operator
+  writes.
+- The internal kind `EtcdNodeStatus` gets the optional field `installedCertificateNotAfter`, a time, next to
+  `installedCertificateSerial`, as the plan describes.
+
+No printer column is added. None of these is incompatible in the sense of `make api-check`: two added optional
+fields, and a condition type and reasons, which the schema does not enumerate. From the release that closes M5 on, a
+field of `v1alpha1` can no longer be removed (ADR 0019), so the field and the names stay once they are released.
+
+```yaml
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Etcd
+status:
+  certificatesExpirationTime: "2027-12-29T09:00:00Z"   # the earliest end of the validity of a reported certificate
+  conditions:
+  - type: CertificatesUpToDate
+    status: "False"
+    reason: MemberCertificatesOverdue
+    message: >-
+      the certificates of the members example-7c9f4-abcde and example-7c9f4-fghij have not been replaced: the first
+      of them expires at 2027-12-29T09:00:00Z; the operator keeps trying, and its log has the cause
+```
+
 ETCD-199 and ETCD-200 make `spec.version` of the `Etcd` kind required and remove its default `3.5.1`. An `Etcd`
 object that is created without `spec.version` was accepted and given `3.5.1`, and is now rejected. An object that
 exists keeps its version, which the API server stored when it applied the default, so an upgrade changes no object
@@ -1224,6 +1354,10 @@ a VirtualMachineInstance in the phase `Failed` or `Succeeded` (ETCD-174) uses th
 ETCD-190 to ETCD-198 need no new permission: the `Etcd` and the `EtcdNode` controllers already create and update
 Secrets, and the certificates reach the virtual machines over SSH.
 
+ETCD-216 to ETCD-223 need no new permission: the part of the operator that checks the health of etcd already reads
+the Secrets and the internal objects of the members and patches the status of the `Etcd` object, and the operator
+already records events (ETCD-103).
+
 ETCD-028, ETCD-029, ETCD-069, and ETCD-155 need no new permission: the `EtcdNode` controller already lists the
 `EtcdNode` objects, and the controllers already update the internal kinds that get a field.
 
@@ -1240,7 +1374,27 @@ this specification in these points:
   claims them: the end-to-end tests change the version by a patch version only.
 - ETCD-210 is what the experiment measured. No test claims it.
 
+Until the revision of 2026-12-29 for issue #723 is implemented, the code differs from this specification in these
+points as well:
+
+- ETCD-216 to ETCD-223 are not implemented: there is no condition `CertificatesUpToDate`, no
+  `status.certificatesExpirationTime`, and no event, and ETCD-111 does not cover them. A replacement that keeps
+  failing is seen only in the log of the operator, until the certificate expires.
+- The message of the reason `ClusterVersionHigher` (ETCD-113) still says that etcd cannot go back to an earlier
+  minor version. It is corrected with the implementation of that revision.
+
 Every other requirement is met by the code and claimed by a test that passes.
+
+ETCD-216 to ETCD-223 and the terms "certificates that a member uses", "grace period", "overdue", and "reported
+certificates" were added, ETCD-111 and the table of ETCD-113 revised, and the known limitation on a replacement that
+keeps failing rewritten, on 2026-12-29 for issue #723, step G1 of the breakdown of M6 (#716), after the owner asked
+on 2026-12-26 in issue #543 to consider a Warning event, a condition, or a status field with the earliest expiry.
+The control plane specification got CP-250 and CP-251 in the same revision. What is reported, the names, and the
+times are the owner's to decide (see [Open questions](#open-questions)); the decisions that were taken while
+drafting are decisions 103 to 114 of the [plan](plan.md#decisions). In the same revision the row
+`ClusterVersionHigher` of the table of ETCD-113 was corrected: it said that etcd cannot go back to an earlier minor
+version, while etcd has a procedure for that and it is the operator that does not carry one out, as the known
+limitation that names #804 says (decision 115).
 
 ETCD-195 was revised again on 2026-12-29 for issue #627, when the owner decided, by option B of the investigation
 there, that a request of its client may fail while a member cannot write to its disk or while the cluster has no
@@ -1391,10 +1545,22 @@ on them staying this way.
 - Certificates are replaced only while the operator runs, and those of a member only while its SSH server answers.
   When that is not so for longer than a third of the validity, a certificate expires, and the members, the operator,
   or the API server of a control plane stop accepting the one that presents it.
-- A replacement that keeps failing is seen only in the log of the operator, or by reading the end of the validity of
-  the certificates in the Secrets, until a certificate expires. Nothing in the status of the `Etcd` object or in an
-  event says so before. Reporting it is an input to M6, see
-  [#543](https://github.com/kkohtaka/kubernetesimal/issues/543).
+- The report of a certificate that is not replaced (ETCD-216 to ETCD-221) says which certificate and when it
+  expires, not why. The cause of a replacement that fails is only in the log of the operator.
+- A `Cluster` object does not show that report, nor the one of its control plane (CP-250): its conditions stay as
+  they are until a certificate has expired. The `Etcd` and the `ControlPlane` object of the cluster show it.
+- The condition `CertificatesUpToDate` is kept up to date only while the operator runs. While it does not, the
+  condition keeps its last value, and only `status.certificatesExpirationTime` still says when a certificate
+  expires. Nothing outside the Kubernetes cluster is told: a user or a monitoring system has to read the status.
+- A certificate that is due only because it is valid for longer than the validity, as the certificates of ten years
+  that an earlier version issued and as after the validity was lowered, is not reported as overdue while its
+  replacement fails, until less than a third of the validity is left on it.
+  `status.certificatesExpirationTime` shows its end.
+- `status.certificatesExpirationTime` does not count the authority of ETCD-010, which is never replaced, nor the
+  certificate of the Secret `peer-<name>`.
+- The peer certificate of an etcdadm member whose certificates the operator has not replaced yet is not looked at:
+  the operator sees only the certificate that such a member presents on port 2379, and only once the member has
+  answered.
 - The certificate of the Secret `peer-<name>` is valid for ten years and is never replaced. It is used for nothing.
 - In the virtual machine of an etcdadm member, the client certificates that etcdadm issued for `etcdctl` and for an
   API server, `etcdctl-etcd-client.crt` and `apiserver-etcd-client.crt` in `/etc/etcd/pki/`, are not replaced, and
@@ -1501,7 +1667,43 @@ on them staying this way.
 
 ## Open questions
 
-None. For the revision for issue #734, the owner decided on 2026-12-29:
+The revision for issue #723 leaves these to the owner. Each is written into the requirements as the recommendation,
+and the [plan](plan.md#decisions) says what each option costs.
+
+1. **What is reported** (ETCD-216 to ETCD-221). Recommended: all three of a condition, a Warning event when the
+   condition becomes `False`, and a status field with the earliest end of the validity. The condition is what
+   `kubectl get`, `kubectl wait`, and a monitoring system read, and it stays for as long as the state lasts. The
+   event costs nothing in the API, and is gone after an hour. The field is the only one of the three that stays true
+   while the operator does not run, which is one of the causes of a certificate that is not replaced. The cost is a
+   condition type and a field that can no longer be removed after the release that closes M5. The alternatives: the
+   condition and the event without the field, which says nothing true once the operator is down; a repeated event
+   alone, as ETCD-214 has it, which adds nothing to the API and is found only by someone who looks at the events of
+   the `Etcd` object; or the field alone, which leaves the judgement to the user.
+2. **The names**: the condition `CertificatesUpToDate`, as `VersionUpToDate` of this kind and `BootImageUpToDate` of
+   the node pools, with the reasons `ClientCertificateOverdue`, `MemberCertificatesOverdue`, and `UpToDate`; the
+   event reason `CertificatesOverdue`; and the field `status.certificatesExpirationTime`. Alternatives for the
+   field are `certificatesExpiryDate`, the name that Cluster API uses for the same thing on a Machine, and
+   `certificatesNotAfter`.
+3. **The time** (the terms "grace period" and "overdue", ETCD-217). Recommended: a certificate is reported one hour
+   after it became due, which with the default validity is about 121 days before it expires. One hour is longer than
+   every wait that the operator makes by itself, so a member whose virtual machine restarts or an API server that is
+   busy causes no report, and short enough to be seen on the day on which the replacement first fails. The
+   alternatives: at the first failed attempt, which reports within a minute and also reports every failure that the
+   next attempt repairs; or after a day, which is quieter and tells the user a day later of about 121.
+4. **The `Cluster` object shows nothing** (the note after ETCD-223). Recommended: decide it in a revision of the
+   specification of the `Cluster` kind of its own, after pull request #797 is merged, which revises that
+   specification now. The options there: leave it as it is, so that a user of a `Cluster` object has to know to look
+   at its `Etcd` and its `ControlPlane` object; a condition of its own on the `Cluster` object that is `False` while
+   either report is `False`, which adds a condition type to the main kind; or `Ready` `False` with a reason of its
+   own, which is cheap and says that a cluster that works is not ready, some 121 days before anything breaks.
+5. **The etcd client certificate of the API server is reported on the `ControlPlane` object** (CP-250, CP-251), with
+   a condition `EtcdClientCertificateUpToDate` and a field `status.etcdClientCertificateExpirationTime`. The `Etcd`
+   object cannot report it, because it does not know the control planes that use it. The alternative is to report
+   nothing for that certificate until question 4 is decided, which leaves the certificate whose expiry stops the
+   API server of a workload cluster, and of a management cluster that runs on itself, as the one that is only in
+   the log.
+
+For the revision for issue #734, the owner decided on 2026-12-29:
 
 1. **A change of `spec.version` is compared with the version that the cluster is at, held in the status** (ETCD-201
    to ETCD-205, ETCD-212). Going back while an update is in progress is accepted. A lower minor version after the update, a
@@ -1517,7 +1719,8 @@ overrule.
 
 The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
 overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, for issue #502, decisions 42
-to 56, for issue #504, decisions 57 to 74, and for issue #671, decisions 77 to 84. The owner decided on 2026-12-29, from finding 1 of the review of the API in issue #717, that `spec.version` of
+to 56, for issue #504, decisions 57 to 74, for issue #671, decisions 77 to 84, and for issue #723, decisions 103
+to 115. The owner decided on 2026-12-29, from finding 1 of the review of the API in issue #717, that `spec.version` of
 `Etcd` becomes required and loses its default `3.5.1` before the release that closes M5 (issue #756, decision 86). The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20), and that
 `spec.imagePersistentVolumeClaimRef` is removed before the release that closes M5 on 2026-12-29 (issue #769,

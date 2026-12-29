@@ -443,6 +443,17 @@ write to its disk or while the etcd cluster has no leader, and for no other reas
 changed raft term of issue #637 are gone. The test decides each failed request of the client of CP-024 with the same
 function and the same journals of etcd as for ETCD-195, for the ten seconds that the client waits for an answer.
 
+### Decided while drafting the revision of issue #723
+
+The revision of the etcd specification for issue #723 added CP-250 and CP-251, so that an etcd client certificate of
+the API server that is not replaced is seen on the `ControlPlane` object before it expires. Its decisions, 103 to
+114 of the [etcd plan](../etcd/plan.md#decisions), cover these requirements too, in particular decision 110: the
+`ControlPlane` object reports the certificate, because the `Etcd` object does not know the control planes that use
+it. The design and the tests are in
+[Reporting a certificate that is not replaced](../etcd/plan.md#reporting-a-certificate-that-is-not-replaced-etcd-216-to-etcd-223-cp-250-cp-251)
+of that plan. What is reported, the names, and the time are the owner's to decide, as the open questions of the
+etcd specification list them.
+
 ### Decided while drafting the revision of issue #640
 
 CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012, issue #533) found that
