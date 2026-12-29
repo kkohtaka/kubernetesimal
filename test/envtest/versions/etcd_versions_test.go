@@ -98,13 +98,15 @@ func notReported(why string) types.GomegaMatcher {
 }
 
 // clusterVersionHigher matches a status whose condition VersionUpToDate has the reason ClusterVersionHigher and a
-// message that names both versions, says that etcd cannot go back, and names the minor version to change to.
+// message that names both versions, says that the operator does not take the cluster back to an earlier minor version,
+// and names the minor version to change to. It does not say that etcd cannot go back, since etcd can (decision 115).
 func clusterVersionHigher(clusterVersion, version, minor string) types.GomegaMatcher {
 	return haveVersionUpToDate(metav1.ConditionFalse, kubernetesimalv1alpha1.EtcdReasonClusterVersionHigher,
 		SatisfyAll(
 			ContainSubstring(clusterVersion),
 			ContainSubstring(version),
-			ContainSubstring("cannot go back to an earlier minor version"),
+			ContainSubstring("the operator does not take a cluster back to an earlier minor version"),
+			Not(ContainSubstring("etcd cannot go back")),
 			ContainSubstring("change spec.version to a version of "+minor),
 		))
 }
