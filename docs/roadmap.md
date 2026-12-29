@@ -17,7 +17,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | Done |
 | [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Done |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
-| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Exit criteria met but one: the first green scheduled conformance run remains |
+| [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | In progress |
 | [M6](#m6-day-2-operations) | Clusters are upgraded, backed up and restored, their certificates rotate, and the API is promoted to `v1beta1`. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
@@ -236,13 +236,18 @@ Done:
 - Pull requests run the smoke subset of the conformance tests in CI.
 - Scaling a node pool up and down adds and drains nodes.
 
-What shows them:
+All hold:
 
 - A full run passed on 2026-12-28 on the local dev machine, with `make conformance-local CONFORMANCE=full` on `main`
   at `720e2fd0`: 462 of 462 `[Conformance]` tests of Kubernetes v1.37.0, none failed, in 2 hours 18 minutes
   ([the result on #533](https://github.com/kkohtaka/kubernetesimal/issues/533#issuecomment-8164445153)). The two
   failures of the first full run were fixed before it (CP-036 and CP-160). It is one run.
-- Not shown yet: the first green run of the workflow `conformance` ([#532](https://github.com/kkohtaka/kubernetesimal/issues/532)).
+- The first run of the workflow `conformance` on the self-hosted runner was green on 2026-12-29
+  ([run 52415010557](https://github.com/kkohtaka/kubernetesimal/actions/runs/52415010557)): `main` at `f21ee6b6`,
+  462 of 462 `[Conformance]` tests of Kubernetes v1.37.0, 2 hours 6 minutes of tests in a run of 2 hours 24 minutes.
+  The run was started by hand, through the service that the weekly timer starts. The timer itself is separate, and
+  this run does not show it; the check that reports missing runs is still to come
+  ([#532](https://github.com/kkohtaka/kubernetesimal/issues/532)).
 - The shard `conformance` of the job "Run end-to-end tests" of the workflow `main` runs for every pull request.
   `TestConformance` in `test/e2e/conformance_test.go` builds a cluster of one etcd member, a control plane of two
   replicas, two nodes, and flannel, and runs the tests of `hack/conformance/smoke-tests` against it, four at a time;
