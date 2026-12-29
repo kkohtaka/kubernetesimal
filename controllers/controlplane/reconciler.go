@@ -157,12 +157,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// The etcd client certificate is reported first, from the cache alone, so that no step that fails keeps the
-	// report from being written. It is not kept up to date while the object is being deleted (CP-250).
+	// report from being written. It is reported also while the object is being deleted, so that the condition follows
+	// the generation that the deletion sets (CP-064), but no event is recorded then (CP-250).
 	status := cp.Status.DeepCopy()
-	var overdue bool
-	if cp.DeletionTimestamp.IsZero() {
-		overdue = r.reportEtcdClientCertificate(ctx, &cp, status)
-	}
+	overdue := r.reportEtcdClientCertificate(ctx, &cp, status) && cp.DeletionTimestamp.IsZero()
 	status, err := r.doReconcile(ctx, &cp, cp.Spec.DeepCopy(), status)
 	r.recordNameConflict(&cp, status)
 	// A status that could not be written fails the reconciliation, so that it is retried with backoff.
