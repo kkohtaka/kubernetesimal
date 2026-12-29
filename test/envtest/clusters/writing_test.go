@@ -55,8 +55,7 @@ func controlPlaneOfTheTable(cluster *kubernetesimalv1alpha1.Cluster, replicas in
 		WithNetwork(ac.ControlPlaneNetworkSpec().
 			WithServiceCIDR(cluster.Spec.Network.ServiceCIDR).
 			WithPodCIDR(cluster.Spec.Network.PodCIDR).
-			// Until #677 gives a Cluster its network plugin, the operator writes None (see children.go).
-			WithPlugin(kubernetesimalv1alpha1.NetworkPluginNone)))
+			WithPlugin(cluster.Spec.Network.Plugin)))
 }
 
 // controlPlaneWithoutReplicas returns the apply configuration of the fields of the table of CLUSTER-021 of the
@@ -68,8 +67,7 @@ func controlPlaneWithoutReplicas(cluster *kubernetesimalv1alpha1.Cluster) *ac.Co
 		WithNetwork(ac.ControlPlaneNetworkSpec().
 			WithServiceCIDR(cluster.Spec.Network.ServiceCIDR).
 			WithPodCIDR(cluster.Spec.Network.PodCIDR).
-			// Until #677 gives a Cluster its network plugin, the operator writes None (see children.go).
-			WithPlugin(kubernetesimalv1alpha1.NetworkPluginNone)))
+			WithPlugin(cluster.Spec.Network.Plugin)))
 }
 
 // managedReplicas returns the field managers, as "manager/operation", whose entry owns spec.replicas of an object.
