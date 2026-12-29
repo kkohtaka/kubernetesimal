@@ -35,6 +35,7 @@ import (
 
 	"github.com/kkohtaka/kubernetesimal/apiserverclient"
 	"github.com/kkohtaka/kubernetesimal/controller/expectations"
+	"github.com/kkohtaka/kubernetesimal/controllers/cluster"
 	"github.com/kkohtaka/kubernetesimal/controllers/controlplane"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcd"
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
@@ -176,6 +177,12 @@ func Register(mgr ctrl.Manager, deps Dependencies) (role, kind string, err error
 			Tracer:          tracer("workernode-controller"),
 			CommandRunner:   deps.CommandRunner,
 			WorkloadClients: deps.WorkerNodeWorkloadClients,
+		}},
+		{"controller", "Cluster", &cluster.Reconciler{
+			Client:   mgr.GetClient(),
+			Scheme:   mgr.GetScheme(),
+			Tracer:   tracer("cluster-controller"),
+			Recorder: mgr.GetEventRecorder("cluster-controller"),
 		}},
 	}
 	for _, c := range all {
