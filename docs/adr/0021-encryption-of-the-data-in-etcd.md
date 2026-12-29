@@ -174,16 +174,22 @@ Decided by the coordinator of the work on 2026-12-29, after the experiment:
 9. **A restore compares the names of the keys of the backup with those of the Secret before it replaces data,**
    because readiness does not show a missing key.
 10. **The operator does not defragment** (option 8 (a)).
+11. **The keys live as long as the data, not as long as the `ControlPlane` object.** The Secret of the keys belongs
+    to the `Etcd` object: it carries its name and its owner reference, the controller of the `ControlPlane` writes
+    it, it stays when the `ControlPlane` object is deleted, and it goes with the `Etcd` object, whose data goes
+    then too. The data of a deleted `ControlPlane` object stays in the etcd cluster (CP-092), and a `ControlPlane`
+    object that is created for the same `Etcd` object serves it again. With keys that went with the `ControlPlane`
+    object, that deletion would have lost the data and every stored backup for good.
 
 Decided while this record was drafted:
 
-11. **The operator rewrites the data itself, at a bounded pace** (option 6 (b)), and does not use
+12. **The operator rewrites the data itself, at a bounded pace** (option 6 (b)), and does not use
     `StorageVersionMigration`.
-12. **The check is a read of every key of etcd by the operator,** at a bounded pace, and it alone decides whether
+13. **The check is a read of every key of etcd by the operator,** at a bounded pace, and it alone decides whether
     a step that takes a way of reading away may be taken.
-13. **The name of a key holds a part of the SHA-256 of the key.** A name is then never used for two keys, and a
+14. **The name of a key holds a part of the SHA-256 of the key.** A name is then never used for two keys, and a
     comparison of names, which is all that a restore and the operator can make, is a comparison of keys.
-14. **The operator creates a key only for an etcd cluster that holds no encrypted value.** When the Secret of the
+15. **The operator creates a key only for an etcd cluster that holds no encrypted value.** When the Secret of the
     keys is lost, the operator does not replace it: a new key could read nothing, and the replicas would load it.
 
 The reasons, in the order of their weight:
@@ -233,9 +239,12 @@ what is listed under [Not verified](#not-verified).
   has lost its data: the objects in etcd and every backup. A new key helps nothing. The Secret is not in a backup
   (ADR 0020), so a user who wants to survive its loss keeps a copy of it, and the user documentation has to say so
   ([#751](https://github.com/kkohtaka/kubernetesimal/issues/751)).
-- **Deleting a `ControlPlane` object deletes its keys with its other Secrets.** The data that stays in the etcd
-  cluster, and the backups of that etcd cluster, can then be read by nobody, and a new `ControlPlane` object that
-  names the same `Etcd` object does not serve it.
+- **Deleting a `ControlPlane` object keeps the keys, and deleting the `Etcd` object removes them.** A new
+  `ControlPlane` object for the same `Etcd` object reads the data again. It still gets new authorities and a new
+  service account key, which nothing in that data matches. After the `Etcd` object is gone, the snapshots that
+  stay in the storage can be read by nobody, unless the user kept a copy of the Secret.
+- **The Secret of the keys is the first object that one layer writes and another owns:** the controller of the
+  `ControlPlane` creates and changes a Secret whose owner is the `Etcd` object.
 - **A key that a kept backup names stays in the Secret,** possibly for long after a rotation: a backup that was
   taken after the rotation can still name the old key, for as long as the file of the member holds an old copy.
 - **Plain copies from before the rewrite stay in the database files of the members, on their data disks, and in
