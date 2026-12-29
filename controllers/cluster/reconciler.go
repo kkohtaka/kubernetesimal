@@ -33,6 +33,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -56,6 +57,7 @@ import (
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/conditions"
 	controllererrors "github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	"github.com/kkohtaka/kubernetesimal/controller/lastreport"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
@@ -79,15 +81,24 @@ type Reconciler struct {
 	// Recorder records the events of Cluster objects. Nil records none.
 	Recorder events.EventRecorder
 
+	// APIReader reads from the API server rather than from the cache. SetupWithManager sets it to the one of the
+	// manager unless it is set. A child that the cache does not show is read again through it before the controller
+	// concludes that the child is missing, and a Cluster object that is being deleted has its children read through
+	// it.
+	APIReader client.Reader
+
 	// nameConflicts holds, for each Cluster object, the conflict that the last event was recorded for.
 	nameConflicts lastreport.Record
+	// etcdLosses and controlPlaneLosses hold, for each Cluster object, the loss that the last event was recorded for.
+	etcdLosses         lastreport.Record
+	controlPlaneLosses lastreport.Record
 }
 
-//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters,verbs=get;list;watch
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters,verbs=get;list;watch;patch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters/status,verbs=patch
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=clusters/finalizers,verbs=update
-//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch;create;patch
-//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;create;patch
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcds,verbs=get;list;watch;create;patch;delete
+//+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;create;patch;delete
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=nodepools,verbs=get;list;watch;create;patch;delete
 //+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -102,13 +113,29 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.Get(ctx, req.NamespacedName, &cluster); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.nameConflicts.Forget(req.NamespacedName)
+			r.etcdLosses.Forget(req.NamespacedName)
+			r.controlPlaneLosses.Forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
 	}
-	// Nothing is created for a Cluster object that is being deleted. The garbage collector deletes its children
-	// through their owner references.
+	// A Cluster object that is being deleted has its children deleted, and keeps its finalizer until they are gone
+	// (CLUSTER-090). Without the finalizer, nothing is left for the controller to do.
 	if !cluster.DeletionTimestamp.IsZero() {
+		if !finalizer.HasFinalizer(&cluster) {
+			return ctrl.Result{}, nil
+		}
+		status, err := r.finalize(ctx, &cluster)
+		if status != nil {
+			err = controllererrors.WithStatusError(err, r.applyStatus(ctx, &cluster, status))
+		}
+		return result(ctx, err)
+	}
+	// A Cluster object gets the finalizer before it gets a child, also one that a build of main created without it.
+	if !finalizer.HasFinalizer(&cluster) {
+		if err := finalizer.SetFinalizer(ctx, r.Client, &cluster); err != nil {
+			return ctrl.Result{}, fmt.Errorf("unable to set the finalizer: %w", err)
+		}
 		return ctrl.Result{}, nil
 	}
 
@@ -117,9 +144,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// The status is written also when a child could not be written, so that a conflict is reported meanwhile. A status
 	// that could not be written fails the reconciliation, so that it is retried with backoff.
 	err = controllererrors.WithStatusError(err, r.applyStatus(ctx, &cluster, status))
+	return result(ctx, err)
+}
+
+// result turns the error of a round into its result: a RequeueError requeues the Cluster object after its delay and
+// is not returned.
+func result(ctx context.Context, err error) (ctrl.Result, error) {
 	if err != nil {
 		if controllererrors.ShouldRequeue(err) {
-			logger.V(2).Info("Reconciliation will be requeued.", "reason", err)
+			log.FromContext(ctx).V(2).Info("Reconciliation will be requeued.", "reason", err)
 			return ctrl.Result{RequeueAfter: controllererrors.GetDelay(err)}, nil
 		}
 		return ctrl.Result{}, err
@@ -164,20 +197,15 @@ func (r *Reconciler) doReconcile(
 		all = append(all, &expected{kind: "NodePool", object: NodePool(cluster, &cluster.Spec.NodePools[i])})
 	}
 
-	// Every expected name is looked at first, so that the condition NameConflict names the first object that is not
-	// owned, in the order of CLUSTER-102, whichever child the controller can create.
-	conflict := ""
-	for _, e := range all {
-		if err := r.find(ctx, cluster, e); err != nil {
-			return status, err
-		}
-		if e.state == childNotOwned && conflict == "" {
-			conflict = (&k8s_object.NotOwnedError{
-				Kind: e.kind, Namespace: cluster.Namespace, Name: e.object.GetName(),
-			}).Error()
-		}
+	conflict, err := r.findAll(ctx, cluster, all)
+	if err != nil {
+		return status, err
 	}
 	setNameConflict(status, cluster.Generation, conflict)
+	etcdCreated, controlPlaneCreated, err := r.initialize(ctx, cluster, status, etcd, controlPlane)
+	if err != nil {
+		return status, err
+	}
 
 	// A child is created only while the child that it names is owned by the Cluster object: the ControlPlane object
 	// names the Etcd object, and a NodePool object the ControlPlane object (CLUSTER-101). An owned child is written
@@ -185,10 +213,10 @@ func (r *Reconciler) doReconcile(
 	// of an entry that was added again is created only after the old one is gone (CLUSTER-034). A failure to write one
 	// child does not keep the controller from writing the others (CLUSTER-120).
 	var errs []error
-	write := func(e *expected) {
+	write := func(e *expected, mayCreate bool) {
 		var err error
 		switch {
-		case e.state == childMissing:
+		case e.state == childMissing && mayCreate:
 			err = r.create(ctx, cluster, e)
 		case e.state == childOwned && e.existing.GetDeletionTimestamp().IsZero():
 			err = r.update(ctx, e)
@@ -197,15 +225,22 @@ func (r *Reconciler) doReconcile(
 			errs = append(errs, err)
 		}
 	}
-	write(etcd)
-	if etcd.state == childOwned {
-		write(controlPlane)
+	// present says whether a child is owned and not being deleted, which a child that names it needs to be created.
+	present := func(e *expected) bool {
+		return e.state == childOwned && e.existing.GetDeletionTimestamp().IsZero()
 	}
-	if controlPlane.state == childOwned {
-		for _, e := range all[2:] {
-			write(e)
-		}
+	r.recordLoss(&r.etcdLosses, cluster, kubernetesimalv1alpha1.ClusterEventReasonEtcdLost,
+		kubernetesimalv1alpha1.ClusterReasonEtcdLost, etcd, etcdCreated)
+	r.recordLoss(&r.controlPlaneLosses, cluster, kubernetesimalv1alpha1.ClusterEventReasonControlPlaneLost,
+		kubernetesimalv1alpha1.ClusterReasonControlPlaneLost, controlPlane, controlPlaneCreated)
+
+	write(etcd, !etcdCreated)
+	write(controlPlane, !controlPlaneCreated && present(etcd))
+	for _, e := range all[2:] {
+		write(e, present(controlPlane))
 	}
+	status.Initialization = initializationOf(status.Initialization, etcd, controlPlane)
+	etcdCreated, controlPlaneCreated = created(status.Initialization)
 	if err := r.deleteRemovedPools(ctx, cluster); err != nil {
 		errs = append(errs, err)
 	}
@@ -217,6 +252,7 @@ func (r *Reconciler) doReconcile(
 	} else {
 		setStatus(status, cluster.Generation, children{
 			etcd: etcd, controlPlane: controlPlane, pools: all[2:], removed: removedPools(cluster, pools.Items),
+			etcdCreated: etcdCreated, controlPlaneCreated: controlPlaneCreated,
 		})
 	}
 
@@ -230,10 +266,60 @@ func (r *Reconciler) doReconcile(
 	return status, nil
 }
 
+// findAll looks at every expected name first, so that the condition NameConflict names the first object that is not
+// owned, in the order of CLUSTER-102, whichever child the controller can create. It returns the message of the
+// conflict, or "".
+func (r *Reconciler) findAll(
+	ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, all []*expected,
+) (string, error) {
+	conflict := ""
+	for _, e := range all {
+		if err := r.find(ctx, cluster, e); err != nil {
+			return "", err
+		}
+		if e.state == childNotOwned && conflict == "" {
+			conflict = (&k8s_object.NotOwnedError{
+				Kind: e.kind, Namespace: cluster.Namespace, Name: e.object.GetName(),
+			}).Error()
+		}
+	}
+	return conflict, nil
+}
+
+// initialize sets status.initialization from the children that were looked at, and returns whether the Etcd and the
+// ControlPlane object were created. What it says decides which of them is lost (CLUSTER-061, CLUSTER-062): a lost
+// Etcd or ControlPlane object is not created again.
+func (r *Reconciler) initialize(
+	ctx context.Context,
+	cluster *kubernetesimalv1alpha1.Cluster,
+	status *kubernetesimalv1alpha1.ClusterStatus,
+	etcd, controlPlane *expected,
+) (bool, bool, error) {
+	status.Initialization = initializationOf(status.Initialization, etcd, controlPlane)
+	etcdCreated, controlPlaneCreated := created(status.Initialization)
+	if etcdCreated && controlPlaneCreated {
+		return true, true, nil
+	}
+	// The status may come from a cache that is behind the last write of the controller: a child that the controller
+	// is about to create is looked up in the status as the API server has it.
+	if err := r.readInitialization(ctx, cluster, status); err != nil {
+		return false, false, err
+	}
+	etcdCreated, controlPlaneCreated = created(status.Initialization)
+	return etcdCreated, controlPlaneCreated, nil
+}
+
 // find reads the object under the name of a child, and records what it found.
+// A child that the cache does not show is read again from the API server: the cache may not show yet a child that was
+// created a moment ago, and the controller would take it for lost, or try to create it twice (CLUSTER-061).
 func (r *Reconciler) find(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, e *expected) error {
 	existing := e.object.DeepCopyObject().(client.Object)
-	if err := r.Get(ctx, client.ObjectKeyFromObject(e.object), existing); err != nil {
+	key := client.ObjectKeyFromObject(e.object)
+	err := r.Get(ctx, key, existing)
+	if apierrors.IsNotFound(err) {
+		err = r.APIReader.Get(ctx, key, existing)
+	}
+	if err != nil {
 		if apierrors.IsNotFound(err) {
 			e.state = childMissing
 			return nil
@@ -364,6 +450,16 @@ func (r *Reconciler) applyStatus(
 		if s.Version != nil {
 			applied.WithVersion(*s.Version)
 		}
+		if etcdCreated, controlPlaneCreated := created(s.Initialization); etcdCreated || controlPlaneCreated {
+			initialization := ac.ClusterInitializationStatus()
+			if etcdCreated {
+				initialization.WithEtcdCreated(true)
+			}
+			if controlPlaneCreated {
+				initialization.WithControlPlaneCreated(true)
+			}
+			applied.WithInitialization(initialization)
+		}
 		return applied
 	}
 	want := owned(status)
@@ -390,10 +486,13 @@ func (r *Reconciler) applyStatus(
 // follows theirs (CLUSTER-075). A round that changes nothing writes nothing, so its own writes do not start rounds
 // without end.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.APIReader == nil {
+		r.APIReader = mgr.GetAPIReader()
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("cluster-reconciler").
 		For(&kubernetesimalv1alpha1.Cluster{}, builder.WithPredicates(
-			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, statusChanged))).
+			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, statusChanged, deletionChanged))).
 		Owns(&kubernetesimalv1alpha1.Etcd{}).
 		Owns(&kubernetesimalv1alpha1.ControlPlane{}).
 		Owns(&kubernetesimalv1alpha1.NodePool{}).
@@ -413,6 +512,15 @@ var statusChanged = predicate.Funcs{
 		before, ok := e.ObjectOld.(*kubernetesimalv1alpha1.Cluster)
 		after, ok2 := e.ObjectNew.(*kubernetesimalv1alpha1.Cluster)
 		return ok && ok2 && !apiequality.Semantic.DeepEqual(before.Status, after.Status)
+	},
+}
+
+// deletionChanged passes the updates of a Cluster object whose deletion was requested or whose finalizers changed,
+// so that the children are deleted, and the finalizer is set again when someone removed it.
+var deletionChanged = predicate.Funcs{
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp()) ||
+			!slices.Equal(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers())
 	},
 }
 

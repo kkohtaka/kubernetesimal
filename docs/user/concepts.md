@@ -27,16 +27,14 @@ its etcd members and its nodes as virtual machines, and its API server, controll
 
 ## One object for a whole cluster: the `Cluster` kind
 
-> **Not in a release yet, and not working yet.** The `Cluster` kind is on the `main` branch as an API only. The API
-> server accepts a `Cluster` object and checks it, but the operator does nothing with it: it creates no `Etcd`,
-> `ControlPlane`, or `NodePool` object for it, and writes no status, so `kubectl get clusters` shows the object with
-> empty `AVAILABLE` and `READY` columns. No release contains the kind. Until the operator handles it, create the three
-> objects yourself, as [Three layers](#three-layers) describes. This section says how a `Cluster` object is meant to
-> work, so that you know where the project is going.
+> **Not in a release yet.** The `Cluster` kind is on the `main` branch only, and no release contains it. The operator
+> built from `main` creates the parts of a `Cluster` object, keeps them, reports their state in its conditions, and
+> deletes them with it, as this section says. It does not install a network plugin for a `Cluster` object yet, so
+> the nodes become ready only once you have installed one in the workload cluster.
 
 A `Cluster` object is the way in to a whole workload cluster. It holds the settings of the three layers that the rest
 of this page describes, in one manifest: the Kubernetes version and the address ranges of the cluster, the settings of
-its etcd cluster, of its control plane, and of each of its node pools. The operator is to create the three kinds from
+its etcd cluster, of its control plane, and of each of its node pools. The operator creates the three kinds from
 it. They are the parts of the cluster:
 
 ```text
@@ -52,7 +50,7 @@ copy of it. The [sample](../../config/samples/kubernetesimal_v1alpha1_cluster.ya
 members, two replicas of the control plane, and one pool of two nodes, and the
 [API reference](api-reference.md#cluster) lists every field.
 
-How a `Cluster` object is meant to keep its parts:
+How a `Cluster` object keeps its parts:
 
 - **You change the `Cluster` object, not its parts.** A change of the `Cluster` object reaches the part that it is
   about, and that part acts on it as its layer does: a new boot image of a pool, for example, replaces the nodes one

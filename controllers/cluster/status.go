@@ -27,21 +27,32 @@ package cluster
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"k8s.io/utils/ptr"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
 
 // children is what a round read of the children of a Cluster object: the Etcd and the ControlPlane object, the
 // NodePool objects of the entries of spec.nodePools in their order, and the NodePool objects that the Cluster object
-// owns and that no entry declares, in the byte order of their names.
+// owns and that no entry declares, in the byte order of their names. etcdCreated and controlPlaneCreated are what
+// status.initialization says after the round (CLUSTER-062). deleting says that the Cluster object is being deleted,
+// and left names the children that still exist then, as "<kind> <name>".
 type children struct {
 	etcd         *expected
 	controlPlane *expected
 	pools        []*expected
 	removed      []*kubernetesimalv1alpha1.NodePool
+
+	etcdCreated         bool
+	controlPlaneCreated bool
+
+	deleting bool
+	left     []string
 }
 
 // Messages of the conditions of a Cluster object (CLUSTER-073). They are built from the kind, the name, the type, and
@@ -91,9 +102,62 @@ func check(e *expected, conditionType string, current bool) (bool, string, strin
 	return true, "", condition.Reason
 }
 
+// lostMessage says how an Etcd or a ControlPlane object is lost (CLUSTER-061): it has existed, as created says, and
+// now does not exist, is not owned, or is being deleted while the Cluster object is not. It returns "" for an object
+// that is not lost.
+func lostMessage(e *expected, created, deleting bool) string {
+	if !created {
+		return ""
+	}
+	name := e.object.GetName()
+	switch {
+	case e.state == childMissing:
+		return fmt.Sprintf("The %s object %s is lost: it does not exist anymore.", e.kind, name)
+	case e.state == childNotOwned:
+		return fmt.Sprintf("The %s object %s is lost: it exists and is not owned by the Cluster object.", e.kind, name)
+	case !deleting && !e.existing.GetDeletionTimestamp().IsZero():
+		return fmt.Sprintf("The %s object %s is lost: it is being deleted.", e.kind, name)
+	}
+	return ""
+}
+
+// leadingRow returns the condition of a type of the first rows of the tables of CLUSTER-071 and CLUSTER-072, which
+// the two share: Deleting, EtcdLost, and ControlPlaneLost. It returns false when none of them applies. deletingMessage
+// is the message of the row Deleting; for Ready it names the children that are left (CLUSTER-092).
+func leadingRow(c children, conditionType, deletingMessage string) (metav1.Condition, bool) {
+	row := func(reason, message string) (metav1.Condition, bool) {
+		return metav1.Condition{
+			Type: conditionType, Status: metav1.ConditionFalse, Reason: reason, Message: message,
+		}, true
+	}
+	if c.deleting {
+		return row(kubernetesimalv1alpha1.ClusterReasonDeleting, deletingMessage)
+	}
+	if message := lostMessage(c.etcd, c.etcdCreated, c.deleting); message != "" {
+		return row(kubernetesimalv1alpha1.ClusterReasonEtcdLost, message)
+	}
+	if message := lostMessage(c.controlPlane, c.controlPlaneCreated, c.deleting); message != "" {
+		return row(kubernetesimalv1alpha1.ClusterReasonControlPlaneLost, message)
+	}
+	return metav1.Condition{}, false
+}
+
+// deletingMessage is the message of Ready while the Cluster object is being deleted (CLUSTER-092).
+func deletingMessage(left []string) string {
+	if len(left) == 0 {
+		return "The Cluster object is being deleted, and no child is left."
+	}
+	return fmt.Sprintf("The Cluster object is being deleted, and these children are left: %s.",
+		strings.Join(left, ", "))
+}
+
 // availableCondition returns the condition Available of a Cluster object, as the table of CLUSTER-071 says, without
-// the rows of a Cluster object that is being deleted and of a lost child, and without the observed generation.
+// the observed generation.
 func availableCondition(c children) metav1.Condition {
+	if condition, ok := leadingRow(c, kubernetesimalv1alpha1.ClusterConditionTypeAvailable,
+		"The Cluster object is being deleted."); ok {
+		return condition
+	}
 	if ok, message, _ := check(c.controlPlane, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable,
 		false); !ok {
 		return metav1.Condition{
@@ -111,9 +175,13 @@ func availableCondition(c children) metav1.Condition {
 	}
 }
 
-// readyCondition returns the condition Ready of a Cluster object, as the table of CLUSTER-072 says, without the rows
-// of a Cluster object that is being deleted and of a lost child, and without the observed generation.
+// readyCondition returns the condition Ready of a Cluster object, as the table of CLUSTER-072 says, without the
+// observed generation.
 func readyCondition(c children) metav1.Condition {
+	if condition, ok := leadingRow(c, kubernetesimalv1alpha1.ClusterConditionTypeReady,
+		deletingMessage(c.left)); ok {
+		return condition
+	}
 	notReady := func(reason, message string) metav1.Condition {
 		return metav1.Condition{
 			Type:    kubernetesimalv1alpha1.ClusterConditionTypeReady,
@@ -221,4 +289,40 @@ func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c
 		meta.SetStatusCondition(&status.Conditions, condition)
 	}
 	status.ControlPlaneEndpoint, status.Version = statusFields(c.controlPlane)
+}
+
+// initializationOf returns status.initialization of a Cluster object after a round (CLUSTER-062): a field is true
+// once it was read as true, or once the round found the object owned by the Cluster object, whether it is being
+// deleted or not. A field is never false: it is absent until it is true.
+func initializationOf(
+	read *kubernetesimalv1alpha1.ClusterInitializationStatus,
+	etcd, controlPlane *expected,
+) *kubernetesimalv1alpha1.ClusterInitializationStatus {
+	wasSet := func(field func(*kubernetesimalv1alpha1.ClusterInitializationStatus) *bool) bool {
+		return read != nil && field(read) != nil && *field(read)
+	}
+	etcdCreated := wasSet(func(i *kubernetesimalv1alpha1.ClusterInitializationStatus) *bool { return i.EtcdCreated }) ||
+		etcd.state == childOwned
+	controlPlaneCreated := wasSet(func(i *kubernetesimalv1alpha1.ClusterInitializationStatus) *bool {
+		return i.ControlPlaneCreated
+	}) || controlPlane.state == childOwned
+	if !etcdCreated && !controlPlaneCreated {
+		return nil
+	}
+	initialization := &kubernetesimalv1alpha1.ClusterInitializationStatus{}
+	if etcdCreated {
+		initialization.EtcdCreated = ptr.To(true)
+	}
+	if controlPlaneCreated {
+		initialization.ControlPlaneCreated = ptr.To(true)
+	}
+	return initialization
+}
+
+// created says what status.initialization says of the Etcd and the ControlPlane object.
+func created(initialization *kubernetesimalv1alpha1.ClusterInitializationStatus) (etcd, controlPlane bool) {
+	if initialization == nil {
+		return false, false
+	}
+	return ptr.Deref(initialization.EtcdCreated, false), ptr.Deref(initialization.ControlPlaneCreated, false)
 }

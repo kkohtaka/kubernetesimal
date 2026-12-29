@@ -65,6 +65,7 @@ rules:
   verbs:
   - get
   - list
+  - patch
   - watch
 - apiGroups:
   - kubernetesimal.kkohtaka.org
@@ -91,8 +92,17 @@ rules:
   - kubernetesimal.kkohtaka.org
   resources:
   - controlplanes
+  - etcdnodedeployments
+  - etcdnodes
+  - etcdnodesets
+  - etcds
+  - nodepools
+  - workernodedeployments
+  - workernodes
+  - workernodesets
   verbs:
   - create
+  - delete
   - get
   - list
   - patch
@@ -114,25 +124,6 @@ rules:
   - get
   - patch
   - update
-- apiGroups:
-  - kubernetesimal.kkohtaka.org
-  resources:
-  - etcdnodedeployments
-  - etcdnodes
-  - etcdnodesets
-  - etcds
-  - nodepools
-  - workernodedeployments
-  - workernodes
-  - workernodesets
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - kubevirt.io
   resources:
