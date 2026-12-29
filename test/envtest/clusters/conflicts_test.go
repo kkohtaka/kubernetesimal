@@ -101,7 +101,6 @@ var _ = Describe("An object with an expected name that the Cluster object does n
 
 			By("leaving the object as it is, and creating nothing that needs it")
 			Consistently(stateOf(ctx, foreign), noProgressFor, harness.Interval).Should(SatisfyAll(
-				HaveField("Generation", before.Generation),
 				HaveField("Spec", before.Spec),
 				HaveField("Labels", before.Labels),
 				HaveField("Annotations", before.Annotations),

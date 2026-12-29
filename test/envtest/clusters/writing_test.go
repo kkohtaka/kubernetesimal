@@ -26,6 +26,7 @@ package clusters
 
 import (
 	"context"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -53,6 +54,27 @@ func controlPlaneOfTheTable(cluster *kubernetesimalv1alpha1.Cluster, replicas in
 		WithEtcdRef(ac.LocalEtcdReference().WithName(cluster.Name)).
 		WithServiceCIDR(cluster.Spec.Network.ServiceCIDR).
 		WithPodCIDR(cluster.Spec.Network.PodCIDR))
+}
+
+// controlPlaneWithoutReplicas returns the apply configuration of the fields of the table of CLUSTER-021 of the
+// ControlPlane object of a Cluster object, without spec.replicas.
+func controlPlaneWithoutReplicas(cluster *kubernetesimalv1alpha1.Cluster) *ac.ControlPlaneApplyConfiguration {
+	return ac.ControlPlane(cluster.Name, cluster.Namespace).WithSpec(ac.ControlPlaneSpec().
+		WithVersion(cluster.Spec.Version).
+		WithEtcdRef(ac.LocalEtcdReference().WithName(cluster.Name)).
+		WithServiceCIDR(cluster.Spec.Network.ServiceCIDR).
+		WithPodCIDR(cluster.Spec.Network.PodCIDR))
+}
+
+// managedReplicas returns the field managers, as "manager/operation", whose entry owns spec.replicas of an object.
+func managedReplicas(obj client.Object) []string {
+	var managers []string
+	for _, entry := range obj.GetManagedFields() {
+		if entry.FieldsV1 != nil && strings.Contains(entry.FieldsV1.GetRawString(), `"f:replicas"`) {
+			managers = append(managers, entry.Manager+"/"+string(entry.Operation))
+		}
+	}
+	return managers
 }
 
 // managersOf returns the field managers of an object with the operation of each, as "manager/operation".
@@ -100,19 +122,30 @@ var _ = Describe("A child that the operator created", func() {
 		Expect(harness.K8sClient.Apply(ctx, controlPlaneOfTheTable(cluster, 1),
 			client.FieldOwner(clusterFieldManager))).To(Succeed())
 
-		By("applying a changed value: the field changes, and spec.controlPlaneEndpoint stays")
+		By("applying without a field that the Create set and no apply has changed: the field stays, because the " +
+			"entry of the Create still owns it")
+		Expect(harness.K8sClient.Apply(ctx, controlPlaneWithoutReplicas(cluster),
+			client.FieldOwner(clusterFieldManager), client.ForceOwnership)).To(Succeed())
+		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &applied)).To(Succeed())
+		Expect(applied.Spec.Replicas).To(HaveValue(BeEquivalentTo(1)))
+		Expect(managedReplicas(&applied)).To(ConsistOf(clusterFieldManager + "/Update"))
+
+		By("applying a changed value: the field changes, the apply takes it from the entry of the Create, and " +
+			"spec.controlPlaneEndpoint stays")
 		Expect(harness.K8sClient.Apply(ctx, controlPlaneOfTheTable(cluster, 2).WithUID(created.UID),
 			client.FieldOwner(clusterFieldManager), client.ForceOwnership)).To(Succeed())
 		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &applied)).To(Succeed())
 		Expect(applied.Spec.Replicas).To(HaveValue(BeEquivalentTo(2)))
 		Expect(applied.Spec.ControlPlaneEndpoint).To(HaveValue(Equal(endpoint)))
+		Expect(managedReplicas(&applied)).To(ConsistOf(clusterFieldManager + "/Apply"))
 
-		By("applying without a field that the Create set: the field stays, because the Create still owns it")
-		Expect(harness.K8sClient.Apply(ctx, ac.ControlPlane(cluster.Name, cluster.Namespace).
-			WithSpec(ac.ControlPlaneSpec().WithVersion(cluster.Spec.Version)),
+		By("applying without the field after an apply has changed it: the field is removed, and the schema " +
+			"gives it its default again")
+		Expect(harness.K8sClient.Apply(ctx, controlPlaneWithoutReplicas(cluster),
 			client.FieldOwner(clusterFieldManager), client.ForceOwnership)).To(Succeed())
 		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &applied)).To(Succeed())
-		Expect(applied.Spec.Replicas).To(HaveValue(BeEquivalentTo(2)))
+		Expect(applied.Spec.Replicas).To(HaveValue(BeEquivalentTo(1)))
+		Expect(managedReplicas(&applied)).To(BeEmpty())
 		Expect(applied.Spec.ControlPlaneEndpoint).To(HaveValue(Equal(endpoint)))
 	})
 
@@ -126,7 +159,9 @@ var _ = Describe("A child that the operator created", func() {
 		err := harness.K8sClient.Apply(ctx,
 			controlPlaneOfTheTable(cluster, 3).WithUID(types.UID("00000000-0000-0000-0000-000000000000")),
 			client.FieldOwner(clusterFieldManager), client.ForceOwnership)
-		Expect(apierrors.IsConflict(err)).To(BeTrue(), "the apply was not refused as a conflict: %v", err)
+		// The API server refuses it as invalid, because metadata.uid cannot be changed, and not as a conflict.
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "the apply was not refused as invalid: %v", err)
+		Expect(err).To(MatchError(ContainSubstring("metadata.uid")))
 
 		var after kubernetesimalv1alpha1.ControlPlane
 		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &after)).To(Succeed())
