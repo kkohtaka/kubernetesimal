@@ -26,7 +26,16 @@ package workernode
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"io"
+	"math/big"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/trace/noop"
 	corev1 "k8s.io/api/core/v1"
@@ -43,6 +52,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
 )
 
@@ -188,4 +198,202 @@ func TestReconcileWithStaleCache(t *testing.T) {
 			t.Errorf("the VirtualMachineInstance %v was created for a node that is gone", s.created)
 		}
 	})
+}
+
+// recordingRunner is a CommandRunner that runs nothing and records the scripts that it is given.
+type recordingRunner struct {
+	scripts []string
+}
+
+func (r *recordingRunner) Run(
+	_ context.Context, _ string, _, _ []byte, _ string, _ int, _ string, stdin io.Reader,
+) error {
+	script, err := io.ReadAll(stdin)
+	if err != nil {
+		return err
+	}
+	r.scripts = append(r.scripts, string(script))
+	return nil
+}
+
+// fixedWorkload gives one client for every workload cluster.
+type fixedWorkload struct {
+	client client.Client
+}
+
+func (w fixedWorkload) Client(*corev1.Secret) (client.Client, error) { return w.client, nil }
+func (fixedWorkload) Forget(types.NamespacedName)                    {}
+
+// testAuthority returns a self-signed certificate of a cluster authority, in PEM.
+func testAuthority(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "kubernetes"},
+		NotBefore:             time.Now(),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func TestReconcileJoinWithStaleCache(t *testing.T) {
+	t.Run("[NP-085] does not join a node again before the delay after an attempt that the cache does not show yet",
+		func(t *testing.T) {
+			ctx := context.Background()
+			scheme := newScheme(t)
+			const namespace = "default"
+
+			pool := &kubernetesimalv1alpha1.NodePool{ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace, Name: "pool", UID: "pool-uid",
+			}}
+			sshKey := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "pool-ssh-keypair",
+					OwnerReferences: []metav1.OwnerReference{{
+						APIVersion: kubernetesimalv1alpha1.GroupVersion.String(), Kind: "NodePool", Name: pool.Name,
+						UID: pool.UID, Controller: ptr.To(true),
+					}}},
+				Data: map[string][]byte{
+					"ssh-publickey":  []byte("ssh-ed25519 AAAA test"),
+					"ssh-privatekey": []byte("private key"),
+				},
+			}
+			controlPlane := &kubernetesimalv1alpha1.ControlPlane{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "cluster"},
+				Spec: kubernetesimalv1alpha1.ControlPlaneSpec{
+					Version:              testVersion,
+					ControlPlaneEndpoint: &kubernetesimalv1alpha1.APIEndpoint{Host: "cluster-apiserver", Port: 6443},
+				},
+				Status: kubernetesimalv1alpha1.ControlPlaneStatus{Conditions: []metav1.Condition{{
+					Type: kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable, Status: metav1.ConditionTrue,
+					Reason: "Available", LastTransitionTime: metav1.Now(),
+				}}},
+			}
+			authority := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: controlPlane.Name + clusterAuthoritySuffix},
+				Data:       map[string][]byte{corev1.TLSCertKey: testAuthority(t)},
+			}
+			kubeconfig := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace, Name: controlPlane.Name + adminKubeconfigSuffix,
+			}}
+
+			// The cache holds the node as it was after its first attempt to join, which failed 40 seconds ago: the
+			// delay of 30 seconds after it is over.
+			cached := &kubernetesimalv1alpha1.WorkerNode{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: namespace, Name: "pool-abc12-xyz34", UID: "node-uid", Generation: 1,
+					Labels:     map[string]string{nodepool.PoolLabel: pool.Name},
+					Finalizers: []string{"kubernetesimal.kkohtaka.org/finalizer"},
+				},
+				Spec: kubernetesimalv1alpha1.WorkerNodeSpec{
+					BootImage: kubernetesimalv1alpha1.BootImage{
+						ContainerDisk: &kubernetesimalv1alpha1.ContainerDiskSource{Image: "registry.example/node:v1"},
+					},
+					ControlPlaneRef: kubernetesimalv1alpha1.LocalControlPlaneReference{Name: controlPlane.Name},
+					SSHPrivateKeyRef: corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: sshKey.Name}, Key: "ssh-privatekey",
+					},
+					SSHPublicKeyRef: corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: sshKey.Name}, Key: "ssh-publickey",
+					},
+				},
+			}
+			const message = "the node has not joined the workload cluster"
+			cached.Status.UserDataRef = &corev1.LocalObjectReference{Name: userDataName(cached)}
+			cached.Status.VirtualMachineInstanceRef = &corev1.LocalObjectReference{Name: cached.Name}
+			cached.Status.WithImageChecked(1, true, "").DeepCopyInto(&cached.Status)
+			cached.Status.WithNameConflict(1, "").DeepCopyInto(&cached.Status)
+			cached.Status.WithReady(1, false, message).DeepCopyInto(&cached.Status)
+			cached.Status.WithJoinFailed(1, "kubeadm join failed").DeepCopyInto(&cached.Status)
+			cached.Status.JoinAttempts = 1
+			cached.Status.BootstrapTokenID = "aaaaaa"
+			cached.Status.LastJoinAttemptTime = &metav1.Time{Time: time.Now().Add(-40 * time.Second).Truncate(time.Second)}
+
+			// The API server holds the node after its second attempt, which has just failed: the next one is to
+			// come one minute later.
+			stored := cached.DeepCopy()
+			stored.Status.JoinAttempts = 2
+			stored.Status.BootstrapTokenID = "bbbbbb"
+			stored.Status.LastJoinAttemptTime = &metav1.Time{Time: time.Now().Truncate(time.Second).Add(time.Second)}
+
+			vmi := &kubevirtv1.VirtualMachineInstance{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: cached.Name,
+					OwnerReferences: []metav1.OwnerReference{{
+						APIVersion: kubernetesimalv1alpha1.GroupVersion.String(), Kind: "WorkerNode", Name: cached.Name,
+						UID: cached.UID, Controller: ptr.To(true),
+					}}},
+				Status: kubevirtv1.VirtualMachineInstanceStatus{Interfaces: []kubevirtv1.VirtualMachineInstanceNetworkInterface{{
+					IPs: []string{"192.0.2.10"},
+				}}},
+			}
+
+			// applied holds the status of every write of the reconciler.
+			var applied []*ac.WorkerNodeStatusApplyConfiguration
+			cache := fake.NewClientBuilder().WithScheme(scheme).
+				WithObjects(pool, sshKey, controlPlane, authority, kubeconfig, vmi, cached).
+				WithStatusSubresource(&kubernetesimalv1alpha1.WorkerNode{}).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceApply: func(ctx context.Context, c client.Client, subResource string,
+						obj runtime.ApplyConfiguration, opts ...client.SubResourceApplyOption) error {
+						if node, ok := obj.(*ac.WorkerNodeApplyConfiguration); ok {
+							applied = append(applied, node.Status)
+						}
+						return c.SubResource(subResource).Apply(ctx, obj, opts...)
+					},
+				}).
+				Build()
+			apiServer := fake.NewClientBuilder().WithScheme(scheme).
+				WithObjects(pool, sshKey, controlPlane, authority, kubeconfig, vmi, stored).
+				WithStatusSubresource(&kubernetesimalv1alpha1.WorkerNode{}).
+				Build()
+			// The workload cluster holds the bootstrap token of the second attempt, and no Node of the node yet.
+			workload := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceSystem, Name: "bootstrap-token-bbbbbb"},
+			}).Build()
+			runner := &recordingRunner{}
+			r := &Reconciler{
+				Client:          cache,
+				Scheme:          scheme,
+				Tracer:          noop.NewTracerProvider().Tracer("test"),
+				CommandRunner:   runner,
+				WorkloadClients: fixedWorkload{client: workload},
+				APIReader:       apiServer,
+			}
+
+			if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cached)}); err != nil {
+				t.Fatalf("Reconcile failed: %v", err)
+			}
+
+			// The image of the node has been checked, so every script that runs is a join.
+			if len(runner.scripts) != 0 {
+				t.Errorf("the node was joined again right after its second attempt, before the delay of one minute")
+			}
+			// The status counts every attempt: the two before and any that this reconciliation ran.
+			want := int(stored.Status.JoinAttempts) + len(runner.scripts)
+			for _, status := range applied {
+				if got := int(ptr.Deref(status.JoinAttempts, 0)); got < want {
+					t.Errorf("the status was written with %d attempts to join, after %d", got, want)
+				}
+			}
+			var tokens corev1.SecretList
+			if err := workload.List(ctx, &tokens, client.InNamespace(metav1.NamespaceSystem)); err != nil {
+				t.Fatal(err)
+			}
+			if len(tokens.Items) > 1 {
+				names := make([]string, 0, len(tokens.Items))
+				for _, token := range tokens.Items {
+					names = append(names, token.Name)
+				}
+				t.Errorf("the node has more than one bootstrap token: %v", names)
+			}
+		})
 }
