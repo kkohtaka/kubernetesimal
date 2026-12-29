@@ -26,6 +26,12 @@ network plugin its workload cluster gets, and with `Cilium` the operator install
 ([issue #675](https://github.com/kkohtaka/kubernetesimal/issues/675),
 [ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)).
 
+Milestone M6 revises it for upgrades of the operator: when the configuration that the operator writes for an add-on
+changes, the Pods of that add-on are replaced, one node at a time, without anything done by the user
+([issue #727](https://github.com/kkohtaka/kubernetesimal/issues/727),
+[ADR 0019](../../adr/0019-in-place-upgrades-of-the-operator.md)). What an upgrade of the operator as a whole does to
+a cluster is in the [specification of upgrades](../upgrade/spec.md).
+
 ## Scope
 
 The `ControlPlane` kind of the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, and everything a user can
@@ -58,7 +64,8 @@ the cluster whose control plane a `ControlPlane` object describes.
 - **Reaching the API server from outside the management cluster.** M7 specifies it.
 - **Changing the Kubernetes version.** `spec.version` cannot be changed. M6 specifies upgrades.
 - **Renewing anything but the administrator's certificate.** The authorities and the certificates of the components
-  are not renewed. M6 specifies their rotation.
+  are not renewed. Their rotation is not part of M6: the owner moved it to a later milestone
+  ([issue #724](https://github.com/kkohtaka/kubernetesimal/issues/724)).
 - **The `Etcd` object.** The user creates it, or a `Cluster` object does, as the
   [specification of clusters](../cluster/spec.md) says. See the [specification of etcd clusters](../etcd/spec.md).
 - **Cluster API.** Nothing of Cluster API is installed, imported, or required. The names of the fields and of the
@@ -132,7 +139,8 @@ behavior of the workload cluster is unspecified. The conditions of CP-180 still 
   resolving names.
 - **What a user does not change in the workload cluster.** The add-on objects (CP-160, CP-161, CP-172, CP-173) are
   not changed or deleted for good: the operator writes them again (CP-190), and a change of a field that it writes
-  lasts less than a minute. No second kube-proxy and no second cluster DNS runs, and with `Cilium` no second network
+  lasts less than a minute. Restarting the Pods of an add-on, such as with `kubectl rollout restart`, is not such a
+  change (CP-197). No second kube-proxy and no second cluster DNS runs, and with `Cilium` no second network
   plugin. No admission webhook with the
   `failurePolicy` `Fail` matches the Pods, DaemonSets, or ServiceAccounts of the namespace `kube-system`: the API
   server reaches every webhook of the workload cluster through the tunnel, so such a webhook keeps the agents of the
@@ -210,11 +218,17 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)). The i
   agent**, or **agent**, runs on each node of the workload cluster, connects to the servers, and opens the connections
   that they ask for. An agent is **connected** to a server while it holds a connection that the server accepted.
 - The **add-on objects** are the objects of the workload cluster that CP-160, CP-161, CP-172, and CP-173 describe,
-  and, while `spec.network.plugin` is `Cilium`, the objects of Cilium (CP-203). A **retired add-on object** is an
-  object that an earlier release of the operator wrote as an add-on object and that the running release does not
-  write, such as an object that a new version of Cilium no longer has (CP-208). The **objects of the control plane in
-  the workload cluster** are the objects for joining (CP-150 to CP-153), the add-on objects, and the retired add-on
-  objects.
+  and, while `spec.network.plugin` is `Cilium`, the objects of Cilium (CP-203). A **retired add-on object** is an object
+  that an earlier release of the operator wrote as an add-on object, or as an object for joining, and that the running
+  release does not write, such as an object that a new version of Cilium no longer has (CP-208). The **objects of the
+  control plane in the workload cluster** are the objects for joining (CP-150 to CP-153), the add-on objects, and the
+  retired add-on objects.
+- The **configuration** of an add-on is the data of the ConfigMap of the namespace `kube-system` of the workload
+  cluster that its Pods read: `kube-proxy` for the DaemonSet `kube-proxy`, `coredns` for the Deployment `coredns`,
+  `konnectivity-agent`, which holds the kubeconfig that an agent lists Leases with, for the DaemonSet
+  `konnectivity-agent`, and, with `Cilium`, `cilium-config` for the DaemonSet `cilium` and the Deployment
+  `cilium-operator`. A Pod **runs with** the configuration that the ConfigMap held when the containers of the Pod
+  started.
 - The **network plugin** of a control plane is the value of `spec.network.plugin`, `Cilium` or `None`. The **objects
   that Cilium creates** are the CustomResourceDefinitions of the API group `cilium.io` and the objects of their kinds,
   which the Cilium agents and the Cilium operator create while they run.
@@ -780,6 +794,64 @@ every node" means that the DaemonSet tolerates every taint, so that it has a Pod
 - **CP-192**: Deleting a `ControlPlane` object leaves the add-on objects in the etcd cluster, as CP-156 says of the
   objects for joining, and stops the konnectivity servers with the replicas of the API server.
 
+### Replacing the Pods of an add-on
+
+CP-193 to CP-197 say when the Pods of an add-on are replaced because of what the operator writes, and when they are
+not. They hold for kube-proxy, CoreDNS, and the agents of the tunnel, and, with `Cilium`, for the Cilium agents and the
+Cilium operator. In them, a Pod is **of the Pod template** of its DaemonSet or Deployment when the workload cluster
+created it from that Pod template as it is now, and not from an earlier one.
+
+- **CP-193**: When the data that the operator writes into the ConfigMap `kube-proxy`, `coredns`, or
+  `konnectivity-agent` differs from the data it wrote there before, the operator changes the Pod template of the
+  DaemonSet or the Deployment whose Pods read that ConfigMap (the DaemonSet `kube-proxy`, the Deployment `coredns`, or
+  the DaemonSet `konnectivity-agent`) in the same write of the add-on objects, within the bounds of CP-190, so that
+  its Pods are replaced with Pods that run with the new data. This holds whatever makes the data differ: a release of
+  the operator that writes another configuration, or a change of the `ControlPlane` object that changes what the
+  operator writes. When the operator writes the same data as before, also when it puts back a field of the ConfigMap
+  that someone else changed, the Pod template does not change, and no Pod is replaced for it. CP-207 says the same of
+  Cilium.
+- **CP-194**: After the operator has changed the Pod template of a DaemonSet or a Deployment of an add-on, by CP-193,
+  by CP-207, or because a release of the operator or a change of the `ControlPlane` object changes something else of
+  the Pod template, such as the image, the Pods are replaced without anything done by the user, such as a restart. In
+  a workload cluster of up to ten nodes in which, when the operator makes the write, every node is `Ready` and every
+  Pod of the DaemonSet or the Deployment is ready, this holds within ten minutes after the write: every node has a
+  Pod of the DaemonSet, or the Deployment has the number of its replicas, every such Pod is of the Pod template, is
+  ready, and runs with the configuration that the operator wrote, and no other Pod of the DaemonSet or the Deployment
+  is left. The replacement does not need the operator once the write is made: it goes on while the operator restarts
+  and while it is not running.
+- **CP-195**: While the Pods of the DaemonSet `kube-proxy`, `konnectivity-agent`, or `cilium` are replaced because the
+  operator changed its Pod template, they are replaced one node at a time: a ready Pod of the DaemonSet is stopped only
+  while every other node has a ready Pod of the same DaemonSet, the Pod that replaces it is created on its node only
+  after it is gone, and at most one node at a time has no ready Pod of the DaemonSet because of the replacement. While
+  the Pods of the Deployment `coredns` are replaced, at least one of its Pods is ready at every moment. Each DaemonSet
+  and Deployment is counted by itself: the Pods of two add-ons may be replaced on two nodes at the same time. The
+  operator writes what this takes as fields of the add-ons, so that a change of them by someone else is put back as
+  CP-190 says.
+- **CP-196**: When a Pod that replaces another as CP-195 says does not become ready, the replacement stops at that
+  node: no ready Pod of the DaemonSet on another node is stopped, and the Pods of the other nodes keep running with the
+  configuration they have, for as long as that Pod is not ready. The same holds while a node has no ready Pod of the
+  DaemonSet for another reason, such as a node that is not `Ready`. The conditions of CP-180 then name that node as
+  CP-181 says. Once every node that was replaced has a ready Pod, the replacement goes on without a new write of the
+  operator. When a new Pod of the Deployment `coredns` does not become ready, one Pod of `coredns` that was ready
+  before stays.
+- **CP-197**: The operator replaces the Pods of an add-on only by changing its Pod template as CP-193, CP-194, and
+  CP-207 say. Reconciling a `ControlPlane` object deletes no Pod of the workload cluster, and:
+  - A write of the add-on objects that changes nothing, which is every write of a running operator whose add-on
+    objects are as it wrote them, the first write after the operator restarts, and the first write of a release that
+    writes an add-on as the release before did, changes no Pod template: `metadata.generation` of the DaemonSet or the
+    Deployment stays as it is, and no Pod is replaced.
+  - The operator leaves the annotations of a Pod template that it does not write itself. When a user restarts an
+    add-on with `kubectl rollout restart`, which sets the annotation `kubectl.kubernetes.io/restartedAt` of the Pod
+    template, the Pods are replaced once, as CP-195 says, and the operator neither removes nor changes that
+    annotation, in that minute or with any later write, also not with a write of CP-193 or CP-207. No Pod is replaced
+    a second time because of it.
+
+Note: the first release of the operator that meets CP-193 writes another Pod template for kube-proxy, CoreDNS, and the
+agents of the tunnel than the release before it, also for a cluster whose configuration it does not change, because the
+Pod template now says which configuration it belongs to. With that release the Pods of these three add-ons are
+replaced once in every workload cluster that exists, as CP-194 and CP-195 say. That is a change of an add-on object by
+a release (CP-190), not a write that changes nothing (CP-197).
+
 ### The network plugin
 
 In CP-200 to CP-209, an object of the namespace `kube-system` of the workload cluster is named without its namespace,
@@ -837,7 +909,9 @@ as in CP-160. "With `Cilium`" means while `spec.network.plugin` is `Cilium`, and
   `metadata.managedFields` has an entry of the field manager `kubernetesimal-controlplane-reconciler`. It leaves a
   retired add-on object without such an entry as it is, and deletes nothing else for it. While CP-163 applies, or the
   condition `Available` is `False`, it deletes nothing. With `None`, it deletes no object that an earlier release
-  wrote as an object of Cilium.
+  wrote as an object of Cilium. It never deletes a Secret or a PersistentVolumeClaim this way: a retired add-on object
+  of one of these two kinds is left as it is, also with such an entry, as UPG-034 of the
+  [specification of upgrades](../upgrade/spec.md) says.
 - **CP-209**: With `Cilium`, the operator writes no CustomResourceDefinition. The CustomResourceDefinitions of the API
   group `cilium.io` that the Cilium agents wait for are created by the Cilium operator, and once the Pods of the
   DaemonSet `cilium` are ready, neither they nor any object of their kinds has an entry of the field manager
@@ -923,6 +997,12 @@ The revision of issue #675 groups the network settings of the `ControlPlane` kin
   (`status.initialization.controlPlaneInitialized`).
 - The condition types `Available` and `NameConflict` and the reasons of CP-064, and the condition types `AddonsReady`
   and `TunnelReady` and the reasons of CP-180, are part of the API.
+
+### The revision of issue #727: none
+
+The revision of issue #727 changes no kind, field, default, validation, condition, or reason. What CP-193 adds to the
+Pod templates of the add-ons, and the fields of CP-195, are contents of the add-on objects, which are not part of the
+API of the operator (see [Out of scope](#out-of-scope)). `make api-check` has nothing to report for it.
 
 The etcd specification does not change. The operator reads the status of an `Etcd` object as that specification
 defines it (ETCD-013, ETCD-033, ETCD-041) and issues one more certificate from its authority (CP-015).
@@ -1025,6 +1105,11 @@ node `/proc`, `/proc/sys/net`, `/proc/sys/kernel`, `/sys/fs/bpf`, `/run/cilium/c
 on the network of its node. Without the value `tls.secretSync.enabled: false` of decision 92 of the plan, the chart
 would also let the Cilium operator read every Secret of the workload cluster.
 
+The revision of issue #727 changes no permission, in the management cluster or in the workload cluster. The operator
+writes the same add-on objects with the administrator's kubeconfig as before, and the Pods of the add-ons are replaced
+by the workload cluster itself, so the operator still deletes no Pod there (CP-197). The add-on objects grant what
+they granted before.
+
 ## Known limitations
 
 These are true of a control plane of this specification, are not requirements, and are not changed by it. Nobody
@@ -1090,9 +1175,27 @@ should rely on them staying this way.
 - With `Cilium`, the Cilium operator has one replica. While it is not running, such as while its node is drained or
   replaced, `AddonsReady` is `False` with the reason `NetworkPluginNotReady`, and no CustomResourceDefinition of
   CP-209 is created again. Pods that run keep their network.
-- With `Cilium`, a release that changes the configuration of Cilium replaces the Pods of the agents (CP-207), up to
-  two nodes at a time, as the DaemonSet of the chart allows. Meanwhile new Pods on those nodes wait for their network,
-  and new NetworkPolicies are enforced there only once the agent runs again. How long that takes was not measured.
+- With `Cilium`, a release that changes the configuration of Cilium replaces the Pods of the agents (CP-207), one
+  node at a time (CP-195). Meanwhile new Pods on that node wait for their network, and new NetworkPolicies are
+  enforced there only once the agent runs again. How long that takes was not measured.
+- While the Pod of an add-on is replaced on a node (CP-195), that node is without it for a moment. Without
+  kube-proxy, the rules of the node stay as they are, and a new or changed Service works there only once kube-proxy
+  runs again. Without the agent of the tunnel, the API server does not reach the kubelet of that node, so
+  `kubectl logs` and `exec` fail for its Pods, and in a workload cluster of one node nothing goes through the tunnel,
+  webhooks included. Meanwhile `AddonsReady` or `TunnelReady` is `False` and names the node (CP-180), and becomes
+  `True` again by itself. No condition and no event says that a replacement is in progress or that it has finished.
+- A release of the operator that changes several add-ons replaces each of them one node at a time, and not one add-on
+  after the other: two nodes can each be without one add-on at the same time (CP-195).
+- One node that is not `Ready`, or one Pod of an add-on that does not become ready, stops the replacement of that
+  add-on on every other node (CP-196). Those nodes keep the old configuration until the node is ready again or is
+  removed, and only the conditions of CP-180 show it, by naming the node.
+- The ten minutes of CP-194 are for up to ten nodes. A workload cluster with more nodes takes longer in proportion.
+  The time was not measured.
+- The first release of the operator that meets CP-193 replaces the Pods of kube-proxy, CoreDNS, and the agents of the
+  tunnel once in every workload cluster, also where it changes no configuration.
+- When someone changes the configuration of an add-on in the workload cluster, the operator puts the data back within
+  a minute and replaces no Pod (CP-193, CP-207). A Pod that started in between, such as on a node that joined in that
+  minute, keeps running with the changed data until it is replaced.
 
 **Function**
 
@@ -1170,6 +1273,10 @@ claimed by a test that passes.
 | CP-208 | The operator deletes no add-on object that a release no longer writes. |
 | CP-180, CP-181 | `AddonsReady` has no reason `NetworkPluginNotReady`, and the message of `ClusterDNSNotReady` always says that a network plugin may be missing when no node is ready. |
 | CP-191 | Holds, and says nothing of the objects that Cilium creates, since there are none. |
+| CP-193, CP-194 | The operator changes no Pod template when only the data of a ConfigMap changes. The Pods of kube-proxy, CoreDNS, and the agents of the tunnel keep running with the old data until someone restarts them (issue #690). |
+| CP-195, CP-196 | The DaemonSets `kube-proxy` and `konnectivity-agent` replace their Pods one node at a time, and `coredns` keeps one Pod, but the operator does not write all the fields that this takes, so a change of them by someone else is not put back. No test claims them. |
+| CP-197 | Holds: issue #690 measured that the operator leaves the annotation of a restart as it is. No test claims it. |
+| CP-208, a Secret or a PersistentVolumeClaim | The operator deletes no add-on object at all yet. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
 join (D2, D3, D9, and D16 there), and the rows of CP-160 to CP-192 on 2026-12-23 for issue #513, from the decisions
@@ -1208,6 +1315,13 @@ decided that a `ControlPlane` says which network plugin its workload cluster get
 Cilium (D2 of issue #656, ADR 0017). Issue #676 implements them. The row of the fields under `spec.network` was added
 on the same day, when the owner decided for issue #717 that the network settings of a `ControlPlane` are grouped as
 those of a `Cluster`; the pull request that moves them implements it, before #676.
+CP-193 to CP-197 were added, CP-208 and the term of a retired add-on object revised, and the known limitation about
+the Cilium agents changed from two nodes at a time to one, on 2026-12-29 for issue #727, when the owner had decided
+that an upgrade of the operator may replace the add-ons one node at a time, also when only their configuration changed
+(D3 of issue #716, ADR 0019), and the specification of upgrades had come to require it of an upgrade (UPG-031 to
+UPG-034). Issue #690 implements them. With `Cilium`, CP-195 needs another value of the rendering than issue #675
+planned (decision 108 of the [plan](plan.md#decisions)). On the same day the line of the scope that said that M6
+specifies the rotation of the authorities was corrected: the owner moved it out of M6 (D7 of issue #716, issue #724).
 
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.
