@@ -31,10 +31,14 @@ rules, so it is recorded here by hand (decision 98):
   was accepted for every supported version, and is now rejected when it lowers the minor version below that of
   `status.version` or changes the major version (ETCD-201), skips a minor version (ETCD-202), goes to the next minor
   version while `status.version` is below `3.5.32` for `3.6` or below `3.6.11` for `3.7` (ETCD-203), or changes the
-  minor version while `status.version` is not set (ETCD-212). etcd does not support a lower minor version or a skipped
-  one, and its upgrade guides ask for the minimum patch versions. The rules judge only an update that changes
-  `spec.version`: every object that the previous release stored stays valid, and an update that leaves `spec.version`
-  as it is is accepted (ETCD-211). A user who is below a minimum patch version updates the patch version first.
+  minor version while `status.version` is not set (ETCD-212). etcd does not support a skipped minor version, and its
+  upgrade guides ask for the minimum patch versions. etcd has a procedure for a lower minor version, which restarts
+  the members in place with the older binary, but the operator changes a version only by replacing members, and in
+  the experiment of #719 a new member of the lower minor version did not start, also after
+  `etcdctl downgrade enable`: so the operator rejects the change and does not support downgrades. The rules judge
+  only an update that changes `spec.version`: every object that the previous release stored stays valid, and an
+  update that leaves `spec.version` as it is is accepted (ETCD-211). A user who is below a minimum patch version
+  updates the patch version first.
 - `status.version` and the condition `VersionUpToDate` are added. They are optional, and the operator writes them.
 
 For the kind `ControlPlane`, which now says which network plugin the operator installs in its workload cluster

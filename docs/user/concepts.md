@@ -299,9 +299,11 @@ minor version.
   minor version is rejected.
 - Before an update to the next minor version, every member has to run at least `3.5.32` before `3.6`, and `3.6.11`
   before `3.7`, which the upgrade guides of etcd ask for. Update the patch version first, and wait for it to complete.
-- A change to a lower minor version is rejected once an update is complete: etcd cannot go back to an earlier minor
-  version. While an update is in progress, a change back to the minor version of `status.version` is accepted, and
-  replaces the new members again.
+- A change to a lower minor version is rejected once an update is complete: the operator does not support
+  downgrades. etcd has a procedure for one, which restarts the members in place with the older binary, but the
+  operator changes a version only by replacing members, and a new member of an earlier minor version does not start
+  in the cluster. While an update is in progress, a change back to the minor version of `status.version` is
+  accepted, and replaces the new members again.
 - While `status.version` is not set, only the patch version can change: on a new object until its first member
   answers, and for up to a minute after an upgrade of the operator. An object that was created with the wrong minor
   version and never comes up is deleted and created again.
@@ -314,11 +316,11 @@ kubectl wait etcd/<name> --for=condition=VersionUpToDate --timeout=30m
 
 While it is `False`, its reason says why: `MembersOfAnotherVersion` while members are being replaced,
 `ClusterVersionNotReported` while etcd has not raised its cluster version or cannot be reached, and
-`ClusterVersionHigher` when `spec.version` is of a lower minor version than etcd, which it can never reach: change
-`spec.version` to a version of the minor version that the message names. The operator takes no backup of etcd
+`ClusterVersionHigher` when `spec.version` is of a lower minor version than etcd, which the operator can never reach:
+change `spec.version` to a version of the minor version that the message names. The operator takes no backup of etcd
 before an update. A `Cluster` object does not check these rules yet: it accepts a change of `spec.etcd.version` that
-they reject, and its `Etcd` object keeps its version and every other change of `spec.etcd` until the `Etcd` kind
-accepts the update, such as after you change `spec.etcd.version` back.
+they reject, and its `Etcd` object keeps its version and every other change of `spec.etcd` until the `Etcd` kind accepts
+the update, such as after you change `spec.etcd.version` back.
 
 ## Creating and deleting the layers
 
