@@ -95,6 +95,27 @@ var addonObjects = []string{
 	"Service kube-system/kube-dns",
 }
 
+// ciliumObjects are the objects of Cilium that the operator writes as add-on objects with Cilium (CP-203), named as in
+// objectsForJoining.
+var ciliumObjects = []string{
+	"Namespace cilium-secrets",
+	"ServiceAccount kube-system/cilium",
+	"ServiceAccount kube-system/cilium-operator",
+	"ConfigMap kube-system/cilium-config",
+	"DaemonSet kube-system/cilium",
+	"Deployment kube-system/cilium-operator",
+	"ClusterRole cilium",
+	"ClusterRole cilium-operator",
+	"ClusterRoleBinding cilium",
+	"ClusterRoleBinding cilium-operator",
+	"Role kube-system/cilium-config-agent",
+	"Role kube-system/cilium-operator-ztunnel",
+	"RoleBinding kube-system/cilium-config-agent",
+	"RoleBinding kube-system/cilium-operator-ztunnel",
+	"Role cilium-secrets/cilium-tlsinterception-secrets",
+	"RoleBinding cilium-secrets/cilium-tlsinterception-secrets",
+}
+
 // workloadObjectArgs returns the arguments of kubectl get for an object named as in objectsForJoining.
 func workloadObjectArgs(object string) []string {
 	kind, name, _ := strings.Cut(object, " ")
@@ -510,11 +531,12 @@ func verifyAutomaticApproval(t *testing.T, c controlPlaneClients) {
 
 // verifyWritesOfTheOperator verifies CP-191: every object of the workload cluster with an entry of the operator in
 // metadata.managedFields is an object of the control plane in the workload cluster, an object for joining or an
-// add-on object, of kube-proxy and CoreDNS or of the tunnel, and every object for joining has one.
+// add-on object, of kube-proxy and CoreDNS, of Cilium, or of the tunnel, and every object for joining has one. The
+// control plane of TestControlPlane, its only caller, has Cilium.
 func verifyWritesOfTheOperator(t *testing.T, c controlPlaneClients) {
 	t.Helper()
 	waitForObjectsForJoining(t, c)
-	for _, object := range append(append([]string{}, addonObjects...), tunnelObjects...) {
+	for _, object := range slices.Concat(addonObjects, ciliumObjects, tunnelObjects) {
 		waitForWorkloadObject(t, c.admin, time.Minute, workloadObjectArgs(object)...)
 	}
 	out := runWorkload(t, c.admin, `for resource in $(kubectl api-resources --verbs=list -o name); do
@@ -554,7 +576,7 @@ done`)
 	}
 	// An object that the operator writes with no field of its own, such as a ServiceAccount of the add-ons, has no
 	// entry of it. Every object for joining has fields for joining, and so an entry.
-	allowed := append(append(append([]string{}, objectsForJoining...), addonObjects...), tunnelObjects...)
+	allowed := slices.Concat(objectsForJoining, addonObjects, ciliumObjects, tunnelObjects)
 	for _, name := range managed {
 		if !slices.Contains(allowed, name) {
 			t.Errorf("%s has an entry of the operator, and is no object of the control plane in the workload cluster",
