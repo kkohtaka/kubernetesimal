@@ -209,6 +209,16 @@ func (r *Reconciler) doReconcile(
 	if err := r.deleteRemovedPools(ctx, cluster); err != nil {
 		errs = append(errs, err)
 	}
+	// The conditions are set from what the round read and wrote, also when a child could not be written. Without the
+	// list of the NodePool objects, a removed pool could not be told from none, and they are left as they are.
+	var pools kubernetesimalv1alpha1.NodePoolList
+	if err := r.List(ctx, &pools, client.InNamespace(cluster.Namespace)); err != nil {
+		errs = append(errs, fmt.Errorf("unable to list NodePools: %w", err))
+	} else {
+		setStatus(status, cluster.Generation, children{
+			etcd: etcd, controlPlane: controlPlane, pools: all[2:], removed: removedPools(cluster, pools.Items),
+		})
+	}
 
 	if err := errors.Join(errs...); err != nil {
 		return status, err
@@ -335,15 +345,26 @@ func (r *Reconciler) recordNameConflict(
 }
 
 // applyStatus applies the fields of the status of a Cluster object that the controller owns, unless they are as the
-// object that was read already has them. A status of an object that is gone is not written, and is no error.
+// object that was read already has them, so that a round that changes nothing writes nothing. A field that is absent
+// from the new status is left out of the apply, which removes it. A status of an object that is gone is not written,
+// and is no error.
 func (r *Reconciler) applyStatus(
 	ctx context.Context,
 	cluster *kubernetesimalv1alpha1.Cluster,
 	status *kubernetesimalv1alpha1.ClusterStatus,
 ) error {
 	owned := func(s *kubernetesimalv1alpha1.ClusterStatus) *ac.ClusterStatusApplyConfiguration {
-		return ac.ClusterStatus().WithConditions(conditions.ApplyConfigurations(s.Conditions,
+		applied := ac.ClusterStatus().WithConditions(conditions.ApplyConfigurations(s.Conditions,
+			kubernetesimalv1alpha1.ClusterConditionTypeAvailable,
+			kubernetesimalv1alpha1.ClusterConditionTypeReady,
 			kubernetesimalv1alpha1.ClusterConditionTypeNameConflict)...)
+		if e := s.ControlPlaneEndpoint; e != nil {
+			applied.WithControlPlaneEndpoint(ac.APIEndpoint().WithHost(e.Host).WithPort(e.Port))
+		}
+		if s.Version != nil {
+			applied.WithVersion(*s.Version)
+		}
+		return applied
 	}
 	want := owned(status)
 	if apiequality.Semantic.DeepEqual(want, owned(&cluster.Status)) {
@@ -363,16 +384,19 @@ func (r *Reconciler) applyStatus(
 	return nil
 }
 
-// SetupWithManager sets up the controller with the Manager. The children that a Cluster object owns start a
-// reconciliation when their spec changes, so that a direct change is put back (CLUSTER-040), and not when only their
-// status or metadata changes.
+// SetupWithManager sets up the controller with the Manager. A Cluster object starts a reconciliation when its spec
+// or its status changes, so that an emptied status is set again (CLUSTER-076). The children that a Cluster object
+// owns start one on every change, so that a direct change of their spec is put back (CLUSTER-040) and the status
+// follows theirs (CLUSTER-075). A round that changes nothing writes nothing, so its own writes do not start rounds
+// without end.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("cluster-reconciler").
-		For(&kubernetesimalv1alpha1.Cluster{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Owns(&kubernetesimalv1alpha1.Etcd{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Owns(&kubernetesimalv1alpha1.ControlPlane{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Owns(&kubernetesimalv1alpha1.NodePool{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&kubernetesimalv1alpha1.Cluster{}, builder.WithPredicates(
+			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, statusChanged))).
+		Owns(&kubernetesimalv1alpha1.Etcd{}).
+		Owns(&kubernetesimalv1alpha1.ControlPlane{}).
+		Owns(&kubernetesimalv1alpha1.NodePool{}).
 		Watches(&kubernetesimalv1alpha1.Etcd{}, handler.EnqueueRequestsFromMapFunc(r.clustersExpecting),
 			builder.WithPredicates(createdOrDeleted)).
 		Watches(&kubernetesimalv1alpha1.ControlPlane{}, handler.EnqueueRequestsFromMapFunc(r.clustersExpecting),
@@ -380,6 +404,16 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&kubernetesimalv1alpha1.NodePool{}, handler.EnqueueRequestsFromMapFunc(r.clustersExpecting),
 			builder.WithPredicates(createdOrDeleted)).
 		Complete(r)
+}
+
+// statusChanged passes the updates of a Cluster object whose status changed. It is used with
+// GenerationChangedPredicate, which already passes the other events.
+var statusChanged = predicate.Funcs{
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		before, ok := e.ObjectOld.(*kubernetesimalv1alpha1.Cluster)
+		after, ok2 := e.ObjectNew.(*kubernetesimalv1alpha1.Cluster)
+		return ok && ok2 && !apiequality.Semantic.DeepEqual(before.Status, after.Status)
+	},
 }
 
 // createdOrDeleted passes the events of the creation and the deletion of an object, which are what can change what
