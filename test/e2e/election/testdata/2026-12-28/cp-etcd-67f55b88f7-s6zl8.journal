@@ -1,0 +1,5 @@
+2026-12-28T00:14:38.911873+00:00 cp-etcd-67f55b88f7-s6zl8 etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:38.911873Z","logger":"raft","caller":"v3@v3.7.0/raft.go:988","msg":"5c6d7e8f9a0b1c2d is starting a new election at term 3"}
+2026-12-28T00:14:38.911940+00:00 cp-etcd-67f55b88f7-s6zl8 etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:38.911940Z","logger":"raft","caller":"v3@v3.7.0/raft.go:930","msg":"5c6d7e8f9a0b1c2d became pre-candidate at term 3"}
+2026-12-28T00:14:38.911977+00:00 cp-etcd-67f55b88f7-s6zl8 etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:38.911977Z","logger":"raft","caller":"v3@v3.7.0/node.go:376","msg":"raft.node: 5c6d7e8f9a0b1c2d lost leader 6a1c0d9e2b3f4a50 at term 3"}
+2026-12-28T00:14:42.299344+00:00 cp-etcd-67f55b88f7-s6zl8 etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:42.299344Z","logger":"raft","caller":"v3@v3.7.0/raft.go:897","msg":"5c6d7e8f9a0b1c2d became follower at term 4"}
+2026-12-28T00:14:42.305512+00:00 cp-etcd-67f55b88f7-s6zl8 etcd[1001]: {"level":"info","ts":"2026-12-28T00:14:42.305512Z","logger":"raft","caller":"v3@v3.7.0/node.go:370","msg":"raft.node: 5c6d7e8f9a0b1c2d elected leader f71d8e2c3b4a5960 at term 4"}
