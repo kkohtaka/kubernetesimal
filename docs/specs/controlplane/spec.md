@@ -1144,7 +1144,7 @@ value and what it was written with, a check, and a rewrite.
   that is held back changes nothing of the configuration, and the replicas keep writing with the write key that
   they have.
 - **CP-248**: While the `Etcd` object has backup settings with an `interval`, the key of a rotation becomes the
-  write key only after a complete backup of the `Etcd` object exists whose bundle holds it (BKP-095), so that the
+  write key only after a complete backup of the `Etcd` object exists whose bundle holds it (BKP-097), so that the
   keys of every value in the etcd cluster are in the storage, wrapped, before a value is written with them. The
   operator does not wait for the next scheduled backup: BKP-098 creates one at once. While no such backup becomes
   complete, as while backups fail, the rotation waits for as long as it takes, the replicas keep writing with the
@@ -1835,7 +1835,7 @@ follow from the [plan](plan.md#order-of-work-for-the-revision-of-issue-794).
 
 ## Open questions
 
-None of this specification's own. The owner answered the four questions of the first drafts of the revision of
+None. The owner answered the four questions of the first drafts of the revision of
 issue #794 on 2026-12-30, and the [plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-794) records the
 answers with the options that were not taken:
 
@@ -1848,9 +1848,9 @@ answers with the options that were not taken:
    when the user asks (CP-230 to CP-232).
 4. **A backup while a value cannot be encrypted:** none is taken (BKP-094).
 
-One question of the revision is open, in the
-[specification of backups](../backup/spec.md#open-questions): whether only post-quantum recipients of age are
-accepted as recovery keys (BKP-095).
+The owner answered the one later question of the revision on 2026-12-30 too: only post-quantum recipients of age
+(`age1pq1...`) are accepted as recovery keys (BKP-095), as the
+[specification of backups](../backup/spec.md#open-questions) records.
 
 One answer can come back to the owner: **no setting turns the rotation off.** Every rotation rewrites the whole
 database, and how safe that is for a large one is what

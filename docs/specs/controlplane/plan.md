@@ -1155,10 +1155,12 @@ Each of these is a choice that the owner may overrule.
 
      So the library is suitable. The earlier kind of recipient is not accepted, because a bundle that someone
      records today could be decrypted by whoever breaks X25519 later, and a bundle guards every Secret of a
-     cluster for as long as a backup is kept. **This is the one open question of the revision**
-     ([specification of backups](../backup/spec.md#open-questions)). Not taken: a format of the operator's own, or
-     a key that the user wraps by hand; `gpg`, with its formats and its key rings; and a wrapping key in a key
-     service, which is the `kms` of decision 141 by another way.
+     cluster for as long as a backup is kept. **This was the one open question of the revision, and the owner
+     answered it on 2026-12-30: only post-quantum recipients are accepted, as drafted**
+     ([specification of backups](../backup/spec.md#open-questions)). Not taken: also the earlier kind of
+     recipient, which keys on hardware tokens need; a format of the operator's own, or a key that the user wraps
+     by hand; `gpg`, with its formats and its key rings; and a wrapping key in a key service, which is the `kms`
+     of decision 141 by another way.
 152. **The retired keys are recorded in the Secret, next to the keys** (CP-210, CP-233), in an annotation. A
      backup reads the keys and which of them are retired in one read, and the record survives the `ControlPlane`
      object as the keys do (decision 140). Not taken: the status of the `ControlPlane` object as the only record,
