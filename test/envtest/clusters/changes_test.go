@@ -75,7 +75,7 @@ var _ = Describe("A change of a Cluster object", func() {
 		start  func(*kubernetesimalv1alpha1.Cluster)
 		change func(*kubernetesimalv1alpha1.Cluster)
 	}{
-		{"spec.etcd.version", nil, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.Version = "3.6.18" }},
+		{"spec.etcd.version", nil, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.Version = "3.7.4" }},
 		{"spec.etcd.replicas", nil, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.Replicas = ptr.To[int32](3) }},
 		{"spec.etcd.bootImage", nil, func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.Etcd.BootImage = claimedImage("etcd-image")
