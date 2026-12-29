@@ -68,8 +68,7 @@ const (
 	// controlPlaneServiceCIDR is spec.network.serviceCIDR of the ControlPlane object. It does not overlap with the
 	// Services (10.96.0.0/12), the Pods (192.168.0.0/16), or the nodes of the kind cluster of the tests.
 	controlPlaneServiceCIDR = "10.128.0.0/16"
-	// controlPlanePodCIDR is spec.network.podCIDR of the ControlPlane object, the range of flannel's default
-	// configuration. It overlaps neither controlPlaneServiceCIDR nor the Services, the Pods, or the nodes of the kind
+	// controlPlanePodCIDR is spec.network.podCIDR of the ControlPlane object. It overlaps neither controlPlaneServiceCIDR nor the Services, the Pods, or the nodes of the kind
 	// cluster of the tests.
 	controlPlanePodCIDR = "10.244.0.0/16"
 	// controlPlaneServiceAddress is the first address of controlPlaneServiceCIDR after the network address.

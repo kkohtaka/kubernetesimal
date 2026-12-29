@@ -539,39 +539,69 @@ func verifyWritesOfTheOperator(t *testing.T, c controlPlaneClients) {
 	for _, object := range slices.Concat(addonObjects, ciliumObjects, tunnelObjects) {
 		waitForWorkloadObject(t, c.admin, time.Minute, workloadObjectArgs(object)...)
 	}
-	out := runWorkload(t, c.admin, `for resource in $(kubectl api-resources --verbs=list -o name); do
+	checkWritesOfTheOperator(t, workloadObjects(t, c.admin))
+}
+
+// workloadObject is what the checks of CP-191 and CP-209 read of an object of the workload cluster.
+type workloadObject struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
+		Namespace     string `json:"namespace"`
+		Name          string `json:"name"`
+		ManagedFields []struct {
+			Manager string `json:"manager"`
+		} `json:"managedFields"`
+	} `json:"metadata"`
+}
+
+// String names an object as objectsForJoining does.
+func (o workloadObject) String() string {
+	if o.Metadata.Namespace != "" {
+		return o.Kind + " " + o.Metadata.Namespace + "/" + o.Metadata.Name
+	}
+	return o.Kind + " " + o.Metadata.Name
+}
+
+// writtenByTheOperator reports whether an object has an entry of the operator in metadata.managedFields.
+func (o workloadObject) writtenByTheOperator() bool {
+	for _, entry := range o.Metadata.ManagedFields {
+		if entry.Manager == joiningFieldManager {
+			return true
+		}
+	}
+	return false
+}
+
+// workloadObjects lists every object of every kind of the workload cluster that can be listed, with its managed
+// fields.
+func workloadObjects(t *testing.T, admin clientPod) []workloadObject {
+	t.Helper()
+	out := runWorkload(t, admin, `for resource in $(kubectl api-resources --verbs=list -o name); do
   kubectl get "${resource}" --all-namespaces --show-managed-fields -o json
 done`)
 	decoder := json.NewDecoder(strings.NewReader(out))
-	var managed []string
+	var objects []workloadObject
 	for decoder.More() {
 		var list struct {
-			Items []struct {
-				Kind     string `json:"kind"`
-				Metadata struct {
-					Namespace     string `json:"namespace"`
-					Name          string `json:"name"`
-					ManagedFields []struct {
-						Manager string `json:"manager"`
-					} `json:"managedFields"`
-				} `json:"metadata"`
-			} `json:"items"`
+			Items []workloadObject `json:"items"`
 		}
 		if err := decoder.Decode(&list); err != nil {
 			t.Fatalf("the objects of the workload cluster cannot be read: %v", err)
 		}
-		for _, item := range list.Items {
-			for _, entry := range item.Metadata.ManagedFields {
-				if entry.Manager != joiningFieldManager {
-					continue
-				}
-				name := item.Kind + " " + item.Metadata.Name
-				if item.Metadata.Namespace != "" {
-					name = item.Kind + " " + item.Metadata.Namespace + "/" + item.Metadata.Name
-				}
-				managed = append(managed, name)
-				break
-			}
+		objects = append(objects, list.Items...)
+	}
+	return objects
+}
+
+// checkWritesOfTheOperator checks CP-191 on the objects of the workload cluster: every object with an entry of the
+// operator is an object for joining or an add-on object, and every object for joining has one.
+func checkWritesOfTheOperator(t *testing.T, objects []workloadObject) {
+	t.Helper()
+	var managed []string
+	for _, object := range objects {
+		if object.writtenByTheOperator() {
+			managed = append(managed, object.String())
 		}
 	}
 	// An object that the operator writes with no field of its own, such as a ServiceAccount of the add-ons, has no
