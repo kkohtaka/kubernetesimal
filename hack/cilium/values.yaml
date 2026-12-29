@@ -1,0 +1,18 @@
+# The values with which 'make cilium-manifests' renders the chart of Cilium into
+# controllers/controlplane/cilium/manifests.yaml: decisions 95 and 108 of docs/specs/controlplane/plan.md. A change here is a
+# change of the objects that the operator writes into every workload cluster with Cilium, and needs the specification
+# revised first.
+routingMode: tunnel
+tunnelProtocol: vxlan
+ipam: {mode: kubernetes}
+kubeProxyReplacement: false
+envoy: {enabled: false}
+l7Proxy: false
+hubble: {enabled: false}
+operator: {replicas: 1, rollOutPods: true}
+tls: {secretSync: {enabled: false}}
+rollOutCiliumPods: true
+# One node at a time, as every add-on that runs on every node (CP-195, decision 108). The chart replaces two by default.
+updateStrategy: {rollingUpdate: {maxUnavailable: 1}}
+# The minor version of the first Cilium that a release of the operator installed. Never moved (decision 94).
+upgradeCompatibility: "1.20"
