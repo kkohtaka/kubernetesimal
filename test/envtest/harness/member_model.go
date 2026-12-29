@@ -158,6 +158,10 @@ type MemberModel struct {
 	NoDataOnDisk bool
 	// RefuseUpdates makes the cluster refuse to change the peer URLs of a member, as one that does not answer.
 	RefuseUpdates bool
+	// ClusterVersion is the cluster version that etcd reports through its Service, as etcdcluster in the answer to
+	// /version, such as 3.6.0 or not_decided, while one of its voting members is ready. When it is empty, etcd does not
+	// answer the request for it.
+	ClusterVersion string
 	// FailRotations holds, by the name of a member, how many of the scripts that replace its certificates fail
 	// before one succeeds.
 	FailRotations map[string]int
@@ -261,6 +265,7 @@ func newMemberModel(ctx context.Context, namespace string, prepare func(*MemberM
 	EtcdCluster.AnswerMemberPromote(m.promote)
 	EtcdCluster.AnswerLearner(m.learnerAt)
 	EtcdCluster.AnswerMemberUpdate(m.memberUpdate)
+	EtcdCluster.AnswerClusterVersion(m.clusterVersion)
 	Writes.BeforeDelete(m.BeforeDelete)
 
 	// Every spec of the etcd layer checks ETCD-155 in passing: no member starts a second cluster.
@@ -739,6 +744,20 @@ func (m *MemberModel) health(address string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return name != "" && m.listed[name] && m.started[name] && !m.stopped[name] && m.Ready[name], nil
+}
+
+// clusterVersion is what the cluster answers through its Service when it is asked for its cluster version: the
+// version of ClusterVersion while one of its voting members is ready.
+func (m *MemberModel) clusterVersion(address string) (string, error) {
+	if !m.isClusterAddress(address) {
+		return "", errors.New("unable to get the version of etcd: the fake cluster does not answer")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ClusterDown || m.readyCount() == 0 || m.ClusterVersion == "" {
+		return "", errors.New("unable to get the version of etcd: the fake cluster does not answer")
+	}
+	return m.ClusterVersion, nil
 }
 
 // memberUpdate is what the cluster does when the operator asks it to change the peer URLs of a member: through its

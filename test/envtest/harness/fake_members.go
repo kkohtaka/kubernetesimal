@@ -86,6 +86,9 @@ type FakeMembers struct {
 	List func() ([]etcdclient.Member, error)
 	// Silent holds the client URLs of members that do not answer a status request.
 	Silent map[string]bool
+	// ClusterVersion is the cluster version that etcd reports through the cluster Service. When it is empty, etcd
+	// does not answer the request for it.
+	ClusterVersion string
 }
 
 func (m *FakeMembers) Set(change func(*FakeMembers)) {
@@ -120,6 +123,14 @@ func (m *FakeMembers) Answer() {
 			return errors.New("the fake member does not answer")
 		}
 		return nil
+	})
+	EtcdCluster.AnswerClusterVersion(func(address string) (string, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if address != m.ClusterAddress || m.ClusterVersion == "" {
+			return "", errors.New("unable to get the version of etcd: the fake cluster does not answer")
+		}
+		return m.ClusterVersion, nil
 	})
 }
 

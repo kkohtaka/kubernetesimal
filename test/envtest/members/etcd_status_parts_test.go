@@ -51,15 +51,17 @@ import (
 // it had read, lets the other part write its own fields meanwhile, and then lets the held write through. What the API
 // server answers the held write with is the status right after it, which must still show what the other part wrote.
 //
-// The part that checks the health of etcd writes the conditions Ready and MembersHealthy and
-// status.initialization. The part that manages the objects writes everything else.
+// The part that checks the health of etcd writes the conditions Ready, MembersHealthy, and VersionUpToDate,
+// status.version, and status.initialization. The part that manages the objects writes everything else.
 
 // etcdProberPart returns what of the status of an Etcd object the part of the operator that checks health writes.
 func etcdProberPart(status *kubernetesimalv1alpha1.EtcdStatus) *kubernetesimalv1alpha1.EtcdStatus {
 	return &kubernetesimalv1alpha1.EtcdStatus{
 		Initialization: status.Initialization,
+		Version:        status.Version,
 		Conditions: conditionsOf(status.Conditions,
-			kubernetesimalv1alpha1.EtcdConditionTypeReady, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
+			kubernetesimalv1alpha1.EtcdConditionTypeReady, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy,
+			kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate),
 	}
 }
 
@@ -68,6 +70,7 @@ func etcdProberPart(status *kubernetesimalv1alpha1.EtcdStatus) *kubernetesimalv1
 func etcdReconcilerPart(status *kubernetesimalv1alpha1.EtcdStatus) *kubernetesimalv1alpha1.EtcdStatus {
 	part := status.DeepCopy()
 	part.Initialization = nil
+	part.Version = ""
 	part.Conditions = conditionsOf(status.Conditions, kubernetesimalv1alpha1.EtcdConditionTypeNameConflict)
 	return part
 }
@@ -283,15 +286,22 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		disownService(ctx, namespace, e.Name)
 		Eventually(hold.Held, harness.Timeout, harness.Interval).Should(BeClosed())
 
-		By("making the health check write Ready, becameReady, and MembersHealthy meanwhile")
+		By("making the health check write Ready, becameReady, MembersHealthy, VersionUpToDate, and the version " +
+			"meanwhile")
 		members.Set(func(m *harness.FakeMembers) {
 			m.ClusterHealthy = true
 			m.List = harness.Listing(node.Name)
+			m.ClusterVersion = "3.5.0"
 		})
 		Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
 			WithTransform((*kubernetesimalv1alpha1.EtcdStatus).IsReady, BeTrue()),
 			WithTransform((*kubernetesimalv1alpha1.EtcdStatus).HasBecomeReady, BeTrue()),
 			WithTransform((*kubernetesimalv1alpha1.EtcdStatus).AreMembersHealthy, BeTrue()),
+			HaveField("Version", "3.5.1"),
+			HaveField("Conditions", ContainElement(SatisfyAll(
+				HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate),
+				HaveField("Status", metav1.ConditionTrue),
+			))),
 		))
 		before, err := harness.EtcdStatus(ctx, e)()
 		Expect(err).NotTo(HaveOccurred())
@@ -309,11 +319,13 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 			members.Set(func(m *harness.FakeMembers) {
 				m.ClusterHealthy = true
 				m.HealthyMember = address
+				m.ClusterVersion = "3.5.0"
 			})
 			disownService(ctx, namespace, e.Name)
 			Eventually(harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
 				WithTransform((*kubernetesimalv1alpha1.EtcdStatus).IsReady, BeTrue()),
 				WithTransform((*kubernetesimalv1alpha1.EtcdStatus).NameConflict, Not(BeEmpty())),
+				HaveField("Version", "3.5.1"),
 			))
 			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
@@ -326,9 +338,10 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeNameConflict),
 				},
 				"kubernetesimal-etcd-prober": {
-					"f:status/f:initialization/f:becameReady",
+					"f:status/f:initialization/f:becameReady", "f:status/f:version",
 					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeReady),
 					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
+					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate),
 				},
 			})
 
