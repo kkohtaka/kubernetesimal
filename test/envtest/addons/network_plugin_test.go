@@ -42,7 +42,6 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -126,8 +125,13 @@ func normalized(value any) any {
 }
 
 // subsetOf returns "" when every field of want is in got with the same value, and otherwise the path of the first
-// field that differs. A list has to have as many elements as want has, each a subset of the element of want.
+// field that differs. A list has to have as many elements as want has, each a subset of the element of want. A field
+// that want does not give, or gives as null, such as the spec of the Namespace or an empty map of annotations of the
+// rendering, may have any value in got: the API server fills some in, such as the finalizers of a Namespace.
 func subsetOf(want, got any, path string) string {
+	if want == nil {
+		return ""
+	}
 	switch w := want.(type) {
 	case map[string]any:
 		g, ok := got.(map[string]any)
@@ -293,7 +297,7 @@ func newRetiredObject(kind, name, plugin string) retiredObject {
 	case "PersistentVolumeClaim":
 		obj.Object["spec"] = map[string]any{
 			"accessModes": []any{"ReadWriteOnce"},
-			"resources":   map[string]any{"requests": map[string]any{"storage": resource.MustParse("1Gi").String()}},
+			"resources":   map[string]any{"requests": map[string]any{"storage": "1Gi"}},
 		}
 	}
 	return retiredObject{obj: obj, plugin: plugin}
