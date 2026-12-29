@@ -11,74 +11,32 @@ you asked for. You describe a control plane with one `ControlPlane` object that 
 operator runs kube-apiserver, kube-controller-manager, and kube-scheduler for it as Pods, and publishes a kubeconfig
 for administrators. You describe a group of worker nodes with one `NodePool` object that names a `ControlPlane`
 object, and the operator boots them as virtual machines from a node image and joins them to the cluster of that
-control plane. A single resource that creates a whole cluster, and a cluster that passes Kubernetes conformance, are
-the goal, not the present. The [roadmap](docs/roadmap.md) says how the project gets there.
+control plane. A cluster built this way passed the full Kubernetes conformance suite, all 462 tests. A single
+resource that creates a whole cluster is the next goal, not the present. The [roadmap](docs/roadmap.md) says how the
+project gets there.
 
 ## Status
 
 The project is pre-release. Version [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0) has
-etcd clusters only; control planes and node pools come with the next version. Until then, [Try a control plane](#try-a-control-plane)
-builds the operator from a checkout.
+etcd clusters only; control planes and node pools come with the next version. Until then,
+[Try a cluster with nodes](#try-a-cluster-with-nodes) builds the operator from a checkout.
 
 ## What the operator needs
 
-The [specification of etcd clusters](docs/specs/etcd/spec.md#what-an-etcd-cluster-needs-from-its-environment)
-lists what the operator expects from the cluster it runs in. In short:
+[Installing the operator](docs/user/installation.md#what-the-operator-needs) lists what the operator needs from the
+cluster it runs in, the management cluster. In short: KubeVirt on nodes with hardware virtualization, a network plugin
+that delivers traffic to virtual machines on KubeVirt's bridge binding (Calico does, kindnet does not), 2 GiB of memory
+for every virtual machine, and address ranges of each workload cluster that overlap none of the management cluster.
+The steps below set all of this up in a kind cluster.
 
-- KubeVirt is installed, and the cluster can run virtual machines.
-- The network plugin delivers traffic between a Pod and a virtual machine that is attached to the Pod network with
-  KubeVirt's bridge binding. Calico does; kindnet, the default of kind, does not. See
-  [ADR 0003](docs/adr/0003-end-to-end-tests-on-hosted-runners.md).
-- A bootable `amd64` disk image that meets the
-  [requirements on an image](docs/specs/etcd/spec.md#requirements-on-an-image): it runs systemd, cloud-init, and an
-  SSH server, and has `sudo`, `bash`, and `curl`. The virtual machines boot from copies of it. `spec.bootImage` of
-  the `Etcd` object names it, either as a containerDisk by digest, which the nodes can pull, or as a
-  PersistentVolumeClaim in the namespace of the `Etcd` object:
+<a id="try-a-control-plane"></a>
 
-  ```yaml
-  spec:
-    bootImage:
-      containerDisk:
-        image: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
-  ```
+## Try a cluster with nodes
 
-  `spec.imagePersistentVolumeClaimRef` still names a PersistentVolumeClaim as before, until the API becomes
-  `v1beta1`; an `Etcd` object sets exactly one of the two fields. The reference image, which the end-to-end tests and
-  the sample use, is Ubuntu 26.04 LTS from the containerDisk `quay.io/containerdisks/ubuntu:26.04` of the KubeVirt
-  project, pinned by digest.
-- Each virtual machine requests 2 GiB of memory.
-- Optionally, a storage class that provisions `ReadWriteOnce` volumes for the data of the members. With
-  `spec.dataDisk`, every member keeps the data of etcd on a PersistentVolumeClaim of its own, `data-<member>`, instead
-  of the boot disk of its virtual machine, which goes with the machine. Without `storageClassName`, the default storage
-  class of the cluster applies. A member with a data disk comes back with its data when its virtual machine is deleted
-  or fails; one without is not set up again. Setting, changing, or removing the field replaces every member, and the
-  claim of a member is deleted when the member is removed:
-
-  ```yaml
-  spec:
-    dataDisk:
-      size: 4Gi
-      storageClassName: standard   # optional
-  ```
-- The virtual machines can download from `github.com`.
-
-For a control plane, the [specification of control planes](docs/specs/controlplane/spec.md#what-a-control-plane-needs-from-its-environment)
-adds:
-
-- The nodes can pull `kube-apiserver`, `kube-controller-manager`, and `kube-scheduler` from `registry.k8s.io`, with
-  the tag of the Kubernetes version. The operator is tested with `v1.37.0`.
-- The `Etcd` object runs an etcd version that this Kubernetes version supports, such as `3.7.5`. The default of an
-  `Etcd` object, `3.5.1`, is too old for it.
-- The Service range and the Pod range of the control plane overlap neither each other nor the Services, the Pods, and
-  the nodes of the cluster the operator runs in.
-
-## Try a control plane
-
-These steps create a kind cluster on your machine, install the operator built from this checkout, create an `Etcd`
-object and a `ControlPlane` object from [`config/samples`](config/samples), and run `kubectl` against the API server
-that the operator runs. They need Linux with hardware virtualization (`/dev/kvm`), Docker, `kubectl`, and `curl`, and
-about 10 GiB of memory for the three etcd virtual machines and the cluster, and 2 GiB more for each node of the node
-pool of the last steps.
+These steps create a kind cluster on your machine, install the operator built from this checkout, create a cluster
+from the `Etcd`, `ControlPlane`, and `NodePool` samples in [`config/samples`](config/samples), and run a Pod on its
+nodes. They need Linux with hardware virtualization (`/dev/kvm`), Docker, `kubectl`, and `curl`, and about 14 GiB of
+memory: 10 GiB for the kind cluster and three etcd virtual machines, and 2 GiB for each of the two nodes.
 
 1. Create a kind cluster named `e2e` with Calico and KubeVirt, and build the operator image and load it into the
    cluster. This is the script that the end-to-end tests use.
@@ -113,47 +71,60 @@ pool of the last steps.
    kubectl -n kubernetesimal-test get controlplane controlplane-sample
    ```
 
-5. Run `kubectl` against the control plane with the administrator's kubeconfig, which the operator publishes in the
-   Secret `controlplane-sample-kubeconfig`. Its server is the Service `controlplane-sample-apiserver`, which is
-   reachable only inside the cluster, so forward a local port to it and tell `kubectl` the name that the certificate
-   of the API server is valid for.
+5. Run `kubectl` against the workload cluster with the administrator's kubeconfig, which the operator publishes in
+   the Secret `controlplane-sample-kubeconfig`. Its server is the Service `controlplane-sample-apiserver`, which is
+   reachable only inside the management cluster, so forward a local port to it and tell `kubectl` the name that the
+   certificate of the API server is valid for. The function `wk` does that in bash and zsh.
 
    ```sh
    kubectl -n kubernetesimal-test get secret controlplane-sample-kubeconfig -o jsonpath='{.data.value}' \
      | base64 -d > controlplane-sample.kubeconfig
    kubectl -n kubernetesimal-test port-forward service/controlplane-sample-apiserver 6443:6443 &
-   kubectl --kubeconfig controlplane-sample.kubeconfig --server https://127.0.0.1:6443 \
-     --tls-server-name controlplane-sample-apiserver.kubernetesimal-test.svc get namespaces
+   wk() { kubectl --kubeconfig controlplane-sample.kubeconfig --server https://127.0.0.1:6443 \
+     --tls-server-name controlplane-sample-apiserver.kubernetesimal-test.svc "$@"; }
+   wk get namespaces
    ```
 
-   A Pod of the cluster reaches the server of the kubeconfig directly, and needs no flags.
+   A Pod of the management cluster reaches the server of the kubeconfig directly, and needs no flags.
 
 6. Install a network plugin in the workload cluster. The operator does not install one, and nodes do not become ready
-   without it. The range of Pod addresses of the sample control plane is the one of flannel's default configuration.
+   without it. The operator is tested with flannel `v0.29.0`, whose default range of Pod addresses is the
+   `spec.podCIDR` of the sample control plane.
 
    ```sh
-   kubectl --kubeconfig controlplane-sample.kubeconfig --server https://127.0.0.1:6443 \
-     --tls-server-name controlplane-sample-apiserver.kubernetesimal-test.svc \
-     apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml
+   wk apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml
    ```
 
 7. Create a node pool of two nodes. Their virtual machines boot from the node image that this repository publishes,
    which the sample names by digest; pulling it takes a few minutes. Each node joins the workload cluster and becomes
-   ready once flannel runs on it.
+   ready once the network plugin runs on it.
 
    ```sh
    kubectl apply -f config/samples/kubernetesimal_v1alpha1_nodepool.yaml
    kubectl -n kubernetesimal-test wait nodepool nodepool-sample --for=condition=Ready --timeout=30m
-   kubectl --kubeconfig controlplane-sample.kubeconfig --server https://127.0.0.1:6443 \
-     --tls-server-name controlplane-sample-apiserver.kubernetesimal-test.svc get nodes
+   wk get nodes
    ```
 
    Changing `spec.replicas` adds nodes, or drains and removes them one at a time. Changing `spec.bootImage` replaces
    the nodes, one new node before each old one is drained, and the condition `BootImageUpToDate` says how far it is.
 
-To clean up, stop the port forward and delete the cluster with `bin/kind delete cluster --name e2e`. Deleting the
-`NodePool` object drains and removes its nodes. Deleting the `ControlPlane` object removes the control plane and
-leaves the `Etcd` object and its data; deleting the `Etcd` object removes the etcd cluster.
+8. Run a Pod on the nodes, and read its log. The log comes from the kubelet of the node through the tunnel that the
+   operator runs from the API server into the workload cluster.
+
+   ```sh
+   wk run hello --image=nginx:1.29
+   wk wait pod hello --for=condition=Ready --timeout=5m
+   wk get pod hello -o wide
+   wk logs hello
+   ```
+
+To clean up, stop the port forward and delete the kind cluster with `bin/kind delete cluster --name e2e`. To remove
+only the cluster that the operator built: deleting the `NodePool` object drains and removes its nodes, deleting the
+`ControlPlane` object removes the control plane and leaves the `Etcd` object and its data, and deleting the `Etcd`
+object removes the etcd cluster.
+
+[Concepts](docs/user/concepts.md) explains what the operator built here and what runs where, and
+[Troubleshooting](docs/user/troubleshooting.md) helps when a step does not finish.
 
 ## How it is built
 
@@ -169,14 +140,27 @@ VirtualMachineInstance that it provisions over SSH.
 `ControlPlane` is a kind users create too. It names an `Etcd` object, and the operator issues the certificates and
 keys of the control plane, runs each component as Pods, exposes the API server with the Service
 `<name>-apiserver`, and publishes the administrator's kubeconfig in the Secret `<name>-kubeconfig`. See
-[ADR 0006](docs/adr/0006-control-plane-as-pods-in-the-management-cluster.md).
+[ADR 0006](docs/adr/0006-control-plane-as-pods-in-the-management-cluster.md). It also installs kube-proxy, CoreDNS,
+and the agents of a konnectivity tunnel in the workload cluster.
+
+`NodePool` is the third kind users create. It names a `ControlPlane` object, and its nodes form the same hierarchy as
+those of etcd:
+
+`NodePool` → `WorkerNodeDeployment` → `WorkerNodeSet` → `WorkerNode`
+
+The operator boots each node in a virtual machine, checks its image, joins it to the workload cluster with
+`kubeadm join`, and drains it before it removes it. [Concepts](docs/user/concepts.md) describes the layers and what
+runs where.
 
 ## Documentation
 
+- [Installing the operator](docs/user/installation.md), [Concepts](docs/user/concepts.md),
+  [Troubleshooting](docs/user/troubleshooting.md), and the [API reference](docs/user/api-reference.md): the pages for
+  users.
 - [Roadmap](docs/roadmap.md): the milestones from etcd clusters to whole Kubernetes clusters.
 - [Specifications](docs/specs): what the operator does, as requirements that tests claim. Start with
-  [etcd clusters](docs/specs/etcd/spec.md), [control planes](docs/specs/controlplane/spec.md), and
-  [installing the operator](docs/specs/install/spec.md).
+  [etcd clusters](docs/specs/etcd/spec.md), [control planes](docs/specs/controlplane/spec.md),
+  [node pools](docs/specs/nodepool/spec.md), and [installing the operator](docs/specs/install/spec.md).
 - [Decision records](docs/adr/README.md): why the project is built the way it is.
 - [Releasing](docs/releasing.md): how changes are described and how a version is released.
 - [Upgrading Kubernetes](docs/upgrading-kubernetes.md): how the project moves to a new Kubernetes minor version.
