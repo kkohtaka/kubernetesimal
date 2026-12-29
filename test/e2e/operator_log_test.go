@@ -36,12 +36,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/operatorlog"
 )
 
 const (
@@ -50,9 +51,6 @@ const (
 	// operator that is left at the end (its steps "Keep the log of the operator" and "Upload the log of the operator"),
 	// and hack/e2e/local.sh copies it into the directory that it keeps for a failed run.
 	keptOperatorLogs = "e2e-operator-logs"
-	// keptOperatorLogPrefix begins the name of every file that keepOperatorLog writes, so that none can be taken for a
-	// file "operator-<pod>.log" that the workflow and hack/e2e/local.sh write for the Pods that are left.
-	keptOperatorLogPrefix = "replaced-"
 	// operatorLogStartTimeout bounds the wait for the log of a Pod to begin to stream, and the read of the log of
 	// its previous container.
 	operatorLogStartTimeout = 15 * time.Second
@@ -64,16 +62,6 @@ const (
 // keptOperatorLogCount counts the logs that keepOperatorLog has begun to keep in this run of the tests, for the names of
 // their files.
 var keptOperatorLogCount atomic.Int32
-
-// keptOperatorLogName returns the name of the file of the log of a Pod of the operator: when it began to be kept, its
-// number in this run of the tests, the test, why it is kept, and the Pod, so that the files sort in the order in which
-// they were kept, also over the groups of hack/e2e/shards, which each run in a process of their own.
-func keptOperatorLogName(at time.Time, number int32, test, why, pod string) string {
-	unsafe := regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	clean := func(s string) string { return strings.Trim(unsafe.ReplaceAllString(s, "_"), "_") }
-	return fmt.Sprintf("%s%s-%02d-%s-%s-%s.log", keptOperatorLogPrefix, at.UTC().Format("20060102T150405Z"), number,
-		clean(test), clean(why), clean(pod))
-}
 
 // writeKeptLines copies the lines of a log from r to w, without the lines with secretSigns, as the step "Keep the log
 // of the operator" of the main workflow does, and closes started once the first line has been copied. Each line is
@@ -167,7 +155,7 @@ func keepOperatorLog(t *testing.T, why string) (stop func(wait time.Duration, wa
 // and starts to follow the log of its current container into the same file. It returns nil when it cannot.
 func followOperatorLog(t *testing.T, dir, why, pod string, warn func(string, ...any)) *followedLog {
 	t.Helper()
-	path := filepath.Join(dir, keptOperatorLogName(time.Now(), keptOperatorLogCount.Add(1), t.Name(), why, pod))
+	path := filepath.Join(dir, operatorlog.FileName(time.Now(), keptOperatorLogCount.Add(1), t.Name(), why, pod))
 	file, err := os.Create(path)
 	if err != nil {
 		warn("%v", err)
