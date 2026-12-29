@@ -378,7 +378,8 @@ pull request:
   is still being written again would hold plain values, BKP-033 could not show it, and a restore of it after
   `identity` is gone from the configuration gave lists that fail in the experiment. So no backup is taken until
   the control plane reports `DataEncrypted`, and a restore never has to bring `identity` back. Not taken, and
-  **asked of the owner** as the one open question of the specification: a mark in the backup and a restore that
+  **asked of the owner** on 2026-12-29 and declined on 2026-12-30 (decision 139 of the
+  [plan of control planes](../controlplane/plan.md#decisions)): a mark in the backup and a restore that
   puts `identity` back, so that a cluster in which one object cannot be encrypted still gets backups. With the
   rule as written, `BackedUp` of the `Etcd` object says why none is taken (`DataNotEncrypted`, BKP-046).
 - **Item 1:** the keys are in the Secret `encryption-config-<name>`, which belongs to the `Etcd` object and not to

@@ -1007,12 +1007,12 @@ the order in which issues #748, #749, and #750 implement them, and the
 
 ## Open questions
 
-One, from the revision of issue #794, asked of the owner on 2026-12-30: **are only post-quantum recipients of age
-accepted as recovery keys?** (a) Yes (BKP-095, as written). The documentation of age says that later versions will
-refuse to encrypt to the earlier kind of key, and a backup is kept for a long time. (b) Also the earlier kind
-(`age1...`, 62 characters), which the tools of the last years make, and which keys on hardware tokens need.
-Recommended: (a), because a bundle that is recorded today can be decrypted later by whoever breaks X25519, and
-because allowing more later is compatible while taking it back is not.
+None. The revision of issue #794 asked one, and the owner answered it on 2026-12-30: **only post-quantum recipients
+of age (`age1pq1...`) are accepted as recovery keys** (BKP-095), as it was drafted and recommended. The
+documentation of age says that later versions will refuse to encrypt to the earlier kind of key, a backup is kept
+for a long time, and a bundle that is recorded today can be decrypted later by whoever breaks X25519. Not taken:
+also the earlier kind (`age1...`, 62 characters), which the tools of the last years make, and which keys on
+hardware tokens need. Allowing more later is compatible, and taking it back is not.
 
 The owner answered on 2026-12-30 what the first drafts of the revision had asked: the keys are in a Secret of the
 management cluster and a wrapped copy is in every backup, a recovery key is required for backups, the key is
