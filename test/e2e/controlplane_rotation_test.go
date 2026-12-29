@@ -230,10 +230,9 @@ done`, p.file, int(namespaceProbeTimeout.Seconds()), int(rotationProbeInterval.S
 	return p
 }
 
-// expectProbeSucceeded fails the test for every request of a probe that failed, unless the failures are the election
-// that CP-024 excepts, given the raft terms of the etcd cluster read before and after the replacement, and when it had
-// fewer answers than a number.
-func expectProbeSucceeded(t *testing.T, p namespaceProbe, atLeast int, before, after election.Terms) {
+// expectProbeSucceeded fails the test for every request of a probe that failed, unless CP-024 excepts them as
+// expectExcused decides with the evidence, and when it had fewer answers than a number.
+func expectProbeSucceeded(t *testing.T, p namespaceProbe, atLeast int, evidence func() election.Evidence) {
 	t.Helper()
 	results := p.results(t)
 	var failed []string
@@ -246,7 +245,7 @@ func expectProbeSucceeded(t *testing.T, p namespaceProbe, atLeast int, before, a
 	}
 	if len(failed) > 0 {
 		expectExcused(t, fmt.Sprintf("%d of the %d requests of the client failed", len(failed), len(results)),
-			failed, requests, before, after, namespaceProbeTimeout)
+			failed, requests, namespaceProbeTimeout, evidence)
 	}
 	if len(results) < atLeast {
 		t.Errorf("the client had %d answers, want at least %d", len(results), atLeast)
@@ -373,7 +372,7 @@ func verifyEtcdClientRotation(t *testing.T, c controlPlaneClients) {
 	// The last requests may still be on their way.
 	time.Sleep(namespaceProbeTimeout + time.Second)
 	// The loop sleeps between requests and starts kubectl for each, so it sends somewhat fewer than one per interval.
-	expectProbeSucceeded(t, probe, int(probed/rotationProbeInterval)/2, members.termsBefore, members.termsAfter)
+	expectProbeSucceeded(t, probe, int(probed/rotationProbeInterval)/2, members.evidence)
 	if after := apiServerPods(t); fmt.Sprint(after) != fmt.Sprint(pods) {
 		t.Errorf("the Pods of the API server changed while the certificate was replaced: before %v, after %v",
 			pods, after)
