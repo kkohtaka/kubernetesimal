@@ -603,23 +603,36 @@ var _ = Describe("The objects of the workload cluster of a control plane that ku
 
 		It("[CP-154] writes an object for joining again within one minute after it is deleted, also when writing "+
 			"it failed before", func() {
-			By("making every request to the workload cluster fail, and deleting an object for joining")
+			// failedAfter waits until the reconciler of ControlPlane objects has made a call for "first" after a time,
+			// which fails while every call fails.
+			failedAfter := func(since time.Time) {
+				GinkgoHelper()
+				Eventually(func() []harness.WorkloadCall {
+					var failed []harness.WorkloadCall
+					for _, call := range harness.WorkloadClusters.CallsFor(namespace, "first") {
+						if call.Caller == "" && call.At.After(since) {
+							failed = append(failed, call)
+						}
+					}
+					return failed
+				}, writtenWithin, harness.Interval).ShouldNot(BeEmpty())
+			}
+
+			By("making every request to the workload cluster fail, and waiting for a call that fails")
 			harness.WorkloadClusters.Fail(errWorkloadCluster)
-			failedSince := time.Now()
+			// A call that a pass made before can still be in flight, and write the object after it is deleted. The
+			// passes over a control plane run one at a time, and each makes one call at a time, so once a call has
+			// failed, no call made before it is in flight any more.
+			failedAfter(time.Now())
+
+			By("deleting an object for joining")
+			deletedAt := time.Now()
 			Expect(workload().Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 				Namespace: "kube-system", Name: "kubelet-config",
 			}})).To(Succeed())
 
 			By("waiting until a pass of the operator has tried to write, and failed")
-			Eventually(func() []harness.WorkloadCall {
-				var failed []harness.WorkloadCall
-				for _, call := range harness.WorkloadClusters.CallsFor(namespace, "first") {
-					if call.At.After(failedSince) {
-						failed = append(failed, call)
-					}
-				}
-				return failed
-			}, writtenWithin, harness.Interval).ShouldNot(BeEmpty())
+			failedAfter(deletedAt)
 			existing, err := existingObjectsForJoining(ctx)()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(existing).NotTo(HaveKey("ConfigMap kube-system/kubelet-config"))
