@@ -413,3 +413,122 @@ func TestInstallations(t *testing.T) {
 		t.Errorf("Installations() of a line that is not of the operator = %+v", got)
 	}
 }
+
+// quietSessions splits what the SSH client printed in a run in which no request failed, testdata/2026-12-29-quiet,
+// into the output and the exit status of each member, as runOverSSH of test/e2e does.
+func quietSessions(t *testing.T) (members []string, outputs, exits map[string]string) {
+	t.Helper()
+	outputs, exits = map[string]string{}, map[string]string{}
+	var member string
+	var lines []string
+	for _, line := range readLines(t, filepath.Join("testdata", "2026-12-29-quiet", "journals.txt")) {
+		switch fields := strings.Fields(line); {
+		case len(fields) == 3 && fields[0] == "BEGIN":
+			member, lines = fields[1], nil
+		case len(fields) == 4 && fields[0] == "END" && fields[1] == member:
+			members = append(members, member)
+			outputs[member], exits[member] = strings.Join(lines, "\n"), fields[3]
+			member = ""
+		case member != "":
+			lines = append(lines, line)
+		}
+	}
+	if len(members) != 3 {
+		t.Fatalf("testdata/2026-12-29-quiet/journals.txt has the members %v, want 3", members)
+	}
+	return members, outputs, exits
+}
+
+// quietEvidence is the evidence of the run in which no request failed: the journals as ParseJournal reads them, and
+// the first installation into each member that the operator logged then.
+func quietEvidence(t *testing.T) Evidence {
+	t.Helper()
+	members, outputs, exits := quietSessions(t)
+	e := Evidence{Installations: []Installation{
+		{Member: "cp-etcd-67f55b88f7-ss59c", Issued: time.Unix(1798556997, 167933410).UTC(),
+			Installed: time.Unix(1798557000, 301283096).UTC()},
+		{Member: "cp-etcd-67f55b88f7-mxw27", Issued: time.Unix(1798557082, 436322362).UTC(),
+			Installed: time.Unix(1798557085, 366240268).UTC()},
+		{Member: "cp-etcd-67f55b88f7-lm8ts", Issued: time.Unix(1798557201, 206118264).UTC(),
+			Installed: time.Unix(1798557204, 495705043).UTC()},
+	}}
+	for _, m := range members {
+		e.Journals = append(e.Journals, ParseJournal(m, exits[m], outputs[m]))
+	}
+	return e
+}
+
+func TestParseJournal(t *testing.T) {
+	members, outputs, exits := quietSessions(t)
+	want := map[string]int{"cp-etcd-67f55b88f7-lm8ts": 38, "cp-etcd-67f55b88f7-mxw27": 51, "cp-etcd-67f55b88f7-ss59c": 423}
+	for _, m := range members {
+		j := ParseJournal(m, exits[m], outputs[m])
+		if j.Member != m || !j.Read || len(j.Lines) != want[m] {
+			t.Errorf("ParseJournal(%s) = member %s, read %t, %d lines, want read and %d lines", m, j.Member, j.Read,
+				len(j.Lines), want[m])
+		}
+		for _, line := range j.Lines {
+			if !strings.HasPrefix(line, "2026-12-29T") {
+				t.Errorf("ParseJournal(%s) kept a line that is not of the journal: %q", m, line)
+			}
+		}
+	}
+	m := members[0]
+	for name, tc := range map[string]struct{ exit, output string }{
+		"journalctl failed":       {exits[m], strings.Replace(outputs[m], "JOURNAL=0", "JOURNAL=1", 1)},
+		"the SSH session failed":  {"255", outputs[m]},
+		"journalctl said nothing": {exits[m], ""},
+	} {
+		if j := ParseJournal(m, tc.exit, tc.output); j.Read {
+			t.Errorf("%s: ParseJournal() says that the journal was read", name)
+		}
+	}
+}
+
+func TestExcusedWithTheJournalsOfARealRun(t *testing.T) {
+	e := quietEvidence(t)
+	// 15:13:08 on 2026-12-29: a slow request in ss59c names a key with the word certificate, which is no error about
+	// a certificate.
+	const day = "2026-12-29"
+	failed := Request{Sent: clock(t, day, "15:15:00"), Ended: clock(t, day, "15:15:05"),
+		Error: "round 1: Error: context deadline exceeded"}
+	rs := requests(t, day, "15:14:50", "15:15:10", time.Second, failed)
+
+	if excused, said := Excused(rs, etcdctlWait, e); excused ||
+		!strings.Contains(said, "no member logged a slow fdatasync or a lost leader") {
+		t.Errorf("Excused() of a failure that no stall explains = %t (%s), want the reason that no member logged a "+
+			"stall", excused, said)
+	}
+	stalled := withLines(e, "cp-etcd-67f55b88f7-mxw27", `2026-12-29T15:15:03.000101+00:00 cp-etcd-67f55b88f7-mxw27 `+
+		`etcd[1760]: {"level":"warn","ts":"2026-12-29T15:15:03.000001Z","caller":"wal/wal.go:885",`+
+		`"msg":"slow fdatasync","took":"4s","expected-duration":"1s"}`)
+	if excused, said := Excused(rs, etcdctlWait, stalled); !excused {
+		t.Errorf("Excused() of a failure in a slow fdatasync added to the journals of a real run = false: %s", said)
+	}
+	if excused, said := Excused(rs, etcdctlWait, withLines(stalled, "cp-etcd-67f55b88f7-mxw27", rejected)); excused ||
+		!strings.Contains(said, "names a certificate, TLS, or a refused connection") {
+		t.Errorf("Excused() with a rejected connection in a journal = %t (%s), want it to name TLS", excused, said)
+	}
+}
+
+func TestParseClientLine(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want Request
+		ok   bool
+	}{
+		{line: "1798547640 OK", want: Request{Sent: 1798547640, OK: true}, ok: true},
+		{line: "1798547641 FAILED ended=1798547646 round 1: Error: etcdserver: request timed out",
+			want: Request{Sent: 1798547641, Ended: 1798547646, Error: "round 1: Error: etcdserver: request timed out"},
+			ok:   true},
+		{line: "1798547641 FAILED round 1: Error: context deadline exceeded",
+			want: Request{Sent: 1798547641, Error: "round 1: Error: context deadline exceeded"}, ok: true},
+		{line: "round 2 of the client ended"},
+		{line: ""},
+	} {
+		got, ok := ParseClientLine(tc.line)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("ParseClientLine(%q) = %+v, %t, want %+v, %t", tc.line, got, ok, tc.want, tc.ok)
+		}
+	}
+}
