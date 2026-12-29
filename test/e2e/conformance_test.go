@@ -101,15 +101,17 @@ func TestConformance(t *testing.T) {
 	run := command("hack/conformance/run.sh", etcdNamespace, controlPlaneName)
 	run.Stdout = os.Stdout
 	run.Stderr = os.Stderr
+	recorder := startConformanceRecorder(t)
 	started := time.Now()
 	err := run.Run()
 	t.Logf("hack/conformance/run.sh took %v", time.Since(started).Round(time.Second))
+	recorded := recorder.stop(t)
 	logResourceUsage(t)
 	if err != nil {
 		t.Errorf("the conformance tests failed (%v): %s/summary.md names the failed tests", err, conformanceDir())
 	}
 	if t.Failed() {
-		collectConformanceDiagnostics(t)
+		collectConformanceDiagnostics(t, started, recorded)
 	}
 }
 
@@ -181,12 +183,15 @@ func waitForConformanceCluster(t *testing.T, admin clientPod) {
 	}
 }
 
-// collectConformanceDiagnostics writes, into the directory diagnostics of the results, the nodes, the Pods, and the
-// events of the workload cluster, the logs of the Pods of kube-system and kube-flannel, and the end of the journals of
-// kubelet and containerd of each node. They go to files and not to the log of the test, because the log of a job on
-// a self-hosted runner is public, and the checks for secrets of hack/conformance run on the files before anything
-// uploads them. It starts a client of its own, since a full run outlives the client of the test.
-func collectConformanceDiagnostics(t *testing.T) {
+// collectConformanceDiagnostics writes, into the directory diagnostics of the results, the nodes, the Pods, the
+// APIServices, and the events of the workload cluster, the logs of the Pods of kube-system and kube-flannel (the
+// whole logs of the konnectivity agents, the end of the others), the end of the journals of kubelet and containerd of
+// each node, the lines of the logs of the API server since the run started that apiServerLogLine matches, and under
+// recorded/ the files of the conformanceRecorder of the run. They go to files and not to the log of the test,
+// because the log of a job on a self-hosted runner is public, and the checks for secrets of hack/conformance run on
+// the files before anything uploads them. It starts a client of its own, since a full run outlives the client of the
+// test.
+func collectConformanceDiagnostics(t *testing.T, started time.Time, recorded string) {
 	t.Helper()
 	dir := filepath.Join(conformanceDir(), "diagnostics")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -207,15 +212,23 @@ func collectConformanceDiagnostics(t *testing.T) {
 	write("workload.txt", out, err)
 	out, err = admin.run("kubectl get events -A --sort-by=.lastTimestamp")
 	write("events.txt", out, err)
+	// The APIServices without their spec, which holds a CA bundle: the conditions tell why one is unavailable.
+	out, err = admin.run("kubectl get apiservices -o go-template='" + eachObject(recordedAPIServices) + "'")
+	write("apiservices.txt", out, err)
+	// The whole logs of the konnectivity agents, which carry every dial of the API server into the cluster.
 	out, err = admin.run(`for namespace in kube-system kube-flannel; do
   for pod in $(kubectl -n "${namespace}" get pods -o name); do
     echo "=== ${namespace} ${pod}"
-    kubectl -n "${namespace}" logs "${pod}" --all-containers --timestamps --tail=500 2>&1
+    case "${pod}" in pod/konnectivity-agent-*) tail=-1 ;; *) tail=500 ;; esac
+    kubectl -n "${namespace}" logs "${pod}" --all-containers --timestamps --tail="${tail}" 2>&1
   done
 done`)
 	write("pod-logs.txt", out, err)
 
 	write("journals.txt", nodeJournals(t), nil)
+	out, err = apiServerLogs(started)
+	write("apiserver.txt", out, err)
+	writeRecorded(t, recorded, dir)
 
 	// The checks of run.sh ran before these files existed, so they run again.
 	args := []string{"run", "./hack/conformance", "withhold", "-dir", conformanceDir(), "-to",
@@ -238,16 +251,7 @@ func nodeJournals(t *testing.T) string {
 	if len(machines) == 0 {
 		return "no virtual machine of the node pool exists\n"
 	}
-	keyPair := conformancePoolName + "-ssh-keypair"
-	secrets := []string{keyPair}
-	var setup strings.Builder
-	fmt.Fprintf(&setup, "install -m 0600 /secrets/%s/ssh-privatekey /tmp/id\n: >/tmp/known_hosts\n", keyPair)
-	for _, m := range machines {
-		hostKeyPair := m.Name + "-ssh-host-keypair"
-		secrets = append(secrets, hostKeyPair)
-		fmt.Fprintf(&setup, "printf '%%s %%s\\n' %s \"$(cat /secrets/%s/ssh-publickey)\" >>/tmp/known_hosts\n",
-			m.Address, hostKeyPair)
-	}
+	setup, secrets := nodeSSHSetup(machines)
 
 	name := fmt.Sprintf("conformance-journals-%d", time.Now().UnixNano())
 	var volumes, mounts []string
@@ -277,11 +281,32 @@ func nodeJournals(t *testing.T) string {
 		"sudo -n journalctl --no-pager -o short-iso -u \"${unit}\" -n %d; done", conformanceJournalLines)
 	var b strings.Builder
 	for _, m := range machines {
-		client := setup.String() + fmt.Sprintf("ssh -i /tmp/id -o BatchMode=yes -o IdentitiesOnly=yes "+
-			"-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/known_hosts -o ConnectTimeout=30 %s@%s '%s' 2>&1",
-			loginUser, m.Address, script)
+		client := setup + sshCommand(m, script) + " 2>&1"
 		out, err := output(kubectl("-n", etcdNamespace, "exec", name, "--", "sh", "-c", client))
 		fmt.Fprintf(&b, "##### %s (%v)\n%s\n", m.Name, err, out)
 	}
 	return b.String()
+}
+
+// nodeSSHSetup returns a shell script that, in a Pod that mounts the returned Secrets under /secrets/<name>, writes
+// the private key of the node pool to /tmp/id and the host keys of the machines to /tmp/known_hosts, for sshCommand.
+func nodeSSHSetup(machines []machine) (string, []string) {
+	keyPair := conformancePoolName + "-ssh-keypair"
+	secrets := []string{keyPair}
+	var setup strings.Builder
+	fmt.Fprintf(&setup, "install -m 0600 /secrets/%s/ssh-privatekey /tmp/id\n: >/tmp/known_hosts\n", keyPair)
+	for _, m := range machines {
+		hostKeyPair := m.Name + "-ssh-host-keypair"
+		secrets = append(secrets, hostKeyPair)
+		fmt.Fprintf(&setup, "printf '%%s %%s\\n' %s \"$(cat /secrets/%s/ssh-publickey)\" >>/tmp/known_hosts\n",
+			m.Address, hostKeyPair)
+	}
+	return setup.String(), secrets
+}
+
+// sshCommand returns the command that runs a script, which holds no single quote, on a machine as the login user,
+// after the script of nodeSSHSetup.
+func sshCommand(m machine, script string) string {
+	return fmt.Sprintf("ssh -i /tmp/id -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "+
+		"-o UserKnownHostsFile=/tmp/known_hosts -o ConnectTimeout=30 %s@%s '%s'", loginUser, m.Address, script)
 }
