@@ -553,6 +553,16 @@ it in as it is.
 87. **Every end-to-end test moves to `Cilium`, and flannel leaves the repository; `None` is verified in envtest only**
     (issue #676). No test shows that a cluster works with a plugin that the user installs, and the specification
     says so under Out of scope and Known limitations.
+88. **A `ControlPlane` groups its network settings under `spec.network`, as a `Cluster` does** (CP-005, CP-006,
+    CP-110 to CP-114, CP-200 to CP-202, and every requirement that names the ranges): `spec.network.serviceCIDR`,
+    `spec.network.podCIDR`, and `spec.network.plugin`. `spec.serviceCIDR` and `spec.podCIDR` leave the top level of
+    `spec`. The owner decided this on 2026-12-29 for the review of the API before the release that closes M5 (issue
+    #717); no release contains `ControlPlane`, so no compatibility is kept. The draft had proposed a flat
+    `spec.networkPlugin` next to the two ranges, which would have kept every existing manifest of a `ControlPlane`
+    valid and left the paths of a `ControlPlane` and a `Cluster` different. With the decision, the rows of the table
+    of CLUSTER-021 map each field to the same path, and the specification of clusters says so. The move of the two
+    ranges is a pull request of its own, before #676 adds the plugin (see
+    [Order of work for issue #676](#order-of-work-for-issue-676)).
 
 ### Decided while drafting the revision of issue #675
 
@@ -561,19 +571,9 @@ they would have cost, the cost that a user notices first.
 
 **The field**
 
-88. **The field is `spec.networkPlugin`** (CP-200), a string with the enumeration `Cilium` and `None`. The
-    `ControlPlane` kind keeps its ranges flat (`spec.serviceCIDR`, `spec.podCIDR`), so one flat field fits it. The
-    `Cluster` kind calls its field `spec.network.plugin` (CLUSTER-110), next to its own `spec.network.serviceCIDR` and
-    `podCIDR`, and passes the value on (CLUSTER-112); its specification names the field of the `ControlPlane` kind
-    only as "the network plugin field", so it needs no revision for the name. Not taken:
-    - `spec.network.plugin`: the same path as in a `Cluster`, but a struct with one field next to two ranges that are
-      not in it, or the ranges moved into it, which breaks every manifest of a `ControlPlane`.
-    - `spec.addons.networkPlugin`: a place for later settings of add-ons, which the specification does not have
-      (Out of scope), and a path a user has to learn for one field.
-    - `spec.cni`: shorter, but names the interface, not the plugin, and `None` would read as "no CNI".
-89. **The field cannot be changed** (CP-201), as `spec.version`, `spec.serviceCIDR`, and `spec.podCIDR` cannot, as the
-    breakdown recommended, and as CLUSTER-111 already says of the field of a `Cluster`, so the specification of
-    clusters needs no revision. A rule in the schema (`self == oldSelf`) rejects a change also while the operator is
+89. **The field cannot be changed** (CP-201), as `spec.version` and the two ranges cannot, as the breakdown
+    recommended, and as CLUSTER-111 already says of the field of a `Cluster`, so CLUSTER-110 to CLUSTER-114 need no
+    revision. A rule in the schema (`self == oldSelf`) rejects a change also while the operator is
     not running (CP-202). Not taken:
     - **`None` to `Cilium` allowed.** Cilium would remove the configuration of the user's plugin from
       `/etc/cni/net.d` (`cni-exclusive`), but the DaemonSet of that plugin would keep running and writing it back, and
@@ -698,8 +698,10 @@ they would have cost, the cost that a user notices first.
      taken: leaving it to what Cilium does, which the documentation then could not promise.
 101. **The numbers.** The new requirements are CP-200 to CP-209, a block of their own after CP-192. CP-180, CP-181, and
      CP-191 are revised in place rather than struck through: each keeps what it said and adds the case of Cilium, so
-     their tests are extended, not replaced. No other requirement changes. CP-162 keeps its words: with `Cilium` its
-     precondition is met by CP-205.
+     their tests are extended, not replaced. The requirements that name the ranges (CP-005, CP-006, CP-013, CP-035,
+     CP-110 to CP-114, CP-151, CP-152, CP-160, CP-163, and the DNS address of the Terms) change only the path of the
+     field, by decision 88, and keep their numbers and their tests. No other requirement changes. CP-162 keeps its
+     words: with `Cilium` its precondition is met by CP-205.
 102. **No experiment was run for this revision.** The facts it relies on were checked against the documentation and
      the chart of Cilium `1.20.6`, and against the experiment of ADR 0017. The ones that only a running cluster can
      show are under [Not verified](#not-verified-by-the-revision-of-issue-675), and the end-to-end tests of #676 show
@@ -1139,9 +1141,10 @@ requeue after ten seconds, which bounds CP-182.
 
 ### The revision of issue #675
 
-#### The API (CP-200 to CP-202)
+#### The API (CP-005, CP-006, CP-110 to CP-113, CP-200 to CP-202)
 
-`api/v1alpha1/controlplane_types.go` gets a type and a field:
+`api/v1alpha1/controlplane_types.go` gets a struct for the network settings, and the two ranges move into it with
+their markers; the rule that they do not overlap moves from `ControlPlaneSpec` to the struct:
 
 ```go
 // NetworkPlugin is the network plugin of a workload cluster.
@@ -1153,18 +1156,38 @@ const (
 	NetworkPluginNone   NetworkPlugin = "None"
 )
 
+// +kubebuilder:validation:XValidation:rule="<the rule of CP-111 on self.podCIDR and self.serviceCIDR>",message="spec.network.podCIDR overlaps spec.network.serviceCIDR",fieldPath=".podCIDR"
+type ControlPlaneNetworkSpec struct {
+	// +kubebuilder:validation:XValidation:rule="<the rule of CP-005>",message="spec.network.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix"
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.serviceCIDR cannot be changed"
+	ServiceCIDR string `json:"serviceCIDR"`
+	// +kubebuilder:validation:XValidation:rule="<the rule of CP-110>",message="spec.network.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix"
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.podCIDR cannot be changed"
+	PodCIDR string `json:"podCIDR"`
+	// Plugin says which network plugin the operator installs in the workload cluster: Cilium, or None, for a plugin
+	// that the user installs. It cannot be changed. Added by #676.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.plugin cannot be changed"
+	Plugin NetworkPlugin `json:"plugin"`
+}
+
 type ControlPlaneSpec struct {
 	// ...
-	// NetworkPlugin says which network plugin the operator installs in the workload cluster: Cilium, or None, for
-	// a plugin that the user installs. It cannot be changed.
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.networkPlugin cannot be changed"
-	NetworkPlugin NetworkPlugin `json:"networkPlugin"`
+	Network ControlPlaneNetworkSpec `json:"network"`
 }
 ```
 
-The field has no `omitempty` and no default, so the schema lists it as required (CP-200). The enumeration names the
-field in its error, and so does the rule (CP-201). Both are in the CRD, which is CP-202. The `Cluster` kind can
-reuse the type for `spec.network.plugin` in #677, so that the two enumerations cannot drift apart (CLUSTER-011).
+The rules are those of today with the paths in their messages changed, so CP-005, CP-006, and CP-110 to CP-113 keep
+their meaning. `spec.network` has no `omitempty`, so it is required, and so are its three fields; an object without
+it is rejected with `spec.network` in the error. The enumeration and the rule name `spec.network.plugin` (CP-200,
+CP-201), and all of them are in the CRD, which is CP-202. The `Cluster` kind can reuse the type `NetworkPlugin` for
+its `spec.network.plugin` in #677, so that the two enumerations cannot drift apart (CLUSTER-011), and the Cluster
+controller (`controllers/cluster/children.go`) writes `spec.network` of the `ControlPlane` from its own
+`spec.network`. The CEL rules of `Cluster` that repeat those of a `ControlPlane` (CLUSTER-003, CLUSTER-011) keep their
+own paths, which are already under `spec.network`.
+
+The code reads `spec.Network.ServiceCIDR` and `spec.Network.PodCIDR` where it reads `spec.ServiceCIDR` and
+`spec.PodCIDR` today: the certificates, the arguments of the components, the objects for joining, the add-on objects,
+and the check of CP-163.
 
 #### The objects of Cilium (CP-203, CP-207)
 
@@ -1567,38 +1590,57 @@ into both Pod templates; and that 1.20.6 is the latest release of 1.20 on that d
 
 ## Order of work for issue #676
 
-Issue #676 implements the revision of issue #675. Each step is one pull request, leaves all tests passing, writes its
-tests first and commits them before the implementation, and comes with a change file where users can notice it. The
-specification stays `approved` until the last step. No release is made before step 3 is merged (ADR 0017), because
-until then `spec.networkPlugin` exists without Cilium behind it, or the tests and the documentation still use
-flannel.
+Issue #676 implements the revision of issue #675, after a pull request that moves the two ranges. Each step is one
+pull request, leaves all tests passing, writes or changes its tests first and commits them before the
+implementation, and comes with a change file where users can notice it. No release is made before step 4 is merged
+(ADR 0017), because until then `spec.network.plugin` exists without Cilium behind it, or the tests and the
+documentation still use flannel.
 
-1. **The rendering.** The make target `cilium-manifests` and the pinned `helm` in the `Makefile`,
-   `hack/cilium/values.yaml` with the values of decision 95, the rendered `controllers/controlplane/cilium/manifests.yaml`, the empty
-   `controllers/controlplane/retired-addons.yaml`, and the unit test of the rendering. Nothing reads them yet, so no
-   requirement is claimed and nothing changes for users: `skip-changelog`. This step can start from this plan alone.
-   It checks first that the rendering is still 16 objects and the permissions of the table; if a value of decision 95
-   does not render as the plan says, it stops and reports.
-2. **The field and the installation, in envtest.** `spec.networkPlugin`, its schema, and the generated CRD; the objects
-   of Cilium in `addonObjects` for `Cilium`; the deletion of retired add-on objects; `NetworkPluginNotReady` and the
-   message of CP-181; the extended test of CP-191. Claims CP-200 to CP-204, CP-207, CP-208, and the envtest parts of
-   CP-180, CP-181, CP-191, and CP-209. Every `ControlPlane` of the tests, the samples, and the documentation gets the
-   field: `TestControlPlane` sets `Cilium`, and `TestNodePool` and `TestConformance` set `None` and still install
-   flannel, so that they keep passing until step 3. API change: `make api-check` reports the new required field, and
-   `docs/api-breaking-changes.md` records it as [API changes](spec.md#the-revision-of-m5-specnetworkplugin) says. The
-   pull request lists the changes under `api/` and `config/crd/`. A change file that says that `spec.networkPlugin` is
-   required, what `Cilium` installs, what it costs a node, and that users of builds of `main` delete and create their
+**How the specification and the code are ordered.** This revision is merged first, as `approved`, while the code
+still has `spec.serviceCIDR` and `spec.podCIDR`: an `approved` specification may say what the code does not do yet,
+and its table of differences says which requirements wait. The tests that claim CP-005, CP-006, and CP-110 to CP-114
+keep their names and pass against the old paths until step 1 changes them with the code. Then step 1 makes the code
+say what the specification says, and #676 adds the plugin.
+
+1. **The move of the ranges (a pull request of its own, before #676).** `ControlPlaneNetworkSpec` with
+   `serviceCIDR` and `podCIDR` and their rules, as [The API](#the-api-cp-005-cp-006-cp-110-to-cp-113-cp-200-to-cp-202)
+   shows it, without `plugin`; every reader of the two fields in `controllers/controlplane`; the Cluster controller,
+   which writes them into the `ControlPlane` it creates (CLUSTER-021); the generated CRD and apply configurations;
+   the schema tests of CP-005, CP-006, and CP-110 to CP-113 with the new paths and messages, changed first; every
+   `ControlPlane` of `test/envtest`, `test/e2e`, `hack/`, and `config/samples`; the README, `docs/user`, and
+   `docs/user/api-reference.md` (`make api-reference`). It changes no behavior but the paths, so no other test
+   changes but for the objects it builds. API change: `make api-check` reports `.spec.serviceCIDR` and `.spec.podCIDR`
+   removed and `.spec.network` required, and `docs/api-breaking-changes.md` records them; the pull request lists the
+   changes under `api/` and `config/crd/`. A change file that tells users of builds of `main` to move the two fields
+   in their manifests, and to delete and create their `ControlPlane` objects again.
+2. **The rendering.** The make target `cilium-manifests` and the pinned `helm` in the `Makefile`,
+   `hack/cilium/values.yaml` with the values of decision 95, the rendered
+   `controllers/controlplane/cilium/manifests.yaml`, the empty `controllers/controlplane/retired-addons.yaml`, and the
+   unit test of the rendering. Nothing reads them yet, so no requirement is claimed and nothing changes for users:
+   `skip-changelog`. It does not depend on step 1, and can start from this plan alone. It checks first that the
+   rendering is still 16 objects and the permissions of the table; if a value of decision 95 does not render as the plan
+   says, it stops and reports.
+3. **The plugin and the installation, in envtest,** after steps 1 and 2. `spec.network.plugin`, its schema, and the
+   generated CRD; the objects of Cilium in `addonObjects` for `Cilium`; the deletion of retired add-on objects;
+   `NetworkPluginNotReady` and the message of CP-181; the extended test of CP-191. Claims CP-200 to CP-204, CP-207,
+   CP-208, and the envtest parts of CP-180, CP-181, CP-191, and CP-209. Every `ControlPlane` of the tests, the
+   samples, and the documentation gets the field: `TestControlPlane` sets `Cilium`, and `TestNodePool` and
+   `TestConformance` set `None` and still install flannel, so that they keep passing until step 4. API change: `make
+   api-check` reports the new required field, and `docs/api-breaking-changes.md` records it. The pull request lists
+   the changes under `api/` and `config/crd/`. A change file that says that `spec.network.plugin` is required, what
+   `Cilium` installs, what it costs a node, and that users of builds of `main` delete and create their
    `ControlPlane` objects again.
-3. **The end-to-end tests move to Cilium.** `TestNodePool` and `TestConformance` set `Cilium` and install nothing, and
+4. **The end-to-end tests move to Cilium.** `TestNodePool` and `TestConformance` set `Cilium` and install nothing, and
    flannel leaves `test/e2e` and `hack/e2e`. Claims CP-205, CP-206, and the end-to-end parts of CP-162, CP-180,
-   CP-191, and CP-209. The README, the samples, and the pages of `docs/user` that say "you install the network plugin"
-   say what holds now, with one paragraph on `None`. The time and the memory of the shard of `TestNodePool` are
-   measured on a hosted runner before and after; the nodes of `TestNodePool` have 2 GiB, and if the shard does not fit
-   its time limit or its memory, the pull request reports it with the measurement and proposes a change of the
-   workflow as text for the owner, without changing `.github/`. The scheduled full conformance run uses `Cilium` from
-   here on (decision 86). After this step every requirement is claimed, and the specification is `implemented`. A
-   change file only if the documentation for users changed in a way the change file of step 2 does not say.
+   CP-191, and CP-209. The README, the samples, and the pages of `docs/user` that say "you install the network
+   plugin" say what holds now, with one paragraph on `None`. The time and the memory of the shard of `TestNodePool`
+   are measured on a hosted runner before and after; the nodes of `TestNodePool` have 2 GiB, and if the shard does
+   not fit its time limit or its memory, the pull request reports it with the measurement and proposes a change of
+   the workflow as text for the owner, without changing `.github/`. The scheduled full conformance run uses `Cilium`
+   from here on (decision 86). After this step every requirement is claimed, and the specification is
+   `implemented`. A change file only if the documentation for users changed in a way the change file of step 3 does
+   not say.
 
-Steps 2 and 3 may be one pull request if the time of the shard fits, which keeps `main` from having a `TestNodePool`
-with `None` and flannel in between. #677 starts after step 2, which gives the `ControlPlane` kind its field, and its
-`Cluster` can reuse the type `NetworkPlugin` (see [The API](#the-api-cp-200-to-cp-202)).
+Steps 3 and 4 may be one pull request if the time of the shard fits, which keeps `main` from having a `TestNodePool`
+with `None` and flannel in between. #677 starts after step 3, which gives the `ControlPlane` kind its field, and its
+`Cluster` can reuse the type `NetworkPlugin`.
