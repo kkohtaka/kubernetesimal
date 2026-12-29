@@ -337,6 +337,28 @@ five minutes before, until ten years later.
   leader, and for no other reason, as ETCD-195 of the etcd specification has it. Once the replaced certificate has
   expired, the API server still reaches the etcd cluster, also after etcd has been restarted
   in the virtual machine of every member, which closes the connections that the API server opened before.
+- **CP-250**: Within one minute after the Secret `<name>-apiserver-etcd-client` holds a certificate for the first
+  time, the `ControlPlane` object has the condition `EtcdClientCertificateUpToDate`, for which the first sentences
+  of CP-064 hold. Within one minute after that certificate becomes overdue, as the etcd specification defines it, the
+  condition is `False` with the reason `CertificateOverdue`, whatever keeps the certificate from being replaced:
+  also while the `Etcd` object does not exist or its status does not name its authority, while the API server of the
+  management cluster rejects the update of the Secret, and when the certificate became overdue while the operator
+  did not run, counted from when it runs again. Its message names the Secret, gives the end of the validity of the
+  certificate as a time in UTC in the format of RFC 3339, and says that the operator keeps trying and that the cause
+  is in its log; it holds nothing that differs between two checks of the same certificate. When the condition
+  becomes `False`, the operator records an event of the type `Warning` with the reason `CertificateOverdue` for the
+  `ControlPlane` object, whose note says the same, and no further event while it stays `False`. Within one minute
+  after the Secret holds a certificate that is not overdue, the condition is `True` with the reason `UpToDate`. An
+  overdue certificate changes neither the condition `Available` nor a replica, and the operator keeps trying to
+  replace it as CP-024 says. The condition is not kept up to date while the `ControlPlane` object is being deleted.
+- **CP-251**: `status.etcdClientCertificateExpirationTime` is the end of the validity of the certificate in the Secret
+  `<name>-apiserver-etcd-client`, as a time in the format of RFC 3339. It is absent while the Secret holds no
+  certificate that can be read, follows within one minute when the certificate is replaced, and does not change
+  because time passes, also after the certificate has expired.
+
+CP-250 and CP-251 are the report of ETCD-216 to ETCD-221 of the etcd specification for the one certificate of the
+etcd layer that the `ControlPlane` object owns. The reasons for its shape are there, with what a `Cluster` object
+shows of it, which is nothing.
 
 ### The API server
 
@@ -998,6 +1020,18 @@ The revision of issue #675 groups the network settings of the `ControlPlane` kin
 The etcd specification does not change. The operator reads the status of an `Etcd` object as that specification
 defines it (ETCD-013, ETCD-033, ETCD-041) and issues one more certificate from its authority (CP-015).
 
+### The revision of issue #723: a condition and a field for the etcd client certificate
+
+| Field | Type | Written by | Notes |
+|---|---|---|---|
+| `status.etcdClientCertificateExpirationTime` | time, optional | The operator | The end of the validity of the etcd client certificate of the API server (CP-251). |
+
+The condition type `EtcdClientCertificateUpToDate` is added to `status.conditions`, with the reasons `UpToDate` and
+`CertificateOverdue` (CP-250). The schema of the conditions does not change. Neither addition is incompatible in the
+sense of `make api-check`, and no permission changes: the operator already reads the Secret, patches the status of
+`ControlPlane` objects, and records events (CP-103). The names are the owner's to change, see the open questions of
+the [etcd specification](../etcd/spec.md#open-questions).
+
 ### The revision of issue #727: none
 
 The revision of issue #727 changes no kind, field, default, validation, condition, or reason. What CP-193 adds to the
@@ -1292,6 +1326,10 @@ CP-024 was revised again on 2026-12-29 for issue #627, together with ETCD-195 of
 owner decided that a request to the API server may fail while a member of the etcd cluster cannot write to its disk
 or while the etcd cluster has no leader, and for no other reason. That replaces the limits of the revision for issue
 #637, a period of the client's wait plus two seconds and a changed raft term.
+CP-250 and CP-251 were added on 2026-12-29 for issue #723, together with ETCD-216 to ETCD-223 of the etcd
+specification, so that a replacement of the etcd client certificate of the API server that keeps failing is seen on
+the `ControlPlane` object before the certificate expires. Until they are implemented, the code has neither the
+condition `EtcdClientCertificateUpToDate` nor the field, and such a failure is only in the log of the operator.
 The row of CP-162 was removed, and the specification became `implemented`, on 2026-12-28, when the end-to-end test of
 node pools came to claim it with real nodes (issue #529).
 CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012) found that the
