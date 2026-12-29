@@ -555,12 +555,26 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
     way. The wait still grows after each failure in a row, from milliseconds, so a setup that keeps failing is not
     tried again in a tight loop.
 
+86. **`spec.version` is required and has no default (ETCD-199, ETCD-200).** Decided by the owner on 2026-12-29,
+    from finding 1 of the review of the API in issue #717, for issue #756. The default `3.5.1` is a version that
+    Kubernetes v1.37.0 does not support (ADR 0016), and `ControlPlane` `spec.version` and `Cluster`
+    `spec.etcd.version` already have none. From the release that closes M5 (issue #662) on, upgrades are guaranteed,
+    and a default cannot be removed before `v1beta1`, so it goes before that release. The default of `spec.replicas`
+    stays. ETCD-001 is struck rather than reworded, so that its identifier keeps one meaning. ETCD-199 is the next
+    free number, and ETCD-200 sits with the other requirements on upgrades. The revision and its implementation are
+    one pull request, because the change is one marker and the specification stays `implemented`.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
 ## Design
 
-### Validation and defaults (ETCD-001 to ETCD-006)
+### Validation and defaults (ETCD-001 to ETCD-006, ETCD-199)
+
+Issue #756 removed the default of `spec.version` again and made the field required (ETCD-199, decision 86): the
+marker `+kubebuilder:validation:Required` replaces `+kubebuilder:default`. The API server stored the default in every
+object that it accepted before, so an object that exists keeps its version (ETCD-200), and the controller still falls
+back to `3.5.1` for an object without one, which only a test builds. The text below is the design of issue #499.
 
 Move both from the webhook into the schema of the `Etcd` kind:
 
@@ -1694,7 +1708,8 @@ writing the status of the objects the operator creates.
 
 | Requirements | Test | Notes |
 |---|---|---|
-| ETCD-001 to ETCD-006 | envtest | The API server applies the schema. ETCD-006 holds because no webhook is involved. |
+| ETCD-001 to ETCD-006, ETCD-199 | envtest | The API server applies the schema. ETCD-006 holds because no webhook is involved. |
+| ETCD-200 | envtest | The test serves the schema of the earlier releases, creates a cluster without `spec.version`, stops the operator, puts the schema of the tree back, and starts it: the version, the EtcdNodeSets, and the virtual machines stay, and an update of the object is accepted. |
 | ETCD-010 to ETCD-014 | envtest | The certificates are parsed and verified against the authority. |
 | ETCD-015 | end-to-end | Needs a real etcd. |
 | ETCD-016 | end-to-end | Verifies each member's certificate with the authority, under both names. One and three members. |
@@ -1977,6 +1992,12 @@ implemented before the controller of the `Cluster` kind (#651), in two pull requ
 
 Step 2 can be merged into step 3 when it turns out small; it is apart because it stands alone and makes step 3 safe
 to review. Both wait for the revision of issue #667 only where they change the same lines of `provisionEtcdMember`.
+
+Issue #756 revised this specification so that `spec.version` is required (decision 86), in one pull request: the
+revision, then the tests of ETCD-199 and ETCD-200 and the changed tests of ETCD-006 and CLUSTER-011, committed first,
+then the marker, `make manifests generate api-reference`, the samples, `docs/user`, the entry in
+`docs/api-breaking-changes.md`, and a change file of the kind `Changed`. The pull request lists the API change. The
+specification stays `implemented`.
 
 After these, ADR 0009 asks for a scheduled job that runs the etcd end-to-end tests against a second distribution,
 which keeps the requirements on an image honest. It changes `.github/`, a guardrail, so it is proposed in an issue
