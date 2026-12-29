@@ -171,9 +171,10 @@ overrule them.
     own. This draft edits none of them: the etcd specification had an open revision while this was written (#768),
     and the others are revised by the open work of M5.
 36. **A restore makes lost and empty data disks ready, and begins again when it loses its data** (BKP-093,
-    BKP-064). Asked for by the coordinator of the work on 2026-12-29, after reading the specification, and not
-    decided by the owner. By ETCD-177, a member that has started and whose PersistentVolumeClaim is gone gets no
-    claim and no virtual machine again, and one whose data disk is empty is not started. So a cluster that lost all
+    BKP-064). Asked for by the coordinator of the work on 2026-12-29, after reading the specification, and
+    confirmed by the owner on the same day, both points. By ETCD-177, a member that has started and whose
+    PersistentVolumeClaim is gone gets no claim and no virtual machine again, and one whose data disk is empty is
+    not started. So a cluster that lost all
     its data disks is a set of `EtcdNode` objects without virtual machines, or with virtual machines that run no
     etcd, and without BKP-093 no restore would get past `MemberNotReachable`: the first case that the purpose
     names would not be covered. Creating a claim and a file system is safe because the rule that matters stays:
@@ -497,7 +498,7 @@ Each step is a pull request of its own and leaves the tests passing.
 6. #749, first part: the label of BKP-080, which can be released before the rest and makes the backups that are
    taken from then on carry it.
 7. #749, second part: the `EtcdRestore` kind, the checks, the preparation, and the replacement of the data, for an
-   `Etcd` object without a control plane (BKP-050 to BKP-067, BKP-070 to BKP-072).
+   `Etcd` object without a control plane (BKP-050 to BKP-067, BKP-070 to BKP-072, BKP-093).
 8. #749, third part: the control plane, the nodes, and the `Cluster` object (BKP-068, BKP-069, BKP-073 to BKP-086).
 9. #750: `TestClusterRestore`, with the network plugin of the sample. The specification is set to `implemented`
    with the last step that claims a requirement.
