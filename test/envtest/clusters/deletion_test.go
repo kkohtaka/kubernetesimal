@@ -125,28 +125,27 @@ var _ = Describe("Deleting a Cluster object", func() {
 		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(beingDeleted(children...))
 
 		By("changing the Cluster object while it is being deleted")
-		generations := map[child]int64{}
-		for _, c := range children {
-			state, err := deletionStateOf(ctx, namespace, c)()
-			Expect(err).NotTo(HaveOccurred())
-			generations[c] = state.Generation
-		}
+		// The controllers of the children write the children too (the ControlPlane controller sets its
+		// spec.controlPlaneEndpoint), so what is compared is what the Cluster controller writes: its entries of
+		// managedFields, and the fields that the change would set.
+		writes, err := clusterWrites(ctx, cluster)()
+		Expect(err).NotTo(HaveOccurred())
 		changeCluster(ctx, cluster, func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.NodePools = append(c.Spec.NodePools, pool("c", 0))
 			c.Spec.NodePools[0].Replicas = ptr.To[int32](2)
 			c.Spec.ControlPlane.Replicas = ptr.To[int32](3)
 		})
-		Consistently(func() (map[child]int64, error) {
-			now := map[child]int64{}
-			for _, c := range children {
-				state, err := deletionStateOf(ctx, namespace, c)()
-				if err != nil {
-					return nil, err
-				}
-				now[c] = state.Generation
-			}
-			return now, nil
-		}, noProgressFor, harness.Interval).Should(Equal(generations), "a child was written while deleting")
+		Consistently(func(g Gomega) {
+			g.Expect(clusterWrites(ctx, cluster)()).To(Equal(writes), "a child was written while deleting")
+			var cp kubernetesimalv1alpha1.ControlPlane
+			g.Expect(harness.K8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "held"}, &cp)).
+				To(Succeed())
+			g.Expect(cp.Spec.Replicas).NotTo(HaveValue(BeEquivalentTo(3)), "the ControlPlane object was written")
+			var np kubernetesimalv1alpha1.NodePool
+			g.Expect(harness.K8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "held-a"}, &np)).
+				To(Succeed())
+			g.Expect(np.Spec.Replicas).NotTo(HaveValue(BeEquivalentTo(2)), "the NodePool object was written")
+		}, noProgressFor, harness.Interval).Should(Succeed())
 		Expect(exists(ctx, namespace, child{"NodePool", "held-c"})()).To(BeFalse(), "a child was created while deleting")
 		Expect(clusterGone(ctx, cluster)()).To(BeFalse(), "the Cluster object went before its children")
 
@@ -162,7 +161,8 @@ var _ = Describe("Deleting a Cluster object", func() {
 	})
 
 	It("[CLUSTER-090] leaves nothing of the cluster: the children, the virtual machines, the Secrets, the Services, "+
-		"and the PersistentVolumeClaims of the data disks are gone before the Cluster object", func() {
+		"and the PersistentVolumeClaims of the data disks are gone, or wait only for the garbage collector, when the "+
+		"Cluster object is gone", func() {
 		m := harness.NewMemberModel(ctx, namespace)
 		cluster := newCluster(ctx, namespace, "whole", func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.Etcd.DataDisk = &kubernetesimalv1alpha1.DataDisk{Size: resource.MustParse("1Gi")}
@@ -177,7 +177,9 @@ var _ = Describe("Deleting a Cluster object", func() {
 
 		deleteCluster(ctx, cluster)
 		Eventually(clusterGone(ctx, cluster), deletionBound, harness.Interval).Should(BeTrue())
-		Expect(leftOf(ctx, cluster)()).To(BeEmpty())
+		// The objects of the members (their Secrets of user data and their Services) are owned by the EtcdNode
+		// objects and removed by the garbage collector, which envtest does not run.
+		Expect(leftOfButGarbage(ctx, cluster)()).To(BeEmpty())
 	})
 
 	DescribeTable("[CLUSTER-094] completes", func(prepare func(*kubernetesimalv1alpha1.Cluster)) {
@@ -308,7 +310,10 @@ var _ = Describe("Deleting a Cluster object", func() {
 		Eventually(clusterGone(ctx, other), deletionBound, harness.Interval).Should(BeTrue())
 		Expect(harness.Writes.DeleteAttempts(namespace, "NodePool")).To(BeNumerically(">=", 2))
 		Expect(clusterGone(ctx, cluster)()).To(BeFalse())
-		Expect(clusterStatus(ctx, cluster)()).To(beingDeleted(child{"NodePool", "retried-workers"}))
+		// The ControlPlane object takes its own time to go.
+		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).
+			Should(beingDeleted(child{"NodePool", "retried-workers"}))
+		Expect(clusterGone(ctx, cluster)()).To(BeFalse())
 
 		harness.Writes.Reset()
 		Eventually(clusterGone(ctx, cluster), deletionBound, harness.Interval).Should(BeTrue())

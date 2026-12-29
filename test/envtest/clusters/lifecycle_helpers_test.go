@@ -33,7 +33,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -199,9 +201,21 @@ func beingDeletedOrGone() gomegatypes.GomegaMatcher {
 }
 
 // leftOf returns a function that reads the names of the objects of a namespace that remain of a cluster: the
-// children, the Secrets and the Services whose names begin with the name of the cluster, the virtual machines, and
-// the PersistentVolumeClaims.
+// children, the Secrets, the Services, the virtual machines, and the PersistentVolumeClaims.
 func leftOf(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) func() ([]string, error) {
+	return remainingOf(ctx, cluster, false)
+}
+
+// leftOfButGarbage is leftOf without the objects that wait for the garbage collector: those with owner references
+// whose owners are all gone. envtest runs no garbage collector, so these remain in the tests, while a cluster of
+// Kubernetes removes them.
+func leftOfButGarbage(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) func() ([]string, error) {
+	return remainingOf(ctx, cluster, true)
+}
+
+func remainingOf(
+	ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, skipGarbage bool,
+) func() ([]string, error) {
 	return func() ([]string, error) {
 		var left []string
 		lists := []struct {
@@ -220,12 +234,22 @@ func leftOf(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) func()
 			if err := harness.K8sClient.List(ctx, l.list, client.InNamespace(cluster.Namespace)); err != nil {
 				return nil, err
 			}
-			items, err := metaItems(l.list)
+			items, err := meta.ExtractList(l.list)
 			if err != nil {
 				return nil, err
 			}
 			for _, item := range items {
-				left = append(left, l.kind+" "+item)
+				obj := item.(client.Object)
+				if skipGarbage {
+					garbage, err := awaitsGarbageCollection(ctx, obj)
+					if err != nil {
+						return nil, err
+					}
+					if garbage {
+						continue
+					}
+				}
+				left = append(left, l.kind+" "+obj.GetName())
 			}
 		}
 		sort.Strings(left)
@@ -233,40 +257,26 @@ func leftOf(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) func()
 	}
 }
 
-// metaItems returns the names of the items of a list.
-func metaItems(list client.ObjectList) ([]string, error) {
-	var names []string
-	switch l := list.(type) {
-	case *kubernetesimalv1alpha1.EtcdList:
-		for i := range l.Items {
-			names = append(names, l.Items[i].Name)
-		}
-	case *kubernetesimalv1alpha1.ControlPlaneList:
-		for i := range l.Items {
-			names = append(names, l.Items[i].Name)
-		}
-	case *kubernetesimalv1alpha1.NodePoolList:
-		for i := range l.Items {
-			names = append(names, l.Items[i].Name)
-		}
-	case *corev1.SecretList:
-		for i := range l.Items {
-			names = append(names, l.Items[i].Name)
-		}
-	case *corev1.ServiceList:
-		for i := range l.Items {
-			names = append(names, l.Items[i].Name)
-		}
-	case *corev1.PersistentVolumeClaimList:
-		for i := range l.Items {
-			names = append(names, l.Items[i].Name)
-		}
-	case *kubevirtv1.VirtualMachineInstanceList:
-		for i := range l.Items {
-			names = append(names, l.Items[i].Name)
+// awaitsGarbageCollection says whether an object has owner references and none of its owners exists anymore.
+func awaitsGarbageCollection(ctx context.Context, obj client.Object) (bool, error) {
+	owners := obj.GetOwnerReferences()
+	if len(owners) == 0 {
+		return false, nil
+	}
+	for _, ref := range owners {
+		owner := &unstructured.Unstructured{}
+		owner.SetAPIVersion(ref.APIVersion)
+		owner.SetKind(ref.Kind)
+		err := harness.K8sClient.Get(ctx, client.ObjectKey{Namespace: obj.GetNamespace(), Name: ref.Name}, owner)
+		switch {
+		case apierrors.IsNotFound(err):
+		case err != nil:
+			return false, err
+		case owner.GetUID() == ref.UID:
+			return false, nil
 		}
 	}
-	return names, nil
+	return true, nil
 }
 
 // userNodePool creates a NodePool object of a user that names the ControlPlane object of a cluster, with no node.
