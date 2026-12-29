@@ -89,8 +89,8 @@ type Reconciler struct {
 	// written while spec.network.serviceCIDR or spec.network.podCIDR contains one of them (CP-163).
 	ManagementAddresses managementaddress.Interface
 
-	// AddonSources replace the rendering of Cilium and the list of retired add-on objects that the package embeds. Nil,
-	// as main.go leaves it, means the embedded ones. Only tests set it.
+	// AddonSources replace the rendering of Cilium, the list of retired add-on objects, and the configuration of the
+	// add-ons that the package embeds or builds. Nil, as main.go leaves it, means the package's own. Only tests set it.
 	AddonSources *AddonSources
 
 	// Clock is the clock that the reconciler reads to tell how long the administrator's client certificate is still

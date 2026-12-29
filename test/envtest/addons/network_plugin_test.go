@@ -47,6 +47,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/metadata"
@@ -334,6 +335,22 @@ func newRetiredObject(kind, name, plugin string) retiredObject {
 	return retiredObject{obj: obj, plugin: plugin}
 }
 
+// newRetiredClusterRoleBinding returns a ClusterRoleBinding that an earlier release may have written as an object for
+// joining, such as those of CP-151.
+func newRetiredClusterRoleBinding(name string) retiredObject {
+	obj := &unstructured.Unstructured{}
+	obj.SetAPIVersion("rbac.authorization.k8s.io/v1")
+	obj.SetKind("ClusterRoleBinding")
+	obj.SetName(name)
+	obj.Object["roleRef"] = map[string]any{
+		"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "system:node-bootstrapper",
+	}
+	obj.Object["subjects"] = []any{map[string]any{
+		"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": "system:bootstrappers:kubeadm:default-node-token",
+	}}
+	return retiredObject{obj: obj}
+}
+
 // writeRetiredObject writes an object into the workload cluster with an apply of a field manager, as an earlier
 // release of the operator or someone else would have, and returns its UID.
 func writeRetiredObject(ctx context.Context, r retiredObject, manager string) types.UID {
@@ -607,15 +624,16 @@ var _ = Describe("The network plugin of a control plane", func() {
 		})
 
 		It("[CP-208] deletes the retired add-on objects with an entry of the operator's field manager within one "+
-			"minute after a release starts, and leaves the others: one without such an entry, a Secret, a "+
-			"PersistentVolumeClaim, and one of the other network plugin", func() {
+			"minute after a release starts, an object for joining among them, and leaves the others: one without "+
+			"such an entry, a Secret, a PersistentVolumeClaim, and one of the other network plugin", func() {
 			managed := newRetiredObject("ConfigMap", "retired-managed", "")
 			ofCilium := newRetiredObject("ConfigMap", "retired-of-cilium", "Cilium")
+			forJoining := newRetiredClusterRoleBinding("kubernetesimal:retired-for-joining")
 			unmanaged := newRetiredObject("ConfigMap", "retired-unmanaged", "")
 			secret := newRetiredObject("Secret", "retired-secret", "")
 			claim := newRetiredObject("PersistentVolumeClaim", "retired-claim", "Cilium")
 			ofNone := newRetiredObject("ConfigMap", "retired-of-none", "None")
-			all := []retiredObject{managed, ofCilium, unmanaged, secret, claim, ofNone}
+			all := []retiredObject{managed, ofCilium, forJoining, unmanaged, secret, claim, ofNone}
 			DeferCleanup(func() { deleteRetiredObjects(ctx, all...) })
 
 			By("writing the objects as an earlier release, or someone else, would have")
@@ -631,7 +649,7 @@ var _ = Describe("The network plugin of a control plane", func() {
 			By("starting a release that lists them as retired")
 			restartWithRetired(all...)
 			deadline := time.Now().Add(writtenWithin)
-			for _, r := range []retiredObject{managed, ofCilium} {
+			for _, r := range []retiredObject{managed, ofCilium, forJoining} {
 				Eventually(uidOf(ctx, r), time.Until(deadline), harness.Interval).Should(BeEmpty(),
 					"%s was deleted", r.obj.GetName())
 			}
@@ -643,6 +661,26 @@ var _ = Describe("The network plugin of a control plane", func() {
 				Expect(uidOf(ctx, r)()).To(Equal(uids[r.obj.GetName()]), "%s stays", r.obj.GetName())
 			}
 			Expect(ciliumObjectsAsRendered(ctx, readRendering())()).To(Succeed())
+		})
+
+		It("[CP-195] [CP-196] writes a rolling update of one node at a time for the DaemonSet cilium, and puts "+
+			"maxUnavailable and maxSurge back within one minute when someone else changes them", func() {
+			Eventually(ciliumObjectsAsRendered(ctx, readRendering()), time.Until(since.Add(writtenWithin)),
+				harness.Interval).Should(Succeed())
+			agents := func() client.Object {
+				return &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "cilium"}}
+			}
+			Expect(oneNodeAtATime(ctx, agents)()).To(Succeed())
+
+			By("changing maxUnavailable as someone else")
+			changeRollingUpdate(ctx, agents(), ptrTo(intstr.FromInt32(2)), nil)
+			Expect(oneNodeAtATime(ctx, agents)()).NotTo(Succeed())
+			Eventually(oneNodeAtATime(ctx, agents), writtenWithin, harness.Interval).Should(Succeed())
+
+			By("changing maxSurge as someone else")
+			changeRollingUpdate(ctx, agents(), nil, ptrTo(intstr.FromInt32(1)))
+			Expect(oneNodeAtATime(ctx, agents)()).NotTo(Succeed())
+			Eventually(oneNodeAtATime(ctx, agents), writtenWithin, harness.Interval).Should(Succeed())
 		})
 
 		It("[CP-180] [CP-181] has AddonsReady False with the reason NetworkPluginNotReady while a node has no "+

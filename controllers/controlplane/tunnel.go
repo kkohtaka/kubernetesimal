@@ -165,7 +165,10 @@ func agentDaemonSet(endpoint *kubernetesimalv1alpha1.APIEndpoint) *appsv1ac.Daem
 // tunnelObjects returns the objects of the tunnel in the workload cluster, each with the fields of the add-ons and no
 // other field, in the order in which they are written: the identity of the konnectivity servers (CP-172), and the
 // agents with what they need (CP-173).
-func tunnelObjects(endpoint *kubernetesimalv1alpha1.APIEndpoint) ([]runtime.ApplyConfiguration, error) {
+func tunnelObjects(
+	endpoint *kubernetesimalv1alpha1.APIEndpoint,
+	_ map[string]map[string]string,
+) ([]runtime.ApplyConfiguration, error) {
 	// The agents count the Leases of the servers with the endpoint, which they reach without kube-proxy on
 	// their node, and the ca.crt and the token of their ServiceAccount.
 	kubeconfig, err := serviceAccountKubeconfig(endpoint)
@@ -203,7 +206,7 @@ func (r *Reconciler) writeTunnelObjects(
 	if spec.ControlPlaneEndpoint == nil {
 		return errors.New("spec.controlPlaneEndpoint has not been written")
 	}
-	objects, err := tunnelObjects(spec.ControlPlaneEndpoint)
+	objects, err := tunnelObjects(spec.ControlPlaneEndpoint, nil)
 	if err != nil {
 		return err
 	}
