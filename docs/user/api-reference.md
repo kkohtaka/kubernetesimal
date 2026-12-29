@@ -3945,8 +3945,12 @@ member.<br/>
 versions listed here: the operator knows the checksum of their release archives and installs no other. An object
 that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
 sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
-Do not lower the version: etcd does not support that, and the operator does not prevent it. It is required and
-has no default. Earlier releases gave an object without it the version 3.5.1, which that object keeps.<br/>
+A change is judged against status.version, the version that the cluster is at: it may change the patch version,
+or go to the next minor version once every member runs at least 3.5.32 before 3.6, or 3.6.11 before 3.7. A change
+that lowers the minor version, skips one, or comes from below those patch versions is rejected, and so is a
+change of the minor version while status.version is not set yet. While an update to the next minor version is in
+progress, a change back to the minor version of status.version is accepted. It is required and has no default.
+Earlier releases gave an object without it the version 3.5.1, which that object keeps.<br/>
           <br/>
             <i>Enum</i>: 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7, 3.5.8, 3.5.9, 3.5.10, 3.5.11, 3.5.12, 3.5.13, 3.5.14, 3.5.15, 3.5.16, 3.5.17, 3.5.18, 3.5.19, 3.5.20, 3.5.21, 3.5.22, 3.5.23, 3.5.24, 3.5.25, 3.5.26, 3.5.27, 3.5.28, 3.5.29, 3.5.30, 3.5.31, 3.5.32, 3.5.33, 3.5.34, 3.5.35, 3.5.36, 3.5.37, 3.6.0, 3.6.1, 3.6.2, 3.6.3, 3.6.4, 3.6.5, 3.6.6, 3.6.7, 3.6.8, 3.6.9, 3.6.10, 3.6.11, 3.6.12, 3.6.13, 3.6.14, 3.6.15, 3.6.16, 3.6.17, 3.6.18, 3.7.0, 3.7.1, 3.7.2, 3.7.3, 3.7.4, 3.7.5<br/>
             <i>Pattern</i>: <code>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
@@ -4244,7 +4248,11 @@ cause in its message. MembersHealthy is True while the member list of etcd and t
 are the same and each member answers; otherwise it is False with the reason MemberListUnavailable,
 MemberUnexpected, MemberNotAnswering, or MemberMissing, and its message names the member. NameConflict exists
 once an object that the operator would create under its name was found and not owned by the operator: True with
-the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.<br/>
+the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
+VersionUpToDate is True with the reason UpToDate when every member runs spec.version and etcd reports the cluster
+version of its minor version. Otherwise it is False with the reason ClusterVersionHigher when etcd reports a
+higher minor version than spec.version, MembersOfAnotherVersion while a member runs another version, or
+ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -4343,6 +4351,19 @@ machines of the members, in the Secret ssh-keypair-NAME.<br/>
         <td>
           SSHPublicKeyRef names the key that holds the SSH public key of sshPrivateKeyRef, in the Secret
 ssh-keypair-NAME.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>version</b></td>
+        <td>string</td>
+        <td>
+          Version is the version that the cluster is at: the lowest version that a member runs, counting every member
+from its creation until its virtual machine is deleted. The operator writes it only while etcd reports the
+cluster version of the minor version of that lowest version, and keeps it as it is otherwise. It is absent until
+it is written for the first time. A change of spec.version is judged against it.<br/>
+          <br/>
+            <i>Pattern</i>: <code>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
+            <i>MaxLength</i>: 32<br/>
         </td>
         <td>false</td>
       </tr></tbody>

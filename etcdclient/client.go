@@ -144,6 +144,11 @@ type Interface interface {
 	// MoveLeader asks the member at a client URL, which has to be the leader of its cluster, to hand the leadership
 	// to the member of an ID.
 	MoveLeader(ctx context.Context, clientURL string, tlsConfig *tls.Config, transfereeID uint64) error
+
+	// ClusterVersion returns the cluster version that etcd behind an address reports, as etcdcluster in the answer to
+	// a request for /version, such as 3.6.0. It returns what etcd answers, also when that is not a version, such as
+	// not_decided.
+	ClusterVersion(ctx context.Context, address string, tlsConfig *tls.Config) (string, error)
 }
 
 // Client talks to etcd over the network.

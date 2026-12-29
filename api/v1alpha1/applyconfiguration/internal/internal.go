@@ -603,6 +603,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sshPublicKeyRef
       type:
         namedType: io.k8s.api.core.v1.SecretKeySelector
+    - name: version
+      type:
+        scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalControlPlaneReference
   map:
     fields:
