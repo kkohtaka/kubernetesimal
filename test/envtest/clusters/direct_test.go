@@ -235,9 +235,8 @@ var _ = Describe("A node pool of a Cluster object that is deleted directly", fun
 		cluster := newCluster(ctx, namespace, "recreated", withPools(pool("workers", 0), pool("other", 0)))
 		waitForChildren(ctx, cluster)
 		c := child{"NodePool", "recreated-workers"}
+		others := settledIdentities(ctx, cluster)
 		old := holdObject(ctx, namespace, c)
-		others, err := identities(ctx, cluster)()
-		Expect(err).NotTo(HaveOccurred())
 
 		Expect(harness.K8sClient.Delete(ctx, old)).To(Succeed())
 		Consistently(func() (types.UID, error) {

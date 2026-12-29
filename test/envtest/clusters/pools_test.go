@@ -29,6 +29,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -58,8 +59,11 @@ func gone(ctx context.Context, obj client.Object) func() (bool, error) {
 	return func() (bool, error) {
 		current := obj.DeepCopyObject().(client.Object)
 		err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(obj), current)
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
 		if err != nil {
-			return false, client.IgnoreNotFound(err)
+			return false, err
 		}
 		return current.GetUID() != obj.GetUID(), nil
 	}
@@ -160,7 +164,10 @@ var _ = Describe("The node pools of a Cluster object", func() {
 		Eventually(gone(ctx, old), within, harness.Interval).Should(BeTrue())
 		Expect(nodePoolsOf(ctx, cluster)()).To(Equal([]string{"renamed-builders", "renamed-other"}))
 		expectSpecsOfTheTable(ctx, cluster)
-		Expect(identities(ctx, cluster)()).To(HaveKeyWithValue("NodePool renamed-other", before["NodePool renamed-other"]))
+		other, err := child{"NodePool", "renamed-other"}.get(ctx, namespace)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(identity{UID: other.GetUID(), Generation: other.GetGeneration()}).
+			To(Equal(before["NodePool renamed-other"]))
 	})
 
 	It("[CLUSTER-034] creates the NodePool object of an added entry only after the old one of its name is gone, "+
@@ -291,7 +298,8 @@ var _ = Describe("A NodePool object that a Cluster object does not own", func() 
 			Should(haveNameConflict(metav1.ConditionTrue, naming(child{"NodePool", "held-taken"})))
 
 		changeCluster(ctx, cluster, withoutPool("taken"))
-		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(haveNoNameConflict())
+		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).
+			Should(haveNameConflict(metav1.ConditionFalse, BeEmpty()))
 
 		Consistently(stateOf(ctx, stranger), noProgressFor, harness.Interval).Should(Equal(state))
 		Expect(uidOf(ctx, namespace, child{"NodePool", "held-taken"})()).To(Equal(stranger.GetUID()))
