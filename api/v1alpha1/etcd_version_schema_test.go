@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -50,7 +51,9 @@ var _ = Describe("An Etcd object, while the operator is not running, with a vers
 			version), func() {
 			Expect(k8sClient.Create(ctx, newEtcdObject(with("version", version)))).To(Succeed())
 
-			object := newEtcdObject(validSpec())
+			// The update starts from another patch version of the same minor version, because ETCD-212 rejects a
+			// change of the minor version while the object has no status.version, as here.
+			object := newEtcdObject(with("version", otherPatchVersion(version)))
 			Expect(k8sClient.Create(ctx, object)).To(Succeed())
 			object.Object["spec"] = with("version", version)
 			Expect(k8sClient.Update(ctx, object)).To(Succeed())
@@ -64,6 +67,16 @@ var _ = Describe("An Etcd object, while the operator is not running, with a vers
 		})
 	}
 })
+
+// otherPatchVersion returns a supported version of the minor version of a version of the form MAJOR.MINOR.PATCH,
+// other than the version itself: patch 0, or patch 1 for patch 0.
+func otherPatchVersion(version string) string {
+	minor := version[:strings.LastIndex(version, ".")]
+	if version == minor+".0" {
+		return minor + ".1"
+	}
+	return minor + ".0"
+}
 
 // etcdCRDName is the name of the CustomResourceDefinition of the Etcd kind.
 const etcdCRDName = "etcds.kubernetesimal.kkohtaka.org"
@@ -138,8 +151,12 @@ var _ = Describe("An Etcd object that an earlier version accepted with a version
 		Expect(unstructured.SetNestedField(stored.Object, "3.4.21", "spec", "version")).To(Succeed())
 		expectRejected(k8sClient.Update(ctx, stored), "spec.version")
 
-		By("changing spec.version to a supported version")
+		// A change of the minor version is judged by the version of the cluster, which the operator writes once etcd
+		// reports it (ETCD-201 to ETCD-205, ETCD-212). The test writes it in its place.
+		By("changing spec.version to a supported version, once status.version says that the cluster is at 3.4.20")
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(object), stored)).To(Succeed())
+		Expect(unstructured.SetNestedField(stored.Object, "3.4.20", "status", "version")).To(Succeed())
+		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
 		Expect(unstructured.SetNestedField(stored.Object, "3.5.37", "spec", "version")).To(Succeed())
 		Expect(k8sClient.Update(ctx, stored)).To(Succeed())
 	})
