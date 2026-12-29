@@ -39,8 +39,12 @@ type EtcdSpecApplyConfiguration struct {
 	// versions listed here: the operator knows the checksum of their release archives and installs no other. An object
 	// that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
 	// sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
-	// Do not lower the version: etcd does not support that, and the operator does not prevent it. It is required and
-	// has no default. Earlier releases gave an object without it the version 3.5.1, which that object keeps.
+	// A change is judged against status.version, the version that the cluster is at: it may change the patch version,
+	// or go to the next minor version once every member runs at least 3.5.32 before 3.6, or 3.6.11 before 3.7. A change
+	// that lowers the minor version, skips one, or comes from below those patch versions is rejected, and so is a
+	// change of the minor version while status.version is not set yet. While an update to the next minor version is in
+	// progress, a change back to the minor version of status.version is accepted. It is required and has no default.
+	// Earlier releases gave an object without it the version 3.5.1, which that object keeps.
 	Version *string `json:"version,omitempty"`
 	// Replicas is the number of members of the etcd cluster. When it grows, the operator adds members one at a time,
 	// each after the one before is ready. When it shrinks, the operator removes members one at a time.

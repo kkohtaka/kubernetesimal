@@ -172,8 +172,12 @@ spec:
                   versions listed here: the operator knows the checksum of their release archives and installs no other. An object
                   that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
                   sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
-                  Do not lower the version: etcd does not support that, and the operator does not prevent it. It is required and
-                  has no default. Earlier releases gave an object without it the version 3.5.1, which that object keeps.
+                  A change is judged against status.version, the version that the cluster is at: it may change the patch version,
+                  or go to the next minor version once every member runs at least 3.5.32 before 3.6, or 3.6.11 before 3.7. A change
+                  that lowers the minor version, skips one, or comes from below those patch versions is rejected, and so is a
+                  change of the minor version while status.version is not set yet. While an update to the next minor version is in
+                  progress, a change back to the minor version of status.version is accepted. It is required and has no default.
+                  Earlier releases gave an object without it the version 3.5.1, which that object keeps.
                 enum:
                 - 3.5.0
                 - 3.5.1
@@ -357,6 +361,10 @@ spec:
                   MemberUnexpected, MemberNotAnswering, or MemberMissing, and its message names the member. NameConflict exists
                   once an object that the operator would create under its name was found and not owned by the operator: True with
                   the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
+                  VersionUpToDate is True with the reason UpToDate when every member runs spec.version and etcd reports the cluster
+                  version of its minor version. Otherwise it is False with the reason ClusterVersionHigher when etcd reports a
+                  higher minor version than spec.version, MembersOfAnotherVersion while a member runs another version, or
+                  ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -586,8 +594,55 @@ spec:
                 - key
                 type: object
                 x-kubernetes-map-type: atomic
+              version:
+                description: |-
+                  Version is the version that the cluster is at: the lowest version that a member runs, counting every member
+                  from its creation until its virtual machine is deleted. The operator writes it only while etcd reports the
+                  cluster version of the minor version of that lowest version, and keeps it as it is otherwise. It is absent until
+                  it is written for the first time. A change of spec.version is judged against it.
+                maxLength: 32
+                pattern: ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
+                type: string
             type: object
         type: object
+        x-kubernetes-validations:
+        - fieldPath: .spec.version
+          message: changes the minor version before the operator has reported the
+            version of the cluster in status.version
+          rule: '!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version)
+            || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^[0-9]+[.][0-9]+[.][0-9]+$'') || (has(self.status)
+            && has(self.status.version)) || !oldSelf.spec.version.matches(''^[0-9]+[.][0-9]+[.][0-9]+$'')
+            || (int(self.spec.version.split(''.'')[0]) == int(oldSelf.spec.version.split(''.'')[0])
+            && int(self.spec.version.split(''.'')[1]) == int(oldSelf.spec.version.split(''.'')[1]))'
+        - fieldPath: .spec.version
+          messageExpression: '''lowers the minor version: the cluster is at '' + self.status.version'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version)
+            || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^[0-9]+[.][0-9]+[.][0-9]+$'') || !has(self.status)
+            || !has(self.status.version) || (int(self.spec.version.split(''.'')[0])
+            == int(self.status.version.split(''.'')[0]) && int(self.spec.version.split(''.'')[1])
+            >= int(self.status.version.split(''.'')[1]))'
+        - fieldPath: .spec.version
+          messageExpression: '''skips a minor version: the cluster is at '' + self.status.version'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version)
+            || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^[0-9]+[.][0-9]+[.][0-9]+$'') || !has(self.status)
+            || !has(self.status.version) || int(self.spec.version.split(''.'')[0])
+            != int(self.status.version.split(''.'')[0]) || int(self.spec.version.split(''.'')[1])
+            <= int(self.status.version.split(''.'')[1]) + 1'
+        - fieldPath: .spec.version
+          messageExpression: '''needs a later patch version first: the cluster is
+            at '' + self.status.version + ''; an update to 3.6 needs 3.5.32 or later,
+            and an update to 3.7 needs 3.6.11 or later'''
+          rule: '!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version)
+            || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^[0-9]+[.][0-9]+[.][0-9]+$'') || !has(self.status)
+            || !has(self.status.version) || int(self.spec.version.split(''.'')[0])
+            != int(self.status.version.split(''.'')[0]) || int(self.spec.version.split(''.'')[1])
+            != int(self.status.version.split(''.'')[1]) + 1 || !(int(self.status.version.split(''.'')[1])
+            in {5: 32, 6: 11}) || int(self.status.version.split(''.'')[2]) >= {5:
+            32, 6: 11}[int(self.status.version.split(''.'')[1])]'
     served: true
     storage: true
     subresources:

@@ -81,6 +81,11 @@ type EtcdStatusApplyConfiguration struct {
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
 	// Initialization records what has happened to the etcd cluster at least once. Its fields are never cleared.
 	Initialization *EtcdInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
+	// Version is the version that the cluster is at: the lowest version that a member runs, counting every member
+	// from its creation until its virtual machine is deleted. The operator writes it only while etcd reports the
+	// cluster version of the minor version of that lowest version, and keeps it as it is otherwise. It is absent until
+	// it is written for the first time. A change of spec.version is judged against it.
+	Version *string `json:"version,omitempty"`
 	// Conditions are the conditions of the etcd cluster. Ready is True while etcd answers a health check through the
 	// Service, with the reason HealthCheckSucceeded, and False otherwise, with the reason HealthCheckFailed and the
 	// cause in its message. MembersHealthy is True while the member list of etcd and the members that the operator runs
@@ -88,6 +93,10 @@ type EtcdStatusApplyConfiguration struct {
 	// MemberUnexpected, MemberNotAnswering, or MemberMissing, and its message names the member. NameConflict exists
 	// once an object that the operator would create under its name was found and not owned by the operator: True with
 	// the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
+	// VersionUpToDate is True with the reason UpToDate when every member runs spec.version and etcd reports the cluster
+	// version of its minor version. Otherwise it is False with the reason ClusterVersionHigher when etcd reports a
+	// higher minor version than spec.version, MembersOfAnotherVersion while a member runs another version, or
+	// ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
@@ -214,6 +223,14 @@ func (b *EtcdStatusApplyConfiguration) WithReadyReplicas(value int32) *EtcdStatu
 // If called multiple times, the Initialization field is set to the value of the last call.
 func (b *EtcdStatusApplyConfiguration) WithInitialization(value *EtcdInitializationStatusApplyConfiguration) *EtcdStatusApplyConfiguration {
 	b.Initialization = value
+	return b
+}
+
+// WithVersion sets the Version field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Version field is set to the value of the last call.
+func (b *EtcdStatusApplyConfiguration) WithVersion(value string) *EtcdStatusApplyConfiguration {
+	b.Version = &value
 	return b
 }
 

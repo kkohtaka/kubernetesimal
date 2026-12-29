@@ -56,8 +56,12 @@ type EtcdSpec struct {
 	// versions listed here: the operator knows the checksum of their release archives and installs no other. An object
 	// that an earlier version of the operator accepted may keep a version that is not listed, but the operator then
 	// sets up no new member for it. A change replaces every member with a new one of the new version, one at a time.
-	// Do not lower the version: etcd does not support that, and the operator does not prevent it. It is required and
-	// has no default. Earlier releases gave an object without it the version 3.5.1, which that object keeps.
+	// A change is judged against status.version, the version that the cluster is at: it may change the patch version,
+	// or go to the next minor version once every member runs at least 3.5.32 before 3.6, or 3.6.11 before 3.7. A change
+	// that lowers the minor version, skips one, or comes from below those patch versions is rejected, and so is a
+	// change of the minor version while status.version is not set yet. While an update to the next minor version is in
+	// progress, a change back to the minor version of status.version is accepted. It is required and has no default.
+	// Earlier releases gave an object without it the version 3.5.1, which that object keeps.
 	//+kubebuilder:validation:Required
 	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
 	//+kubebuilder:validation:Enum="3.5.0";"3.5.1";"3.5.2";"3.5.3";"3.5.4";"3.5.5";"3.5.6";"3.5.7";"3.5.8";"3.5.9";"3.5.10";"3.5.11";"3.5.12";"3.5.13";"3.5.14";"3.5.15";"3.5.16";"3.5.17";"3.5.18";"3.5.19";"3.5.20";"3.5.21";"3.5.22";"3.5.23";"3.5.24";"3.5.25";"3.5.26";"3.5.27";"3.5.28";"3.5.29";"3.5.30";"3.5.31";"3.5.32";"3.5.33";"3.5.34";"3.5.35";"3.5.36";"3.5.37";"3.6.0";"3.6.1";"3.6.2";"3.6.3";"3.6.4";"3.6.5";"3.6.6";"3.6.7";"3.6.8";"3.6.9";"3.6.10";"3.6.11";"3.6.12";"3.6.13";"3.6.14";"3.6.15";"3.6.16";"3.6.17";"3.6.18";"3.7.0";"3.7.1";"3.7.2";"3.7.3";"3.7.4";"3.7.5"
@@ -149,6 +153,15 @@ type EtcdStatus struct {
 	//+optional
 	Initialization *EtcdInitializationStatus `json:"initialization,omitempty"`
 
+	// Version is the version that the cluster is at: the lowest version that a member runs, counting every member
+	// from its creation until its virtual machine is deleted. The operator writes it only while etcd reports the
+	// cluster version of the minor version of that lowest version, and keeps it as it is otherwise. It is absent until
+	// it is written for the first time. A change of spec.version is judged against it.
+	//+kubebuilder:validation:MaxLength=32
+	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
+	//+optional
+	Version string `json:"version,omitempty"`
+
 	// Conditions are the conditions of the etcd cluster. Ready is True while etcd answers a health check through the
 	// Service, with the reason HealthCheckSucceeded, and False otherwise, with the reason HealthCheckFailed and the
 	// cause in its message. MembersHealthy is True while the member list of etcd and the members that the operator runs
@@ -156,6 +169,10 @@ type EtcdStatus struct {
 	// MemberUnexpected, MemberNotAnswering, or MemberMissing, and its message names the member. NameConflict exists
 	// once an object that the operator would create under its name was found and not owned by the operator: True with
 	// the reason ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
+	// VersionUpToDate is True with the reason UpToDate when every member runs spec.version and etcd reports the cluster
+	// version of its minor version. Otherwise it is False with the reason ClusterVersionHigher when etcd reports a
+	// higher minor version than spec.version, MembersOfAnotherVersion while a member runs another version, or
+	// ClusterVersionNotReported while etcd does not report the cluster version of the minor version of spec.version.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -196,6 +213,10 @@ const (
 	// EtcdConditionTypeNameConflict is True while an object that the operator would create under a fixed name exists
 	// and is not owned by the operator. Its message names the object.
 	EtcdConditionTypeNameConflict = "NameConflict"
+
+	// EtcdConditionTypeVersionUpToDate is True when every member runs spec.version and etcd reports the cluster
+	// version of its minor version (ETCD-206).
+	EtcdConditionTypeVersionUpToDate = "VersionUpToDate"
 )
 
 // The reasons of the conditions of an etcd cluster (ETCD-113).
@@ -218,8 +239,26 @@ const (
 	EtcdReasonObjectNotOwned = "ObjectNotOwned"
 	// EtcdReasonNoConflict is the reason of NameConflict when it is False.
 	EtcdReasonNoConflict = "NoConflict"
+	// EtcdReasonUpToDate is the reason of VersionUpToDate when it is True.
+	EtcdReasonUpToDate = "UpToDate"
+	// EtcdReasonClusterVersionHigher is the reason of VersionUpToDate when etcd reports a cluster version of a higher
+	// minor version than spec.version.
+	EtcdReasonClusterVersionHigher = "ClusterVersionHigher"
+	// EtcdReasonMembersOfAnotherVersion is the reason of VersionUpToDate when a member runs another version than
+	// spec.version.
+	EtcdReasonMembersOfAnotherVersion = "MembersOfAnotherVersion"
+	// EtcdReasonClusterVersionNotReported is the reason of VersionUpToDate when etcd does not report the cluster
+	// version of the minor version of spec.version.
+	EtcdReasonClusterVersionNotReported = "ClusterVersionNotReported"
 )
 
+// The rules below judge a change of spec.version against status.version, so they are at the root of the schema
+// (ETCD-201 to ETCD-203, ETCD-212). Each one passes an update that leaves spec.version as it is, such as every write of
+// the status. While status.version is not set, only the first applies; once it is set, only the other three do.
+// +kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version) || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^[0-9]+[.][0-9]+[.][0-9]+$') || (has(self.status) && has(self.status.version)) || !oldSelf.spec.version.matches('^[0-9]+[.][0-9]+[.][0-9]+$') || (int(self.spec.version.split('.')[0]) == int(oldSelf.spec.version.split('.')[0]) && int(self.spec.version.split('.')[1]) == int(oldSelf.spec.version.split('.')[1]))",message="changes the minor version before the operator has reported the version of the cluster in status.version",fieldPath=".spec.version"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version) || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^[0-9]+[.][0-9]+[.][0-9]+$') || !has(self.status) || !has(self.status.version) || (int(self.spec.version.split('.')[0]) == int(self.status.version.split('.')[0]) && int(self.spec.version.split('.')[1]) >= int(self.status.version.split('.')[1]))",messageExpression="'lowers the minor version: the cluster is at ' + self.status.version",fieldPath=".spec.version"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version) || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^[0-9]+[.][0-9]+[.][0-9]+$') || !has(self.status) || !has(self.status.version) || int(self.spec.version.split('.')[0]) != int(self.status.version.split('.')[0]) || int(self.spec.version.split('.')[1]) <= int(self.status.version.split('.')[1]) + 1",messageExpression="'skips a minor version: the cluster is at ' + self.status.version",fieldPath=".spec.version"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || !has(self.spec.version) || !has(oldSelf.spec.version) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^[0-9]+[.][0-9]+[.][0-9]+$') || !has(self.status) || !has(self.status.version) || int(self.spec.version.split('.')[0]) != int(self.status.version.split('.')[0]) || int(self.spec.version.split('.')[1]) != int(self.status.version.split('.')[1]) + 1 || !(int(self.status.version.split('.')[1]) in {5: 32, 6: 11}) || int(self.status.version.split('.')[2]) >= {5: 32, 6: 11}[int(self.status.version.split('.')[1])]",messageExpression="'needs a later patch version first: the cluster is at ' + self.status.version + '; an update to 3.6 needs 3.5.32 or later, and an update to 3.7 needs 3.6.11 or later'",fieldPath=".spec.version"
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
 //+kubebuilder:ac:generate=true
@@ -330,6 +369,18 @@ func (status *EtcdStatus) WithMembersHealthy(generation int64, message string) *
 // that read the given generation of the object.
 func (status *EtcdStatus) WithMembersUnhealthy(generation int64, reason, message string) *EtcdStatus {
 	return status.withCondition(generation, EtcdConditionTypeMembersHealthy, false, reason, message)
+}
+
+// IsVersionUpToDate reports whether the condition VersionUpToDate is True.
+func (status *EtcdStatus) IsVersionUpToDate() bool {
+	return meta.IsStatusConditionTrue(status.Conditions, EtcdConditionTypeVersionUpToDate)
+}
+
+// WithVersionUpToDate returns the status with the condition VersionUpToDate set, by a writer that read the given
+// generation of the object: True when the reason is UpToDate, and False with any other reason (ETCD-206, ETCD-113).
+func (status *EtcdStatus) WithVersionUpToDate(generation int64, reason, message string) *EtcdStatus {
+	return status.withCondition(generation, EtcdConditionTypeVersionUpToDate, reason == EtcdReasonUpToDate, reason,
+		message)
 }
 
 // NameConflict returns the message of the condition NameConflict while it is True, and an empty string otherwise.

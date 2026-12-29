@@ -44,7 +44,8 @@ const (
 	// ReconcilerFieldManager owns the phase, the numbers of replicas, the references, and the condition
 	// NameConflict.
 	ReconcilerFieldManager = "kubernetesimal-etcd-reconciler"
-	// ProberFieldManager owns the conditions Ready and MembersHealthy, and status.initialization.
+	// ProberFieldManager owns the conditions Ready, MembersHealthy, and VersionUpToDate, status.version, and
+	// status.initialization.
 	ProberFieldManager = "kubernetesimal-etcd-prober"
 )
 
@@ -75,9 +76,14 @@ func reconcilerStatus(status *kubernetesimalv1alpha1.EtcdStatus) *ac.EtcdStatusA
 func proberStatus(status *kubernetesimalv1alpha1.EtcdStatus) *ac.EtcdStatusApplyConfiguration {
 	owned := ac.EtcdStatus().
 		WithConditions(conditions.ApplyConfigurations(status.Conditions,
-			kubernetesimalv1alpha1.EtcdConditionTypeReady, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy)...)
+			kubernetesimalv1alpha1.EtcdConditionTypeReady, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy,
+			kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate)...)
 	if status.HasBecomeReady() {
 		owned.WithInitialization(ac.EtcdInitializationStatus().WithBecameReady(true))
+	}
+	// status.version is never cleared once it is written (ETCD-205), so a status without it owns nothing of it.
+	if status.Version != "" {
+		owned.WithVersion(status.Version)
 	}
 	return owned
 }

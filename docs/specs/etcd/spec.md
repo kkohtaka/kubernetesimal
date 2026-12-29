@@ -1230,22 +1230,12 @@ and the cluster version of etcd is read from etcd with the client certificate.
 
 ## Differences from the current behavior
 
-Until the revision of 2026-12-29 for issue #734 is implemented (issue #735), the code differs from this
-specification in these points:
+Until the end-to-end test of the revision of 2026-12-29 for issue #734 is written (issue #736), the code differs from
+this specification in these points:
 
-- Every change of `spec.version` to a supported version is accepted, also one that lowers the minor version, one
-  that skips a minor version, one to the next minor version from below the minimum patch version, and one to
-  another minor version before any version of the cluster is reported. ETCD-201 to ETCD-203 and ETCD-212 reject
-  them, and ETCD-006 covers these rejections.
-- There is no `status.version` (ETCD-205) and no condition `VersionUpToDate` (ETCD-206, ETCD-113, ETCD-111), and the
-  operator does not read the cluster version of etcd. A change to a lower minor version that is not carried out is
-  seen only as the condition `MembersHealthy` with the reason `MemberUnexpected` and as the condition `Provisioned`
-  of the new `EtcdNode` object, neither of which names the version.
-- ETCD-207 to ETCD-209 are what the experiment of #719 saw the code do, in five updates, one change back, and three
-  changes to a lower minor version. No test claims them: the end-to-end tests change the version by a patch version
-  only.
+- ETCD-207 and ETCD-208 are what the experiment of #719 saw the code do, in five updates and one change back. No test
+  claims them: the end-to-end tests change the version by a patch version only.
 - ETCD-210 is what the experiment measured. No test claims it.
-- ETCD-211 is about the upgrade to the version that implements this revision.
 
 Every other requirement is met by the code and claimed by a test that passes.
 

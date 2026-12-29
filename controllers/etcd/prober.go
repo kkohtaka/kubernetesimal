@@ -123,12 +123,30 @@ func (r *Prober) doReconcile(
 		return status, nil
 	}
 
+	// The version is probed whatever the health of the cluster, so that the condition VersionUpToDate follows a
+	// change within the minute of ETCD-206 also while the cluster is not healthy.
+	err := r.probeHealth(ctx, obj, spec, status)
+	if versionErr := probeVersion(ctx, r.Client, r.EtcdClient, obj, spec, status); versionErr != nil && err == nil {
+		err = fmt.Errorf("unable to probe the version of an etcd: %w", versionErr)
+	}
+	return status, err
+}
+
+// probeHealth sets the conditions Ready and MembersHealthy of a status.
+func (r *Prober) probeHealth(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdSpec,
+	status *kubernetesimalv1alpha1.EtcdStatus,
+) error {
+	logger := log.FromContext(ctx)
+
 	if probed, message, err := probeEtcd(ctx, r.Client, r.EtcdClient, obj, spec, status); err != nil {
 		if message == "" {
 			message = err.Error()
 		}
 		status.WithReady(obj.GetGeneration(), false, message).DeepCopyInto(status)
-		return status, fmt.Errorf("unable to probe an etcd: %w", err)
+		return fmt.Errorf("unable to probe an etcd: %w", err)
 	} else {
 		if probed {
 			logger.V(4).Info("Probing an etcd was succeeded.")
@@ -143,7 +161,7 @@ func (r *Prober) doReconcile(
 	case err != nil:
 		status.WithMembersUnhealthy(obj.GetGeneration(), kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable,
 			err.Error()).DeepCopyInto(status)
-		return status, fmt.Errorf("unable to probe etcd members: %w", err)
+		return fmt.Errorf("unable to probe etcd members: %w", err)
 	case reason == kubernetesimalv1alpha1.EtcdReasonMembersHealthy:
 		logger.V(4).Info("Probing etcd members was succeeded.")
 		status.WithMembersHealthy(obj.GetGeneration(), message).DeepCopyInto(status)
@@ -151,8 +169,7 @@ func (r *Prober) doReconcile(
 		logger.V(4).Info("Probing etcd members was failed.", "reason", reason)
 		status.WithMembersUnhealthy(obj.GetGeneration(), reason, message).DeepCopyInto(status)
 	}
-
-	return status, nil
+	return nil
 }
 
 func (r *Prober) updateStatus(
@@ -197,6 +214,11 @@ func getProbeInterval(status *kubernetesimalv1alpha1.EtcdStatus) time.Duration {
 		return probeIntervalOnNotReady
 	}
 	if !status.AreMembersHealthy() {
+		return probeIntervalOnNotReady
+	}
+	// The removal of the last old member and the raise of the cluster version of etcd change no object that the
+	// prober watches, so a cluster whose version is not up to date is probed often (ETCD-205, ETCD-206).
+	if !status.IsVersionUpToDate() {
 		return probeIntervalOnNotReady
 	}
 	return probeInterval

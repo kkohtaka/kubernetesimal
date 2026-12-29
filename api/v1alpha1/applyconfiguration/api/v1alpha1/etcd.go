@@ -37,6 +37,9 @@ import (
 // EtcdApplyConfiguration represents a declarative configuration of the Etcd type for use
 // with apply.
 //
+// The rules below judge a change of spec.version against status.version, so they are at the root of the schema
+// (ETCD-201 to ETCD-203, ETCD-212). Each one passes an update that leaves spec.version as it is, such as every write of
+// the status. While status.version is not set, only the first applies; once it is set, only the other three do.
 // Etcd is an etcd cluster whose members run in virtual machines. The operator creates the members, the certificates
 // of the cluster, and a Service through which clients reach it. A ControlPlane object names one as the store of its
 // API server.
