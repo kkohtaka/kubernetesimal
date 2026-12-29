@@ -332,12 +332,9 @@ five minutes before, until ten years later.
   etcd specification defines it, the operator replaces `tls.crt` and `tls.key` of that Secret with a new certificate,
   as CP-015 says, and a new private key. It does so while the `Etcd` object exists and its status names the
   certificate and the private key of its authority, also while its condition `Ready` is not `True`. No replica of the
-  API server is restarted or replaced because of it, and the API server keeps answering reads and writes. The one
-  exception is the election of a new leader of the etcd cluster that the replacement did not cause, as ETCD-195 of
-  the etcd specification has it: requests to the API server may fail during it, as long as the raft term of the etcd
-  cluster has changed while the certificates were replaced, all the failed requests were sent within one period no
-  longer than two seconds plus the time that the client waits for an answer, a request that was sent after them
-  succeeds, and none of them fails with an error that names a certificate or TLS. Once the replaced certificate has
+  API server is restarted or replaced because of it, and the API server keeps answering reads and writes, except that
+  a request may fail while a member of the etcd cluster cannot write to its disk or while the etcd cluster has no
+  leader, and for no other reason, as ETCD-195 of the etcd specification has it. Once the replaced certificate has
   expired, the API server still reaches the etcd cluster, also after etcd has been restarted
   in the virtual machine of every member, which closes the connections that the API server opened before.
 
@@ -1294,6 +1291,10 @@ CP-024. That row was removed on 2026-12-26, when the operator came to replace th
 CP-024 was revised on 2026-12-28 for issue #637, together with ETCD-195 of the etcd specification, when the owner
 decided that the election of a new leader of the etcd cluster that the replacement of certificates did not cause may
 fail requests to the API server, within the limits that the requirement states.
+CP-024 was revised again on 2026-12-29 for issue #627, together with ETCD-195 of the etcd specification, when the
+owner decided that a request to the API server may fail while a member of the etcd cluster cannot write to its disk
+or while the etcd cluster has no leader, and for no other reason. That replaces the limits of the revision for issue
+#637, a period of the client's wait plus two seconds and a changed raft term.
 The row of CP-162 was removed, and the specification became `implemented`, on 2026-12-28, when the end-to-end test of
 node pools came to claim it with real nodes (issue #529).
 CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012) found that the
