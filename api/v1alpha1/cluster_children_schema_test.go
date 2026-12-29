@@ -35,7 +35,6 @@ import (
 	. "github.com/onsi/gomega"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
@@ -45,8 +44,8 @@ import (
 //
 // For each Cluster specification of a table, valid or invalid one rule at a time, a test sends the Cluster object and
 // the children that the table of CLUSTER-021 gives for it, and expects that the API server accepts both or rejects
-// both. The same holds for updates. Until the controller exists, the children are built here, from the table of
-// CLUSTER-021 as the specification gives it, without spec.network.plugin, which #677 adds.
+// both. The same holds for updates. The children are built by the functions with which the controller of Cluster
+// objects builds them, so that the claim holds for what the controller creates.
 //
 // Every case runs in a namespace of its own, so that names of a fixed length do not collide.
 
@@ -65,61 +64,18 @@ func newClusterNamespace() string {
 	return name
 }
 
-// copyField copies the field of the given name from one map to another, when it is there.
-func copyField(to, from map[string]any, field, as string) {
-	if value, ok := from[field]; ok {
-		to[as] = runtime.DeepCopyJSONValue(value)
-	}
-}
+// buildClusterChildren returns the Etcd, ControlPlane, and NodePool objects that the controller of Cluster objects
+// creates for a Cluster object of the given name, namespace, and spec. The package v1alpha1 cannot import the
+// controller, which imports it, so cluster_children_builder_test.go, in the package v1alpha1_test, sets it to the
+// functions of the controller through SetClusterChildrenBuilder.
+var buildClusterChildren func(namespace, name string, spec map[string]any) []*unstructured.Unstructured
 
-// subMap returns the map under the given field, or an empty map when there is none.
-func subMap(from map[string]any, field string) map[string]any {
-	if value, ok := from[field].(map[string]any); ok {
-		return value
-	}
-	return map[string]any{}
-}
-
-// clusterChildren returns the Etcd, ControlPlane, and NodePool objects that the table of CLUSTER-021 gives for a
-// Cluster object of the given name, namespace, and spec. A field that the Cluster object does not have is left out
-// of the child.
+// clusterChildren returns the children that the controller creates for a Cluster object of the given name, namespace,
+// and spec.
 func clusterChildren(namespace, name string, spec map[string]any) []*unstructured.Unstructured {
-	object := func(kind, name string, spec map[string]any) *unstructured.Unstructured {
-		return &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": GroupVersion.String(),
-			"kind":       kind,
-			"metadata":   map[string]any{"namespace": namespace, "name": name},
-			"spec":       spec,
-		}}
-	}
-
-	etcd := subMap(spec, "etcd")
-	etcdSpec := map[string]any{}
-	for _, field := range []string{"version", "replicas", "bootImage", "dataDisk", "loginPasswordSecretKeySelector"} {
-		copyField(etcdSpec, etcd, field, field)
-	}
-
-	network := subMap(spec, "network")
-	controlPlaneSpec := map[string]any{"etcdRef": map[string]any{"name": name}}
-	copyField(controlPlaneSpec, spec, "version", "version")
-	copyField(controlPlaneSpec, subMap(spec, "controlPlane"), "replicas", "replicas")
-	copyField(controlPlaneSpec, network, "serviceCIDR", "serviceCIDR")
-	copyField(controlPlaneSpec, network, "podCIDR", "podCIDR")
-
-	children := []*unstructured.Unstructured{
-		object("Etcd", name, etcdSpec),
-		object("ControlPlane", name, controlPlaneSpec),
-	}
-	pools, _ := spec["nodePools"].([]any)
-	for _, entry := range pools {
-		pool, _ := entry.(map[string]any)
-		poolName, _ := pool["name"].(string)
-		nodePoolSpec := map[string]any{"controlPlaneRef": map[string]any{"name": name}}
-		copyField(nodePoolSpec, pool, "replicas", "replicas")
-		copyField(nodePoolSpec, pool, "bootImage", "bootImage")
-		children = append(children, object("NodePool", name+"-"+poolName, nodePoolSpec))
-	}
-	return children
+	ExpectWithOffset(1, buildClusterChildren).NotTo(BeNil(),
+		"the functions of the controller that build the children of a Cluster object are not set")
+	return buildClusterChildren(namespace, name, spec)
 }
 
 // createChildren creates each child, also when an earlier one is rejected, and returns the errors of the ones that
@@ -264,8 +220,6 @@ func clusterCreateCases() []clusterCreateCase {
 			false},
 		{"a data disk with an empty storage class", "c",
 			clusterSpecWithChanges([]any{"etcd", "dataDisk", "storageClassName"}, ""), false},
-		{"a login password without a key", "c",
-			clusterSpecWithout([]any{"etcd", "loginPasswordSecretKeySelector", "key"}), false},
 		{"a pool of -1 nodes", "c", clusterSpecWithChanges([]any{"nodePools", 0, "replicas"}, int64(-1)), false},
 		{"a pool without a boot image", "c", clusterSpecWithout([]any{"nodePools", 0, "bootImage"}), false},
 		{"a pool with a boot image by tag", "c", clusterSpecWithChanges([]any{"nodePools", 0, "bootImage"}, byTag),
@@ -338,10 +292,13 @@ func clusterOnlyCases() []clusterCreateCase {
 		{"a pool with a name that begins with a hyphen, which makes a valid name of a NodePool object (CLUSTER-009)",
 			"c", clusterSpecWithChanges([]any{"nodePools", 0, "name"}, "-workers"), false},
 		{"33 pools (CLUSTER-008)", "c", clusterSpecWithChanges([]any{"nodePools"}, nodePools(names...)), false},
+		{"a login password without a key, which the controller can only pass on as an empty key, and an Etcd object " +
+			"accepts an empty key", "c",
+			clusterSpecWithout([]any{"etcd", "loginPasswordSecretKeySelector", "key"}), false},
 	}
 }
 
-var _ = Describe("A Cluster object and the children that the table of CLUSTER-021 gives for it", func() {
+var _ = Describe("A Cluster object and the children that the controller creates for it", func() {
 	for _, c := range clusterCreateCases() {
 		verb := "rejected"
 		if c.accepted {
