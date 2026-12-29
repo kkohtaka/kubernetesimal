@@ -853,6 +853,13 @@ func TestControlPlane(t *testing.T) {
 		verifyReplicaLoss(t, c)
 	})
 
+	t.Run("[UPG-021] [UPG-022] [UPG-023] replacing the Pods of the API server by a change of their Deployment, with "+
+		"two replicas and with one, keeps spec.replicas of them ready, fails no request of a client that opens a new "+
+		"connection ten times a second, and ends an open watch without an error, from where a new one starts",
+		func(t *testing.T) {
+			verifyRoll(t, c)
+		})
+
 	t.Run("[CP-022] an object created through the API server is in the etcd cluster under /registry/, and is still "+
 		"served after every replica of every component was replaced", func(t *testing.T) {
 		verifyStateInEtcd(t, c)
