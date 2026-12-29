@@ -147,9 +147,9 @@ func TestCiliumManifestsRunTheAgentsAndTheCiliumOperatorAsCP203Says(t *testing.T
 	assert.Equal(t, appsv1.RollingUpdateDaemonSetStrategyType, daemonSet.Spec.UpdateStrategy.Type)
 	require.NotNil(t, daemonSet.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable)
 	assert.Equal(t, "1", daemonSet.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable.String())
-	if surge := daemonSet.Spec.UpdateStrategy.RollingUpdate.MaxSurge; surge != nil {
-		assert.Equal(t, "0", surge.String())
-	}
+	require.NotNil(t, daemonSet.Spec.UpdateStrategy.RollingUpdate.MaxSurge,
+		"the operator writes maxSurge, so that a change of it is put back")
+	assert.Equal(t, "0", daemonSet.Spec.UpdateStrategy.RollingUpdate.MaxSurge.String())
 
 	var deployment appsv1.Deployment
 	findObject(t, objs, "Deployment", "cilium-operator", &deployment)

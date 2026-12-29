@@ -93,6 +93,14 @@ func (s *AddonSources) ciliumManifests() []byte {
 	return s.CiliumManifests
 }
 
+// configData returns the keys that the sources add to the data of the ConfigMaps of the add-ons, or nil.
+func (s *AddonSources) configData() map[string]map[string]string {
+	if s == nil {
+		return nil
+	}
+	return s.ConfigData
+}
+
 // retiredAddons returns the list of retired add-on objects of the sources, or the embedded one.
 func (s *AddonSources) retiredAddons() []byte {
 	if s == nil || s.RetiredAddons == nil {

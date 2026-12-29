@@ -821,6 +821,13 @@ Each of these is a choice that the owner may overrule.
      is the known limitation that it had. The cost of the choice: one node that is not ready stops the replacement on
      all the others, which is a known limitation now. Not taken: two nodes at a time for Cilium only, which is
      faster, survives one broken node, and contradicts UPG-032.
+
+     Corrected on 2026-12-29 for issue #690: with that line alone, the rendering has no `maxSurge`, so the operator
+     does not write it, and a `maxSurge` that someone else sets on the DaemonSet `cilium` stays, which CP-195 does not
+     allow ("the operator writes what this takes as fields of the add-ons"). The line is therefore
+     `updateStrategy: {rollingUpdate: {maxUnavailable: 1, maxSurge: 0}}`. Issue #676 rendered `maxUnavailable: 1`, and
+     the rendering of issue #690 differs from that one only in `maxSurge: 0` of the DaemonSet `cilium`, which the
+     owner confirms in the review of its pull request.
 109. **The time is 15 minutes for up to ten nodes** (CP-194), the numbers of UPG-033, counted from the write of the
      operator. UPG-033 counts from the beginning of an upgrade, so for exactly ten nodes it is the stricter of the
      two, by the time that the new operator takes to start; the tests have two nodes. The draft of this revision said

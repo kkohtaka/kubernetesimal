@@ -93,7 +93,10 @@ func leaseRole(name string, subject *rbacv1ac.SubjectApplyConfiguration, verbs .
 // agentDaemonSet returns the DaemonSet of the agents (CP-173): on every node, on the network and with the name
 // servers of the node, connected to the endpoint host on konnectivityPort, which it verifies with the cluster
 // authority, with a token of its ServiceAccount for the konnectivity servers, and ready while it is connected.
-func agentDaemonSet(endpoint *kubernetesimalv1alpha1.APIEndpoint) *appsv1ac.DaemonSetApplyConfiguration {
+func agentDaemonSet(
+	endpoint *kubernetesimalv1alpha1.APIEndpoint,
+	templateAnnotations map[string]string,
+) *appsv1ac.DaemonSetApplyConfiguration {
 	labels := agentLabels
 	container := corev1ac.Container().
 		WithName(agentName).
@@ -141,8 +144,10 @@ func agentDaemonSet(endpoint *kubernetesimalv1alpha1.APIEndpoint) *appsv1ac.Daem
 		WithLabels(labels).
 		WithSpec(appsv1ac.DaemonSetSpec().
 			WithSelector(metav1ac.LabelSelector().WithMatchLabels(labels)).
+			WithUpdateStrategy(oneNodeAtATime()).
 			WithTemplate(corev1ac.PodTemplateSpec().
 				WithLabels(labels).
+				WithAnnotations(templateAnnotations).
 				WithSpec(corev1ac.PodSpec().
 					WithServiceAccountName(agentName).
 					WithPriorityClassName("system-node-critical").
@@ -167,7 +172,7 @@ func agentDaemonSet(endpoint *kubernetesimalv1alpha1.APIEndpoint) *appsv1ac.Daem
 // agents with what they need (CP-173).
 func tunnelObjects(
 	endpoint *kubernetesimalv1alpha1.APIEndpoint,
-	_ map[string]map[string]string,
+	configData map[string]map[string]string,
 ) ([]runtime.ApplyConfiguration, error) {
 	// The agents count the Leases of the servers with the endpoint, which they reach without kube-proxy on
 	// their node, and the ca.crt and the token of their ServiceAccount.
@@ -185,10 +190,9 @@ func tunnelObjects(
 		leaseRole(konnectivityServerRole, server, "get", "list", "watch", "create", "update", "delete")...)
 	objects = append(objects, corev1ac.ServiceAccount(agentName, addonNamespace))
 	objects = append(objects, leaseRole(konnectivityAgentRole, agent, "get", "list", "watch")...)
-	objects = append(objects,
-		corev1ac.ConfigMap(agentName, addonNamespace).WithData(map[string]string{agentKubeconfigKey: string(kubeconfig)}),
-		agentDaemonSet(endpoint),
-	)
+	configMap, templateAnnotations := addonConfigMap(agentName,
+		map[string]string{agentKubeconfigKey: string(kubeconfig)}, configData)
+	objects = append(objects, configMap, agentDaemonSet(endpoint, templateAnnotations))
 	return objects, nil
 }
 
@@ -206,7 +210,7 @@ func (r *Reconciler) writeTunnelObjects(
 	if spec.ControlPlaneEndpoint == nil {
 		return errors.New("spec.controlPlaneEndpoint has not been written")
 	}
-	objects, err := tunnelObjects(spec.ControlPlaneEndpoint, nil)
+	objects, err := tunnelObjects(spec.ControlPlaneEndpoint, r.AddonSources.configData())
 	if err != nil {
 		return err
 	}
