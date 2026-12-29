@@ -199,14 +199,21 @@ var _ = Describe("A Cluster object that does not change", Serial, func() {
 	})
 
 	It("leads to no write and no round when the status of a child changes", func() {
+		// The count of rounds is shared by every Cluster object of the suite, and a Cluster object of another test
+		// that waits for a name conflict to go is looked at again every 30 seconds. The test runs alone, so it
+		// deletes the Cluster objects of the other tests, and waits until no round is made.
+		var others kubernetesimalv1alpha1.ClusterList
+		Expect(harness.K8sClient.List(ctx, &others)).To(Succeed())
+		for i := range others.Items {
+			Expect(client.IgnoreNotFound(harness.K8sClient.Delete(ctx, &others.Items[i]))).To(Succeed())
+		}
 		cluster := newCluster(ctx, namespace, "quiet")
 		waitForChildren(ctx, cluster)
 		waitForEndpoint(ctx, cluster)
 		settledIdentities(ctx, cluster)
 		writes, err := clusterWrites(ctx, cluster)()
 		Expect(err).NotTo(HaveOccurred())
-		rounds, err := clusterRounds()
-		Expect(err).NotTo(HaveOccurred())
+		rounds := quietRounds()
 
 		// Conditions of a type that no controller writes, so that each write changes the status.
 		for i := range 5 {

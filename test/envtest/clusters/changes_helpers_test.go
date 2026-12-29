@@ -28,6 +28,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -153,6 +154,24 @@ func clusterRounds() (float64, error) {
 		}
 	}
 	return total, nil
+}
+
+// quietRounds waits until the controller of Cluster objects has made no round for a while, and returns the count
+// of rounds then.
+func quietRounds() float64 {
+	last := -1.0
+	quietSince := time.Now()
+	EventuallyWithOffset(1, func() (time.Duration, error) {
+		current, err := clusterRounds()
+		if err != nil {
+			return 0, err
+		}
+		if current != last {
+			last, quietSince = current, time.Now()
+		}
+		return time.Since(quietSince), nil
+	}, 2*within, harness.Interval).Should(BeNumerically(">=", 5*time.Second))
+	return last
 }
 
 // nodePoolsOf returns a function that reads the names of the NodePool objects of a namespace that a Cluster object
