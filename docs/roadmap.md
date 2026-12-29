@@ -255,8 +255,9 @@ All hold:
   the shard fails when a test fails, or when the tests that ran are not exactly that list. One known flake of the
   smoke subset, a 503 of the sample aggregated API server
   ([#699](https://github.com/kkohtaka/kubernetesimal/issues/699)), came from a node of one vCPU with no idle CPU
-  time while four tests ran at a time; two at a time is the fix
-  ([#803](https://github.com/kkohtaka/kubernetesimal/issues/803)). The other, a webhook call refused just after its
+  time while four tests ran at a time. Two at a time leaves the nodes idle time in the local runs of
+  [#803](https://github.com/kkohtaka/kubernetesimal/issues/803) and is expected to make the flake rare; the runs of
+  CI will show how rare. The other, a webhook call refused just after its
   Service was created ([#666](https://github.com/kkohtaka/kubernetesimal/issues/666)), is closed by CP-176. In the count
   on #666 on 2026-12-28, the two failed 2 of the 13 runs of the shard that had completed since the change of kube-proxy
   for #666.
