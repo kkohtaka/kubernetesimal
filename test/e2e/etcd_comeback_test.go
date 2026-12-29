@@ -74,6 +74,11 @@ func readPeerMemberList(p clientPod, name, clientSecret string) ([]peerMember, e
 		return nil, fmt.Errorf("the cluster Service answered with something other than a member list: %w\n%s",
 			err, response)
 	}
+	// curl succeeds on an error of the gateway of etcd too, such as that of a member that is stopping, whose body
+	// has no members. The member that answers is in every member list it gives, so an empty one is no answer.
+	if len(list.Members) == 0 {
+		return nil, fmt.Errorf("the cluster Service answered with an empty member list: %s", response)
+	}
 	members := make([]peerMember, 0, len(list.Members))
 	for _, m := range list.Members {
 		members = append(members, peerMember{ID: m.ID, Name: m.Name, PeerURLs: m.PeerURLs})
@@ -171,6 +176,8 @@ type comeback struct {
 	problems []string
 	// lists is how many member lists the cluster answered with while the member came back.
 	lists int
+	// unanswered is the first of the reads of the member list that got no member list while the member came back.
+	unanswered error
 	// value is what the member answered alone for the key written before, or the error of the read.
 	value    string
 	valueErr error
@@ -200,7 +207,11 @@ func comeBack(t *testing.T, name string, replicas int, member machine, clientSec
 
 	wait.Poll{What: fmt.Sprintf("the member %s of the Etcd object %s to come back", member.Name, name),
 		Within: memberReadyTimeout, Every: 2 * time.Second, Since: start}.Until(t, func() (bool, string) {
-		if list, err := readPeerMemberList(p, name, clientSecret); err == nil {
+		if list, err := readPeerMemberList(p, name, clientSecret); err != nil {
+			if result.unanswered == nil {
+				result.unanswered = err
+			}
+		} else {
 			result.lists++
 			if len(list) != len(before) || !slices.Equal(idsOf(list), idsOf(before)) {
 				result.problems = append(result.problems, fmt.Sprintf("the member list had the identifiers %v, "+
@@ -251,6 +262,9 @@ func verifyCameBack(t *testing.T, c comeback) {
 		t.Error(problem)
 	}
 	t.Logf("the cluster answered %d member lists while the member %s came back", c.lists, c.member)
+	if c.unanswered != nil {
+		t.Logf("the first read of the member list that got none: %v", c.unanswered)
+	}
 	if c.valueErr != nil {
 		t.Errorf("the member %s that came back does not have the key written before: %v", c.member, c.valueErr)
 	} else if c.value != comebackValue {
