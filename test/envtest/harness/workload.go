@@ -52,7 +52,8 @@ import (
 const adminKubeconfigSuffix = "-kubeconfig"
 
 // WorkloadServiceCIDR is the network of Services of the second API server, which the API server of a real workload
-// cluster is given as spec.serviceCIDR, so that the operator can write the Service of cluster DNS at its address.
+// cluster is given as spec.network.serviceCIDR, so that the operator can write the Service of cluster DNS at its
+// address.
 const WorkloadServiceCIDR = "10.112.16.0/20"
 
 // WorkerNodeCaller is WorkloadCall.Caller of the calls of the controller of WorkerNode objects.

@@ -352,12 +352,12 @@ func addonObjects(p *addonParameters) ([]runtime.ApplyConfiguration, error) {
 	return append(kubeProxy, coreDNS...), nil
 }
 
-// managementAddressInRanges returns a message that names the first management address that spec.serviceCIDR or
-// spec.podCIDR contains, and the field, or "" when they contain none (CP-163).
+// managementAddressInRanges returns a message that names the first management address that spec.network.serviceCIDR or
+// spec.network.podCIDR contains, and the field, or "" when they contain none (CP-163).
 func managementAddressInRanges(addresses []netip.Addr, spec *kubernetesimalv1alpha1.ControlPlaneSpec) string {
 	for _, field := range []struct{ name, value string }{
-		{"spec.serviceCIDR", spec.ServiceCIDR},
-		{"spec.podCIDR", spec.PodCIDR},
+		{"spec.network.serviceCIDR", spec.Network.ServiceCIDR},
+		{"spec.network.podCIDR", spec.Network.PodCIDR},
 	} {
 		prefix, err := netip.ParsePrefix(field.value)
 		if err != nil {
@@ -390,8 +390,8 @@ func (r *Reconciler) writeAddonObjects(
 	objects, err := addonObjects(&addonParameters{
 		version:     spec.Version,
 		endpoint:    *spec.ControlPlaneEndpoint,
-		serviceCIDR: spec.ServiceCIDR,
-		podCIDR:     spec.PodCIDR,
+		serviceCIDR: spec.Network.ServiceCIDR,
+		podCIDR:     spec.Network.PodCIDR,
 	})
 	if err != nil {
 		return err

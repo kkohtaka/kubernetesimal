@@ -36,8 +36,8 @@ const (
 const (
 	// ControlPlaneReasonWorkloadUnreachable is the reason while the condition Available is False.
 	ControlPlaneReasonWorkloadUnreachable = "WorkloadUnreachable"
-	// ControlPlaneReasonAddressRangeOverlap is the reason while spec.serviceCIDR or spec.podCIDR contains an address
-	// of the management cluster that the operator sees (CP-163).
+	// ControlPlaneReasonAddressRangeOverlap is the reason while spec.network.serviceCIDR or spec.network.podCIDR
+	// contains an address of the management cluster that the operator sees (CP-163).
 	ControlPlaneReasonAddressRangeOverlap = "AddressRangeOverlap"
 	// ControlPlaneReasonNoNodes is the reason while the workload cluster has no node.
 	ControlPlaneReasonNoNodes = "NoNodes"

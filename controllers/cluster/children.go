@@ -68,11 +68,13 @@ func ControlPlane(cluster *kubernetesimalv1alpha1.Cluster) *kubernetesimalv1alph
 	return &kubernetesimalv1alpha1.ControlPlane{
 		ObjectMeta: childMeta(cluster, cluster.Name),
 		Spec: kubernetesimalv1alpha1.ControlPlaneSpec{
-			Version:     cluster.Spec.Version,
-			Replicas:    cluster.Spec.ControlPlane.DeepCopy().Replicas,
-			EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: cluster.Name},
-			ServiceCIDR: cluster.Spec.Network.ServiceCIDR,
-			PodCIDR:     cluster.Spec.Network.PodCIDR,
+			Version:  cluster.Spec.Version,
+			Replicas: cluster.Spec.ControlPlane.DeepCopy().Replicas,
+			EtcdRef:  kubernetesimalv1alpha1.LocalEtcdReference{Name: cluster.Name},
+			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
+				ServiceCIDR: cluster.Spec.Network.ServiceCIDR,
+				PodCIDR:     cluster.Spec.Network.PodCIDR,
+			},
 		},
 	}
 }

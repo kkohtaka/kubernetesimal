@@ -65,6 +65,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.ControlPlaneApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneInitializationStatus"):
 		return &apiv1alpha1.ControlPlaneInitializationStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneNetworkSpec"):
+		return &apiv1alpha1.ControlPlaneNetworkSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneSpec"):
 		return &apiv1alpha1.ControlPlaneSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ControlPlaneStatus"):

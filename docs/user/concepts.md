@@ -208,7 +208,7 @@ writes them again within about a minute.
 **You install the network plugin.** The operator does not install one. Until a network plugin runs in the workload
 cluster, nodes join but do not become ready, CoreDNS is not ready, and Pods other than those on the network of the
 node do not run. The operator is tested with [flannel](https://github.com/flannel-io/flannel) `v0.29.0`, with the
-backend `vxlan` and its network set to the Pod range of the control plane (`spec.podCIDR`). flannel's backend
+backend `vxlan` and its network set to the Pod range of the control plane (`spec.network.podCIDR`). flannel's backend
 `host-gw` does not work on the network of the virtual machines. Install the plugin with the administrator's
 kubeconfig, as you would on any cluster. The [README](../../README.md#try-a-control-plane) shows how.
 

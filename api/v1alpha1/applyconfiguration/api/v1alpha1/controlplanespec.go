@@ -41,13 +41,8 @@ type ControlPlaneSpecApplyConfiguration struct {
 	// The operator starts the API server once that etcd cluster is ready, and only one control plane uses an etcd
 	// cluster at a time. It cannot be changed.
 	EtcdRef *LocalEtcdReferenceApplyConfiguration `json:"etcdRef,omitempty"`
-	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-	// cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
-	ServiceCIDR *string `json:"serviceCIDR,omitempty"`
-	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-	// their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
-	// be changed.
-	PodCIDR *string `json:"podCIDR,omitempty"`
+	// Network is the network of the workload cluster: the address ranges of its Services and its Pods.
+	Network *ControlPlaneNetworkSpecApplyConfiguration `json:"network,omitempty"`
 	// ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
 	// NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes
 	// it once it has created the Service. Do not set it: the operator writes its own value back within one minute.
@@ -84,19 +79,11 @@ func (b *ControlPlaneSpecApplyConfiguration) WithEtcdRef(value *LocalEtcdReferen
 	return b
 }
 
-// WithServiceCIDR sets the ServiceCIDR field in the declarative configuration to the given value
+// WithNetwork sets the Network field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the ServiceCIDR field is set to the value of the last call.
-func (b *ControlPlaneSpecApplyConfiguration) WithServiceCIDR(value string) *ControlPlaneSpecApplyConfiguration {
-	b.ServiceCIDR = &value
-	return b
-}
-
-// WithPodCIDR sets the PodCIDR field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the PodCIDR field is set to the value of the last call.
-func (b *ControlPlaneSpecApplyConfiguration) WithPodCIDR(value string) *ControlPlaneSpecApplyConfiguration {
-	b.PodCIDR = &value
+// If called multiple times, the Network field is set to the value of the last call.
+func (b *ControlPlaneSpecApplyConfiguration) WithNetwork(value *ControlPlaneNetworkSpecApplyConfiguration) *ControlPlaneSpecApplyConfiguration {
+	b.Network = value
 	return b
 }
 

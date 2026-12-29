@@ -153,7 +153,7 @@ var _ = Describe("The API server of a control plane", func() {
 				To(Equal(cptest.ProjectedKey{Secret: "first-apiserver-tls", Key: corev1.TLSPrivateKeyKey}))
 		})
 
-		It("[CP-035] gives the API server spec.serviceCIDR as the range of the addresses of Services", func() {
+		It("[CP-035] gives the API server spec.network.serviceCIDR as the range of the addresses of Services", func() {
 			Expect(flags).To(HaveKeyWithValue("service-cluster-ip-range", serviceCIDR))
 		})
 

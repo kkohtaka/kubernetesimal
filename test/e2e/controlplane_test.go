@@ -65,12 +65,12 @@ const (
 	controlPlaneVersion = "v1.37.0"
 	// controlPlaneReplicas is spec.replicas of the ControlPlane object (decision D9 of the plan).
 	controlPlaneReplicas = 2
-	// controlPlaneServiceCIDR is spec.serviceCIDR of the ControlPlane object. It does not overlap with the Services
-	// (10.96.0.0/12), the Pods (192.168.0.0/16), or the nodes of the kind cluster of the tests.
+	// controlPlaneServiceCIDR is spec.network.serviceCIDR of the ControlPlane object. It does not overlap with the
+	// Services (10.96.0.0/12), the Pods (192.168.0.0/16), or the nodes of the kind cluster of the tests.
 	controlPlaneServiceCIDR = "10.128.0.0/16"
-	// controlPlanePodCIDR is spec.podCIDR of the ControlPlane object, the range of flannel's default configuration. It
-	// overlaps neither controlPlaneServiceCIDR nor the Services, the Pods, or the nodes of the kind cluster of the
-	// tests.
+	// controlPlanePodCIDR is spec.network.podCIDR of the ControlPlane object, the range of flannel's default
+	// configuration. It overlaps neither controlPlaneServiceCIDR nor the Services, the Pods, or the nodes of the kind
+	// cluster of the tests.
 	controlPlanePodCIDR = "10.244.0.0/16"
 	// controlPlaneServiceAddress is the first address of controlPlaneServiceCIDR after the network address.
 	controlPlaneServiceAddress = "10.128.0.1"
@@ -171,8 +171,8 @@ func createControlPlane(t *testing.T) {
 	t.Helper()
 	object := fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "ControlPlane",
 		"metadata": {"name": %q, "namespace": %q},
-		"spec": {"version": %q, "replicas": %d, "etcdRef": {"name": %q}, "serviceCIDR": %q,
-		"podCIDR": %q}}`,
+		"spec": {"version": %q, "replicas": %d, "etcdRef": {"name": %q},
+		"network": {"serviceCIDR": %q, "podCIDR": %q}}}`,
 		controlPlaneName, etcdNamespace, controlPlaneVersion, controlPlaneReplicas, controlPlaneEtcd,
 		controlPlaneServiceCIDR, controlPlanePodCIDR)
 	apply := kubectl("apply", "-f", "-")
@@ -744,8 +744,8 @@ func TestControlPlane(t *testing.T) {
 		verifyFrontProxy(t, c)
 	})
 
-	t.Run("[CP-035] the Service kubernetes has the first address of spec.serviceCIDR, which the certificate names, "+
-		"and Services get addresses from spec.serviceCIDR", func(t *testing.T) {
+	t.Run("[CP-035] the Service kubernetes has the first address of spec.network.serviceCIDR, which the certificate "+
+		"names, and Services get addresses from spec.network.serviceCIDR", func(t *testing.T) {
 		verifyServiceAddresses(t, c)
 	})
 
@@ -837,8 +837,8 @@ func TestControlPlane(t *testing.T) {
 		verifyNoKeyOutside(t, c)
 	})
 
-	t.Run("[CP-114] a node created without a range gets a /24 of spec.podCIDR within one minute, and no two nodes "+
-		"that exist at the same time get overlapping ranges", func(t *testing.T) {
+	t.Run("[CP-114] a node created without a range gets a /24 of spec.network.podCIDR within one minute, and no two "+
+		"nodes that exist at the same time get overlapping ranges", func(t *testing.T) {
 		verifyNodeRanges(t, c)
 	})
 

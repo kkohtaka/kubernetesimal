@@ -335,18 +335,18 @@ ready.
 
 **What to do.** Install a network plugin in the workload cluster with the administrator's kubeconfig. The operator is
 tested with [flannel](https://github.com/flannel-io/flannel) `v0.29.0` with the backend `vxlan`; flannel's backend
-`host-gw` does not work on the network of the virtual machines. flannel's network has to be the `spec.podCIDR` of the
-control plane. The manifest of flannel uses `10.244.0.0/16`, which is the range of the sample, so with the sample you
-can apply it as it is:
+`host-gw` does not work on the network of the virtual machines. flannel's network has to be the
+`spec.network.podCIDR` of the control plane. The manifest of flannel uses `10.244.0.0/16`, which is the range of the
+sample, so with the sample you can apply it as it is:
 
 ```sh
 wk apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml
 ```
 
-With another `spec.podCIDR`, replace the range in the manifest first:
+With another `spec.network.podCIDR`, replace the range in the manifest first:
 
 ```sh
-POD_CIDR="$(kubectl -n "$NS" get controlplane "$CP" -o jsonpath='{.spec.podCIDR}')"
+POD_CIDR="$(kubectl -n "$NS" get controlplane "$CP" -o jsonpath='{.spec.network.podCIDR}')"
 curl -fsSL https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml \
   | sed "s#10.244.0.0/16#${POD_CIDR}#" > kube-flannel.yml
 wk apply -f kube-flannel.yml
@@ -416,14 +416,14 @@ use what it holds, such as keys that it did not create.
 
 ### Address ranges overlap
 
-The Service range (`spec.serviceCIDR`) and the Pod range (`spec.podCIDR`) of a control plane
-([API reference](api-reference.md#controlplanespec)) must overlap neither each other nor the Services, the Pods, and
+The Service range (`spec.network.serviceCIDR`) and the Pod range (`spec.network.podCIDR`) of a control plane
+([API reference](api-reference.md#controlplanespecnetwork)) must overlap neither each other nor the Services, the Pods, and
 the nodes of the management cluster.
 
 **What you see.**
 
 - **The two ranges of the control plane overlap each other.** The API server rejects the `ControlPlane` object when
-  you create it, with the message `spec.podCIDR overlaps spec.serviceCIDR`.
+  you create it, with the message `spec.network.podCIDR overlaps spec.network.serviceCIDR`.
 - **A range contains an address that the operator uses.** The operator checks the address of its own Pod, the
   address of the Service `kubernetes` in the namespace `default` of the management cluster, and the name servers of
   its Pod. When a range contains one of them, `AddonsReady` and `TunnelReady` of the `ControlPlane` object are
@@ -431,7 +431,7 @@ the nodes of the management cluster.
   the address and the field, for example:
 
   ```text
-  the management address 10.96.0.10 is in spec.serviceCIDR 10.96.0.0/16, so no add-on is installed
+  the management address 10.96.0.10 is in spec.network.serviceCIDR 10.96.0.0/16, so no add-on is installed
   ```
 
 - **A range overlaps the management cluster elsewhere.** The operator does not see this. The workload cluster then
@@ -451,10 +451,10 @@ The first command lists the Service ranges. The second lists the Pod ranges of t
 uses them; Calico, for example, uses its IP pools instead (`kubectl get ippools`). The third shows the addresses of
 the nodes.
 
-`spec.serviceCIDR` and `spec.podCIDR` cannot be changed. Delete the `NodePool` objects and the `ControlPlane` object,
-and create them again with ranges that overlap none of those. The objects of the workload cluster stay in etcd when
-the control plane is deleted, and they hold addresses of the old ranges, so create a new `Etcd` object for the new
-control plane too.
+`spec.network.serviceCIDR` and `spec.network.podCIDR` cannot be changed. Delete the `NodePool` objects and the
+`ControlPlane` object, and create them again with ranges that overlap none of those. The objects of the workload
+cluster stay in etcd when the control plane is deleted, and they hold addresses of the old ranges, so create a new
+`Etcd` object for the new control plane too.
 
 ## Known limitations
 
@@ -561,11 +561,11 @@ wk get events --all-namespaces --field-selector reason=CIDRNotAvailable
 
 A network plugin that uses the ranges of the nodes, such as flannel, then does not work on that node.
 
-**Why.** Each node gets a range with the prefix length 24 from [`spec.podCIDR`](api-reference.md#controlplanespec)
-of the control plane. A `spec.podCIDR` with the prefix length `n` has room for 2^(24−n) nodes at a time: 4 for a /22,
-256 for a /16.
+**Why.** Each node gets a range with the prefix length 24 from
+[`spec.network.podCIDR`](api-reference.md#controlplanespecnetwork) of the control plane. A `spec.network.podCIDR` with
+the prefix length `n` has room for 2^(24−n) nodes at a time: 4 for a /22, 256 for a /16.
 
-**What to do.** Keep the number of nodes, of all node pools together, within that room. `spec.podCIDR` cannot be
+**What to do.** Keep the number of nodes, of all node pools together, within that room. `spec.network.podCIDR` cannot be
 changed: for more nodes, create the control plane again with a larger range, as
 [Address ranges overlap](#address-ranges-overlap) says.
 

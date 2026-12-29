@@ -36,7 +36,9 @@ import (
 )
 
 func TestManagementAddressInRanges(t *testing.T) {
-	spec := &kubernetesimalv1alpha1.ControlPlaneSpec{ServiceCIDR: "10.96.0.0/16", PodCIDR: "10.244.0.0/16"}
+	spec := &kubernetesimalv1alpha1.ControlPlaneSpec{Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
+		ServiceCIDR: "10.96.0.0/16", PodCIDR: "10.244.0.0/16",
+	}}
 	for _, tc := range []struct {
 		name      string
 		addresses []string
@@ -45,11 +47,11 @@ func TestManagementAddressInRanges(t *testing.T) {
 		{name: "none", addresses: nil},
 		{name: "outside", addresses: []string{"192.0.2.1", "fd00::1"}},
 		{name: "in the Service range", addresses: []string{"192.0.2.1", "10.96.0.10"},
-			want: []string{"10.96.0.10", "spec.serviceCIDR"}},
+			want: []string{"10.96.0.10", "spec.network.serviceCIDR"}},
 		{name: "in the Pod range, as an IPv4-mapped address", addresses: []string{"::ffff:10.244.1.2"},
-			want: []string{"10.244.1.2", "spec.podCIDR"}},
+			want: []string{"10.244.1.2", "spec.network.podCIDR"}},
 		{name: "in both, the Service range first", addresses: []string{"10.244.1.2", "10.96.0.1"},
-			want: []string{"10.96.0.1", "spec.serviceCIDR"}},
+			want: []string{"10.96.0.1", "spec.network.serviceCIDR"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var addresses []netip.Addr

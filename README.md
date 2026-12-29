@@ -89,7 +89,7 @@ memory: 10 GiB for the kind cluster and three etcd virtual machines, and 2 GiB f
 
 6. Install a network plugin in the workload cluster. The operator does not install one, and nodes do not become ready
    without it. The operator is tested with flannel `v0.29.0`, whose default range of Pod addresses is the
-   `spec.podCIDR` of the sample control plane.
+   `spec.network.podCIDR` of the sample control plane.
 
    ```sh
    wk apply -f https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml

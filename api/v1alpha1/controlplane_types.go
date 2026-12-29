@@ -48,10 +48,28 @@ type APIEndpoint struct {
 	Port int32 `json:"port"`
 }
 
+// ControlPlaneNetworkSpec is the network of the workload cluster: the address ranges of its Services and its Pods.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))",message="spec.network.podCIDR overlaps spec.network.serviceCIDR",fieldPath=".podCIDR"
+type ControlPlaneNetworkSpec struct {
+	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
+	// cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
+	//+kubebuilder:validation:MaxLength=18
+	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self)",message="spec.network.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix"
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.serviceCIDR cannot be changed"
+	ServiceCIDR string `json:"serviceCIDR"`
+
+	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
+	// their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
+	// be changed.
+	//+kubebuilder:validation:MaxLength=18
+	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self)",message="spec.network.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix"
+	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.network.podCIDR cannot be changed"
+	PodCIDR string `json:"podCIDR"`
+}
+
 // ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
 // cluster, and the address ranges of its workload cluster.
-//
-// +kubebuilder:validation:XValidation:rule="!has(self.podCIDR) || !isCIDR(self.podCIDR) || !isCIDR(self.serviceCIDR) || !(cidr(self.podCIDR).containsIP(cidr(self.serviceCIDR).ip()) || cidr(self.serviceCIDR).containsIP(cidr(self.podCIDR).ip()))",message="spec.podCIDR overlaps spec.serviceCIDR",fieldPath=".podCIDR"
 type ControlPlaneSpec struct {
 	// Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. It cannot be changed.
 	//+kubebuilder:validation:Pattern=`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
@@ -72,20 +90,8 @@ type ControlPlaneSpec struct {
 	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.etcdRef cannot be changed"
 	EtcdRef LocalEtcdReference `json:"etcdRef"`
 
-	// ServiceCIDR is the IPv4 network, with a prefix length from 12 to 28, from which the Services of the workload
-	// cluster get their addresses, such as 10.96.0.0/16. Cluster DNS gets its tenth address. It cannot be changed.
-	//+kubebuilder:validation:MaxLength=18
-	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 12 && cidr(self).prefixLength() <= 28 && cidr(self).masked() == cidr(self)",message="spec.serviceCIDR must be an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix"
-	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.serviceCIDR cannot be changed"
-	ServiceCIDR string `json:"serviceCIDR"`
-
-	// PodCIDR is the IPv4 network, with a prefix length from 8 to 22, from which the nodes of the workload cluster get
-	// their ranges of Pod addresses, a /24 each, such as 10.244.0.0/16. It must not overlap serviceCIDR, and it cannot
-	// be changed.
-	//+kubebuilder:validation:MaxLength=18
-	//+kubebuilder:validation:XValidation:rule="isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self).prefixLength() >= 8 && cidr(self).prefixLength() <= 22 && cidr(self).masked() == cidr(self)",message="spec.podCIDR must be an IPv4 network in CIDR notation with a prefix length from 8 to 22 and no bits set after the prefix"
-	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.podCIDR cannot be changed"
-	PodCIDR string `json:"podCIDR"`
+	// Network is the network of the workload cluster: the address ranges of its Services and its Pods.
+	Network ControlPlaneNetworkSpec `json:"network"`
 
 	// ControlPlaneEndpoint is where the API server of the control plane is reached: the Service NAME-apiserver, where
 	// NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes

@@ -794,9 +794,10 @@ var _ = Describe("The tunnel of a control plane", func() {
 			Expect(binding.Annotations).To(HaveKeyWithValue("example.com/created", "first"))
 		})
 
-		It("[CP-163] [CP-180] writes no object of the tunnel while spec.serviceCIDR or spec.podCIDR contains a "+
-			"management address, has TunnelReady False with the reason AddressRangeOverlap that says which, and "+
-			"writes the objects within one minute after no management address is contained any more", func() {
+		It("[CP-163] [CP-180] writes no object of the tunnel while spec.network.serviceCIDR or spec.network.podCIDR "+
+			"contains a management address, has TunnelReady False with the reason AddressRangeOverlap that says "+
+			"which, and writes the objects within one minute after no management address is contained "+
+			"any more", func() {
 			By("creating an object of the tunnel before the control plane is Available")
 			kubeconfig := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: agentName},
@@ -805,24 +806,24 @@ var _ = Describe("The tunnel of a control plane", func() {
 			Expect(workload().Create(ctx, kubeconfig)).To(Succeed())
 			resourceVersion := kubeconfig.ResourceVersion
 
-			By("seeing a management address inside spec.serviceCIDR")
+			By("seeing a management address inside spec.network.serviceCIDR")
 			harness.ManagementAddresses.Set(outsideRanges, insideServiceCIDR)
 			servedControlPlane(ctx, namespace)
 			since := makeAvailable(ctx, namespace)
 			Eventually(tunnelReadyOf(ctx, namespace), time.Until(since.Add(conditionsWithin)), harness.Interval).
 				Should(haveCondition(metav1.ConditionFalse, "AddressRangeOverlap",
-					And(ContainSubstring(insideServiceCIDR), ContainSubstring("spec.serviceCIDR"))))
+					And(ContainSubstring(insideServiceCIDR), ContainSubstring("spec.network.serviceCIDR"))))
 			waitForPass(namespace)
 			Consistently(existingTunnelObjects(ctx), passInterval, harness.Interval).Should(
 				Equal(map[string]types.UID{"ConfigMap kube-system/" + agentName: kubeconfig.UID}))
 			Expect(getWorkload(ctx, kubeconfig)).To(Succeed())
 			Expect(kubeconfig.ResourceVersion).To(Equal(resourceVersion), "the object of the tunnel was left as it was")
 
-			By("seeing a management address inside spec.podCIDR")
+			By("seeing a management address inside spec.network.podCIDR")
 			harness.ManagementAddresses.Set(insidePodCIDR)
 			Eventually(tunnelReadyOf(ctx, namespace), conditionsWithin, harness.Interval).
 				Should(haveCondition(metav1.ConditionFalse, "AddressRangeOverlap",
-					And(ContainSubstring(insidePodCIDR), ContainSubstring("spec.podCIDR"))))
+					And(ContainSubstring(insidePodCIDR), ContainSubstring("spec.network.podCIDR"))))
 			waitForPass(namespace)
 			Expect(existingTunnelObjects(ctx)()).To(HaveLen(1))
 			Expect(getWorkload(ctx, kubeconfig)).To(Succeed())

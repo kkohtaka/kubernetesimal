@@ -80,10 +80,12 @@ func newControlPlane() *kubernetesimalv1alpha1.ControlPlane {
 	return &kubernetesimalv1alpha1.ControlPlane{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "cp", UID: "uid-cp"},
 		Spec: kubernetesimalv1alpha1.ControlPlaneSpec{
-			Version:     "v1.37.0",
-			EtcdRef:     kubernetesimalv1alpha1.LocalEtcdReference{Name: "etcd"},
-			ServiceCIDR: "10.96.0.0/16",
-			PodCIDR:     "10.244.0.0/16",
+			Version: "v1.37.0",
+			EtcdRef: kubernetesimalv1alpha1.LocalEtcdReference{Name: "etcd"},
+			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
+				ServiceCIDR: "10.96.0.0/16",
+				PodCIDR:     "10.244.0.0/16",
+			},
 		},
 	}
 }
@@ -247,7 +249,7 @@ func TestReconcileFailsWhenTheContentsCannotBeCreated(t *testing.T) {
 
 func TestReconcileFailsOnAnInvalidServiceNetwork(t *testing.T) {
 	cp := newControlPlane()
-	cp.Spec.ServiceCIDR = "not a network"
+	cp.Spec.Network.ServiceCIDR = "not a network"
 	r := newReconciler(t, interceptor.Funcs{}, cp)
 	if _, err := reconcile(t, r); err == nil {
 		t.Error("the reconciliation succeeded with an invalid service network")

@@ -232,7 +232,7 @@ func apiServerDeployment(
 		"--requestheader-extra-headers-prefix=X-Remote-Extra-",
 		"--proxy-client-cert-file=" + proxyClient.file(corev1.TLSCertKey),
 		"--proxy-client-key-file=" + proxyClient.file(corev1.TLSPrivateKeyKey),
-		"--service-cluster-ip-range=" + spec.ServiceCIDR,
+		"--service-cluster-ip-range=" + spec.Network.ServiceCIDR,
 		"--authorization-mode=Node,RBAC",
 		"--enable-admission-plugins=NodeRestriction",
 		"--allow-privileged=true",
