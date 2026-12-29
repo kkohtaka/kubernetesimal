@@ -293,9 +293,13 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 		By("making the Etcd object ready")
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		cptest.WaitForEtcdReady(ctx, e)
-		Eventually(noEtcdClient, time.Minute, harness.Interval).Should(BeTrue())
-		Expect(cptest.AvailableOf(ctx, namespace, "first")()).NotTo(
-			cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+		// The operator creates the Secret in a pass and writes the status of that pass at its end, so the Secret can
+		// be there while Available still says WaitingForEtcd. Both are waited for within the one minute.
+		Eventually(func(g Gomega) {
+			g.Expect(noEtcdClient()).To(BeTrue())
+			g.Expect(cptest.AvailableOf(ctx, namespace, "first")()).NotTo(
+				cptest.HaveFalse(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForEtcd))
+		}, time.Minute, harness.Interval).Should(Succeed())
 
 		By("checking that nothing changed the ControlPlane object")
 		var current kubernetesimalv1alpha1.ControlPlane
