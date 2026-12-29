@@ -180,12 +180,12 @@ var _ = Describe("The cluster Service of an etcd cluster", func() {
 
 		By("removing the member, which stays while its virtual machine is not gone")
 		// A finalizer keeps the virtual machine, and so the member, from going.
-		var vmi kubevirtv1.VirtualMachineInstance
-		Expect(harness.K8sClient.Get(ctx, types.NamespacedName{
+		vmi := kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace, Name: node.Status.VirtualMachineInstanceRef.Name,
-		}, &vmi)).To(Succeed())
-		controllerutil.AddFinalizer(&vmi, "test.kubernetesimal.kkohtaka.org/keep")
-		Expect(harness.K8sClient.Update(ctx, &vmi)).To(Succeed())
+		}}
+		harness.Change(ctx, harness.K8sClient, &vmi, func() {
+			controllerutil.AddFinalizer(&vmi, "test.kubernetesimal.kkohtaka.org/keep")
+		})
 		DeferCleanup(func() {
 			var current kubevirtv1.VirtualMachineInstance
 			if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(&vmi), &current); err == nil {

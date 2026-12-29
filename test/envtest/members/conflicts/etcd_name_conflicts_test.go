@@ -696,9 +696,7 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 				Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 			// A change of the version replaces the member, which has not become ready (ETCD-064).
-			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), e)).To(Succeed())
-			e.Spec.Version = ptr.To("3.5.6")
-			Expect(harness.K8sClient.Update(ctx, e)).To(Succeed())
+			harness.ChangeEtcd(ctx, e, harness.WithVersion("3.5.6"))
 
 			Eventually(func() (bool, error) {
 				_, err := harness.GetNodeOf(ctx, namespace, node.Name)
@@ -742,10 +740,10 @@ var _ = Describe("Objects with expected names that the operator does not own", f
 			Should(haveNameConflict(metav1.ConditionTrue, harness.Naming(foreign.kind, foreign.obj.GetName())))
 
 		// A new version and more replicas would replace the member and add two more.
-		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), e)).To(Succeed())
-		e.Spec.Version = ptr.To("3.5.6")
-		e.Spec.Replicas = ptr.To(int32(3))
-		Expect(harness.K8sClient.Update(ctx, e)).To(Succeed())
+		harness.ChangeEtcd(ctx, e, func(e *kubernetesimalv1alpha1.Etcd) {
+			harness.WithVersion("3.5.6")(e)
+			harness.WithReplicas(3)(e)
+		})
 
 		Consistently(componentNodes(ctx, e), noProgressFor, harness.Interval).Should(Equal(members))
 		Consistently(foreign.state(ctx), time.Second, harness.Interval).Should(Equal(before))

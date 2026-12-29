@@ -183,11 +183,10 @@ var _ = Describe("The status of a node pool", func() {
 		nptest.Scale(ctx, pool, 2)
 
 		// A ControlPlane object that is being deleted counts as one that does not exist, and comes first.
-		var cp kubernetesimalv1alpha1.ControlPlane
-		Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: nptest.ControlPlaneName}, &cp)).
-			To(Succeed())
-		controllerutil.AddFinalizer(&cp, nptest.HoldFinalizer)
-		Expect(harness.K8sClient.Update(ctx, &cp)).To(Succeed())
+		cp := kubernetesimalv1alpha1.ControlPlane{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: nptest.ControlPlaneName,
+		}}
+		harness.Change(ctx, harness.K8sClient, &cp, func() { controllerutil.AddFinalizer(&cp, nptest.HoldFinalizer) })
 		DeferCleanup(func() {
 			Eventually(func() error {
 				var current kubernetesimalv1alpha1.ControlPlane
