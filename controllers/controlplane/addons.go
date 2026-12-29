@@ -139,6 +139,8 @@ type addonParameters struct {
 	plugin      kubernetesimalv1alpha1.NetworkPlugin
 	// ciliumManifests replaces the embedded rendering of Cilium when it is not nil.
 	ciliumManifests []byte
+	// configData adds keys to the data of the ConfigMaps of the add-ons that the package builds, by their name.
+	configData map[string]map[string]string
 }
 
 // serviceAccountKubeconfig returns a kubeconfig that reaches the endpoint, accepts only a server whose certificate the

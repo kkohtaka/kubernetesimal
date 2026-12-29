@@ -69,8 +69,9 @@ type Dependencies struct {
 	// ManagementAddresses are the addresses of the management cluster. No add-on is installed while a range of a
 	// control plane contains one of them (CP-163).
 	ManagementAddresses managementaddress.Interface
-	// ControlPlaneAddonSources replace the rendering of Cilium and the list of retired add-on objects that the
-	// controller of ControlPlane objects embeds. Only tests set it: main.go leaves it nil.
+	// ControlPlaneAddonSources replace the rendering of Cilium, the list of retired add-on objects, and the
+	// configuration of the add-ons that the controller of ControlPlane objects embeds or builds. Only tests set it:
+	// main.go leaves it nil.
 	ControlPlaneAddonSources *controlplane.AddonSources
 	// Clock is the clock of the controller of ControlPlane objects.
 	Clock clock.PassiveClock

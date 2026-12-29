@@ -71,14 +71,18 @@ var (
 	ciliumOperatorLabels = map[string]string{"io.cilium/app": "operator", "name": "cilium-operator"}
 )
 
-// AddonSources replace what the package embeds: the rendering of Cilium and the list of retired add-on objects. A nil
-// field means the embedded one. Only tests set them, to write another rendering (CP-207) and to give a list of retired
-// objects, which this release has none of (CP-208).
+// AddonSources replace what the package embeds: the rendering of Cilium, the list of retired add-on objects, and the
+// configuration of the add-ons that the package builds. A nil field means the embedded one. Only tests set them, to
+// write another rendering (CP-207) or another configuration (CP-193), as a release of the operator with another one
+// would, and to give a list of retired objects, which this release has none of (CP-208).
 type AddonSources struct {
 	// CiliumManifests is a stream of YAML documents in the form of cilium/manifests.yaml.
 	CiliumManifests []byte
 	// RetiredAddons is a list in the form of retired-addons.yaml.
 	RetiredAddons []byte
+	// ConfigData adds keys to the data that the operator writes into the ConfigMap kube-proxy, coredns, or
+	// konnectivity-agent, or replaces their values, by the name of the ConfigMap.
+	ConfigData map[string]map[string]string
 }
 
 // ciliumManifests returns the rendering of Cilium of the sources, or nil for the embedded one.

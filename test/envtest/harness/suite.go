@@ -114,8 +114,8 @@ var (
 	// --etcd-certificate-validity. Zero gives them none, which means the default of 365 days.
 	certificateValidity time.Duration
 
-	// addonSources replace the rendering of Cilium and the list of retired add-on objects that the control plane
-	// reconciler embeds, as a later release of the operator would bring other ones. Nil gives the embedded ones, as
+	// addonSources replace the rendering of Cilium, the list of retired add-on objects, and the configuration of the
+	// add-ons that the control plane reconciler embeds or builds, as a later release of the operator would bring other ones. Nil gives the embedded ones, as
 	// main.go does.
 	addonSources *controlplane.AddonSources
 )
@@ -196,9 +196,9 @@ func RestartManagerWithValidity(validity time.Duration) {
 	startManager()
 }
 
-// RestartManagerWithAddonSources restarts the operator as RestartManager does, with a rendering of Cilium and a list of
-// retired add-on objects in place of those that the operator embeds, as a release of the operator with other ones
-// would start (CP-207, CP-208). A nil field of sources, or nil sources, gives the embedded one. The sources stay until a
+// RestartManagerWithAddonSources restarts the operator as RestartManager does, with a rendering of Cilium, a list of
+// retired add-on objects, or a configuration of the add-ons in place of those that the operator embeds or builds, as a
+// release of the operator with other ones would start (CP-193, CP-207, CP-208). A nil field of sources, or nil sources, gives the embedded one. The sources stay until a
 // test restarts the operator with other ones.
 func RestartManagerWithAddonSources(sources *controlplane.AddonSources) {
 	stopManager()
