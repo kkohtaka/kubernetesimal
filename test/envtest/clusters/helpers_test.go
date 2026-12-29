@@ -65,6 +65,15 @@ const (
 	clusterServiceCIDR = harness.WorkloadServiceCIDR
 	// clusterPodCIDR is spec.network.podCIDR of the Cluster objects of the tests.
 	clusterPodCIDR = "10.244.0.0/16"
+	// clusterNetworkPlugin is spec.network.plugin of the Cluster objects of the tests, unless a test sets another.
+	// With None the operator installs no network plugin, and the fakes of the harness stand for a plugin of the
+	// user's: a test makes the nodes and the add-ons ready itself.
+	clusterNetworkPlugin = kubernetesimalv1alpha1.NetworkPluginNone
+
+	// noPluginHint is what the message of the condition Ready of a Cluster object adds while spec.network.plugin is
+	// None and the nodes or the add-ons are not ready (CLUSTER-113).
+	noPluginHint = "The spec.network.plugin of the Cluster object is None, so the nodes become ready only once a " +
+		"network plugin is installed in the workload cluster."
 
 	// foreignLabel marks the objects that the tests create in the way of the operator.
 	foreignLabel = "test.kubernetesimal.kkohtaka.org/foreign"
@@ -93,8 +102,8 @@ func pool(name string, replicas int32) kubernetesimalv1alpha1.ClusterNodePoolSpe
 	}
 }
 
-// clusterObject returns a Cluster object with one member of etcd, one replica of the control plane, and the pool
-// "workers" of one node, after each change.
+// clusterObject returns a Cluster object with one member of etcd, one replica of the control plane, the network
+// plugin None, and the pool "workers" of one node, after each change.
 func clusterObject(namespace, name string, changes ...func(*kubernetesimalv1alpha1.Cluster)) *kubernetesimalv1alpha1.Cluster {
 	cluster := &kubernetesimalv1alpha1.Cluster{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
@@ -103,6 +112,7 @@ func clusterObject(namespace, name string, changes ...func(*kubernetesimalv1alph
 			Network: kubernetesimalv1alpha1.ClusterNetworkSpec{
 				ServiceCIDR: clusterServiceCIDR,
 				PodCIDR:     clusterPodCIDR,
+				Plugin:      clusterNetworkPlugin,
 			},
 			Etcd: kubernetesimalv1alpha1.ClusterEtcdSpec{
 				Version:   "3.7.5",
@@ -128,6 +138,11 @@ func newCluster(
 	cluster := clusterObject(namespace, name, changes...)
 	ExpectWithOffset(1, harness.K8sClient.Create(ctx, cluster)).To(Succeed())
 	return cluster
+}
+
+// withNetworkPlugin sets spec.network.plugin.
+func withNetworkPlugin(plugin kubernetesimalv1alpha1.NetworkPlugin) func(*kubernetesimalv1alpha1.Cluster) {
+	return func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Network.Plugin = plugin }
 }
 
 // withPools sets spec.nodePools.

@@ -34,8 +34,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// These tests claim CLUSTER-001 to CLUSTER-010 of docs/specs/cluster/spec.md. Every one of them also claims
-// CLUSTER-012, which says that the others hold while the operator is not running: in this suite it never runs.
+// These tests claim CLUSTER-001 to CLUSTER-010, CLUSTER-110, and CLUSTER-111 of docs/specs/cluster/spec.md. Every one
+// of them also claims CLUSTER-012 or CLUSTER-114, which say that the others hold while the operator is not running: in
+// this suite it never runs.
 //
 // The objects are built as unstructured data, so that a test decides which fields the request contains.
 
@@ -78,6 +79,7 @@ func validClusterSpec() map[string]any {
 		"network": map[string]any{
 			"serviceCIDR": "10.128.0.0/16",
 			"podCIDR":     "10.244.0.0/16",
+			"plugin":      "Cilium",
 		},
 		"etcd": map[string]any{
 			"version":   "3.7.5",
@@ -165,11 +167,13 @@ func expectClusterRejectedOnCreateAndUpdate(spec map[string]any, field string) {
 	expectRejected(k8sClient.Update(ctx, object), field)
 }
 
-// clusterImmutableFields are the fields of a Cluster object that an update cannot change (CLUSTER-002, CLUSTER-003).
+// clusterImmutableFields are the fields of a Cluster object that an update cannot change (CLUSTER-002, CLUSTER-003,
+// CLUSTER-111).
 var clusterImmutableFields = map[string]bool{
 	"spec.version":             true,
 	"spec.network.serviceCIDR": true,
 	"spec.network.podCIDR":     true,
+	"spec.network.plugin":      true,
 }
 
 // expectClusterAcceptedOnCreateAndUpdate expects that a Cluster object with the given spec can be created, and be the
@@ -375,6 +379,48 @@ var _ = Describe("A Cluster object, while the operator is not running", func() {
 				expectRejected(clusterUpdate(change.value, "network", change.field), "spec.network."+change.field)
 			})
 		}
+	})
+
+	Describe("[CLUSTER-110] [CLUSTER-111] [CLUSTER-114] with a network plugin that is missing, not one of the "+
+		"values, or changed", func() {
+		It("[CLUSTER-110] [CLUSTER-114] is rejected without spec.network.plugin, which has no default", func() {
+			expectClusterRejectedOnCreateAndUpdate(clusterSpecWith(nil, "network", "plugin"), "spec.network.plugin")
+		})
+
+		for _, plugin := range []string{"", "cilium", "CILIUM", "none", "Calico", "Flannel", "Cilium "} {
+			It(fmt.Sprintf("[CLUSTER-110] [CLUSTER-114] is rejected with the network plugin %q, with an error that "+
+				"names spec.network.plugin", plugin), func() {
+				expectClusterRejectedOnCreateAndUpdate(clusterSpecWith(plugin, "network", "plugin"),
+					"spec.network.plugin")
+			})
+		}
+
+		for _, plugin := range []string{"Cilium", "None"} {
+			It(fmt.Sprintf("[CLUSTER-110] [CLUSTER-114] is accepted with the network plugin %s, and keeps it", plugin),
+				func() {
+					object := newClusterObject(clusterSpecWith(plugin, "network", "plugin"))
+					Expect(k8sClient.Create(ctx, object)).To(Succeed())
+					Expect(getClusterSpec(object)).To(HaveKeyWithValue("network",
+						HaveKeyWithValue("plugin", plugin)))
+				})
+		}
+
+		for _, change := range []struct{ from, to string }{{"Cilium", "None"}, {"None", "Cilium"}} {
+			It(fmt.Sprintf("[CLUSTER-111] [CLUSTER-114] rejects an update that changes spec.network.plugin from %s "+
+				"to %s, with an error that names it", change.from, change.to), func() {
+				object := newClusterObject(clusterSpecWith(change.from, "network", "plugin"))
+				Expect(k8sClient.Create(ctx, object)).To(Succeed())
+				setPath(object.Object["spec"], change.to, "network", "plugin")
+				expectRejected(k8sClient.Update(ctx, object), "spec.network.plugin")
+				Expect(getClusterSpec(object)).To(HaveKeyWithValue("network",
+					HaveKeyWithValue("plugin", change.from)))
+			})
+		}
+
+		It("[CLUSTER-111] [CLUSTER-114] accepts an update that keeps spec.network.plugin and changes another field",
+			func() {
+				Expect(clusterUpdate(int64(5), "etcd", "replicas")).To(Succeed())
+			})
 	})
 
 	Describe("[CLUSTER-004] [CLUSTER-012] with a version of etcd", func() {
