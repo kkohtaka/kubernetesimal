@@ -330,6 +330,7 @@ func foreignChild(ctx context.Context, namespace string, c child) client.Object 
 			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
 				ServiceCIDR: "10.112.32.0/20",
 				PodCIDR:     "10.245.0.0/16",
+				Plugin:      kubernetesimalv1alpha1.NetworkPluginNone,
 			},
 		}}
 	case "NodePool":

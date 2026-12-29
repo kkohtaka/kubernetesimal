@@ -158,6 +158,7 @@ var _ = Describe("A ControlPlane object created before the ranges moved to spec.
 		Expect(unstructured.SetNestedMap(stored.Object, map[string]any{
 			"serviceCIDR": "10.96.0.0/16",
 			"podCIDR":     "10.244.0.0/16",
+			"plugin":      "None",
 		}, "spec", "network")).To(Succeed())
 		Expect(k8sClient.Update(ctx, stored)).To(Succeed())
 		Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
@@ -174,6 +175,7 @@ var _ = Describe("A ControlPlane object created before the ranges moved to spec.
 		Expect(unstructured.SetNestedMap(stored.Object, map[string]any{
 			"serviceCIDR": "10.96.0.0/16",
 			"podCIDR":     "10.96.0.0/16",
+			"plugin":      "None",
 		}, "spec", "network")).To(Succeed())
 		expectOverlapRejected(k8sClient.Update(ctx, stored))
 	})

@@ -43,10 +43,21 @@ const ControlPlaneVersion = "v1.37.0"
 const ControlPlanePodCIDR = "10.244.0.0/16"
 
 // NewControlPlane creates a ControlPlane object that names an Etcd object of its namespace and has the service
-// network serviceCIDR and the Pod network ControlPlanePodCIDR.
+// network serviceCIDR, the Pod network ControlPlanePodCIDR, and the network plugin None, so that the operator writes no
+// object of a network plugin into its workload cluster.
 func NewControlPlane(
 	ctx context.Context,
 	namespace, name, etcdName, serviceCIDR string,
+) *kubernetesimalv1alpha1.ControlPlane {
+	return NewControlPlaneWithPlugin(ctx, namespace, name, etcdName, serviceCIDR,
+		kubernetesimalv1alpha1.NetworkPluginNone)
+}
+
+// NewControlPlaneWithPlugin creates a ControlPlane object as NewControlPlane does, with the network plugin plugin.
+func NewControlPlaneWithPlugin(
+	ctx context.Context,
+	namespace, name, etcdName, serviceCIDR string,
+	plugin kubernetesimalv1alpha1.NetworkPlugin,
 ) *kubernetesimalv1alpha1.ControlPlane {
 	cp := kubernetesimalv1alpha1.ControlPlane{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
@@ -56,6 +67,7 @@ func NewControlPlane(
 			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
 				ServiceCIDR: serviceCIDR,
 				PodCIDR:     ControlPlanePodCIDR,
+				Plugin:      plugin,
 			},
 		},
 	}

@@ -80,7 +80,8 @@ func conformanceDir() string {
 // fails when the script fails. On a failure, it writes diagnostics of the workload cluster and of the nodes into the
 // directory of the results, where the checks for secrets of hack/conformance run on them too.
 func TestConformance(t *testing.T) {
-	startControlPlane(t, conformanceEtcdReplicas)
+	// None until the end-to-end tests move to Cilium: the test installs flannel.
+	startControlPlane(t, conformanceEtcdReplicas, "None")
 	// Registered after the deletion of the control plane, so that the node pool goes first: its nodes are drained
 	// while the control plane is available.
 	t.Cleanup(func() {

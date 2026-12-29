@@ -140,7 +140,7 @@ func TestAddonsReady(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status, reason, message := addonsReady(tc.nodes, tc.pods)
+			status, reason, message := addonsReady(tc.nodes, tc.pods, kubernetesimalv1alpha1.NetworkPluginNone)
 			if status != tc.status || reason != tc.reason {
 				t.Errorf("addonsReady() = %s, %s, %q, want %s, %s", status, reason, message, tc.status, tc.reason)
 			}

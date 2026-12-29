@@ -72,6 +72,7 @@ func validControlPlaneSpec() map[string]any {
 		"network": map[string]any{
 			"serviceCIDR": "10.96.0.0/16",
 			"podCIDR":     "10.244.0.0/16",
+			"plugin":      "Cilium",
 		},
 	}
 }
@@ -148,7 +149,7 @@ func expectOverlapRejected(err error) {
 // controlPlaneSpecWithRanges returns a valid spec with the given Service range and Pod range.
 func controlPlaneSpecWithRanges(serviceCIDR, podCIDR string) map[string]any {
 	spec := validControlPlaneSpec()
-	spec["network"] = map[string]any{"serviceCIDR": serviceCIDR, "podCIDR": podCIDR}
+	spec["network"] = map[string]any{"serviceCIDR": serviceCIDR, "podCIDR": podCIDR, "plugin": "Cilium"}
 	return spec
 }
 
@@ -497,6 +498,60 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 			object.Object["spec"] = controlPlaneSpecWith("replicas", int64(5))
 			Expect(k8sClient.Update(ctx, object)).To(Succeed())
 			Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("podCIDR", "10.244.0.0/16"))
+		})
+	})
+
+	Describe("[CP-200] [CP-202] with a network plugin that is missing or not one of Cilium and None", func() {
+		It("[CP-200] [CP-202] is rejected without a network plugin", func() {
+			expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWithNetwork("plugin", nil),
+				"spec.network.plugin")
+		})
+
+		for _, plugin := range []string{"", "cilium", "CILIUM", "none", "Flannel", "Calico", " Cilium", "Cilium "} {
+			It(fmt.Sprintf("[CP-200] [CP-202] is rejected with the network plugin %q", plugin), func() {
+				expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWithNetwork("plugin", plugin),
+					"spec.network.plugin")
+			})
+		}
+
+		for _, plugin := range []string{"Cilium", "None"} {
+			It(fmt.Sprintf("[CP-200] [CP-202] is accepted with the network plugin %q, which it keeps", plugin),
+				func() {
+					object := newControlPlaneObject(controlPlaneSpecWithNetwork("plugin", plugin))
+					Expect(k8sClient.Create(ctx, object)).To(Succeed())
+					Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("plugin", plugin))
+				})
+		}
+
+		It("[CP-200] [CP-202] is rejected without spec.network, with an error that names spec.network", func() {
+			expectControlPlaneRejectedOnCreateAndUpdate(controlPlaneSpecWith("network", nil), "spec.network")
+		})
+	})
+
+	Describe("[CP-201] [CP-202] when an update changes the network plugin", func() {
+		for _, change := range []struct{ from, to string }{{"Cilium", "None"}, {"None", "Cilium"}} {
+			It(fmt.Sprintf("[CP-201] [CP-202] rejects a change of spec.network.plugin from %s to %s, which the "+
+				"error names", change.from, change.to), func() {
+				object := newControlPlaneObject(controlPlaneSpecWithNetwork("plugin", change.from))
+				Expect(k8sClient.Create(ctx, object)).To(Succeed())
+
+				object.Object["spec"] = controlPlaneSpecWithNetwork("plugin", change.to)
+				err := k8sClient.Update(ctx, object)
+				expectRejected(err, "spec.network.plugin")
+				Expect(err.Error()).To(ContainSubstring("spec.network.plugin " + immutableFieldMessage))
+				Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("plugin", change.from))
+			})
+		}
+
+		It("[CP-201] [CP-202] accepts an update that keeps the network plugin", func() {
+			object := newControlPlaneObject(controlPlaneSpecWithNetwork("plugin", "None"))
+			Expect(k8sClient.Create(ctx, object)).To(Succeed())
+
+			spec := controlPlaneSpecWithNetwork("plugin", "None")
+			spec["replicas"] = int64(5)
+			object.Object["spec"] = spec
+			Expect(k8sClient.Update(ctx, object)).To(Succeed())
+			Expect(getControlPlaneNetwork(object)).To(HaveKeyWithValue("plugin", "None"))
 		})
 	})
 })

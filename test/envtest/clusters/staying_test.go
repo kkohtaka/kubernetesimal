@@ -216,6 +216,7 @@ var _ = Describe("A Cluster object whose children do not come", func() {
 				Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
 					ServiceCIDR: "10.112.48.0/20",
 					PodCIDR:     "10.246.0.0/16",
+					Plugin:      kubernetesimalv1alpha1.NetworkPluginNone,
 				},
 			}
 			Expect(harness.K8sClient.Create(ctx, alone)).To(Succeed())

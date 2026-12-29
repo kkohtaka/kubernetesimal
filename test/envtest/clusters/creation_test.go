@@ -108,6 +108,10 @@ func expectSpecsOfTheTable(ctx context.Context, cluster *kubernetesimalv1alpha1.
 		"network": map[string]any{
 			"serviceCIDR": s.Network.ServiceCIDR,
 			"podCIDR":     s.Network.PodCIDR,
+			// Until #677 gives a Cluster its own spec.network.plugin, the row of the network plugin field of the
+			// table of CLUSTER-021 does not apply, and the operator writes None, which keeps what a Cluster did
+			// before the field existed: the user installs the network plugin.
+			"plugin": "None",
 		},
 	}
 	EventuallyWithOffset(1, func() (map[string]any, error) {

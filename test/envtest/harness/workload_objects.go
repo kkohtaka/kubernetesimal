@@ -85,6 +85,29 @@ func TunnelObjects() []client.Object {
 	}
 }
 
+// CiliumObjects returns an empty object of each object of Cilium in a workload cluster (CP-203), with its namespace
+// and name, in the order of the rendering.
+func CiliumObjects() []client.Object {
+	return []client.Object{
+		named(&corev1.Namespace{}, "", "cilium-secrets"),
+		named(&corev1.ServiceAccount{}, "kube-system", "cilium"),
+		named(&corev1.ServiceAccount{}, "kube-system", "cilium-operator"),
+		named(&corev1.ConfigMap{}, "kube-system", "cilium-config"),
+		named(&rbacv1.ClusterRole{}, "", "cilium"),
+		named(&rbacv1.ClusterRole{}, "", "cilium-operator"),
+		named(&rbacv1.ClusterRoleBinding{}, "", "cilium"),
+		named(&rbacv1.ClusterRoleBinding{}, "", "cilium-operator"),
+		named(&rbacv1.Role{}, "kube-system", "cilium-config-agent"),
+		named(&rbacv1.Role{}, "cilium-secrets", "cilium-tlsinterception-secrets"),
+		named(&rbacv1.Role{}, "kube-system", "cilium-operator-ztunnel"),
+		named(&rbacv1.RoleBinding{}, "kube-system", "cilium-config-agent"),
+		named(&rbacv1.RoleBinding{}, "cilium-secrets", "cilium-tlsinterception-secrets"),
+		named(&rbacv1.RoleBinding{}, "kube-system", "cilium-operator-ztunnel"),
+		named(&appsv1.DaemonSet{}, "kube-system", "cilium"),
+		named(&appsv1.Deployment{}, "kube-system", "cilium-operator"),
+	}
+}
+
 // WorkloadObjectNameOf returns how a WorkloadCall names an object of the workload cluster.
 func WorkloadObjectNameOf(obj client.Object) string {
 	return objectName(obj)

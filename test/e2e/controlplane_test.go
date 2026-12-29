@@ -166,15 +166,16 @@ func checkManagementRanges(t *testing.T) {
 	}
 }
 
-// createControlPlane creates the ControlPlane object of the test on the Etcd object controlPlaneEtcd.
-func createControlPlane(t *testing.T) {
+// createControlPlane creates the ControlPlane object of the test on the Etcd object controlPlaneEtcd, with the network
+// plugin plugin.
+func createControlPlane(t *testing.T, plugin string) {
 	t.Helper()
 	object := fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "ControlPlane",
 		"metadata": {"name": %q, "namespace": %q},
 		"spec": {"version": %q, "replicas": %d, "etcdRef": {"name": %q},
-		"network": {"serviceCIDR": %q, "podCIDR": %q}}}`,
+		"network": {"serviceCIDR": %q, "podCIDR": %q, "plugin": %q}}}`,
 		controlPlaneName, etcdNamespace, controlPlaneVersion, controlPlaneReplicas, controlPlaneEtcd,
-		controlPlaneServiceCIDR, controlPlanePodCIDR)
+		controlPlaneServiceCIDR, controlPlanePodCIDR, plugin)
 	apply := kubectl("apply", "-f", "-")
 	apply.Stdin = strings.NewReader(object)
 	mustOutput(t, apply)
@@ -636,13 +637,15 @@ type controlPlaneClients struct {
 }
 
 // setUpControlPlane creates the Etcd object controlPlaneEtcd of three members and the ControlPlane object of the test
-// with two replicas on it, deletes both when the test ends, and returns when the control plane became available, by
+// with two replicas and the network plugin Cilium on it, deletes both when the test ends, and returns when the control
+// plane became available, by
 // its condition Available, with the members of the etcd cluster and a record of every virtual machine of etcd members
 // that was seen until they settled. A cleanup that a test registers before it runs after the objects are deleted.
 func setUpControlPlane(t *testing.T) (time.Time, []machine, *machineRecord) {
 	t.Helper()
 	record := recordMachines(t)
-	startControlPlane(t, controlPlaneEtcdReplicas)
+	// Without a node, Cilium has no Pod to run, and AddonsReady says NoNodes; nothing of Cilium is claimed here.
+	startControlPlane(t, controlPlaneEtcdReplicas, "Cilium")
 	members := waitUntilSettled(t, controlPlaneEtcd, controlPlaneEtcdReplicas)
 	created := record()
 	status := waitUntilAvailable(t, controlPlaneAvailableTimeout)
@@ -651,9 +654,9 @@ func setUpControlPlane(t *testing.T) (time.Time, []machine, *machineRecord) {
 }
 
 // startControlPlane creates the Etcd object controlPlaneEtcd of etcdReplicas members and the ControlPlane object of
-// the test with two replicas on it, and deletes both when the test ends. It does not wait for either. A cleanup that
+// the test with two replicas and the network plugin plugin on it, and deletes both when the test ends. It does not wait for either. A cleanup that
 // a test registers before it runs after the objects are deleted, and one that it registers after it runs before.
-func startControlPlane(t *testing.T, etcdReplicas int) {
+func startControlPlane(t *testing.T, etcdReplicas int, plugin string) {
 	t.Helper()
 	t.Cleanup(func() {
 		// The control plane goes first, so that its API server does not lose the etcd cluster while it runs.
@@ -677,7 +680,7 @@ func startControlPlane(t *testing.T, etcdReplicas int) {
 	// operator waits for it (CP-020).
 	checkManagementRanges(t)
 	createEtcdOfVersion(t, controlPlaneEtcd, controlPlaneEtcdVersion, etcdReplicas)
-	createControlPlane(t)
+	createControlPlane(t, plugin)
 }
 
 // TestControlPlane creates an etcd cluster of three members and a control plane of two replicas on it, and verifies
