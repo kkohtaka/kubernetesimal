@@ -57,6 +57,15 @@ type probedCluster struct {
 	members   []etcdclient.Member
 	listErr   error
 	silent    map[string]bool
+	// clusterVersion is the cluster version that the fake etcd reports. When it is empty, the fake does not answer.
+	clusterVersion string
+}
+
+func (c *probedCluster) ClusterVersion(context.Context, string, *tls.Config) (string, error) {
+	if c.clusterVersion == "" {
+		return "", stderrors.New("the fake cluster does not report its version")
+	}
+	return c.clusterVersion, nil
 }
 
 func (c *probedCluster) Health(context.Context, string, *tls.Config) (bool, string, error) {

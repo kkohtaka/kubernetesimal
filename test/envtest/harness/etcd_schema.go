@@ -158,3 +158,82 @@ func versionWithout(ctx context.Context, namespace string) func() (string, error
 		return *e.Spec.Version, nil
 	}
 }
+
+// UnsupportedEtcdVersion is a version of etcd that the operator does not support (ETCD-130), and that the releases
+// before the enumeration of spec.version accepted.
+const UnsupportedEtcdVersion = "3.4.20"
+
+// WithEtcdSchemaBeforeVersionRules makes the API server serve the schema of the Etcd kind as the releases before issue
+// #735 had it: without the rules at the root of the schema that judge a change of spec.version (ETCD-201 to ETCD-203,
+// ETCD-212), and without status.version. It also leaves out the enumeration of spec.version, as the releases before
+// ETCD-130 did, so that an object can have a version that is not supported. Everything else is the schema of this
+// tree. It returns once the API server applies the schema, and returns a function that puts the schema of this tree
+// back and returns once the API server applies it again. Objects are created in namespace to find out what the API
+// server applies, by a dry run, so that nothing is stored.
+func WithEtcdSchemaBeforeVersionRules(ctx context.Context, namespace string) (restore func()) {
+	crd := &unstructured.Unstructured{}
+	crd.SetAPIVersion("apiextensions.k8s.io/v1")
+	crd.SetKind("CustomResourceDefinition")
+	gomega.ExpectWithOffset(1, K8sClient.Get(ctx, client.ObjectKey{Name: etcdCRDName}, crd)).To(gomega.Succeed())
+	saved := runtime.DeepCopyJSONValue(crd.Object["spec"]).(map[string]any)
+
+	replaceEtcdCRDSpec(ctx, func(spec map[string]any) {
+		root := etcdRootSchema(spec)
+		delete(root, "x-kubernetes-validations")
+		if status, ok := root["properties"].(map[string]any)["status"].(map[string]any); ok {
+			delete(status["properties"].(map[string]any), "version")
+		}
+		delete(versionSchema(spec), "enum")
+	})
+	gomega.EventuallyWithOffset(1, acceptsVersion(ctx, namespace, UnsupportedEtcdVersion), Timeout, Interval).
+		Should(gomega.BeTrue(), "the API server does not apply the earlier schema")
+
+	return func() {
+		replaceEtcdCRDSpec(ctx, func(spec map[string]any) {
+			for field := range spec {
+				delete(spec, field)
+			}
+			for field, value := range runtime.DeepCopyJSONValue(saved).(map[string]any) {
+				spec[field] = value
+			}
+		})
+		gomega.EventuallyWithOffset(1, acceptsVersion(ctx, namespace, UnsupportedEtcdVersion), Timeout, Interval).
+			Should(gomega.BeFalse(), "the API server does not apply the schema of this tree again")
+	}
+}
+
+// etcdRootSchema returns the schema of the only version of the Etcd kind at its root, from the spec of its
+// CustomResourceDefinition.
+func etcdRootSchema(crdSpec map[string]any) map[string]any {
+	versions, ok := crdSpec["versions"].([]any)
+	gomega.Expect(ok && len(versions) == 1).To(gomega.BeTrue(), "the Etcd kind does not have one version")
+	schema, found, err := unstructured.NestedFieldNoCopy(versions[0].(map[string]any), "schema", "openAPIV3Schema")
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(found).To(gomega.BeTrue(), "the Etcd kind has no schema")
+	root, ok := schema.(map[string]any)
+	gomega.Expect(ok).To(gomega.BeTrue(), "the schema is not an object")
+	return root
+}
+
+// acceptsVersion returns whether the API server accepts an Etcd object of a version, in a dry run.
+func acceptsVersion(ctx context.Context, namespace, version string) func() (bool, error) {
+	return func() (bool, error) {
+		e := kubernetesimalv1alpha1.Etcd{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "schema-probe"},
+			Spec: kubernetesimalv1alpha1.EtcdSpec{
+				Version: &version,
+				BootImage: &kubernetesimalv1alpha1.BootImage{
+					PersistentVolumeClaim: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: BootImage},
+				},
+			},
+		}
+		err := K8sClient.Create(ctx, &e, client.DryRunAll)
+		switch {
+		case apierrors.IsInvalid(err):
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		return true, nil
+	}
+}

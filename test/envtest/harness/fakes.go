@@ -314,6 +314,9 @@ const (
 	EtcdMethodPromote      = "MemberPromote"
 	EtcdMethodLearner      = "Learner"
 	EtcdMethodMemberUpdate = "MemberUpdate"
+	// EtcdMethodClusterVersion is the request for /version, from whose answer the operator reads the cluster version
+	// of etcd.
+	EtcdMethodClusterVersion = "ClusterVersion"
 	// EtcdMethodServingCertificate is the TLS handshake in which the operator reads the certificate that a member
 	// presents.
 	EtcdMethodServingCertificate = "ServingCertificate"
@@ -327,19 +330,20 @@ const (
 // When the handshake fails, the request fails with its error, as it would with a real etcd, and the test's answer is
 // not asked.
 type FakeEtcdClient struct {
-	Mu           sync.Mutex
-	Calls        []EtcdCall
-	presented    map[string]tls.Certificate
-	health       func(address string) (bool, error)
-	memberList   func(address string) ([]etcdclient.Member, error)
-	memberStatus func(clientURL string) error
-	memberRemove func(address string, id uint64) error
-	leader       func(clientURL string) (uint64, error)
-	moveLeader   func(clientURL string, transfereeID uint64) error
-	addLearner   func(address string, peerURLs []string) ([]etcdclient.Member, error)
-	promote      func(address string, id uint64) error
-	learner      func(clientURL string) (bool, error)
-	memberUpdate func(address string, id uint64, peerURLs []string) error
+	Mu             sync.Mutex
+	Calls          []EtcdCall
+	presented      map[string]tls.Certificate
+	health         func(address string) (bool, error)
+	memberList     func(address string) ([]etcdclient.Member, error)
+	memberStatus   func(clientURL string) error
+	memberRemove   func(address string, id uint64) error
+	leader         func(clientURL string) (uint64, error)
+	moveLeader     func(clientURL string, transfereeID uint64) error
+	addLearner     func(address string, peerURLs []string) ([]etcdclient.Member, error)
+	promote        func(address string, id uint64) error
+	learner        func(clientURL string) (bool, error)
+	memberUpdate   func(address string, id uint64, peerURLs []string) error
+	clusterVersion func(address string) (string, error)
 }
 
 var _ etcdclient.Interface = (*FakeEtcdClient)(nil)
@@ -591,6 +595,29 @@ func (c *FakeEtcdClient) MemberUpdate(
 	return memberUpdate(address, id, append([]string(nil), peerURLs...))
 }
 
+// ClusterVersion returns the cluster version that etcd behind an address reports, as etcdcluster in the answer to
+// /version. Nothing answers until a test decides otherwise.
+func (c *FakeEtcdClient) ClusterVersion(ctx context.Context, address string, tlsConfig *tls.Config) (string, error) {
+	if err := c.record(ctx, EtcdMethodClusterVersion, address, tlsConfig); err != nil {
+		return "", err
+	}
+
+	c.Mu.Lock()
+	clusterVersion := c.clusterVersion
+	c.Mu.Unlock()
+	if clusterVersion == nil {
+		return "", errors.New("unable to get the version of etcd: the fake cluster does not answer")
+	}
+	return clusterVersion(address)
+}
+
+// AnswerClusterVersion decides which cluster version etcd behind an address reports, from now on.
+func (c *FakeEtcdClient) AnswerClusterVersion(clusterVersion func(address string) (string, error)) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.clusterVersion = clusterVersion
+}
+
 // ServingCertificate returns the certificate that the server at an address presents, once the operator has accepted
 // it in a TLS handshake. A server that presents none does not answer.
 func (c *FakeEtcdClient) ServingCertificate(
@@ -742,6 +769,7 @@ func ResetFakes() {
 	EtcdCluster.AnswerMemberPromote(nil)
 	EtcdCluster.AnswerLearner(nil)
 	EtcdCluster.AnswerMemberUpdate(nil)
+	EtcdCluster.AnswerClusterVersion(nil)
 	EtcdCluster.StopPresenting()
 	APIServers.reset()
 	GarbageCollector.reset()
