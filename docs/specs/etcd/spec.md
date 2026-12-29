@@ -156,8 +156,8 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
   `etcdcluster` in the answer to a request for `/version`, such as `3.6.0`. While the members run different minor
   versions, etcd keeps it at the lowest of them and works as that minor version. etcd raises it by itself once every
   member runs a later minor version, and never lowers it because a member is replaced.
-- The **version of the cluster** is `status.version` of the `Etcd` object (ETCD-205), and, while `status.version`
-  is not set, the `spec.version` that the object has before the update in question.
+- The **version of the cluster** is `status.version` of the `Etcd` object (ETCD-205). While `status.version` is not
+  set, the cluster has no version in this sense, and ETCD-212 applies in place of ETCD-201 to ETCD-203.
 - The **minimum patch version** before an update to `3.6` is `3.5.32`, and before an update to `3.7` it is `3.6.11`.
   These are the patch versions that the upgrade guides of etcd 3.6 and 3.7 ask every member to run first.
 - An **update to the next minor version** is a change of `spec.version` to a version of the next minor version
@@ -182,8 +182,8 @@ objects are in the namespace of that object.
 - **ETCD-005**: Creating or updating an `Etcd` object is rejected when `spec.replicas` is less than one. The error
   names the field `spec.replicas`.
 - **ETCD-006**: The default of ETCD-002 and the rejections of ETCD-003 to ETCD-005, ETCD-007, ETCD-008, ETCD-130,
-  ETCD-170, ETCD-199, and ETCD-201 to ETCD-203 also apply while the operator is not running. ETCD-201 to ETCD-203
-  then compare with the `status.version` that the operator wrote last.
+  ETCD-170, ETCD-199, ETCD-201 to ETCD-203, and ETCD-212 also apply while the operator is not running. ETCD-201
+  to ETCD-203 and ETCD-212 then go by the `status.version` that the operator wrote last, or by its absence.
 - **ETCD-007**: Creating or updating an `Etcd` object is rejected when it sets neither or both of
   `spec.imagePersistentVolumeClaimRef` and `spec.bootImage`. The message of the error names both fields. It is also
   rejected when `spec.bootImage` is set and does not set exactly one of `containerDisk` and `persistentVolumeClaim`.
@@ -494,9 +494,14 @@ a member of an earlier version is left.
   version when the version of the cluster is at least the minimum patch version. So while an update from `3.6.18` to
   `3.7.5` is in progress and `status.version` is still `3.6.18`, a change back to `3.6.18`, to another `3.6` version,
   and to another `3.7` version are all accepted. An update that leaves `spec.version` as it is is never rejected by
-  ETCD-201 to ETCD-203, whatever `spec.version` and `status.version` are, and neither is the creation of an object.
-  ETCD-201 to ETCD-203 compare numbers and also apply when the version of the cluster is not a supported version;
-  they do not apply when it is not of the form `MAJOR.MINOR.PATCH`.
+  ETCD-201 to ETCD-203 or ETCD-212, whatever `spec.version` and `status.version` are, and neither is the creation
+  of an object. ETCD-201 to ETCD-203 compare numbers and also apply when the version of the cluster is not a
+  supported version.
+- **ETCD-212**: While `status.version` is not set, updating an `Etcd` object is rejected when it changes
+  `spec.version` to a version of another minor or major version than the `spec.version` that the object has. The
+  error names the field `spec.version`, and its message says that the operator has not reported the version of the
+  cluster in `status.version` yet. A change to another patch version of the same minor version is accepted then.
+  ETCD-212 does not apply when the `spec.version` that the object has is not of the form `MAJOR.MINOR.PATCH`.
 - **ETCD-205**: `status.version` is the lowest version that a member of the cluster runs. Every member that the
   operator runs counts, from the time the operator creates it until its virtual machine is deleted, also one that
   has not started and one that is being removed. The operator writes `status.version` only while etcd reports,
@@ -532,7 +537,8 @@ a member of an earlier version is left.
   complete.
 - **ETCD-211**: When the operator is upgraded from a version that did not have ETCD-201 to ETCD-206, every `Etcd`
   object that exists stays as it is and can still be updated: an update that leaves `spec.version` as it is is
-  accepted, whatever version the object has, and a change of `spec.version` is judged by ETCD-201 to ETCD-204. No
+  accepted, whatever version the object has, and a change of `spec.version` is judged by ETCD-201 to ETCD-204 and
+  ETCD-212. No
   member is replaced or removed, and no virtual machine is created again, because of the upgrade. Within one minute
   after the operator has started, every `Etcd` object whose cluster answers has the condition `VersionUpToDate`, and
   has `status.version` when ETCD-205 lets the operator write it.
@@ -552,6 +558,13 @@ it is rejected (ETCD-201): the update is complete, and there is no way back (see
 written while the operator does not run, so a change back that arrives in that time can be accepted although etcd
 has raised its cluster version. ETCD-209 says what happens then: nothing is lost, the condition names the cause, and
 the change forward again is always accepted.
+
+While `status.version` is not set, nothing says which versions the members run: on a new object until its first
+member answers, and after an upgrade of the operator until the operator has reported (ETCD-211). The `spec.version`
+before the update cannot stand in for it, because two changes in a row, such as from `3.5.37` to `3.6.18` and on to
+`3.7.5`, would then each be accepted while members of `3.5` are left. So ETCD-212 lets only the patch version change
+in that time. A cluster that never reports a version, because it was created with a version that does not work for
+it, is deleted and created again.
 
 ETCD-205 counts a member of a lower version from the time it is created, so a change to a lower patch version
 lowers `status.version` at once, and counts a member of a higher version only once no lower one is left. So every
@@ -1071,7 +1084,7 @@ and replaces no member. This is an incompatible change in the sense of `make api
 `spec.etcd.version` of a `Cluster` object is required (CLUSTER-004), and the operator passes it on to the `Etcd`
 object. The internal kinds keep their `spec.version` as it is.
 
-ETCD-201 to ETCD-211 change the `Etcd` kind as follows. The names `status.version` and `VersionUpToDate` are the
+ETCD-201 to ETCD-212 change the `Etcd` kind as follows. The names `status.version` and `VersionUpToDate` are the
 owner's to change.
 
 - `status.version` is added (ETCD-205): an optional string of the form `MAJOR.MINOR.PATCH`, at most 32 characters,
@@ -1079,13 +1092,15 @@ owner's to change.
 - The condition type `VersionUpToDate` is added to `status.conditions` (ETCD-206), with the reasons `UpToDate`,
   `ClusterVersionHigher`, `MembersOfAnotherVersion`, and `ClusterVersionNotReported` (ETCD-113). The schema of the
   conditions does not change.
-- Three CEL rules are added at the root of the schema of the `Etcd` kind, not under `spec`, because they read
+- Four CEL rules are added at the root of the schema of the `Etcd` kind, not under `spec`, because they read
   `status.version`. Each one applies only to an update that changes `spec.version`, and names the field
   `spec.version` in its error:
   - ETCD-201: `spec.version: Invalid value: lowers the minor version: the cluster is at 3.7.5`
   - ETCD-202: `spec.version: Invalid value: skips a minor version: the cluster is at 3.5.37`
   - ETCD-203: `spec.version: Invalid value: needs a later patch version first: the cluster is at 3.6.10; an update
     to 3.6 needs 3.5.32 or later, and an update to 3.7 needs 3.6.11 or later`
+  - ETCD-212: `spec.version: Invalid value: changes the minor version before the operator has reported the version
+    of the cluster in status.version`
 
   The wording of the messages is not part of the requirements beyond what they say. There is no admission webhook.
 - The description of `spec.version` no longer says that the operator does not prevent a lower version, and names
@@ -1094,7 +1109,8 @@ owner's to change.
   before is invalid afterwards, and an update that leaves `spec.version` as it is is accepted (ETCD-204, ETCD-211).
 
 The rules tighten the validation: a change of `spec.version` to a lower minor version, to one that skips a minor
-version, or to the next minor version from below the minimum patch version was accepted and no longer is. `make
+version, to the next minor version from below the minimum patch version, or to another minor version before the
+operator has reported `status.version` was accepted and no longer is. `make
 api-check` does not report it, because it does not compare CEL rules, so the change is recorded in
 `docs/api-breaking-changes.md` by hand when it is implemented. It keeps what
 [ADR 0019](../../adr/0019-in-place-upgrades-of-the-operator.md) promises for an upgrade of the operator: every object
@@ -1150,7 +1166,7 @@ Secrets, and the certificates reach the virtual machines over SSH.
 ETCD-028, ETCD-029, ETCD-069, and ETCD-155 need no new permission: the `EtcdNode` controller already lists the
 `EtcdNode` objects, and the controllers already update the internal kinds that get a field.
 
-ETCD-201 to ETCD-211 need no new permission: the rules are part of the schema, the part of the operator that checks
+ETCD-201 to ETCD-212 need no new permission: the rules are part of the schema, the part of the operator that checks
 the health of etcd already reads the internal objects of the members and patches the status of the `Etcd` object,
 and the cluster version of etcd is read from etcd with the client certificate.
 
@@ -1160,8 +1176,9 @@ Until the revision of 2026-12-29 for issue #734 is implemented (issue #735), the
 specification in these points:
 
 - Every change of `spec.version` to a supported version is accepted, also one that lowers the minor version, one
-  that skips a minor version, and one to the next minor version from below the minimum patch version. ETCD-201 to
-  ETCD-203 reject them, and ETCD-006 covers these rejections.
+  that skips a minor version, one to the next minor version from below the minimum patch version, and one to
+  another minor version before any version of the cluster is reported. ETCD-201 to ETCD-203 and ETCD-212 reject
+  them, and ETCD-006 covers these rejections.
 - There is no `status.version` (ETCD-205) and no condition `VersionUpToDate` (ETCD-206, ETCD-113, ETCD-111), and the
   operator does not read the cluster version of etcd. A change to a lower minor version that is not carried out is
   seen only as the condition `MembersHealthy` with the reason `MemberUnexpected` and as the condition `Provisioned`
@@ -1174,7 +1191,7 @@ specification in these points:
 
 Every other requirement is met by the code and claimed by a test that passes.
 
-ETCD-201 to ETCD-211 and the terms "minor version", "runs", "cluster version of etcd", "version of the cluster",
+ETCD-201 to ETCD-212 and the terms "minor version", "runs", "cluster version of etcd", "version of the cluster",
 "minimum patch version", and "update to the next minor version" were added, ETCD-006, ETCD-111, and ETCD-113 revised,
 and the known limitations on the version revised, on 2026-12-29 for issue #734, part M6b of the breakdown of M6
 (#716), after the experiment of #719. S2 of that breakdown asks that a change that lowers the version or skips a
@@ -1353,6 +1370,10 @@ on them staying this way.
   not written while the operator does not run. A change to the earlier minor version in the moment after an update
   has completed can therefore be accepted. It is not carried out, loses nothing, and is undone by changing
   `spec.version` forward again (ETCD-209).
+- While `status.version` is not set, the minor version of `spec.version` cannot be changed (ETCD-212): on a new
+  object until its first member answers, after an upgrade of the operator until it has reported, and for as long as
+  the cluster never answers. An `Etcd` object that was created with the wrong minor version and has not come up is
+  deleted and created again.
 - A change of `spec.version` to a lower patch version of the same minor version is accepted and carried out by
   replacing the members, as before. Nothing checks whether etcd supports that for the two patch versions.
 - Nothing reports that an update has stopped making progress, as when a new member cannot be set up. The condition
@@ -1412,7 +1433,7 @@ on them staying this way.
 None. For the revision for issue #734, the owner decided on 2026-12-29:
 
 1. **A change of `spec.version` is compared with the version that the cluster is at, held in the status** (ETCD-201
-   to ETCD-205). Going back while an update is in progress is accepted. A lower minor version after the update, a
+   to ETCD-205, ETCD-212). Going back while an update is in progress is accepted. A lower minor version after the update, a
    skipped minor version, and the next minor version while members of the one before the current one remain are
    rejected. The alternatives were to compare with the `spec.version` before the update only, which leaves no way
    back during an update and cannot stop `3.5` to `3.6` to `3.7` applied in a row, and to reject nothing in the
