@@ -2462,10 +2462,11 @@ with `None` and flannel in between. #677 starts after step 3, which gives the `C
   `values.yaml` of `cilium-1.20.6.tgz`, whose checksum was checked on 2026-12-29, with the default 2. Nothing was
   rendered: that only one field of the DaemonSet `cilium` differs is expected, not seen. The step that renders checks
   it, and stops and reports if more differs.
-- **How long the replacement takes on a node,** for each add-on, and so whether ten minutes hold for ten nodes
-  (decision 109). Nothing was measured. Issue #690 measured that a restart by hand of kube-proxy on two nodes works,
-  not its time. The experiment of issue #728 has since measured it for the Cilium agents on two nodes, and the bound
-  became 15 minutes (decision 158).
+- **How long the replacement takes on a node,** for each add-on, and so whether the bound of CP-194 holds for ten
+  nodes (decision 109). Nothing was measured for this revision, which said ten minutes. Issue #690 measured that a
+  restart by hand of kube-proxy on two nodes works, not its time. The experiment of issue #728 has since measured the
+  time for the Cilium agents on two nodes, and the bound became 15 minutes (decision 158). For kube-proxy, CoreDNS,
+  and the agents of the tunnel, and for ten nodes, it is still not measured.
 - **What a node is like while its add-on is replaced:** connections through kube-proxy while it restarts, calls
   through the tunnel while the agent of a node restarts, and Pods that start while the Cilium agent of their node
   restarts. The known limitations say what is expected.
