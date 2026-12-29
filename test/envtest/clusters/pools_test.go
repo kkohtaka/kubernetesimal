@@ -215,10 +215,19 @@ var _ = Describe("A NodePool object that a Cluster object does not own", func() 
 		waitForChildren(ctx, cluster)
 
 		By("creating a NodePool object of a user that names the ControlPlane object of the cluster")
-		mine := foreignChild(ctx, namespace, child{"NodePool", "web-mine"})
-		changeChild(ctx, namespace, child{"NodePool", "web-mine"}, func(o client.Object) {
-			o.(*kubernetesimalv1alpha1.NodePool).Spec.ControlPlaneRef.Name = "web"
-		})
+		mine := &kubernetesimalv1alpha1.NodePool{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      "web-mine",
+				Labels:    map[string]string{foreignLabel: "true"},
+			},
+			Spec: kubernetesimalv1alpha1.NodePoolSpec{
+				ControlPlaneRef: kubernetesimalv1alpha1.LocalControlPlaneReference{Name: "web"},
+				Replicas:        ptr.To[int32](0),
+				BootImage:       containerDisk(nodeImage),
+			},
+		}
+		Expect(harness.K8sClient.Create(ctx, mine)).To(Succeed())
 
 		By("creating a NodePool object that refers to the Cluster object without being controlled by it")
 		loose := foreignChild(ctx, namespace, child{"NodePool", "web-loose"})
