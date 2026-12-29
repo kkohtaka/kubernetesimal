@@ -1178,8 +1178,10 @@ ETCD-201 to ETCD-211 and the terms "minor version", "runs", "cluster version of 
 "minimum patch version", and "update to the next minor version" were added, ETCD-006, ETCD-111, and ETCD-113 revised,
 and the known limitations on the version revised, on 2026-12-29 for issue #734, part M6b of the breakdown of M6
 (#716), after the experiment of #719. S2 of that breakdown asks that a change that lowers the version or skips a
-minor version is rejected. The owner decided that the limitation on the authority no longer names M6 (decision D7
-of #716). The decisions that were taken while drafting are decisions 87 to 99 of the [plan](plan.md#decisions).
+minor version is rejected. The owner decided on 2026-12-29 what a change is compared with and that the minimum patch
+versions are required (see [Open questions](#open-questions)), and that the limitation on the authority no longer
+names M6 (decision D7 of #716). The decisions that were taken while drafting are decisions 87 to 99 of the
+[plan](plan.md#decisions).
 
 ETCD-028, ETCD-029, ETCD-069, and ETCD-155 and the term "first member" were added, ETCD-065, ETCD-150, and ETCD-151
 were revised, ETCD-177 and ETCD-178 got the exception of ETCD-029, and the known limitation that the first member
@@ -1407,22 +1409,19 @@ on them staying this way.
 
 ## Open questions
 
-Two questions of the revision for issue #734 wait for the owner. The requirements above are written with the
-recommendation in each case, and change if the owner chooses otherwise.
+None. For the revision for issue #734, the owner decided on 2026-12-29:
 
-1. **What is a change of `spec.version` compared with?** Recommended, and written above: with `status.version`, the
-   lowest version that a member runs (ETCD-201 to ETCD-205). A user can go back while an update is in progress, a
-   change back after it is rejected when it is applied, and two updates in a row cannot skip a minor version or the
-   minimum patch version. The price is that the same manifest is accepted or rejected depending on the status, and
-   that the status lags by up to a minute (ETCD-209). The alternatives: compare with the `spec.version` before the
-   update only and reject every lower minor version, which is simpler, leaves no way back during an update, and
-   cannot stop `3.5` to `3.6` to `3.7` applied in a row; or reject nothing in the schema and let the operator refuse
-   and report, so that a user learns of it from the status after the change was accepted.
-2. **Are the minimum patch versions required?** Recommended, and written above: yes (ETCD-203). A user below them
-   updates the patch version first, which replaces every member once more. The alternative is to name them as
-   advice in the description of the field and in the user documentation and to reject nothing; the path that the
-   upgrade guides call possibly incompatible, and that the defect of etcd-io/etcd#19557 breaks for clusters that ran
-   3.5.23 or earlier, then stays open without a warning.
+1. **A change of `spec.version` is compared with the version that the cluster is at, held in the status** (ETCD-201
+   to ETCD-205). Going back while an update is in progress is accepted. A lower minor version after the update, a
+   skipped minor version, and the next minor version while members of the one before the current one remain are
+   rejected. The alternatives were to compare with the `spec.version` before the update only, which leaves no way
+   back during an update and cannot stop `3.5` to `3.6` to `3.7` applied in a row, and to reject nothing in the
+   schema and let the operator refuse and report.
+2. **The minimum patch versions are required, for every member and not only for `spec.version`** (ETCD-203):
+   `3.5.32` before `3.6`, and `3.6.11` before `3.7`. The alternative was to name them as advice.
+
+The other decisions of that revision are decisions 87 to 99 of the [plan](plan.md#decisions), the owner's to
+overrule.
 
 The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
 overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, for issue #502, decisions 42

@@ -567,8 +567,8 @@ overrule. Decisions 57, 60, 62, and 67 are the ones that change most for a user.
 Decisions 87 to 99 were taken while drafting the revision for issue #734, the update of the etcd minor version
 (part M6b of the breakdown of M6, #716), from the result of the experiment of
 [#719](https://github.com/kkohtaka/kubernetesimal/issues/719#issuecomment-8180083662). S2 of the breakdown asks that
-a change that lowers the version or skips a minor version is rejected. Decisions 88 and 90 are open questions 1 and 2
-of the specification, written with the recommendation; the others are the owner's to overrule.
+a change that lowers the version or skips a minor version is rejected. Decisions 88 and 90 were decided by the owner
+on 2026-12-29, and decision 98 was confirmed by the owner; the others are the owner's to overrule.
 
 87. **The rejections are rules of the schema (ETCD-201 to ETCD-203), and a CEL rule can compare the versions.** The
     breakdown left open whether it can. It was tried on 2026-12-29 against the API server of the envtest assets,
@@ -580,8 +580,10 @@ of the specification, written with the recommendation; the others are the owner'
     needs no admission webhook, which INST-002 would make it issue a certificate for. The trial also found the limit:
     the API server refuses a definition whose rules it estimates as too costly, and a message that computed the
     minimum patch version from a map was refused, so the message of ETCD-203 names both minimums as text.
-88. **A change is compared with `status.version`, the lowest version that a member runs (ETCD-201 to ETCD-205).
-    Open question 1.** The experiment found that going back during an update works and is the only way out, and
+88. **A change is compared with `status.version`, the lowest version that a member runs (ETCD-201 to ETCD-205).**
+    Decided by the owner on 2026-12-29: going back in the middle of an update is accepted, and the change is judged
+    against the version that the cluster is at, held in the status; a lower minor version after the update, a skip,
+    and the next minor version while members of the earlier one remain are rejected. The experiment found that going back during an update works and is the only way out, and
     that the same change after the update is never carried out. A rule that sees only the old and the new
     `spec.version` cannot tell the two apart, and it cannot see that `3.5` to `3.6` to `3.7` applied in a row leaves
     members of `3.5` next to members of `3.7`, the state of the skip in the experiment. So the cluster reports where
@@ -600,7 +602,7 @@ of the specification, written with the recommendation; the others are the owner'
       of the last old member and the moment etcd raises its cluster version; without it, a second update applied in
       those seconds would add a member two minor versions above the cluster version, which is a skip.
 
-    The price is in open question 1: the same manifest is accepted or rejected depending on the status, and the
+    The price: the same manifest is accepted or rejected depending on the status, and the
     status is behind by up to a minute, or for as long as the operator does not run. Being behind errs in one
     direction only. The value is then lower than the truth, so a skip is never let through, and a change back can
     be let through when it is too late, which ETCD-209 covers.
@@ -612,7 +614,8 @@ of the specification, written with the recommendation; the others are the owner'
     still holds for every change that the rules accept. For an object of an earlier version whose update is in
     progress when the operator is upgraded, the rules compare with the newer version until the operator has written
     `status.version`, within a minute after it starts (ETCD-211).
-90. **The minimum patch versions are required (ETCD-203). Open question 2.** The experiment updated once from
+90. **The minimum patch versions are required, for every member and not only for `spec.version` (ETCD-203).**
+    Decided by the owner on 2026-12-29: `3.5.32` before `3.6`, and `3.6.11` before `3.7`. The experiment updated once from
     `3.5.31` and once from `3.6.10`, below both minimums, without a difference, and read the reason that the guide
     gives for `3.5.32`, the v2 store, as not applying. There is a reason that does apply. Until 3.5.20, etcd wrote
     the promotion of a learner only to the v2 store, and 3.6 reads its members from the v3 store: after the update a
@@ -674,7 +677,10 @@ of the specification, written with the recommendation; the others are the owner'
     are: never more than `spec.replicas` plus one members, never fewer than `spec.replicas` voting members, one
     handover of the leadership, and all data kept. ETCD-207 and ETCD-208 say so for the update and for the change
     back, and add what is specific to a minor version.
-98. **The rules do not have to be implemented before the release that closes M5 (issue #662).** ADR 0019 says that
+98. **The rules do not have to be implemented before the release that closes M5 (issue #662).** The owner agreed
+    with this reading of ADR 0019 on 2026-12-29, and decided that the minimum patch versions are recorded as a
+    tightening in `docs/api-breaking-changes.md` with issue #735, and that the gap of `hack/crdcompat` stays a note
+    here. ADR 0019 says that
     after that release a change of `v1alpha1` is compatible or waits for `v1beta1`, and gives as the meaning that an
     object which the previous release stored has to work with the next one. The specification of upgrades (in
     review as pull request #761) asks in UPG-002 that every stored object is read without an error and that an
@@ -682,12 +688,10 @@ of the specification, written with the recommendation; the others are the owner'
     only an update that changes `spec.version`, and ETCD-211 is the requirement. What they reject afterwards was
     either never carried out (a lower minor version), is not supported by etcd (a skip), or can meet the defect of
     decision 90 (below the minimum patch version). The last is the one tightening that rejects a change which the
-    experiment saw work, from `3.5.31` and from `3.6.10`. If the owner reads ADR 0019 as forbidding every new
-    rejection, the rules and `status.version` of the `Etcd` kind have to be merged before #662, and the part for
-    the `Cluster` kind (decision 99) with them. `make api-check` does not report the rules, because
+    experiment saw work, from `3.5.31` and from `3.6.10`. `make api-check` does not report the rules, because
     `hack/crdcompat` does not compare CEL rules, so issue #735 cannot show them that way as it says: the entry in
-    `docs/api-breaking-changes.md` is written by hand. Teaching `hack/crdcompat` about rules changes a guardrail and
-    is the owner's to request.
+    `docs/api-breaking-changes.md` is written by hand. Teaching `hack/crdcompat` about rules would change a
+    guardrail, and is not part of this work.
 99. **The `Cluster` kind, the identifiers, and the status.** `spec.etcd.version` of a `Cluster` object is copied to
     its `Etcd` object (CLUSTER-004). Until the specification of the `Cluster` kind is revised, a change that
     ETCD-201 to ETCD-203 reject is accepted there and the copy is rejected, which is a known limitation. That
