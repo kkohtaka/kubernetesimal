@@ -222,6 +222,43 @@ func TestFindReadsTheAPIServerWhenTheCacheDoesNotShowAChild(t *testing.T) {
 	}
 }
 
+func TestRoundReadsTheRecordFromTheAPIServerBeforeItCreatesAChild(t *testing.T) {
+	// The cache holds the Cluster object from before the write of the status that recorded both children as
+	// created, and neither child exists anymore. Only the API server has the record.
+	cached := testCluster()
+	cached.Finalizers = []string{"kubernetesimal.kkohtaka.org/finalizer"}
+	stored := cached.DeepCopy()
+	stored.Status.Initialization = &kubernetesimalv1alpha1.ClusterInitializationStatus{
+		EtcdCreated: ptr.To(true), ControlPlaneCreated: ptr.To(true),
+	}
+	var created []string
+	cache := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(cached).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				created = append(created, reflect.TypeOf(obj).Elem().Name()+" "+obj.GetName())
+				return c.Create(ctx, obj, opts...)
+			},
+		}).Build()
+	api := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(stored).Build()
+	r := &Reconciler{Client: cache, APIReader: api, Scheme: cache.Scheme()}
+
+	status, err := r.doReconcile(context.Background(), cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 0 {
+		t.Errorf("[CLUSTER-061] created %v, want no child: both are lost", created)
+	}
+	if got := status.Initialization; got == nil || !ptr.Deref(got.EtcdCreated, false) ||
+		!ptr.Deref(got.ControlPlaneCreated, false) {
+		t.Errorf("[CLUSTER-062] status.initialization = %+v, want both created", got)
+	}
+	available := conditionOf(status, kubernetesimalv1alpha1.ClusterConditionTypeAvailable)
+	if available == nil || available.Reason != kubernetesimalv1alpha1.ClusterReasonEtcdLost {
+		t.Errorf("[CLUSTER-071] Available = %+v, want the reason EtcdLost", available)
+	}
+}
+
 // deletedCluster returns the Cluster object of the tests as being deleted, with the finalizer of the operator.
 func deletedCluster() *kubernetesimalv1alpha1.Cluster {
 	cluster := testCluster()
