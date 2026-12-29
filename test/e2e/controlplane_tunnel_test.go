@@ -642,6 +642,19 @@ func startTunnelServers(t *testing.T, webhookService, apiService string) (caPEM,
 // verifyTunnel, and of the port of their EndpointSlices, which the API server matches by name.
 const tunnelServicePort = "https"
 
+// tunnelService is the Service name of tunnelNamespace of the type serviceType, without a selector, whose port
+// tunnelServicePort is 8443.
+func tunnelService(name, serviceType string) map[string]any {
+	return map[string]any{
+		"apiVersion": "v1", "kind": "Service",
+		"metadata": map[string]string{"name": name, "namespace": tunnelNamespace},
+		"spec": map[string]any{
+			"type":  serviceType,
+			"ports": []map[string]any{{"name": tunnelServicePort, "port": 8443, "targetPort": 8443}},
+		},
+	}
+}
+
 // tunnelEndpointSlice is the EndpointSlice of the Service name of tunnelNamespace, which has no selector: one endpoint
 // at address on port 8443, marked as ready or not.
 func tunnelEndpointSlice(name, address string, ready bool) map[string]any {
@@ -689,7 +702,8 @@ func waitForTunnelRequests(t *testing.T, ask func() map[string]map[string][2]str
 // every replica, the API server reaches the stand-in kubelet, a Pod for pods/proxy, a Service for services/proxy, a
 // validating webhook, and an aggregated API server, each of which is a Pod of the management cluster. The webhook and
 // the aggregated API server are reached at the address of the endpoint of their Services, and not while that endpoint
-// is not ready. Once the stand-in agent is stopped, each of these requests fails, so they went through the tunnel.
+// is not ready, when the APIService is not Available either; their Services have no selector and the types ClusterIP,
+// NodePort, and LoadBalancer in turn. Once the stand-in agent is stopped, each of these requests fails, so they went through the tunnel.
 func verifyTunnel(t *testing.T, c controlPlaneClients) {
 	t.Helper()
 	createKubeletNode(t, c, tunnelNode, tunnelNamespace, "bound")
@@ -756,14 +770,7 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 	})
 	endpoints := map[string]string{webhookService: webhookAddress, apiService: apiAddress}
 	for name, address := range endpoints {
-		applyWorkloadObject(t, c.admin, map[string]any{
-			"apiVersion": "v1", "kind": "Service",
-			"metadata": map[string]string{"name": name, "namespace": tunnelNamespace},
-			"spec": map[string]any{
-				"type":  "ClusterIP",
-				"ports": []map[string]any{{"name": tunnelServicePort, "port": 8443, "targetPort": 8443}},
-			},
-		})
+		applyWorkloadObject(t, c.admin, tunnelService(name, "ClusterIP"))
 		applyWorkloadObject(t, c.admin, tunnelEndpointSlice(name, address, true))
 	}
 	caBundle := []byte(caPEM)
@@ -882,11 +889,32 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 	}
 	waitForTunnelRequests(t, ask, withoutEndpoint, true, tunnelWithin,
 		"these requests did not fail as CP-176 says while the endpoint of their Service was not ready")
+	available := func() string {
+		return strings.TrimSpace(runWorkload(t, c.admin, "kubectl get apiservice v1."+tunnelAPIGroup+
+			` -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'`))
+	}
+	deadline := time.Now().Add(tunnelWithin)
+	for status := available(); status != "False"; status = available() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the APIService has the condition Available %q while the endpoint of its Service is not ready",
+				status)
+		}
+		time.Sleep(time.Second)
+	}
 	for name, address := range endpoints {
 		applyWorkloadObject(t, c.admin, tunnelEndpointSlice(name, address, true))
 	}
 	waitForTunnelRequests(t, ask, requests, true, tunnelWithin,
 		"these requests did not reach their servers again once the endpoint of their Service was ready")
+
+	for _, serviceType := range []string{"NodePort", "LoadBalancer"} {
+		t.Logf("the webhook and the aggregated API server are reached through Services of the type %s", serviceType)
+		for name := range endpoints {
+			applyWorkloadObject(t, c.admin, tunnelService(name, serviceType))
+		}
+		waitForTunnelRequests(t, ask, requests, true, tunnelWithin, "these requests did not reach their servers "+
+			"through Services of the type "+serviceType)
+	}
 
 	t.Log("once the stand-in agent is stopped, each request fails")
 	c.agent.stop(t)

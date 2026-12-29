@@ -515,8 +515,9 @@ func TestNodePool(t *testing.T) {
 		verifyIssuerDiscoveryFromPod(t, s)
 	})
 
-	t.Run("[CP-175] every replica of the API server reaches the kubelets, Pods, a Service, a webhook, and an "+
-		"aggregated API server on the nodes through the agents of the nodes", func(t *testing.T) {
+	t.Run("[CP-175] [CP-176] every replica of the API server reaches the kubelets, Pods, a Service, a webhook, and "+
+		"an aggregated API server on the nodes through the agents of the nodes, the last two behind Services with a "+
+		"selector", func(t *testing.T) {
 		verifyTunnelToNodes(t, s)
 	})
 
@@ -1281,8 +1282,9 @@ func reviewedUserOf(body string) (string, error) {
 // verifyTunnelToNodes verifies CP-175 with the agents of the DaemonSet on the nodes: through every replica, the API
 // server reaches the kubelet of each node for the logs of a Pod on it, each Pod of the StatefulSet echo for
 // pods/proxy, the Service echo for services/proxy, a validating webhook that denies, and an aggregated API server,
-// the last two served by agnhost in Pods on the nodes behind Services of the type ClusterIP. Without the tunnel, none
-// of them can be reached from the API server, which runs in the management cluster.
+// the last two served by agnhost in Pods on the nodes behind Services of the type ClusterIP with a selector, which the
+// API server reaches at their endpoints (CP-176). Without the tunnel, none of them can be reached from the API server,
+// which runs in the management cluster.
 func verifyTunnelToNodes(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	const namespace = "e2e-cp175-nodes"
