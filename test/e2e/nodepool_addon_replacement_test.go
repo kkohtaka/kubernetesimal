@@ -40,6 +40,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -168,22 +170,15 @@ func configSyncPeriods(t *testing.T, nodes []machine) map[string]string {
 // waitForConfigSyncPeriod waits until kube-proxy on every node reports a configSyncPeriod in /configz.
 func waitForConfigSyncPeriod(t *testing.T, nodes []machine, want string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
+	wait.Poll{What: fmt.Sprintf("kube-proxy to report configSyncPeriod %s on every node", want), Within: timeout,
+		Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		periods := configSyncPeriods(t, nodes)
 		done := true
 		for _, period := range periods {
 			done = done && period == want
 		}
-		if done {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("kube-proxy does not report configSyncPeriod %s on every node within %v: %v", want, timeout,
-				periods)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return done, fmt.Sprint(periods)
+	})
 }
 
 // operatorReplicas reads spec.replicas of the Deployment of the operator.
@@ -197,8 +192,8 @@ func operatorReplicas(t *testing.T) string {
 func scaleOperator(t *testing.T, replicas string) {
 	t.Helper()
 	mustOutput(t, kubectl("-n", operatorNamespace, "scale", "deployment", operatorDeployment, "--replicas="+replicas))
-	deadline := time.Now().Add(5 * time.Minute)
-	for {
+	wait.Poll{What: fmt.Sprintf("the operator to have %s ready Pods and no other", replicas), Within: 5 * time.Minute,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		pods := strings.Fields(mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
 			"-o", `jsonpath={range .items[*]}{.metadata.name}:{.status.conditions[?(@.type=="Ready")].status}{" "}{end}`)))
 		ready := 0
@@ -207,14 +202,8 @@ func scaleOperator(t *testing.T, replicas string) {
 				ready++
 			}
 		}
-		if fmt.Sprint(len(pods)) == replicas && fmt.Sprint(ready) == replicas {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the operator does not have %s ready Pods and no other within 5m: %v", replicas, pods)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return fmt.Sprint(len(pods)) == replicas && fmt.Sprint(ready) == replicas, fmt.Sprint(pods)
+	})
 }
 
 // podEvent is an event of the watch of the Pods of kube-proxy, with the time at which the test read it.
@@ -415,18 +404,13 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 	scaleOperator(t, replicas)
 	started = true
 	var written time.Time
-	for deadline := time.Now().Add(2 * time.Minute); ; {
+	wait.Poll{What: "the operator to write its Pod template of kube-proxy after it started", Within: 2 * time.Minute,
+		Every: time.Second}.Until(t, func() (bool, string) {
 		ds := readKubeProxyDaemonSet(t, s)
-		if ds.Metadata.Generation > before &&
-			ds.Spec.Template.Metadata.Annotations[configChecksumAnnotation] == operatorChecksum {
-			written = time.Now()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the operator did not write its Pod template of kube-proxy within 2m after it started: %+v", ds)
-		}
-		time.Sleep(time.Second)
-	}
+		return ds.Metadata.Generation > before &&
+			ds.Spec.Template.Metadata.Annotations[configChecksumAnnotation] == operatorChecksum, fmt.Sprintf("%+v", ds)
+	})
+	written = time.Now()
 	t.Logf("the operator wrote its Pod template of kube-proxy at %v", written.Format(time.RFC3339))
 
 	By("restarting the operator while the Pods are replaced")
@@ -437,7 +421,8 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 
 	By("waiting for the replacement")
 	var replaced time.Time
-	for deadline := written.Add(addonReplacementTimeout); ; {
+	wait.Poll{What: "the Pods of kube-proxy to be replaced after the write", Within: addonReplacementTimeout,
+		Every: 2 * time.Second, Since: written}.Until(t, func() (bool, string) {
 		ds := readKubeProxyDaemonSet(t, s)
 		pods := readKubeProxyPods(t, s)
 		var problems []string
@@ -473,17 +458,13 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 		}
 		if len(problems) == 0 {
 			replaced = time.Now()
-			break
+			return true, ""
 		}
 		if err := watch.running(); err != nil {
 			t.Fatalf("the watch of the Pods of kube-proxy ended before the replacement did: %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Pods of kube-proxy were not replaced within %v after the write: %v",
-				addonReplacementTimeout, problems)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return false, fmt.Sprint(problems)
+	})
 	t.Logf("the Pods of kube-proxy on %d nodes were replaced and run with configSyncPeriod %s %v after the "+
 		"operator wrote", len(nodes), operatorPeriod, replaced.Sub(written).Round(time.Second))
 

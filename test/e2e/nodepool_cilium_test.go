@@ -37,6 +37,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -242,7 +244,9 @@ func probeNetworkPolicy(t *testing.T, admin clientPod, namespace string, clients
 func waitForNetworkPolicy(t *testing.T, admin clientPod, namespace string, clients []string, server netip.Addr,
 	allowed func(client string) bool, since time.Time, what string) time.Duration {
 	t.Helper()
-	for {
+	var took time.Duration
+	wait.Poll{What: "the clients to see " + what, Within: 2 * networkPolicyBound, Every: time.Second,
+		Since: since}.Until(t, func() (bool, string) {
 		probe := probeNetworkPolicy(t, admin, namespace, clients, server)
 		var wrong []string
 		for _, client := range clients {
@@ -250,15 +254,10 @@ func waitForNetworkPolicy(t *testing.T, admin clientPod, namespace string, clien
 				wrong = append(wrong, fmt.Sprintf("%s answered %v", client, probe[client]))
 			}
 		}
-		if len(wrong) == 0 {
-			return time.Since(since)
-		}
-		if time.Since(since) > 2*networkPolicyBound {
-			t.Fatalf("%v after %s, the clients still do not see it: %s", time.Since(since).Round(time.Second), what,
-				strings.Join(wrong, ", "))
-		}
-		time.Sleep(time.Second)
-	}
+		took = time.Since(since)
+		return len(wrong) == 0, strings.Join(wrong, ", ")
+	})
+	return took
 }
 
 // verifyNetworkPolicy verifies CP-206. A server Pod on the first node of the node pool nodePoolName, and on each node
