@@ -852,11 +852,11 @@ revision of issue #790, which is open at the same time, uses CLUSTER-130 to CLUS
 ## The revision of issues #723 and #735
 
 Two things that the `Cluster` object lacked, in one revision because both change the same file: what it shows of a
-certificate that is not replaced (CLUSTER-142 to CLUSTER-145, issue #723), and the rules and the report for an
-update of the version of etcd (CLUSTER-150 to CLUSTER-159, issue #735, decision 99 of the
-[plan of etcd clusters](../etcd/plan.md)). The decisions are 59 to 75 [above](#decided-by-the-owner-for-issues-723-and-735).
-Nothing was run for this revision: it was written from the specifications of the layers and from the code of
-`api/v1alpha1` and `controllers/cluster` at ff90c44.
+certificate that is not replaced (CLUSTER-142 to CLUSTER-145, issue #723), and the rules and the report for an update
+of the version of etcd (CLUSTER-150 to CLUSTER-159, issue #735, decision 99 of the
+[plan of etcd clusters](../etcd/plan.md)). The decisions are 59 to 75
+[above](#decided-by-the-owner-for-issues-723-and-735). Nothing was run for this revision: it was written from the
+specifications of the layers and from the code of `api/v1alpha1` and `controllers/cluster` at ff90c44.
 
 ### Design
 
@@ -921,8 +921,8 @@ work with the next one. Measured by that:
 | The condition `EtcdVersionUpToDate` (CLUSTER-157, CLUSTER-158), as decided | A new condition type. `Ready` is not changed. | **No.** An addition. | The name of the type and of its reasons. |
 | The same, by an alternative of decision 61, which the owner did not take | A new row of `Ready`. | It would have had to be: after the release it changes when a cluster that a release reported as `Ready` is `Ready`. | The row. |
 
-So nothing of the revision as the owner decided it has to wait for or to hurry before #662. Two things speak for
-doing step 10 before it all the same: the tightening is then no change of a released kind, and the release does not ship the
+So nothing of the revision as the owner decided it has to wait for or to hurry before #662. Two things speak for doing
+step 10 before it all the same: the tightening is then no change of a released kind, and the release does not ship the
 limitation. Step 9 cannot come before the second pull request of #723, which is not in M5.
 
 ### Order of work for issues #723 and #735
@@ -933,19 +933,20 @@ the order of work of the encryption does (#823, CLUSTER-141), so the three are w
 any order.
 
 9. **The report of certificates ([#829](https://github.com/kkohtaka/kubernetesimal/issues/829)).** After this revision
-   is approved, and after the second pull request of #723, which gives the children their conditions and fields. The unit tests and the envtests of the table, committed before the code; then
-   the field, the constants, the two functions of the status, `make manifests generate api-reference`, a section in
-   `docs/user/troubleshooting.md`, the sentences of the specifications of etcd clusters and of control planes that say
-   that the `Cluster` object shows nothing, and a change file of the kind `Added`. Claims CLUSTER-142 to CLUSTER-145.
-   Lists the changes under `api/` and `config/crd/`.
-10. **The rules and the report of an update of etcd
-    ([#735](https://github.com/kkohtaka/kubernetesimal/issues/735)).** After this revision is approved. The `Etcd` side of that issue is merged (#800), so this is what is left of it. The
-    schema tests with the table for both kinds, the unit tests, and the envtests, committed before the code; then
-    the field, the four rules, the constants, the functions of the status, the changed case of
-    `rejection_test.go`, `make manifests generate api-reference`, the entry in `docs/api-breaking-changes.md`,
-    written by hand because `make api-check` does not compare rules, `docs/user`, and a change file of the kind
-    `Changed`. Claims CLUSTER-150 to CLUSTER-159, the end-to-end claim excepted. Lists the changes under `api/` and
-    `config/crd/`, and says that `config/rbac/` does not change.
+   is approved, and after the second pull request of #723, which gives the children their conditions and fields. The
+   unit tests and the envtests of the table, committed before the code; then the field, the constants, the two
+   functions of the status, `make manifests generate api-reference`, a section in `docs/user/troubleshooting.md`, the
+   sentences of the specifications of etcd clusters and of control planes that say that the `Cluster` object shows
+   nothing, and a change file of the kind `Added`. Claims CLUSTER-142 to CLUSTER-145. Lists the changes under `api/`
+   and `config/crd/`.
+10. **The rules and the report of an update of etcd ([#735](https://github.com/kkohtaka/kubernetesimal/issues/735)).**
+    After this revision is approved. The `Etcd` side of that issue is merged (#800), so this is what is left of it.
+    The schema tests with the table for both kinds, the unit tests, and the envtests, committed before the code; then
+    the field, the four rules, the constants, the functions of the status, the changed case of `rejection_test.go`,
+    `make manifests generate api-reference`, the entry in `docs/api-breaking-changes.md`, written by hand because
+    `make api-check` does not compare rules, `docs/user`, and a change file of the kind `Changed`. Claims CLUSTER-150
+    to CLUSTER-159, the end-to-end claim excepted. Lists the changes under `api/` and `config/crd/`, and says that
+    `config/rbac/` does not change.
 11. **End to end (#736).** `TestEtcdMinorUpgrade` adds the end-to-end claim of CLUSTER-157. No issue of its own.
 
 The specification stays `approved` until the last requirement is claimed.
