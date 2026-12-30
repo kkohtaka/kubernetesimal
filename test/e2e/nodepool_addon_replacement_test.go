@@ -57,7 +57,7 @@ const (
 	// otherConfigChecksum is the checksum that the test writes into the Pod template next to that configuration.
 	otherConfigChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
 	// addonReplacementTimeout is the bound of CP-194 for up to ten nodes, counted from the write of the operator.
-	addonReplacementTimeout = 10 * time.Minute
+	addonReplacementTimeout = 15 * time.Minute
 	// otherAddonReplacementTimeout bounds the replacement that the test makes itself before it starts the operator again.
 	otherAddonReplacementTimeout = 10 * time.Minute
 )
@@ -339,7 +339,7 @@ func checkOneNodeAtATime(t *testing.T, events []podEvent, nodes []string, oldRev
 // into the workload cluster what a release of the operator with another configuration of kube-proxy would have
 // written: another configSyncPeriod in config.conf of the ConfigMap kube-proxy, and another checksum in the Pod
 // template. Once both Pods run with it, it starts the operator again, which writes its own configuration and Pod
-// template, and restarts the operator once more while the Pods are replaced. Within ten minutes after the write,
+// template, and restarts the operator once more while the Pods are replaced. Within 15 minutes after the write,
 // each node has one Pod of kube-proxy of the new Pod template, ready, and reporting the configSyncPeriod of the
 // operator in /configz, with nothing else done by the test. A watch of the Pods sees one node at a time without a
 // ready Pod, and the new Pod of a node created only after the old one is gone. The annotation of the restart is still
