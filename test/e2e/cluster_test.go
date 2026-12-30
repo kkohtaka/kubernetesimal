@@ -102,6 +102,13 @@ func (s clusterSample) children() []string {
 // helpers of the tests create their client Pods; the sample names a namespace of its own.
 func readClusterSample(t *testing.T) clusterSample {
 	t.Helper()
+	return readClusterSampleAs(t, "", 0)
+}
+
+// readClusterSampleAs reads the sample Cluster object as readClusterSample does, but with another name and another
+// number of etcd members than the sample, unless they are empty.
+func readClusterSampleAs(t *testing.T, name string, etcdReplicas int) clusterSample {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join(repositoryRoot, clusterSamplePath))
 	if err != nil {
 		t.Fatalf("the sample Cluster object cannot be read: %v", err)
@@ -120,6 +127,15 @@ func readClusterSample(t *testing.T) clusterSample {
 	}
 	t.Logf("the sample is applied in the namespace %s instead of %v", etcdNamespace, metadata["namespace"])
 	metadata["namespace"] = etcdNamespace
+	if name != "" {
+		t.Logf("the sample is applied with the name %s instead of %v", name, metadata["name"])
+		metadata["name"] = name
+	}
+	if etcd, ok := fieldAt(s.object, "spec", "etcd"); etcdReplicas > 0 && ok {
+		spec := etcd.(map[string]any)
+		t.Logf("the sample is applied with %d etcd members instead of %v", etcdReplicas, spec["replicas"])
+		spec["replicas"] = etcdReplicas
+	}
 	s.name, _ = metadata["name"].(string)
 
 	var spec struct {
@@ -241,28 +257,7 @@ func collectClusterDiagnostics(t *testing.T) {
 // share the cluster, so their order matters.
 func TestCluster(t *testing.T) {
 	sample := readClusterSample(t)
-	applyManagementObject(t, map[string]any{
-		"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": etcdNamespace},
-	})
-	// When a check fails before the deletion, the Cluster object is deleted with its children at the end.
-	t.Cleanup(func() {
-		if out, err := output(kubectl("-n", etcdNamespace, "delete", "cluster", sample.name, "--ignore-not-found",
-			"--timeout=15m")); err != nil {
-			t.Logf("the Cluster object %s could not be deleted: %v\n%s", sample.name, err, out)
-		}
-	})
-	t.Cleanup(func() {
-		if t.Failed() {
-			collectClusterDiagnostics(t)
-		}
-	})
-	applyManagementObject(t, sample.object)
-	applied := time.Now()
-	cluster, ok := readCluster(t, sample.name)
-	if !ok {
-		t.Fatalf("the Cluster object %s does not exist after it was applied", sample.name)
-	}
-	logResourceUsage(t)
+	cluster, applied := startCluster(t, sample)
 
 	t.Run("[CLUSTER-020] [CLUSTER-021] [CLUSTER-112] within one minute, the Etcd, the ControlPlane, and the NodePool "+
 		"object exist, owned by the Cluster object, with the fields of the sample, the network plugin Cilium among "+
@@ -313,6 +308,37 @@ func TestCluster(t *testing.T) {
 		"data disks are gone before the Cluster object", func(t *testing.T) {
 		verifyClusterDeletion(t, sample, admin)
 	})
+}
+
+// startCluster applies a Cluster object of readClusterSample in etcdNamespace, and the namespace, and returns the
+// Cluster object as it was created and when it was applied. It does not wait for the cluster. When the test ends, it
+// deletes the Cluster object if it still exists, and before that, if the test failed, logs the objects of the
+// cluster. A cleanup that the test registers later runs before both.
+func startCluster(t *testing.T, sample clusterSample) (clusterObject, time.Time) {
+	t.Helper()
+	applyManagementObject(t, map[string]any{
+		"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": etcdNamespace},
+	})
+	// When the test ends before it deleted the Cluster object, the Cluster object is deleted with its children.
+	t.Cleanup(func() {
+		if out, err := output(kubectl("-n", etcdNamespace, "delete", "cluster", sample.name, "--ignore-not-found",
+			"--timeout=15m")); err != nil {
+			t.Logf("the Cluster object %s could not be deleted: %v\n%s", sample.name, err, out)
+		}
+	})
+	t.Cleanup(func() {
+		if t.Failed() {
+			collectClusterDiagnostics(t)
+		}
+	})
+	applyManagementObject(t, sample.object)
+	applied := time.Now()
+	cluster, ok := readCluster(t, sample.name)
+	if !ok {
+		t.Fatalf("the Cluster object %s does not exist after it was applied", sample.name)
+	}
+	logResourceUsage(t)
+	return cluster, applied
 }
 
 // childField is a field of a child that CLUSTER-021 gives a value.
