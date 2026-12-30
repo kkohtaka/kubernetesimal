@@ -869,6 +869,12 @@ rely on them staying this way.
   change of `spec.etcd` has finished. For a change of `spec.etcd.version`, the condition `EtcdVersionUpToDate` shows
   it (CLUSTER-157). For a change of the boot image, of the data disk, or of the number of members, nothing on the
   `Cluster` object does: read the conditions of the `Etcd` object.
+- **A missing etcd member does not show on the `Cluster` object.** The condition `Ready` of an `Etcd` object is
+  `True` while a majority of its members are healthy, so `Ready` of the `Cluster` object becomes and stays `True`
+  while a member is missing, also while the cluster is created and a member does not start, such as a virtual
+  machine that does not fit into the management cluster. The condition `MembersHealthy` of the `Etcd` object
+  `<cluster>` shows it. A condition of the `Cluster` object for it is planned for M6
+  ([#835](https://github.com/kkohtaka/kubernetesimal/issues/835)).
 - `CertificatesUpToDate` is `False` not only for an overdue certificate: also for a cluster that is new, that is
   being deleted, or that has lost a child (CLUSTER-142). The reason says which. An alert on the condition has to
   look at the reason, or to wait for the minutes that a new cluster takes.

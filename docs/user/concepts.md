@@ -7,8 +7,8 @@ create a cluster step by step.
 
 > **Which version this page describes.** This page describes the operator as it is on the `main` branch. The latest
 > release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has only the `Etcd` kind.
-> `ControlPlane` and `NodePool` are not released yet; to try them, build the operator from a checkout as the
-> [README](../../README.md#try-a-control-plane) shows. Where v0.1.0 differs in a way that matters, this page says so.
+> `ControlPlane` and `NodePool` are not released yet; to try them, build the operator from a checkout as
+> [Getting started](getting-started.md#install-the-operator) shows. Where v0.1.0 differs in a way that matters, this page says so.
 > The `Cluster` kind is newer still: on `main` the operator creates, keeps, and deletes the parts of a cluster from it.
 > See [One object for a whole cluster](#one-object-for-a-whole-cluster-the-cluster-kind).
 
