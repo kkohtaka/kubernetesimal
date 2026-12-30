@@ -293,8 +293,10 @@ var _ = Describe("The status of a Cluster object", func() {
 		before, err := reported()
 		Expect(err).NotTo(HaveOccurred())
 
-		emptyStatus(ctx, cluster)
-		Expect(clusterStatus(ctx, cluster)()).To(HaveField("Conditions", BeEmpty()))
+		// The answer to the update, not a read after it, shows that the update emptied the status: the operator may
+		// have written it again before any read.
+		emptied := emptyStatus(ctx, cluster)
+		Expect(emptied.Status).To(Equal(kubernetesimalv1alpha1.ClusterStatus{}))
 
 		Eventually(reported, within, harness.Interval).Should(Equal(before))
 	})
