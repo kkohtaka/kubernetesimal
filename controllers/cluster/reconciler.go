@@ -506,7 +506,11 @@ func (r *Reconciler) applyStatus(
 			kubernetesimalv1alpha1.ClusterConditionTypeAvailable,
 			kubernetesimalv1alpha1.ClusterConditionTypeReady,
 			kubernetesimalv1alpha1.ClusterConditionTypeNameConflict,
-			kubernetesimalv1alpha1.ClusterConditionTypeEtcdVersionUpToDate)...)
+			kubernetesimalv1alpha1.ClusterConditionTypeEtcdVersionUpToDate,
+			kubernetesimalv1alpha1.ClusterConditionTypeCertificatesUpToDate)...)
+		if t := s.CertificatesExpirationTime; t != nil {
+			applied.WithCertificatesExpirationTime(*t)
+		}
 		if e := s.ControlPlaneEndpoint; e != nil {
 			applied.WithControlPlaneEndpoint(ac.APIEndpoint().WithHost(e.Host).WithPort(e.Port))
 		}

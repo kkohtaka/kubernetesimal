@@ -48,7 +48,7 @@ const (
 		"MemberCertificatesOverdue, and the condition EtcdClientCertificateUpToDate of the ControlPlane object web " +
 		"is False with the reason CertificateOverdue. Their messages name the certificates and the end of their " +
 		"validity."
-	upToDateMessage = "No certificate that the operator replaces is overdue."
+	certificatesUpToDateTestMessage = "No certificate that the operator replaces is overdue."
 )
 
 // certificateChildren returns an Etcd and a ControlPlane object that both exist, are owned, and report that no
@@ -80,7 +80,7 @@ func controlPlaneOverdue(c children) children {
 func TestCertificatesCondition(t *testing.T) {
 	for _, tc := range []conditionCase{
 		{"[CLUSTER-142] UpToDate while both conditions are true, also when they are not current",
-			certificateChildren, metav1.ConditionTrue, "UpToDate", upToDateMessage},
+			certificateChildren, metav1.ConditionTrue, "UpToDate", certificatesUpToDateTestMessage},
 		{"[CLUSTER-142] Deleting comes first", func() children {
 			c := controlPlaneOverdue(etcdOverdue(certificateChildren()))
 			c.deleting = true

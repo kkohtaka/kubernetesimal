@@ -979,9 +979,9 @@ CLUSTER-142 to CLUSTER-145 were added on 2026-12-30 for
 [plan of etcd clusters](../etcd/plan.md)), with the changed sentences of CLUSTER-004, CLUSTER-011, and CLUSTER-076.
 Today:
 
-- The `Cluster` object has no condition `CertificatesUpToDate` and no `status.certificatesExpirationTime`. The
-  conditions and the fields of the children that they copy do not exist either: ETCD-216 to ETCD-223, CP-250, and
-  CP-251 are approved and not implemented (the second pull request of issue #723).
+- CLUSTER-142 to CLUSTER-145 are in the code since the pull request of issue #829, step 9 of the
+  [order of work](plan.md#order-of-work-for-issues-723-and-735), and tests claim each of them: the `Cluster` kind
+  has the condition `CertificatesUpToDate` and `status.certificatesExpirationTime`.
 - CLUSTER-150 to CLUSTER-159 are in the code since pull request #848, step 10 of the
   [order of work](plan.md#order-of-work-for-issues-723-and-735), and tests claim each of them: the `Cluster` kind
   has `status.etcdVersion`, the four rules on `spec.etcd.version`, and the condition `EtcdVersionUpToDate`. The

@@ -293,6 +293,10 @@ func (in *ClusterStatus) DeepCopyInto(out *ClusterStatus) {
 		*out = new(ClusterInitializationStatus)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.CertificatesExpirationTime != nil {
+		in, out := &in.CertificatesExpirationTime, &out.CertificatesExpirationTime
+		*out = (*in).DeepCopy()
+	}
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))

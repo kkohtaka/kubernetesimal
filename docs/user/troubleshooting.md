@@ -52,6 +52,7 @@ Use `cluster "$CLUSTER"`, `controlplane "$CP"`, or `nodepool "$POOL"` instead of
 | | `Ready` | The cluster is as the `Cluster` object describes it and can run workloads. Look at it first: see [A cluster](#a-cluster-the-cluster-kind). |
 | | `NameConflict` | As for `Etcd`. |
 | | `EtcdVersionUpToDate` | The etcd cluster runs `spec.etcd.version`: `VersionUpToDate` of its `Etcd` object is `True` for that version. See [The version of etcd of a `Cluster` object](concepts.md#the-version-of-etcd-of-a-cluster-object). |
+| | `CertificatesUpToDate` | No certificate that the operator replaces is overdue, as the conditions of its `Etcd` and its `ControlPlane` object say. See [A certificate is not replaced](#a-certificate-is-not-replaced-certificatesuptodate). |
 | `Etcd` | `Ready` | etcd answers its health check. |
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
@@ -584,18 +585,23 @@ operator goes on by itself once the eviction is allowed.
 
 ### A certificate is not replaced: `CertificatesUpToDate`
 
-**What you see.** An `Etcd` object has the condition `CertificatesUpToDate` `False`, with the reason
-`MemberCertificatesOverdue` or `ClientCertificateOverdue`, or a `ControlPlane` object has the condition
-`EtcdClientCertificateUpToDate` `False`, with the reason `CertificateOverdue`. The message names the certificates and
-when the first of them expires, for example:
+**What you see.** A `Cluster` object has the condition `CertificatesUpToDate` `False`, with the reason
+`EtcdCertificatesOverdue` or `ControlPlaneCertificateOverdue`, and its message names the child to read. That child has
+the condition: an `Etcd` object has `CertificatesUpToDate` `False`, with the reason `MemberCertificatesOverdue` or
+`ClientCertificateOverdue`, or a `ControlPlane` object has `EtcdClientCertificateUpToDate` `False`, with the reason
+`CertificateOverdue`. The message of the child names the certificates and when the first of them expires, for
+example:
 
 ```text
 the certificates of the member etcd-sample-7c9f4-abcde have not been replaced: the first of them expires at 2027-12-29T09:00:00Z; the operator keeps trying, and its log has the cause
 ```
 
 The operator also records an event of the type `Warning` with the reason `CertificatesOverdue` for the `Etcd` object,
-or `CertificateOverdue` for the `ControlPlane` object, when the condition becomes `False`. `Ready`, `MembersHealthy`,
-and `Available` stay as they are: the cluster works until the certificate expires.
+or `CertificateOverdue` for the `ControlPlane` object, when the condition becomes `False`, and none for the `Cluster`
+object. `Ready`, `MembersHealthy`, and `Available` stay as they are: the cluster works until the certificate expires.
+`CertificatesUpToDate` of a `Cluster` object is also `False` with the reason `NotReported` for a short while after
+the cluster is created, before its children have reported, and with `Deleting`, `EtcdLost`, or `ControlPlaneLost`
+as `Ready` is. These are not about a certificate: look at the reason before you raise an alarm.
 
 **Why.** The operator replaces the certificates of an etcd cluster, of its members, and the etcd client certificate of
 the API server once less than a third of their validity is left (the flag `--etcd-certificate-validity`, 365 days by
@@ -616,9 +622,11 @@ update keeps the client certificates from being replaced.
   Secret `<name>-apiserver-etcd-client`.
 
 `status.certificatesExpirationTime` of an `Etcd` object, and `status.etcdClientCertificateExpirationTime` of a
-`ControlPlane` object, say when the first certificate that the operator replaces expires. They stay true while the
-operator does not run, when the conditions are no longer kept up to date, so a monitoring system can compare them with
-the clock. The `Cluster` object does not show either report yet: look at its `Etcd` and its `ControlPlane` object.
+`ControlPlane` object, say when the first certificate that the operator replaces expires.
+`status.certificatesExpirationTime` of a `Cluster` object is the earlier of the two. They stay true while the operator
+does not run, when the conditions are no longer kept up to date, so a monitoring system can compare them with the
+clock. `CertificatesUpToDate` of a `Cluster` object counts only the certificates of the etcd layer: the authorities
+and the other certificates of the control plane are valid for ten years, and nothing reports them.
 
 ### An object is in the way: `NameConflict`
 

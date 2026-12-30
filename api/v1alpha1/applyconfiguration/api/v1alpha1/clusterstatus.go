@@ -26,7 +26,8 @@ SOFTWARE.
 package v1alpha1
 
 import (
-	v1 "k8s.io/client-go/applyconfigurations/meta/v1"
+	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
 // ClusterStatusApplyConfiguration represents a declarative configuration of the ClusterStatus type for use
@@ -46,6 +47,11 @@ type ClusterStatusApplyConfiguration struct {
 	EtcdVersion *string `json:"etcdVersion,omitempty"`
 	// Initialization records what has happened to the cluster at least once. Its fields are never cleared.
 	Initialization *ClusterInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
+	// CertificatesExpirationTime is the end of the validity of the certificate of the etcd layer that expires first,
+	// unless the operator replaces it: the earlier of status.certificatesExpirationTime of the Etcd object and
+	// status.etcdClientCertificateExpirationTime of the ControlPlane object. It is absent while neither child has its
+	// field. It does not change because time passes, and stays, in the past, after the certificate has expired.
+	CertificatesExpirationTime *v1.Time `json:"certificatesExpirationTime,omitempty"`
 	// Conditions are the conditions of the cluster. Look at Ready first: its reason names the part that is not ready.
 	// Available is True, with the reason ControlPlaneAvailable, while the API server of the cluster answers. Otherwise
 	// it is False with the reason Deleting, EtcdLost, ControlPlaneLost, or ControlPlaneNotAvailable. Ready is True,
@@ -62,7 +68,12 @@ type ClusterStatusApplyConfiguration struct {
 	// change. Otherwise it is False with the reason Deleting, EtcdLost, VersionNotApplied, NotReported,
 	// ClusterVersionHigher, MembersOfAnotherVersion, or ClusterVersionNotReported; the last three are the reason of
 	// the condition VersionUpToDate of the Etcd object. Available and Ready do not depend on it.
-	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// CertificatesUpToDate is True, with the reason UpToDate, while no certificate that the operator replaces is
+	// overdue, as the conditions of the Etcd and the ControlPlane object say. It is False with the reason
+	// EtcdCertificatesOverdue or ControlPlaneCertificateOverdue, whose message names the child to read, while a
+	// replacement keeps failing, some four months before the certificate expires; Ready does not change because of it.
+	// It is also False with the reason Deleting, EtcdLost, ControlPlaneLost, or NotReported while it cannot say.
+	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
 // ClusterStatusApplyConfiguration constructs a declarative configuration of the ClusterStatus type for use with
@@ -103,10 +114,18 @@ func (b *ClusterStatusApplyConfiguration) WithInitialization(value *ClusterIniti
 	return b
 }
 
+// WithCertificatesExpirationTime sets the CertificatesExpirationTime field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the CertificatesExpirationTime field is set to the value of the last call.
+func (b *ClusterStatusApplyConfiguration) WithCertificatesExpirationTime(value v1.Time) *ClusterStatusApplyConfiguration {
+	b.CertificatesExpirationTime = &value
+	return b
+}
+
 // WithConditions adds the given value to the Conditions field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Conditions field.
-func (b *ClusterStatusApplyConfiguration) WithConditions(values ...*v1.ConditionApplyConfiguration) *ClusterStatusApplyConfiguration {
+func (b *ClusterStatusApplyConfiguration) WithConditions(values ...*metav1.ConditionApplyConfiguration) *ClusterStatusApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
 			panic("nil value passed to WithConditions")
