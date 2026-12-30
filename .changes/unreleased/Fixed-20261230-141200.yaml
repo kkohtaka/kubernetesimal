@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'With the network plugin Cilium, a hostPort of a Pod in a workload cluster is now reachable: Cilium chains the CNI plugin portmap, which every node needs in /opt/cni/bin (the node image has it). Upgrading replaces the Cilium agents once, one node at a time, and a Pod with a hostPort that ran before is reached only once it is created again.'
+time: 2026-12-30T14:12:00.067467776Z
