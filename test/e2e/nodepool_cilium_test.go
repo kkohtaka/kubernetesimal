@@ -382,6 +382,15 @@ func hostPortAnswer(prefix, address string, port int, retry bool) string {
 		prefix, hostPortConnectTimeout, retries, address, port)
 }
 
+// udpDial returns the line of a shell script, for the container shell of a Pod of createNetworkPods, that prints a
+// prefix and what netexec of the same Pod reports when it sends the request hostname over UDP to an address and a
+// port, a number of times.
+func udpDial(prefix, address string, port, tries int) string {
+	return fmt.Sprintf("echo \"%s $(curl -sS --max-time 20 "+
+		"'http://127.0.0.1:8080/dial?request=hostname&protocol=udp&host=%s&port=%d&tries=%d' 2>/dev/null || "+
+		"echo failed)\"\n", prefix, address, port, tries)
+}
+
 // udpAnswer returns the distinct answers of the servers to the dial of netexec over UDP in a line of a script with a
 // prefix. The dial makes several tries, and each that is answered adds an answer.
 func udpAnswer(out, prefix string) []string {
@@ -405,8 +414,12 @@ func udpAnswer(out, prefix string) []string {
 // node, a Pod on the network of the second node, and a Pod on the network of the first node. tcp answers with its
 // name at the address of its node from all three, and at 127.0.0.1 from its own node; udp answers with its name over
 // UDP at the address of its node; local answers at 127.0.0.1 from its node and not at the address of its node. Once
-// tcp is deleted, its host port is no longer reached, and a new Pod with the same host port on the same node answers
-// with its own name ten times out of ten.
+// tcp and udp are deleted, their host port is no longer reached over TCP or UDP, and new Pods with the same host port
+// on the same node answer with their own names ten times out of ten over each protocol. A rule that still led a
+// connection to the address of a Pod that is gone would leave that connection unanswered or answered by another, so
+// the ten answers are what shows that no connection to the host port reaches that address (CP-253). The address of
+// the Pod that is gone is not connected to directly: that would not be a connection to the host port, and a new Pod
+// may get the same address.
 func verifyHostPorts(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	const namespace = "e2e-cp252"
@@ -447,9 +460,7 @@ func verifyHostPorts(t *testing.T, s *nodePoolSuite) {
 	expect(out, "TCP", "tcp", fmt.Sprintf("at %s:%d from the Pod %s on the node %s", address, hostPort, client,
 		other.Name))
 	// netexec in the client Pod dials over UDP; curl in the same Pod asks it to.
-	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", fmt.Sprintf(
-		"echo \"UDP $(curl -sS --max-time 20 'http://127.0.0.1:8080/dial?request=hostname&protocol=udp&host=%s&port=%d&tries=3' "+
-			"2>/dev/null || echo failed)\"\n", address, hostPort))
+	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", udpDial("UDP", address, hostPort, 3))
 	if got := udpAnswer(out, "UDP"); !slices.Equal(got, []string{"udp"}) {
 		t.Errorf("at %s:%d over UDP from the Pod %s on the node %s, %v answered, want udp", address, hostPort, client,
 			other.Name, got)
@@ -470,21 +481,41 @@ func verifyHostPorts(t *testing.T, s *nodePoolSuite) {
 		address, localHostPort, where))
 
 	// CP-253.
-	runWorkload(t, s.admin, "kubectl -n "+namespace+" delete pod tcp --wait --timeout=2m")
-	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", hostPortAnswer("GONE", address, hostPort, false))
-	expect(out, "GONE", "failed", fmt.Sprintf("at %s:%d from the Pod %s after the Pod tcp was deleted", address,
-		hostPort, client))
+	gone := map[string]string{
+		"tcp": workloadPodIP(t, s.admin, namespace, "tcp").String(),
+		"udp": workloadPodIP(t, s.admin, namespace, "udp").String(),
+	}
+	runWorkload(t, s.admin, "kubectl -n "+namespace+" delete pod tcp udp --wait --timeout=2m")
+	out = execInWorkloadPod(t, s.admin, namespace, client, "shell",
+		hostPortAnswer("GONE", address, hostPort, false)+udpDial("GONE-UDP", address, hostPort, 1))
+	expect(out, "GONE", "failed", fmt.Sprintf("at %s:%d from the Pod %s after the Pod tcp at %s was deleted", address,
+		hostPort, client, gone["tcp"]))
+	if got := udpAnswer(out, "GONE-UDP"); len(got) != 0 {
+		t.Errorf("at %s:%d over UDP from the Pod %s after the Pod udp at %s was deleted, %v answered, want none",
+			address, hostPort, client, gone["udp"], got)
+	}
 	createHostPortServer(t, s.admin, namespace, "tcp-again", server.Name,
 		map[string]any{"containerPort": 8080, "protocol": "TCP", "hostPort": hostPort})
-	runWorkload(t, s.admin, "kubectl -n "+namespace+" wait pod tcp-again --for=condition=Ready --timeout=5m")
+	createHostPortServer(t, s.admin, namespace, "udp-again", server.Name,
+		map[string]any{"containerPort": 8081, "protocol": "UDP", "hostPort": hostPort})
+	runWorkload(t, s.admin, "kubectl -n "+namespace+" wait pod tcp-again udp-again --for=condition=Ready "+
+		"--timeout=5m")
+	t.Logf("the Pods tcp and udp were at %s and %s; tcp-again and udp-again are at %s and %s", gone["tcp"],
+		gone["udp"], workloadPodIP(t, s.admin, namespace, "tcp-again"), workloadPodIP(t, s.admin, namespace,
+			"udp-again"))
 	var script strings.Builder
 	for i := range 10 {
 		script.WriteString(hostPortAnswer(fmt.Sprintf("AGAIN%d", i), address, hostPort, false))
+		script.WriteString(udpDial(fmt.Sprintf("AGAIN-UDP%d", i), address, hostPort, 1))
 	}
 	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", script.String())
 	for i := range 10 {
-		expect(out, fmt.Sprintf("AGAIN%d", i), "tcp-again", fmt.Sprintf("in the attempt %d of 10 at %s:%d from the "+
-			"Pod %s after the Pod tcp-again was created", i+1, address, hostPort, client))
+		where := fmt.Sprintf("in the attempt %d of 10 at %s:%d from the Pod %s after the Pods were created again", i+1,
+			address, hostPort, client)
+		expect(out, fmt.Sprintf("AGAIN%d", i), "tcp-again", where)
+		if got := udpAnswer(out, fmt.Sprintf("AGAIN-UDP%d", i)); !slices.Equal(got, []string{"udp-again"}) {
+			t.Errorf("%s, over UDP, %v answered, want udp-again", where, got)
+		}
 	}
 }
 
