@@ -41,6 +41,12 @@ copy of them that only the holder of a recovery key of the user can read
 [ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). It comes before backups of etcd, which rely on it
 ([specification of backups](../backup/spec.md)).
 
+A revision for the full conformance suite makes a `hostPort` of a Pod reachable in a workload cluster with `Cilium`:
+the operator has Cilium chain the CNI plugin `portmap`, and kube-proxy stays as it is
+([issue #850](https://github.com/kkohtaka/kubernetesimal/issues/850),
+[ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)). It is a draft until the owner has
+answered its [open questions](#open-questions).
+
 ## Scope
 
 The `ControlPlane` kind of the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, and everything a user can
@@ -146,6 +152,11 @@ behavior of the workload cluster is unspecified. The conditions of CP-180 still 
     and ICMP echo requests and replies.
   - No other network plugin runs on the nodes. Cilium removes the configuration of other plugins from
     `/etc/cni/net.d` of each node.
+  - They have the CNI plugin `portmap` in `/opt/cni/bin`, in a version that supports version `1.0.0` of the CNI
+    specification. The package `kubernetes-cni` of the Kubernetes project, which its package of the kubelet depends
+    on, installs it, so the node image of the [node pools](../nodepool/spec.md) has it (`1.9.1`). On a node without
+    it, no Pod starts except those on the network of the node, and nothing in the status of the `ControlPlane`
+    object says so (see [Known limitations](#known-limitations)).
 - **With `spec.network.plugin` set to `None`, a network plugin that the user installs.** It gives each Pod an address
   from the range of its node (CP-114), lets Pods on different nodes reach each other by those addresses over a network
   that only routes the addresses of the nodes, and translates the source address of traffic from a Pod to an address
@@ -942,8 +953,8 @@ as in CP-160. "With `Cilium`" means while `spec.network.plugin` is `Cilium`, and
   - The Deployment `cilium-operator` has one replica, and runs the Cilium operator of the image and the version of the
     table of the add-ons, on the network of its node, with the ServiceAccount `cilium-operator`.
   - The ConfigMap `cilium-config` has the keys `routing-mode` set to `tunnel`, `tunnel-protocol` to `vxlan`, `ipam`
-    to `kubernetes`, `kube-proxy-replacement` to `false`, `enable-l7-proxy` to `false`, and `enable-hubble` to
-    `false`.
+    to `kubernetes`, `kube-proxy-replacement` to `false`, `cni-chaining-mode` to `portmap`, `enable-l7-proxy` to
+    `false`, and `enable-hubble` to `false`.
   - The RoleBindings and the ClusterRoleBindings give the ServiceAccounts `cilium` and `cilium-operator` what the
     table of the permissions of Cilium under [Permission changes](#permission-changes) lists, and nothing else.
 
@@ -991,6 +1002,22 @@ as in CP-160. "With `Cilium`" means while `spec.network.plugin` is `Cilium`, and
   `kubernetesimal-controlplane-reconciler`. The operator does not delete them or the objects of their kinds, also not
   when a release of the operator changes the version of Cilium (CP-208), and not when the `ControlPlane` object is
   deleted (CP-192).
+
+CP-252 and CP-253 are about a **host port**: the `hostPort` of a container port of a Pod of the workload cluster that
+does not run on the network of its node. They hold for the protocols TCP and UDP, and for a Pod that was created
+after the Pod of the DaemonSet `cilium` on its node became ready with `cni-chaining-mode` set to `portmap` (CP-203).
+
+- **CP-252**: With `Cilium`, once a Pod with a host port is ready, a connection to the host port reaches the
+  container port of that Pod:
+  - when the port names no `hostIP`, at the address that the node of the Pod reports in its `Node` object, from
+    another node, from a Pod on another node, and from the node itself, and at `127.0.0.1` from the node itself;
+  - when the port names a `hostIP`, at that address, and not at another address of the node.
+
+  Pods on the same node whose ports have the same `hostPort` and differ in the `hostIP` or in the protocol are each
+  reached at their own, as the conformance test of host ports of the tested Kubernetes version checks it.
+- **CP-253**: With `Cilium`, once a Pod with a host port is deleted, a connection to the host port no longer reaches
+  it. A Pod that is created on the same node afterwards with the same host port is reached as CP-252 says, and no
+  connection to the host port reaches the address of the Pod that is gone.
 
 ### Encrypting the data in etcd
 
@@ -1369,6 +1396,14 @@ sense of `make api-check`, and no permission changes: the operator already reads
 The revision of issue #727 changes no kind, field, default, validation, condition, or reason. What CP-193 adds to the
 Pod templates of the add-ons, and the fields of CP-195, are contents of the add-on objects, which are not part of the
 API of the operator (see [Out of scope](#out-of-scope)). `make api-check` has nothing to report for it.
+
+### The revision of issue #850: none
+
+The revision of issue #850 changes no kind, field, default, validation, condition, or reason. The key
+`cni-chaining-mode` of CP-203 is content of an add-on object. The objects of Cilium stay the 16 of CP-203, and the
+permissions that they grant in the workload cluster stay those of the table under
+[Permission changes](#permission-changes): the rendering with the new value differs from the one before in the
+ConfigMap `cilium-config` and in the checksum of it in the two Pod templates, and in nothing else.
 
 ### The revision of issue #794: `spec.encryption`, `status.encryption`, and a condition
 
@@ -1757,6 +1792,18 @@ should rely on them staying this way.
   rules of layer 7 and for names of DNS in policies, the replacement of kube-proxy, encryption, and BGP. What Cilium
   does with a CiliumNetworkPolicy that needs them was not verified. The configuration in the ConfigMap
   `cilium-config` cannot be changed: the operator writes it again (CP-190).
+- With `Cilium`, a host port is a set of rules of iptables that the CNI plugin `portmap` writes on the node when the
+  Pod is created, next to the rules of kube-proxy. Cilium only calls the plugin. A node without the plugin (see the
+  Background) starts no Pod except those on the network of the node: each stays in `ContainerCreating` with an event
+  that names `portmap`, also a Pod without any host port, while the node stays `Ready` and `AddonsReady` stays
+  `True`. The operator does not check for the plugin
+  ([ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) measured this).
+- With `Cilium`, a Pod with a host port that was created before its node got the configuration of CP-203 with
+  `cni-chaining-mode`, such as in a cluster that a release before this revision built, is not reached at its host
+  port until it is created again: the operator restarts no Pod of the user's (CP-197). Everything else of such a Pod
+  goes on as before. When the agents were replaced for this change in the experiment of ADR 0022, no request to a
+  Service failed and no open connection was cut.
+- With `None`, whether a host port works is a matter of the plugin that the user installs.
 - The tested Kubernetes version may be outside the versions that Cilium names as tested, as `v1.37.0` is for Cilium
   `1.20`. A fix by Cilium for such a version may come late.
 - A release of the operator moves Cilium by at most one minor version. Updating the operator over two releases that
@@ -1817,6 +1864,8 @@ claimed by a test that passes.
 |---|---|
 | CP-210 to CP-249 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `encryption-config-<etcd>`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, the operator reads no value of an etcd cluster, and no key is rotated. |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
+| CP-203, the key `cni-chaining-mode` | The ConfigMap `cilium-config` has no such key, and Cilium chains no plugin. |
+| CP-252, CP-253 | No host port is reachable with `Cilium`: nothing on a node handles it. The conformance test of host ports fails, alone and in the full suite (issue #850, ADR 0022). |
 | CP-206, while the agent of a node is replaced | Holds as far as the experiment of issue #728 saw it: a NetworkPolicy that existed stayed enforced, and one that was created meanwhile was enforced 17 to 28 seconds after the new agent was ready. The test that claims CP-206 replaces no agent, so no test shows this part. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
@@ -1912,9 +1961,35 @@ gets an exception for a node whose agent is being replaced, and the operator doe
 Cilium (decisions 157 to 159 of the [plan](plan.md#decisions)). The rule of the Background for a release that moves
 the minor version of Cilium got its two additions on the same day (decision 161).
 
+CP-203 was revised, CP-252 and CP-253 and their rows added, the precondition of the `portmap` plugin added to the
+Background, and three known limitations about host ports added, on 2026-12-30 as a draft for issue #850. The first
+full conformance run with the Cilium of the operator had failed in the test of host ports, and the experiment of
+[ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) had confirmed the cause and tried two
+ways on a cluster of the operator (decisions 169 to 174 of the [plan](plan.md#decisions)).
+
 ## Open questions
 
-None. The owner answered the four questions of the first drafts of the revision of
+Three, of the revision of issue #850. Each has a recommendation, which the draft follows, and the
+[plan](plan.md#decided-while-drafting-the-revision-of-issue-850) has the options in full.
+
+1. **The way to host ports** (decision 169). The draft takes chaining with `portmap` and leaves kube-proxy as it is
+   (CP-203, CP-252, CP-253). The other ways: the replacement of kube-proxy by Cilium next to the kube-proxy of the
+   operator, which cut every open connection through a Service when a cluster changed over; replacing kube-proxy
+   entirely, a revision of its own that
+   [ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md) names; or no host ports,
+   and a full conformance suite that does not pass. The measurements are in
+   [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md).
+2. **Whether anything checks for the `portmap` plugin on a node** (decision 171). The draft makes it a precondition
+   only, and a node without it starts no Pod and reports nothing. The other ways: the check of a node before it joins
+   (NP-020) looks for the file, so that such a node fails with `ImageCheckFailed` instead of joining, and the
+   contract of a node image names it, both a revision of the [specification of node pools](../nodepool/spec.md); or
+   only the contract names it.
+3. **Whether the smoke subset of the conformance tests gets the test of host ports** (decision 173). The draft says
+   yes: it ran alone in 21 to 28 seconds, and the subset with it took 4 minutes 0 seconds where the subset without
+   it took 3 minutes 36 and 3 minutes 57. `hack/conformance/smoke-tests` is a guardrail file, so it is changed only
+   on the owner's word. Without it, only the scheduled full run shows a host port that stopped working.
+
+The owner answered the four questions of the first drafts of the revision of
 issue #794 on 2026-12-30, and the [plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-794) records the
 answers with the options that were not taken:
 
