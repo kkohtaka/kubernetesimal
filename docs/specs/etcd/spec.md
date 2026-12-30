@@ -1375,15 +1375,6 @@ this specification in these points:
   claims them: the end-to-end tests change the version by a patch version only.
 - ETCD-210 is what the experiment measured. No test claims it.
 
-Until the revision of 2026-12-29 for issue #723 is implemented, the code differs from this specification in these
-points as well:
-
-- ETCD-216 to ETCD-223 are not implemented: there is no condition `CertificatesUpToDate`, no
-  `status.certificatesExpirationTime`, and no event, and ETCD-111 does not cover them. A replacement that keeps
-  failing is seen only in the log of the operator, until the certificate expires.
-- The message of the reason `ClusterVersionHigher` (ETCD-113) still says that etcd cannot go back to an earlier
-  minor version. It is corrected with the implementation of that revision.
-
 Every other requirement is met by the code and claimed by a test that passes.
 
 ETCD-216 to ETCD-223 and the terms "certificates that a member uses", "grace period", "overdue", and "reported
@@ -1397,6 +1388,7 @@ revision the row
 `ClusterVersionHigher` of the table of ETCD-113 was corrected: it said that etcd cannot go back to an earlier minor
 version, while etcd has a procedure for that and it is the operator that does not carry one out, as the known
 limitation that names #804 says (decision 115).
+The revision was implemented on 2026-12-30, with the message of `ClusterVersionHigher` corrected (issue #723).
 
 ETCD-195 was revised again on 2026-12-29 for issue #627, when the owner decided, by option B of the investigation
 there, that a request of its client may fail while a member cannot write to its disk or while the cluster has no
