@@ -21,8 +21,9 @@ The `Cluster` kind of the API group `kubernetesimal.kkohtaka.org`, version `v1al
 observe as a result of creating, changing, and deleting one: its specification and status, the `Etcd`, `ControlPlane`,
 and `NodePool` objects that the operator creates for it and their names, how a change of the `Cluster` object reaches
 them, what happens when one of them is changed or deleted directly, what the `Cluster` object shows when the API
-server rejects what the operator writes to one of them, what it shows of a certificate that is not replaced and of an
-update of the version of etcd, which changes of the version of etcd it accepts, how a `Cluster` object is deleted,
+server rejects what the operator writes to one of them, what it shows of a certificate that is not replaced, of an
+update of the version of etcd, and of a database of etcd that comes near what its members can serve, which changes
+of the version of etcd it accepts, how a `Cluster` object is deleted,
 and objects with the name of a child that the operator does not own.
 
 In this specification, the **management cluster** is the cluster the operator runs in, and the **workload cluster**
@@ -147,6 +148,8 @@ more.
 | The version of etcd is being updated | `EtcdVersionUpToDate` is `False` with `MembersOfAnotherVersion` or `ClusterVersionNotReported`, and `status.etcdVersion` is the version from before. `Ready` stays as it is (CLUSTER-157, CLUSTER-158) | Wait. The update is complete when `EtcdVersionUpToDate` is `True` for the generation of the change. |
 | `spec.etcd.version` was changed back when the update had just finished | `EtcdVersionUpToDate` is `False` with `ClusterVersionHigher`, or `Ready` is `False` with `ChildWriteRejected` (CLUSTER-156, CLUSTER-157) | Change `spec.etcd.version` to a version of the minor version that the etcd cluster reports. Nothing is lost meanwhile (ETCD-209). |
 | A certificate of the etcd layer was not replaced in time | `CertificatesUpToDate` is `False` with `EtcdCertificatesOverdue` or `ControlPlaneCertificateOverdue`, and `status.certificatesExpirationTime` says when the first certificate expires. `Ready` stays as it is (CLUSTER-142 to CLUSTER-144) | Read the condition of the child that the message names, and the log of the operator, before that time. |
+| The database of etcd comes near what the members can serve, or its quota is exceeded | `EtcdDatabaseSizeWithinLimit` is `False` with `NearLimit` or `QuotaExceeded`. `Ready` stays as it is (CLUSTER-161, CLUSTER-162) | Give the members more memory with `spec.etcd.virtualMachine.memory`, or delete data. Read the condition `DatabaseSizeWithinLimit` of the `Etcd` object, which names the members. |
+| A new size of the etcd members does not fit into the management cluster | Nothing on the `Cluster` object. The `Etcd` object has a `Warning` event with the reason `MemberUnschedulable`, and no member is removed (ETCD-229, ETCD-230) | Make room in the management cluster, or change `spec.etcd.virtualMachine` back. |
 | The API server rejects a change of a child, such as a field that an admission policy of the management cluster refuses | `Ready` is `False` with `ChildWriteRejected`, with a `Warning` event. The message names the child and holds the message of the API server. No change of that child is applied meanwhile (CLUSTER-130 to CLUSTER-136) | Correct the `Cluster` object, or what refuses the write in the management cluster. The operator goes on within one minute. |
 | A child was changed directly | The fields that the `Cluster` object sets are put back within one minute (CLUSTER-040) | Change the `Cluster` object instead. |
 | The deletion of the `Cluster` object does not finish | `Ready` is `False` with `Deleting`, and the message names the children that are left (CLUSTER-092) | Read the conditions of those children. |
@@ -202,6 +205,14 @@ runs and the API server of the management cluster accepts its writes.
   for the `Cluster` object, and CLUSTER-130 to CLUSTER-136 say what happens then.
 - **CLUSTER-012**: The defaults and the rejections of CLUSTER-001 to CLUSTER-010 also apply while the operator is
   not running.
+- **CLUSTER-160**: Creating or updating a `Cluster` object is rejected when `spec.etcd.virtualMachine` is set and is
+  not a size that ETCD-224 accepts: `cpus` of less than one, or `memory` that is not a quantity, is not a whole
+  number of bytes, or is less than `2Gi`. The error names the field. A `Cluster` object that has
+  `spec.etcd.virtualMachine` without `cpus` gets `cpus: 1`, and one that has it without `memory` gets
+  `memory: 2Gi`, as ETCD-224 says, and one without `spec.etcd.virtualMachine` is stored without it.
+  `spec.etcd.virtualMachine` is optional, and an update may set, change, or remove it. The `Etcd` object gets it as
+  CLUSTER-021 and CLUSTER-030 say, and replaces its members when the size of the members changes (ETCD-060,
+  ETCD-228). The default and the rejections also apply while the operator is not running.
 
 ### Creating the children
 
@@ -219,6 +230,7 @@ runs and the API server of the management cluster accepts its writes.
   | `Etcd` | `spec.replicas` | `spec.etcd.replicas` |
   | `Etcd` | `spec.bootImage` | `spec.etcd.bootImage` |
   | `Etcd` | `spec.dataDisk` | `spec.etcd.dataDisk`, or absent |
+  | `Etcd` | `spec.virtualMachine` | `spec.etcd.virtualMachine`, or absent (CLUSTER-160) |
   | `Etcd` | `spec.loginPasswordSecretKeySelector` | `spec.etcd.loginPasswordSecretKeySelector`, or absent |
   | `ControlPlane` | `spec.version` | `spec.version` |
   | `ControlPlane` | `spec.replicas` | `spec.controlPlane.replicas` |
@@ -637,6 +649,38 @@ change back to `3.6` is accepted (CLUSTER-155) and carried out (ETCD-208). From 
 (CLUSTER-151), or, in the minute in which `status.etcdVersion` is still `3.6.18`, accepted and reported
 (CLUSTER-156).
 
+### The size of the database of etcd
+
+The members of the etcd cluster have the size that `spec.etcd.virtualMachine` gives (CLUSTER-160), and their memory
+limits the size of the database that the cluster can serve. The `Etcd` object warns when the database comes near
+that, in its condition `DatabaseSizeWithinLimit` (ETCD-233), while the cluster still serves and `Ready` is `True`.
+These requirements show the same on the `Cluster` object, in a condition of its own, as the conditions for
+certificates and for the version of etcd do.
+
+- **CLUSTER-161**: A `Cluster` object has the condition `EtcdDatabaseSizeWithinLimit` within one minute after it is
+  created, and keeps it. It says what the condition `DatabaseSizeWithinLimit` of its `Etcd` object says. Its
+  `status` and `reason` are those of the first case of this table, from the top, that applies.
+
+  | Status | Reason | Case |
+  |---|---|---|
+  | `False` | `Deleting` | Deletion of the `Cluster` object has been requested. |
+  | `False` | `EtcdLost` | The `Etcd` object is lost. The message names it. |
+  | `False` | `NotReported` | The `Etcd` object does not exist yet, is not owned, or does not have the condition, as before its first member has answered. The message is as CLUSTER-073 says. |
+  | `False` | `QuotaExceeded` or `NearLimit` | The condition `DatabaseSizeWithinLimit` of the `Etcd` object is false with that reason (ETCD-113). The message is as CLUSTER-073 says, and with `NearLimit` it also says that `spec.etcd.virtualMachine.memory` gives the members more memory. |
+  | `True` | `WithinLimit` | None of the above: the condition `DatabaseSizeWithinLimit` of the `Etcd` object is true. |
+
+  The condition of the `Etcd` object need not be current, as in CLUSTER-142: a change of the `Cluster` object does
+  not turn the condition `False` for a moment. CLUSTER-074 and CLUSTER-075 apply to the condition.
+- **CLUSTER-162**: The conditions `Available` and `Ready` do not depend on the condition
+  `EtcdDatabaseSizeWithinLimit`: a cluster whose database is near the limit is `Ready` when CLUSTER-072 says so. The
+  operator records no event for the `Cluster` object when the condition changes, since the events are those of the
+  `Etcd` object (ETCD-236), and changes no child because of it. When the operator is upgraded from a version that
+  did not have CLUSTER-161, every `Cluster` object that exists has the condition within one minute after the new
+  operator has started, and it follows the condition of the `Etcd` object within one minute after that object has
+  its own (ETCD-238), without a change of the `Cluster` object or of a child. No child is changed because of the
+  upgrade: a `Cluster` object without `spec.etcd.virtualMachine` keeps an `Etcd` object without
+  `spec.virtualMachine` (CLUSTER-021), whose members are kept (ETCD-232).
+
 ### Staying in operation
 
 - **CLUSTER-120**: When the operator cannot create, update, or delete a child, it tries again until it succeeds. The
@@ -665,6 +709,7 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `spec.etcd.bootImage` | object | The user | Required. The `BootImage` type of `Etcd` and `NodePool` (CLUSTER-006). |
 | `spec.etcd.dataDisk` | object | The user | Optional. The `DataDisk` type of `Etcd` (CLUSTER-007). |
 | `spec.etcd.loginPasswordSecretKeySelector` | object | The user | Optional. A key of a Secret in the namespace, as for `Etcd` (ETCD-023). |
+| `spec.etcd.virtualMachine.cpus`, `.memory` | integer, quantity | The user | **Added by the revision of issue #840.** Optional. The type of `spec.virtualMachine` of `Etcd`: default 1 and `2Gi` inside the object, at least 1 and `2Gi` (CLUSTER-160). |
 | `spec.controlPlane.replicas` | integer | The user | Default 1, minimum 1. `spec.controlPlane` may be omitted (CLUSTER-005). |
 | `spec.controlPlane.encryption.rotationInterval` | duration | The user | **Added by the revision of issue #794.** Optional. Default `2160h`, from `168h` to `8760h` (CLUSTER-140). |
 | `spec.controlPlane.encryption.rotateKeysOlderThan` | time | The user | **Added by the revision of issue #794.** Optional, no default (CLUSTER-140). |
@@ -678,7 +723,7 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `status.certificatesExpirationTime` | time | The operator | **Added by the revision of issue #723.** The earliest end of the validity of a certificate of the etcd layer. Absent until a child has its field (CLUSTER-144). |
 | `status.initialization.etcdCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
 | `status.initialization.controlPlaneCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
-| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102); `DataEncrypted` (CLUSTER-141), added by the revision of issue #794; `CertificatesUpToDate` (CLUSTER-142), added by the revision of issue #723; and `EtcdVersionUpToDate` (CLUSTER-157), added by the revision of issue #735. |
+| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102); `DataEncrypted` (CLUSTER-141), added by the revision of issue #794; `CertificatesUpToDate` (CLUSTER-142), added by the revision of issue #723; `EtcdVersionUpToDate` (CLUSTER-157), added by the revision of issue #735; and `EtcdDatabaseSizeWithinLimit` (CLUSTER-161), added by the revision of issue #840. |
 
 - The name of a `Cluster` object is limited as CLUSTER-001 says, by a rule in the schema. A cluster whose name has
   more than 38 characters can have no node pool, because no `<cluster>-<pool>` of 40 characters is left.
@@ -793,6 +838,41 @@ What is fixed once a release contains it, and what has to be in before the relea
 ([#662](https://github.com/kkohtaka/kubernetesimal/issues/662)), is in the
 [plan](plan.md#what-has-to-be-in-before-the-release-that-closes-m5).
 
+### The size of the etcd members (CLUSTER-160 to CLUSTER-162)
+
+These requirements change the API of the `Cluster` kind as follows, for issue #840. The `Etcd` kind gets the field
+that is copied in the same revision (ETCD-224); no other kind changes.
+
+- **A field of the `spec`, `spec.etcd.virtualMachine`,** optional, an object with `cpus` (an integer, default 1,
+  at least 1) and `memory` (a quantity, default `2Gi`, at least `2Gi`, a whole number of bytes). It is the type of
+  `spec.virtualMachine` of the `Etcd` kind, shared as `BootImage` and `DataDisk` are, so that the two kinds accept
+  the same values (CLUSTER-011). `make api-check` reports an addition.
+- **A condition type, `EtcdDatabaseSizeWithinLimit`,** with the reasons `WithinLimit`, `NearLimit`,
+  `QuotaExceeded`, `EtcdLost`, `NotReported`, and `Deleting`. The type and the reasons are part of the API.
+  Conditions are not part of the schema, so the generated CRD does not change for it.
+- **The conditions `Available` and `Ready` keep their reasons,** and no row of their tables changes.
+- No field of the status, no rule on the object, no event, and no printer column.
+
+The names of the field and of the condition are the owner's to decide with the same questions of the
+[specification of etcd clusters](../etcd/spec.md#open-questions).
+
+```yaml
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Cluster
+spec:
+  etcd:
+    version: 3.7.5
+    replicas: 3
+    bootImage:
+      containerDisk:
+        image: quay.io/containerdisks/ubuntu:26.04@sha256:<64 digits>
+    dataDisk:
+      size: 8Gi
+    virtualMachine:      # optional: one virtual CPU and 2Gi when unset
+      cpus: 2
+      memory: 8Gi
+```
+
 ### The children
 
 The operator sets on every child an owner reference to the `Cluster` object with `controller: true`. The `Etcd`,
@@ -815,7 +895,7 @@ permission on Secrets, Services, virtual machines, or anything in a workload clu
 cluster only for a `ControlPlane` or a `NodePool` object, as their specifications say.
 
 CLUSTER-130 to CLUSTER-136 need no new permission: the operator already writes the status of `Cluster` objects and
-records events for them. CLUSTER-142 to CLUSTER-159 need none either: the operator already reads the `Etcd` and the
+records events for them. CLUSTER-142 to CLUSTER-162 need none either: the operator already reads the `Etcd` and the
 `ControlPlane` object of a cluster with their status, and writes the status of the `Cluster` object.
 
 A user who may create `Cluster` objects in a namespace thereby has the operator create `Etcd`, `ControlPlane`, and
@@ -867,14 +947,21 @@ rely on them staying this way.
 - `Ready` follows the conditions of the children, so it says no more than they do. The condition `Ready` of an
   `Etcd` object stays `True` while its members are replaced, so `Ready` of the `Cluster` object does not show that a
   change of `spec.etcd` has finished. For a change of `spec.etcd.version`, the condition `EtcdVersionUpToDate` shows
-  it (CLUSTER-157). For a change of the boot image, of the data disk, or of the number of members, nothing on the
-  `Cluster` object does: read the conditions of the `Etcd` object.
+  it (CLUSTER-157). For a change of the boot image, of the data disk, of the size of the members, or of the number
+  of members, nothing on the `Cluster` object does: read the conditions of the `Etcd` object. A new size that does
+  not fit into the management cluster shows only there too, in an event of the `Etcd` object (ETCD-230).
+- `EtcdDatabaseSizeWithinLimit` is `False` not only for a database near its limit: also for a cluster that is new,
+  that is being deleted, or that has lost its `Etcd` object (CLUSTER-161). The reason says which. It warns from the
+  size in use at a fifth of the memory of a member, a number that is measured for the default size and inferred for
+  every other, and it comes up to six minutes after the database, five for the `Etcd` object (ETCD-234) and one
+  for the copy. The limitations that the specification of etcd clusters states for its report hold here too.
 - **A missing etcd member does not show on the `Cluster` object.** The condition `Ready` of an `Etcd` object is
   `True` while a majority of its members are healthy, so `Ready` of the `Cluster` object becomes and stays `True`
   while a member is missing, also while the cluster is created and a member does not start, such as a virtual
   machine that does not fit into the management cluster. The condition `MembersHealthy` of the `Etcd` object
   `<cluster>` shows it. A condition of the `Cluster` object for it is planned for M6
-  ([#835](https://github.com/kkohtaka/kubernetesimal/issues/835)).
+  ([#835](https://github.com/kkohtaka/kubernetesimal/issues/835)). The condition `EtcdDatabaseSizeWithinLimit` is
+  not about that, and does not change because a member is missing.
 - `CertificatesUpToDate` is `False` not only for an overdue certificate: also for a cluster that is new, that is
   being deleted, or that has lost a child (CLUSTER-142). The reason says which. An alert on the condition has to
   look at the reason, or to wait for the minutes that a new cluster takes.
@@ -898,7 +985,8 @@ rely on them staying this way.
 - Two `Cluster` objects in one namespace can have the same expected name, such as the pool `b-c` of the cluster `a`
   and the pool `c` of the cluster `a-b`. The second one to come gets a name conflict. The same holds for the objects
   that the layers name after their own names.
-- The `Cluster` object has nothing that the layers cannot set either: the size of the virtual machines, labels and taints of nodes, the settings of the components.
+- The `Cluster` object has nothing that the layers cannot set either: the size of the virtual machines of the nodes,
+  labels and taints of nodes, the settings of the components.
 - A direct change of a child lasts until the operator sees it, which is less than a minute, and may be acted on by
   the layer meanwhile: a changed `spec.bootImage` of a `NodePool` object may start a replacement that the operator
   then turns back.
@@ -989,7 +1077,28 @@ Today:
   CLUSTER-151 rejects that example otherwise. What is left is the end-to-end claim of CLUSTER-157, which step 11
   gives to issue #736.
 
+CLUSTER-160 to CLUSTER-162 and the row of CLUSTER-021 for `spec.virtualMachine` were added on 2026-12-30 for
+[issue #840](https://github.com/kkohtaka/kubernetesimal/issues/840), with the revision of the specification of etcd
+clusters that lets a user choose the size of a member (ETCD-224 to ETCD-238). Nothing of them exists in the code:
+the `Cluster` kind has no `spec.etcd.virtualMachine` and no condition `EtcdDatabaseSizeWithinLimit`, and the field
+and the condition of the `Etcd` kind that they copy do not exist either.
+
 ## Open questions
+
+The revision for issue #840 has one question for the owner about the `Cluster` kind, and shares the names with the
+[questions of the specification of etcd clusters](../etcd/spec.md#open-questions). The requirements are written as
+the recommendations say, so that merging the revision as it is decides them that way. The
+[plan](plan.md#the-revision-of-issue-840) has the reasons (decisions 76 to 79).
+
+1. **What the `Cluster` object shows of a database near its limit, and whether that belongs with the missing
+   member of [#835](https://github.com/kkohtaka/kubernetesimal/issues/835)** (CLUSTER-161, CLUSTER-162).
+   Recommended: a condition of its own, `EtcdDatabaseSizeWithinLimit`, copied from the `Etcd` object, with `Ready`
+   left as it is; and #835 adds a condition of its own in the same form, in its own revision. The cost is a seventh
+   condition type on this kind, and an eighth with #835. Not taken: one condition for the state of the etcd
+   cluster with a reason for each cause, which is one type, shows only the first of two causes, and cannot be
+   specified without #835.
+2. **The name of the field,** `spec.etcd.virtualMachine` with `cpus` and `memory`, follows question 1 of the
+   specification of etcd clusters, and changes with it.
 
 The owner answered the five questions of the revision for issue #790 on 2026-12-30, each as it was recommended, and
 the [plan](plan.md#decided-by-the-owner-for-issue-790) records the answers with their reasons (decisions 46 to 49

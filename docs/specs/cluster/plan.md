@@ -976,3 +976,103 @@ The specification stays `approved` until the last requirement is claimed.
 | `CertificatesUpToDate` is read as "every certificate" | Decision 59 names the cost, and the known limitation says it to users. |
 | An alert fires on `False` with `NotReported` or `Deleting` | The known limitation says to look at the reason. Decision 64 has the alternatives. |
 | Six condition types on the main kind | Three of them are copies with one rule (decisions 62 to 65). The promotion to `v1beta1` copies the schema and adds no work for them. |
+
+## The revision of issue #840
+
+The `Etcd` kind gets a size for its members and a warning when the database comes near what they can serve
+(ETCD-224 to ETCD-238, decisions 116 to 131 of the [plan of etcd clusters](../etcd/plan.md)). The `Cluster` kind
+passes the size on and shows the warning: CLUSTER-160 to CLUSTER-162 and one row of CLUSTER-021. Nothing was run
+for this revision.
+
+### Decisions of this revision
+
+76. **The `Cluster` object has the field as a whole, of the type of the `Etcd` kind (CLUSTER-160, CLUSTER-021).**
+    `spec.etcd.virtualMachine` is copied to `spec.virtualMachine` of the `Etcd` object, or left absent, as
+    `spec.etcd.dataDisk` is. The type is shared, so both kinds accept the same values and CLUSTER-011 holds
+    without a second set of rules. The defaults inside the object are applied by the API server to the `Cluster`
+    object, and the copy carries them. A `Cluster` object without the field has an `Etcd` object without it, which
+    is what keeps the members of the clusters that exist (ETCD-232). The names follow open question 1 of the
+    specification of etcd clusters.
+77. **The warning shows in a condition of its own, `EtcdDatabaseSizeWithinLimit`, and not in one condition together
+    with a missing member (CLUSTER-161).** The open question of this revision, for the owner.
+    - **Recommended: a condition of its own, and one more for #835.** It is what the owner decided for
+      certificates and for the version of etcd (decisions 59 to 61): a cluster that works stays `Ready`, and what
+      needs the user has a condition that can be waited for and alerted on by its type. A database near its limit
+      and a missing member differ in what the user does (more memory or less data, against a look at a virtual
+      machine), in how fast (days, against now), and in how long the state lasts. In one condition with a table of
+      reasons, the first row hides the second, so a cluster with a missing member would not show that its database
+      is near the limit, or the other way around.
+    - **What it costs.** A seventh condition type on the kind, and an eighth with #835, each a copy with one rule.
+      A user who lists the conditions reads a longer list.
+    - **Not taken: one condition for the state of the etcd cluster,** such as `EtcdHealthy`, with a reason for each
+      cause. It keeps the list short and gives a dashboard one thing to show. Its reasons would have to be decided
+      together with #835, which is not specified yet, and a later cause would have to fit under the same name.
+    - **Why it is the owner's.** A condition type of a released kind cannot be renamed or split.
+    #835 is not written here. If the owner takes the joint condition, CLUSTER-161 is revised with #835.
+78. **The rows of the condition (CLUSTER-161).** `Deleting` and `EtcdLost` first, as in CLUSTER-157. `NotReported`
+    covers an `Etcd` object without the condition, which is the state of every new cluster until its first member
+    answers (decision 128 of the plan of etcd clusters); a known limitation says that an alert has to look at the
+    reason. The reasons `NearLimit`, `QuotaExceeded`, and `WithinLimit` are copied, because there is one source.
+    The condition of the `Etcd` object need not be current, as in CLUSTER-142 (decision 63): its `status` does not
+    change because the `spec` of the `Etcd` object changed, only when its members did.
+79. **No event, no field, no row of `Ready`, and the numbers (CLUSTER-162).** The events are those of the `Etcd`
+    object. A size that does not fit into the management cluster shows on the `Etcd` object only (ETCD-230): what
+    the `Cluster` object shows of a member that does not start is the question of #835. The requirements take
+    CLUSTER-160 to CLUSTER-162; CLUSTER-146 to CLUSTER-149 stay free. No record under `docs/adr`, as decision 72
+    says for the other copied conditions.
+
+### Design of this revision
+
+All of it is in `api/v1alpha1/cluster_types.go` and `controllers/cluster`.
+
+- **The type.** `ClusterEtcdSpec` gets `VirtualMachine *VirtualMachine` (`virtualMachine`), the type that the plan
+  of etcd clusters adds. The constants of the condition type `EtcdDatabaseSizeWithinLimit` are in the same file;
+  the reasons that it copies are those of the `Etcd` kind.
+- **The child.** The function that builds the `spec` of the `Etcd` object copies the field, or leaves it absent,
+  with the other fields of CLUSTER-021. A direct change of it on the `Etcd` object is put back (CLUSTER-040) by
+  the comparison that exists.
+- **The status.** One more pure function, `etcdDatabaseSizeCondition`, next to `certificatesCondition` and
+  `etcdVersionCondition`, with the variant of `check` that does not ask for a current condition (decision 63).
+- **No event, no new watch, no permission, no flag.** The controller watches the `Etcd` object already.
+
+What the implementation changes under `api/` and `config/crd/`: the field in `ClusterEtcdSpec` with the generated
+deep copy and apply configuration, and the definition of `clusters` with the field, its defaults, and its two
+rules. `make api-check` reports an addition. Under `config/rbac/`: nothing.
+
+### How the requirements of this revision are tested
+
+| Requirement | Kind of test | How |
+|---|---|---|
+| CLUSTER-160 | envtest | Schema tests with no manager running, on one table that is run against a `Cluster` object and against an `Etcd` object with the same values, as for CLUSTER-151 to CLUSTER-155: every rejection with its field, the defaults inside the object, and an object without the field. |
+| CLUSTER-021, CLUSTER-030, CLUSTER-040 | envtest | The existing tests of the fields of a child get the row: the `Etcd` object has the field or lacks it, follows a change within a minute, and a direct change of it is put back. A `Cluster` object without the field has an `Etcd` object without it. |
+| CLUSTER-161 | unit, envtest, end-to-end | A unit test for every row and its message. An envtest has the fake etcd report a size above the warning size and an alarm, and finds the condition, its reason, and that it becomes `True` again; a change of `spec.etcd.replicas` while it is `True` leaves its `lastTransitionTime`. End to end, `TestCluster` finds the condition `True` on its cluster. |
+| CLUSTER-162 | envtest | With the condition `False`: `Available` and `Ready` are `True`, no event is recorded for the `Cluster` object, and no `metadata.generation` of a child changes. For the upgrade: the condition is removed from the status with another field manager, the manager is restarted, and the condition is back without a change of a generation, for a `Cluster` object without `spec.etcd.virtualMachine` whose `Etcd` object stays without the field. |
+
+Every requirement can be verified automatically.
+
+### Order of work for issue #840
+
+The steps continue those [above](#order-of-work-for-issues-723-and-735), and are steps 1 and 5 of the order of work
+of issue #840 in the [plan of etcd clusters](../etcd/plan.md#order-of-work). Their issues are created once this
+revision is approved.
+
+12. **The condition `EtcdDatabaseSizeWithinLimit`.** After the step that gives the `Etcd` object its condition
+    (step 4 there). The unit tests and the envtests of the table, committed before the code; then the constants,
+    the function of the status, a section in `docs/user/troubleshooting.md`, and a change file of the kind `Added`.
+    Claims CLUSTER-161 and CLUSTER-162. Changes nothing under `api/` but constants, and nothing under
+    `config/crd/` and `config/rbac/`. Small: one function and its tests, after steps 9 and 10 have brought the
+    helper for a copied condition.
+
+The field (CLUSTER-160 and the row of CLUSTER-021) is not a step of its own: it is part of step 1 of the plan of
+etcd clusters, because a size on the `Etcd` kind that a `Cluster` object cannot set would leave the main way in
+without it, and because the two kinds share the type and the table of the schema test.
+
+### Not verified by this revision
+
+- **Nothing was run.** What the plan of etcd clusters lists as
+  [measured and inferred](../etcd/plan.md#what-was-measured-and-what-is-inferred-issue-840) holds here too.
+- **The cost of the two CEL rules of the shared type** in the definition of `clusters`, next to the rules that it
+  has and the four that step 10 adds. The schema tests show it when the definition is installed.
+- **A restore** (BKP-074): what the condition of the `Etcd` object says during one is copied as it is, as
+  decision 75 says for the other conditions.
+

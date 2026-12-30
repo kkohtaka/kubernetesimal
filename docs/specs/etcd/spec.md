@@ -53,6 +53,9 @@ These are preconditions, not requirements. When one does not hold, the behavior 
   that `spec.dataDisk.storageClassName` names, or of the default storage class when it names none, a volume of the
   access mode `ReadWriteOnce` and the volume mode `Filesystem` of `spec.dataDisk.size`, which a KubeVirt virtual
   machine can use as a disk, and the virtual machine of a member can be scheduled where that volume can be attached.
+- The management cluster has room for the virtual machines of the members at the size of the members (see
+  [Terms](#terms)), and for one more of them while members are replaced. ETCD-229 and ETCD-230 say what happens
+  when it does not.
 
 ### Requirements on an image
 
@@ -185,6 +188,29 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
   These are the patch versions that the upgrade guides of etcd 3.6 and 3.7 ask every member to run first.
 - An **update to the next minor version** is a change of `spec.version` to a version of the next minor version
   after that of the version of the cluster, which ETCD-204 accepts.
+- The **size of the members** of an `Etcd` object is the number of virtual CPUs and the memory that
+  `spec.virtualMachine` gives, `cpus` and `memory`. The **default size** is one virtual CPU and `2Gi` of memory,
+  and it is the size of the members of an object without `spec.virtualMachine`. The size **changes** when the
+  number of virtual CPUs or the number of bytes of the memory becomes another one. The same memory written another
+  way, such as `2048Mi` for `2Gi`, is no change, and neither is setting `spec.virtualMachine` to the default size
+  on an object that did not have it, or removing it from an object that had the default size.
+- The **memory of a member** is the memory of the size of the members that the `Etcd` object had when the operator
+  created the member. For a member that a version before `spec.virtualMachine` created, it is `2Gi`.
+- The **database size in use** of a member is `dbSizeInUse`, and its **database file size** is `dbSize`, in the
+  answer of the member to a status request of etcd, both in bytes. `etcdctl endpoint status -w json` shows them
+  under the same names. The file size is what the file takes on the disk, and it does not shrink when keys are
+  deleted or compacted; the size in use is the part of it that holds data.
+- The **quota** of a member is the database file size above which its etcd refuses writes: the value of
+  `quota-backend-bytes` in its configuration, or etcd's default of 2 GiB (2147483648 bytes) when the configuration
+  does not set it.
+- The **space alarm** is the alarm `NOSPACE` of etcd, which a member raises for the whole cluster when a write
+  would take its database file size over its quota. While it is raised, every member accepts only reads and
+  deletes.
+- The **warning size** of a member is a fifth of the memory of the member, in bytes, rounded down, and at most
+  6871947673 bytes, which is four fifths of the largest quota of ETCD-231. For the default size it is 429496729 bytes,
+  about 430 MB.
+- A member is **counted** for the condition `DatabaseSizeWithinLimit` when the operator runs it, it is set up, and it
+  answers a status request with a certificate that ETCD-018 accepts.
 
 ## Requirements
 
@@ -204,8 +230,9 @@ objects are in the namespace of that object.
   has the same rule for `spec.bootImage.persistentVolumeClaim`.
 - **ETCD-005**: Creating or updating an `Etcd` object is rejected when `spec.replicas` is less than one. The error
   names the field `spec.replicas`.
-- **ETCD-006**: The default of ETCD-002 and the rejections of ETCD-003, ETCD-005, ETCD-007, ETCD-008, ETCD-130,
-  ETCD-170, ETCD-199, ETCD-201 to ETCD-203, and ETCD-212 also apply while the operator is not running. ETCD-201
+- **ETCD-006**: The defaults of ETCD-002 and ETCD-224 and the rejections of ETCD-003, ETCD-005, ETCD-007, ETCD-008,
+  ETCD-130, ETCD-170, ETCD-199, ETCD-201 to ETCD-203, ETCD-212, and ETCD-224 also apply while the operator is not
+  running. ETCD-201
   to ETCD-203 and ETCD-212 then go by the `status.version` that the operator wrote last, or by its absence.
 - **ETCD-007**: Creating an `Etcd` object without `spec.bootImage` is rejected, and so is an update that changes
   `spec` and leaves it without `spec.bootImage`. The error names the field `spec.bootImage` and says that it is
@@ -376,7 +403,7 @@ write fails, and when both parts write at the same time.
   Once a write succeeds, the status shows the state of the cluster at the time of that write. The operator keeps
   running while it tries.
 - **ETCD-111**: A write of one part of the status does not change another part. The conditions `Ready`,
-  `MembersHealthy`, `VersionUpToDate`, and `CertificatesUpToDate`, `status.version`,
+  `MembersHealthy`, `VersionUpToDate`, `CertificatesUpToDate`, and `DatabaseSizeWithinLimit`, `status.version`,
   `status.certificatesExpirationTime`, and `status.initialization.becameReady` keep their
   values when the operator writes `status.phase`,
   `status.replicas`, `status.readyReplicas`, a reference, or the condition `NameConflict`, and the reverse. This also
@@ -407,6 +434,9 @@ write fails, and when both parts write at the same time.
   | `CertificatesUpToDate` | `False` | `ClientCertificateOverdue` | The client certificate is overdue, as ETCD-217 says. |
   | `CertificatesUpToDate` | `False` | `MemberCertificatesOverdue` | Otherwise, when the certificates that a member uses are overdue. |
   | `CertificatesUpToDate` | `True` | `UpToDate` | Otherwise: no reported certificate is overdue. |
+  | `DatabaseSizeWithinLimit` | `False` | `QuotaExceeded` | A counted member reports the space alarm, as ETCD-233 says. |
+  | `DatabaseSizeWithinLimit` | `False` | `NearLimit` | Otherwise, when the database size in use of a counted member is at or above its warning size, or has not fallen far enough below it yet, as ETCD-233 and ETCD-234 say. |
+  | `DatabaseSizeWithinLimit` | `True` | `WithinLimit` | Otherwise, when at least one member is counted. |
 
 - **ETCD-114**: `status.initialization.becameReady` is set to `true` when the condition `Ready` is `True` for the first
   time. Before that, it is absent. Once set, it is never cleared or set to `false`, also when `Ready` becomes `False`
@@ -414,8 +444,9 @@ write fails, and when both parts write at the same time.
 - **ETCD-115**: Each member has an `EtcdNode` object, and while the member is not ready, the condition `Ready` of that
   object is `False` with the reason `HealthCheckFailed` and a message that says why, whichever check found it: for
   example that the connection to the member was refused, that the member did not answer in time, that `/health`
-  answered that the member has no leader, that the member is a learner, that a certificate was not accepted, or that
-  the member has not been set up in its current virtual machine. While the cause stays the same, the message stays
+  answered that the member has no leader, that the member is a learner, that a certificate was not accepted, that
+  the member has not been set up in its current virtual machine, or that its virtual machine cannot be scheduled
+  (ETCD-230). While the cause stays the same, the message stays
   the same from one check to the next: it holds no port of the operator's end of a connection, no time, and nothing
   else that differs between two checks that fail for the same cause. The message holds no private key, bootstrap
   token, or kubeconfig. While the member is ready, the condition is `True` with the reason `HealthCheckSucceeded`.
@@ -440,8 +471,9 @@ write fails, and when both parts write at the same time.
 
 ### Changing the version or the image
 
-- **ETCD-060**: When `spec.version`, the boot image, `spec.loginPasswordSecretKeySelector`, or `spec.dataDisk`
-  changes, the operator replaces every member with a new one that is built from the changed specification. When it
+- **ETCD-060**: When `spec.version`, the boot image, `spec.loginPasswordSecretKeySelector`, `spec.dataDisk`, or the
+  size of the members changes, the operator replaces every member with a new one that is built from the changed
+  specification. When it
   has finished, the cluster has `spec.replicas` members again, all of them new.
 - **ETCD-061**: During the replacement the operator adds a new member and waits until it is ready before it removes
   an old one. The cluster never has fewer than `spec.replicas` ready members because of the replacement, and never
@@ -1076,6 +1108,165 @@ as in a management cluster that runs on itself (#403). And the time of ETCD-221 
 the operator. Once the certificate of such a cluster has expired, nothing can be written any more, so the report has
 to be read before.
 
+### The size of a member
+
+Until this revision every member was a virtual machine with one virtual CPU and `2Gi` of memory, and nothing could
+change that. The experiment of
+[#795](https://github.com/kkohtaka/kubernetesimal/issues/795#issuecomment-8208742484) found that the memory of a
+member is what limits the size of the database that a cluster can serve: with three members of that size, requests
+went on without a failure up to about 500 MB in use, and at about 1 GB the cluster was not available in any of five
+runs. These requirements let a user choose the size, on the `Etcd` object and, through CLUSTER-021, on the `Cluster`
+object. The terms **size of the members**, **default size**, **memory of a member**, and **quota** are defined
+under [Terms](#terms).
+
+- **ETCD-224**: Creating or updating an `Etcd` object is rejected when `spec.virtualMachine.cpus` is less than one,
+  or when `spec.virtualMachine.memory` is not a quantity, is not a whole number of bytes, or is less than `2Gi`
+  (2147483648 bytes). The error names the field. An object that has `spec.virtualMachine` without `cpus` gets
+  `cpus: 1`, and one that has it without `memory` gets `memory: 2Gi`. An object without `spec.virtualMachine` is
+  stored without it: nothing is written into the object for the default size.
+- **ETCD-225**: An `Etcd` object may be created with or without `spec.virtualMachine`. An update may set it, remove
+  it, or change it to any value that ETCD-224 accepts, to a larger and to a smaller size.
+- **ETCD-226**: The virtual machine of every member that the operator creates has the size of the members that the
+  `Etcd` object has then. Its VirtualMachineInstance requests the memory as
+  `spec.domain.resources.requests.memory`, sets no request for CPU, no limit of any resource, and no
+  `spec.domain.memory.guest`, so that the guest has that memory and the management cluster reserves it for the
+  virtual machine. For more than one virtual CPU it has `spec.domain.cpu.cores` of that number and neither
+  `sockets` nor `threads`; for one virtual CPU it has no `spec.domain.cpu`. In the guest, `nproc` prints the number
+  of virtual CPUs.
+- **ETCD-227**: The members of an object without `spec.virtualMachine` and those of an object whose
+  `spec.virtualMachine` is the default size are the same: the VirtualMachineInstance and the configuration of etcd
+  of a member are, apart from names and addresses, what they are for the other. An update that does not change the
+  size of the members, as the term says, replaces no member and creates no virtual machine.
+- **ETCD-228**: A change of the size of the members is carried out as ETCD-060 to ETCD-066 say, like a change of the
+  boot image: one new member of the new size is added and is ready before one old member is removed, so during the
+  change the cluster has up to `spec.replicas` plus one virtual machines, and ETCD-062 holds. A member is never
+  changed in place: no virtual machine is restarted, migrated, or changed in its `spec` for it.
+- **ETCD-229**: While the virtual machine of a new member cannot be scheduled, which is while its
+  VirtualMachineInstance has the condition `PodScheduled` with the status `False` and the reason `Unschedulable`,
+  the operator removes no member because of the change that the new member belongs to, and adds no further member.
+  The member list of the cluster has no entry for the new member, the cluster keeps its ready members, and the
+  conditions `Ready` and `DatabaseSizeWithinLimit` and `status.readyReplicas` are what they are without the new
+  member. The operator keeps the VirtualMachineInstance as it is, for as long as the specification stays as it is:
+  once the management cluster has room, the virtual machine starts and the change goes on, without any change to
+  the `Etcd` object. When the specification is changed again, to the size from before or to another one, ETCD-063
+  holds: the virtual machine that could not be scheduled is deleted, and no member that was ready is removed before
+  a new member of the latest specification is ready. This holds for every change of ETCD-060 and for an increase of
+  `spec.replicas`, not only for a change of the size.
+- **ETCD-230**: While the virtual machine of a member cannot be scheduled, as in ETCD-229, the condition `Ready` of
+  the `EtcdNode` object of the member is `False` with a message that says that the virtual machine cannot be
+  scheduled (ETCD-115), and the operator records an event of the type `Warning` with the reason
+  `MemberUnschedulable` for the `Etcd` object. The event names the member, and says that its virtual machine cannot
+  be scheduled, as when the management cluster has no room for a virtual machine of the size of the members, that
+  no member is removed meanwhile, and that the change goes on once the virtual machine can be scheduled or the
+  specification is changed. The operator records it within one minute
+  after the VirtualMachineInstance has the condition, and again at least every 30 minutes for as long as it has it,
+  as ETCD-214 does.
+- **ETCD-231**: The quota of a member follows the memory of the member, upwards only. For a member whose memory is
+  more than `4Gi`, the configuration of etcd sets `quota-backend-bytes` to half of the memory in bytes, rounded
+  down, and to 8589934592 (8 GiB) when that is more. For a member whose memory is `4Gi` or less, the configuration
+  does not set `quota-backend-bytes`, so its quota is etcd's default of 2 GiB, as before this requirement. A quota
+  is never changed in a member that exists: it reaches a cluster only through members that are created.
+- **ETCD-232**: When the operator is upgraded from a version that did not have `spec.virtualMachine`, the members of
+  the clusters that exist are kept. No member is replaced or removed, no virtual machine is created again, and no
+  command is run in the virtual machine of a member, because of the upgrade. No file in it is changed, in
+  particular not the configuration of etcd. A member that is added afterwards to a cluster whose `Etcd` object has
+  no `spec.virtualMachine`, because `spec.replicas` is increased or because members are replaced (ETCD-060), has
+  the default size and a configuration without `quota-backend-bytes`, as the members that the earlier version
+  created.
+
+By ETCD-231 no cluster gets a lower quota than it has today, whatever its size and whenever its members were
+created, so nothing that is written to a cluster today is refused because of this revision. The cost is that a
+member of the default size keeps a quota that it cannot serve: in the experiment such a cluster stopped being
+available at about half of it. The warning of the next section is what tells the user before, and
+[Open questions](#open-questions) has the alternative. Decision 122 of the [plan](plan.md#decisions) links what the
+documentation and the source of etcd say about the quota and its alarm.
+
+A change to a smaller size is accepted (ETCD-225), and can lower the quota. When the database file is larger than
+the quota of the new size, the first new member raises the space alarm once it has joined, and the whole cluster
+then accepts only reads and deletes (see [Known limitations](#known-limitations)). The condition of the next section
+reports it.
+
+### A database that comes near what a member can serve
+
+The operator already asks every member for its status when it checks the condition `MembersHealthy` (ETCD-042). The
+answer holds the two sizes of the database and the alarms that are raised. These requirements turn them into a
+condition, so that a user is told while the cluster still serves. The terms **database size in use**, **warning
+size**, **space alarm**, and **counted** are defined under [Terms](#terms).
+
+- **ETCD-233**: An `Etcd` object has the condition `DatabaseSizeWithinLimit` from the first check in which a member
+  is counted. Its `status` and `reason` are those of the first case that applies:
+  - `False` with `QuotaExceeded`, when the status answer of a counted member lists the space alarm.
+  - `False` with `NearLimit`, when the database size in use of a counted member is at or above the warning size of
+    that member.
+  - `False` with `NearLimit`, when the condition was `False` with `NearLimit` before the check and the database
+    size in use of a counted member is at or above nine tenths of the warning size of that member.
+  - `True` with `WithinLimit`, otherwise.
+
+  Each member is judged by its own warning size, so while members of two sizes exist, as during a change of the
+  size, a member of the earlier size is judged by the earlier memory. In a check in which no member is counted, the
+  condition keeps the `status`, the `reason`, and the message that it has, and an object that never had a counted
+  member has no such condition. ETCD-112 holds for the condition as for every other one.
+- **ETCD-234**: Within five minutes after the database size in use of a counted member reaches its warning size, or
+  a counted member comes to list the space alarm, the condition is `False`. Within five minutes after no counted
+  member lists the space alarm and the database size in use of every counted member is below nine tenths of its
+  warning size, the condition is `True`, without a restart of the operator and without a change of the `Etcd`
+  object. That is so after data was deleted and compacted, and after every member was replaced by one with enough
+  memory (ETCD-228). When the bounds were crossed while the operator did not run, the times count from the moment
+  at which the operator runs again.
+- **ETCD-235**: While the condition `DatabaseSizeWithinLimit` is `False`, its message names every counted member
+  that the reason is about, in the byte order of their names: with `NearLimit` the members whose database size in
+  use keeps the condition `False`, each with its warning size in bytes, and with `QuotaExceeded` the members whose
+  alarm is raised, as far as the operator runs them. With `NearLimit` it says that the cluster may stop answering
+  when the database grows further, and that `spec.virtualMachine.memory` gives the members more memory. With
+  `QuotaExceeded` it says that the cluster accepts only reads and deletes until the alarm is disarmed. The message
+  holds no current size and nothing else that differs between two checks while the same members are named with the
+  same warning sizes.
+- **ETCD-236**: When the condition `DatabaseSizeWithinLimit` becomes `False`, when its reason changes while it is
+  `False`, and whenever its message comes to name a member that it did not name before, the operator records an
+  event of the type `Warning` for the `Etcd` object, with the reason `DatabaseNearLimit` or
+  `DatabaseQuotaExceeded`, whose note names the same members as the message. It records no further event while the
+  message names the same members or fewer, also after a restart of the operator, and none when the condition
+  becomes `True`.
+- **ETCD-237**: The condition `DatabaseSizeWithinLimit` changes nothing else: the conditions `Ready` and
+  `MembersHealthy`, `status.phase`, and `status.readyReplicas` are what they are without it, and no member is
+  added, removed, or replaced because of it. The operator does not compact or defragment a member, does not disarm
+  an alarm, does not change a quota, and does not change `spec.virtualMachine`.
+- **ETCD-238**: When the operator is upgraded from a version that did not have ETCD-233 to ETCD-237, every `Etcd`
+  object that has a counted member has the condition `DatabaseSizeWithinLimit` within five minutes after the new
+  operator has started, without a change of the object. A cluster whose database size in use is already at or above
+  the warning size has it as `False`, with the event of ETCD-236 once. The upgrade replaces no member and runs no
+  command in a virtual machine for it (ETCD-232).
+
+What the numbers rest on. With the default size, the experiment of #795 saw no failed request up to 510 MB in use
+with small objects (three sizes, one run each), two failed requests of 3,305 at 504 MB of objects of 100 kB (one
+run), failures from 750 MB when the file was fragmented (two runs), and a cluster that was not available at 1 GB
+(five runs). A quarter of the memory of the default size is 512 MiB, about 537 MB, which is what the user
+documentation gives as "about 500 MB". The warning size is four fifths of that, so that the warning comes before
+the size at which the first failures were seen, and not at it. For a larger member the fifth is inferred: one run
+with `3Gi` served 500 MB of large objects without a failure, and no member with more memory was run. The
+[plan](plan.md#what-was-measured-and-what-is-inferred-issue-840) lists what was measured and what is inferred.
+
+The warning is computed from the size in use, not from the file size. The size in use is what the limit of #795 is
+stated in, it is what a user lowers by deleting objects, and it falls by itself when the API server compacts. The
+file size does not fall unless a member is defragmented, which the operator never does
+([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)) and which the experiment saw fail on members of the
+default size. The file size is what the quota is about, and the reason `QuotaExceeded` reports the quota.
+
+The nine tenths of ETCD-233 keep the condition from changing with every compaction of a database that is at its
+warning size: the API server compacts every five minutes, and the size in use rises between two compactions.
+
+What holds for a management cluster that runs on itself
+([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)), whose API server keeps its own data in the reported
+cluster. The warning is raised far before the cluster stops answering, so the API server that stores the condition
+still works when it is written, as for the report of certificates. The report needs an answer of a member, so it is
+not written while no member answers, which `Ready` shows. Once the space alarm is raised in such a cluster, nothing
+can be written to the API server, the condition and the event of `QuotaExceeded` included: the condition then keeps
+`NearLimit`, which it had before, because the warning size of a member is below its quota by ETCD-231. A change of
+the size replaces the members of such a cluster as any change of ETCD-060 does, and a new member whose virtual
+machine cannot be scheduled removes nothing (ETCD-229). An upgrade of the operator creates no virtual machine again
+(ETCD-232), which matters most where the virtual machines hold the data of the cluster that the operator runs in.
+None of this was run on such a cluster: there is none yet.
+
 ## API changes
 
 - `spec.replicas` gets the minimum 1 in the schema. It was 0. An object with zero replicas is no longer accepted.
@@ -1324,6 +1515,61 @@ spec:
       name: ubuntu-26-04     # for an object of v0.1.0: the claim that spec.imagePersistentVolumeClaimRef named
 ```
 
+ETCD-224 to ETCD-238 change the `Etcd` kind as follows, for issue #840. The names are among the
+[open questions](#open-questions): the same schema goes into `v1beta1`, so they have to last.
+
+- `spec.virtualMachine` is added (ETCD-224 to ETCD-228), an optional object, of a type that the `Cluster` kind
+  shares for `spec.etcd.virtualMachine` (CLUSTER-160):
+  - `cpus` (integer, optional, default 1, minimum 1): the number of virtual CPUs of the virtual machine of each
+    member.
+  - `memory` (a `resource.Quantity`, optional, default `2Gi`): the memory of the virtual machine of each member. Two
+    CEL rules reject a quantity that is not a whole number of bytes and one that is less than `2Gi`.
+
+  The defaults are inside the object: they apply when `spec.virtualMachine` is set, and an object without it stays
+  without it (ETCD-224). The field may be set, removed, and changed on an existing object (ETCD-225), and a change
+  of the size replaces the members (ETCD-060). It is not incompatible in the sense of `make api-check`: an added
+  optional field, and its rules apply to it alone.
+- The condition type `DatabaseSizeWithinLimit` is added to `status.conditions` (ETCD-233), with the reasons
+  `WithinLimit`, `NearLimit`, and `QuotaExceeded` (ETCD-113). The schema of the conditions does not change.
+- The reasons `MemberUnschedulable` (ETCD-230), `DatabaseNearLimit`, and `DatabaseQuotaExceeded` (ETCD-236) of
+  events are added. Events are not part of the schema.
+- No field of the status and no printer column is added.
+- The internal kind `EtcdNodeSpec` gets the same optional field `virtualMachine`, and the templates of
+  `EtcdNodeSet` and `EtcdNodeDeployment` with it. The operator sets it only for a size other than the default
+  size, as the plan describes, so the template of a cluster of the default size is what it was (ETCD-227,
+  ETCD-232).
+
+From the release that closes M5 on, a field of `v1alpha1` can no longer be removed (ADR 0019), so the field, the
+condition type, and the reasons stay once a release contains them. A minimum can be lowered later, which loosens
+the validation, and cannot be raised.
+
+```yaml
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Etcd
+spec:
+  version: 3.7.5
+  replicas: 3
+  bootImage:
+    containerDisk:
+      image: quay.io/containerdisks/ubuntu:26.04@sha256:<64 digits>
+  dataDisk:
+    size: 8Gi
+  virtualMachine:        # optional: one virtual CPU and 2Gi when unset
+    cpus: 2
+    memory: 8Gi          # quota 4 GiB, warning size about 1.7 GB in use
+status:
+  conditions:
+  - type: DatabaseSizeWithinLimit
+    status: "False"
+    reason: NearLimit
+    message: >-
+      the database of the members example-7c9f4-abcde, example-7c9f4-fghij, and example-7c9f4-klmno has reached
+      the warning size of 1717986918 bytes in use: the cluster may stop answering when the database grows
+      further; spec.virtualMachine.memory gives the members more memory
+```
+
+The wording of the message is not part of the requirements beyond what ETCD-235 says.
+
 ## Permission changes
 
 Apart from ETCD-103, the operator needs no new permissions. Two of the permissions it has are unused and are removed: the probing
@@ -1368,6 +1614,12 @@ ETCD-201 to ETCD-212 need no new permission: the rules are part of the schema, t
 the health of etcd already reads the internal objects of the members and patches the status of the `Etcd` object,
 and the cluster version of etcd is read from etcd with the client certificate.
 
+ETCD-224 to ETCD-238 need no new permission: the `EtcdNode` controller already creates
+VirtualMachineInstances, the part of the operator that checks the health of etcd already reads the
+VirtualMachineInstances and the internal objects of the members and patches the status of the `Etcd` object, the
+sizes and the alarms come from etcd with the client certificate, and the operator already records events
+(ETCD-103). `config/rbac/` does not change.
+
 ## Differences from the current behavior
 
 Until the end-to-end test of the revision of 2026-12-29 for issue #734 is written (issue #736), the code differs from
@@ -1408,7 +1660,26 @@ closes M5, the code differs from this specification in this point:
   because of this. The note under ETCD-210 says that the etcd client of the API server tries a request again when a
   member goes away: that is so for reads, and not for writes.
 
+Until the revision of 2026-12-30 for issue #840 is implemented, the code differs from this specification in these
+points as well:
+
+- ETCD-224 to ETCD-232 are not implemented: there is no `spec.virtualMachine`, every member has one virtual CPU and
+  `2Gi` of memory, and no configuration of etcd sets a quota. What ETCD-229 says of a virtual machine that cannot
+  be scheduled is what the code is expected to do today for every change of ETCD-060, as far as reading it shows:
+  it was not run, no test claims it, and nothing reports it (ETCD-230).
+- ETCD-233 to ETCD-238 are not implemented: there is no condition `DatabaseSizeWithinLimit` and no event, and
+  ETCD-111 does not cover them. The operator asks every member for its status and reads nothing of the answer.
+
 Every other requirement is met by the code and claimed by a test that passes.
+
+ETCD-224 to ETCD-238 and the terms "size of the members", "default size", "memory of a member", "database size in
+use", "database file size", "quota", "space alarm", "warning size", and "counted" were added, and ETCD-006,
+ETCD-060, ETCD-111, ETCD-115, the table of ETCD-113, the preconditions, and the known limitations on the quota
+revised, on 2026-12-30 for issue #840, after the experiment of #795 and the owner's decision of the same day that a
+user can choose the memory and the CPU of a member, that the operator warns near the limit, and that the default
+stays one virtual CPU and `2Gi`. The questions that this revision puts to the owner are under
+[Open questions](#open-questions), and the decisions that were taken while drafting are decisions 116 to 131 of the
+[plan](plan.md#decisions).
 
 ETCD-216 to ETCD-223 and the terms "certificates that a member uses", "grace period", "overdue", and "reported
 certificates" were added, ETCD-111 and the table of ETCD-113 revised, and the known limitation on a replacement that
@@ -1605,7 +1876,7 @@ on them staying this way.
 
 - Without `spec.dataDisk`, the data of a member lives on the boot disk, which is deleted with its virtual machine, and
   it has only the room that the root file system of the boot image has free. On the reference image that is less
-  than 200 MB once etcd is installed, while the default quota of etcd is 2 GB.
+  than 200 MB once etcd is installed, while the quota of a member is 2 GiB or more (ETCD-231).
 - Without `spec.dataDisk`, a member whose virtual machine is deleted or fails is not set up again (ETCD-178). A
   virtual machine that is deleted is created again, one that fails stays as it is, and the member stays not ready
   until a change of ETCD-060 replaces it. Repairing it is
@@ -1619,9 +1890,14 @@ on them staying this way.
   data, or whose data is deleted or corrupted, cannot be brought back by the operator. Backup and restore are
   [#599](https://github.com/kkohtaka/kubernetesimal/issues/599).
 - The size of a data disk is never expanded. A change of `spec.dataDisk.size` replaces the members (ETCD-060). The
-  quota of etcd stays at its default, whatever the size.
-- **A member serves a database of about 500 MB in use at most, far below the quota.** Every member has one CPU and
-  2 GiB of memory, which cannot be set. In the experiment of
+  quota of etcd does not follow the size of the data disk: it follows the memory of a member (ETCD-231), and
+  nothing checks that the data disk has room for it.
+- **A member of the default size cannot serve its quota.** Its quota is etcd's default of 2 GiB (ETCD-231), and in
+  the experiment of #795 a cluster of such members stopped being available at about 1 GB, without an alarm of etcd.
+  The condition `DatabaseSizeWithinLimit` warns at about 430 MB in use (ETCD-233). The same holds, at other sizes,
+  for every member of up to `4Gi`.
+- **A member of the default size serves a database of about 500 MB in use at most, far below the quota.** It has
+  one virtual CPU and 2 GiB of memory. In the experiment of
   [#795](https://github.com/kkohtaka/kubernetesimal/issues/795), with three members and mostly one run each,
   requests went on without a failure up to about 500 MB of small objects, failed at about 1 GB in every run, also
   without any load beyond the compactions that the API server asks for every five minutes, and began to fail near
@@ -1629,8 +1905,38 @@ on them staying this way.
   a member beside the rest of etcd, every compaction reads it from the disk for minutes. The default quota of 2 GB is
   therefore not reached first, and etcd raises no alarm. A defragmentation, which the operator never runs, blocked a
   member for 23 s at 500 MB of small objects and for minutes at 750 to 800 MB, and got etcd killed for memory at
-  500 MB of objects of 100 kB. The operator reports no size of the database. Choosing the size of a member, and a
-  warning near what it can serve, are [#840](https://github.com/kkohtaka/kubernetesimal/issues/840) in M6.
+  500 MB of objects of 100 kB.
+- **The warning size and the quota are inferred for every size but the default.** The experiment ran members of
+  `2Gi`, and of `3Gi` once, with data that was all ConfigMaps and without nodes. A cluster with many watches, or
+  with objects of 100 kB that are written in bulk, can fail below the warning size, and the size of the virtual
+  CPUs was never what limited a run.
+- **The warning looks at the size in use only.** A database file that is much larger than what is in use, as after
+  many objects were deleted, takes the same memory as before and is not reported until the space alarm is raised.
+  Only a defragmentation makes the file smaller. The operator never defragments, and a defragmentation by hand
+  blocks the member and was killed for lack of memory on a member of the default size.
+- **The operator does not disarm the space alarm.** After the cause is gone, because data was deleted and the
+  members were defragmented, or because the members were replaced by larger ones with a higher quota, the cluster
+  accepts only reads and deletes until someone runs `etcdctl alarm disarm` with the client certificate. The
+  condition `DatabaseSizeWithinLimit` stays `False` with `QuotaExceeded` until then.
+- **A change to a smaller size can stop the cluster from accepting writes.** When the database file is larger than
+  the quota of the new size, the first new member raises the space alarm. Nothing rejects such a change and nothing
+  holds it back. The way out is a larger size again, and then to disarm the alarm.
+- **A change of the size needs room for one more virtual machine,** of the new size, next to all members of the old
+  size (ETCD-228). While there is none, the change waits (ETCD-229), with no time limit, and what a user sees is
+  the event of ETCD-230, the condition `Ready` of the `EtcdNode` object of the new member, and `MembersHealthy`
+  with the reason `MemberMissing`, as during every replacement. Only a virtual machine that the scheduler reports
+  as not schedulable is reported this way: one that a ResourceQuota or a LimitRange of the namespace refuses shows
+  in the events of its VirtualMachineInstance.
+- Nothing on the `Etcd` object says that a change of the size has finished, as for a change of the boot image or
+  of the data disk. The `EtcdNode` objects show the members.
+- **The memory is reserved, the CPU is not.** The management cluster reserves the memory of a member and what
+  KubeVirt adds for running it. For the virtual CPUs it reserves what KubeVirt asks for by default, a tenth of a
+  CPU for each, so the virtual CPUs of a member compete with everything else on the node. Limits, dedicated CPUs,
+  and a share of its own cannot be set.
+- The size of the members applies to every member alike, and to no node of a node pool: the `NodePool` kind has no
+  such field.
+- The condition `DatabaseSizeWithinLimit` is kept up to date only while the operator runs and a member answers,
+  and it comes up to five minutes after the database (ETCD-234). Nothing outside the Kubernetes cluster is told.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
   members do not have.
 - **The operator has no way back from a complete update to the next minor version.** Once the condition
@@ -1707,7 +2013,83 @@ on them staying this way.
 
 ## Open questions
 
-None.
+The revision for issue #840 puts six questions to the owner. Each has a recommendation, and the requirements above
+are written as the recommendations say, so that merging the revision as it is decides each of them that way. The
+[plan](plan.md#decisions) has the reasons at length (decisions 116, 117, 121, 122, 124, 125, and 130). The first
+two fix names and bounds of the API, which the first release that contains them makes permanent.
+
+1. **The form and the names of the fields** (ETCD-224, decision 116).
+   - **Recommended: an object `spec.virtualMachine` with two fields of its own, `cpus` (an integer) and `memory`
+     (a quantity).** It says what a member is given, in the two numbers that the experiment was about, and each
+     has one meaning: the guest has that many virtual CPUs and that much memory. The object leaves room for other
+     settings of the virtual machine later, and a `NodePool` can get the same type.
+   - **What it costs.** It is not the form that users know from Pods. What the management cluster reserves for the
+     CPU cannot be set (a known limitation), and neither can a limit. If that is wanted later, it is added as
+     further optional fields of the same object.
+   - **Not taken: `spec.resources` as Kubernetes has it,** with `requests` and `limits` for `cpu` and `memory`.
+     KubeVirt accepts that form, and gives it meanings that a user does not expect from a Pod: the memory of the
+     guest is the request, not the limit; the number of virtual CPUs is the CPU limit, or the request when there
+     is no limit, rounded to a whole number; and a memory limit is a limit on the Pod around the virtual machine,
+     which the kernel enforces by killing it. The quota and the warning would have to pick one of the two numbers.
+     It also accepts resources that mean nothing here.
+   - **Not taken: `spec.cpus` and `spec.memory` next to `spec.replicas`,** which is shorter and leaves no place for
+     what comes next.
+   - **The names** `virtualMachine`, `cpus`, and `memory` are the owner's to change. Alternatives: `machine`;
+     `cpuCores`, the word of KubeVirt for the field that the number goes into; `memoryRequest`.
+2. **The smallest size** (ETCD-224, decision 117).
+   - **Recommended: one virtual CPU and `2Gi`, the size of today. A smaller size is not allowed.** It is the only
+     lower size that was ever run, in every test and in the experiment, and what the default member can serve is
+     already little.
+   - **What it costs.** A management cluster that is short of memory, as the one of #835 was, cannot make the
+     members smaller.
+   - **Not taken: `1Gi`.** It was not tried: neither the set-up on the reference image nor etcd under any load.
+     A minimum can be lowered in a later release without breaking anything, and can never be raised.
+   - There is no maximum: a size that does not fit is handled as question 6 says.
+3. **The quota of etcd** (ETCD-231, decision 122).
+   - **Recommended: the quota follows the memory upwards only.** Half of the memory, never less than etcd's default
+     of 2 GiB and never more than 8 GiB, which etcd gives as the largest sensible value. A member of up to `4Gi`
+     keeps the default, and its configuration does not change at all. So no cluster that exists gets a lower quota,
+     now or when its members are replaced later, and a user who gives the members `8Gi` gets a quota of 4 GiB and
+     is not stopped at 2 GiB.
+   - **What it costs.** A member of the default size keeps a quota of 2 GiB that it cannot serve: it fails at about
+     half of it, without the alarm. Only the warning tells the user.
+   - **Not taken: half of the memory for every size, which is 1 GiB for the default size.** It would turn the
+     failure at 1 GB into etcd's documented alarm. It cannot reach members that exist without a command in their
+     virtual machines and a restart of etcd, which an upgrade must not do, so it would come with the next member:
+     a cluster of the default size whose database file is above 1 GiB would have its alarm raised, and accept no
+     writes, when a member is added or the version of etcd is updated. The alarm has to be disarmed by hand, also
+     after the members were made larger. The operator would have to hold such a change back and to disarm alarms,
+     which this revision does not specify.
+   - **Not taken: a field of its own for the quota,** which leaves the number to the user. It can be added later.
+   - **Not taken: no change,** which stops a member of any size at 2 GiB.
+4. **The warning** (ETCD-233 to ETCD-237, decisions 124 and 125).
+   - **Recommended: a condition, `DatabaseSizeWithinLimit`, and a Warning event when it becomes `False`, computed
+     from the size in use, at a fifth of the memory of a member**, which is about 430 MB for the default size,
+     four fifths of the 500 MB that the user documentation gives. The condition also reports that the quota was
+     exceeded. It is the form of `CertificatesUpToDate`, without a field in the status.
+   - **What it costs.** A condition type and three reasons, for good. The number is measured for the default size
+     and inferred for every other. A file that is large while little is in use is not warned about.
+   - **Not taken: a quarter of the memory,** the documented limit itself, which warns where the first failures
+     were seen; **the file size,** which a user cannot lower without a defragmentation; **a share of the quota,**
+     which for the default size is far above what the member serves; **an event alone,** which is gone after an
+     hour; and **a field with the sizes,** which would be written with every check. The field can be added later.
+5. **What the `Cluster` object shows, and whether it belongs with the missing member of
+   [#835](https://github.com/kkohtaka/kubernetesimal/issues/835)** (CLUSTER-161, decision 130).
+   - **Recommended: a condition of its own, `EtcdDatabaseSizeWithinLimit`, copied from the `Etcd` object, and not
+     one condition for both.** A database near its limit and a missing member ask for different things from the
+     user, at different speeds, and one of them must not hide the other. #835 then adds its own condition in the
+     same form, in its own revision.
+   - **What it costs.** A seventh condition type on the `Cluster` kind, and an eighth with #835.
+   - **Not taken: one condition for the state of the etcd cluster,** with a reason for each cause, which keeps the
+     list short, shows only the first cause, and ties this revision to #835.
+6. **A size that does not fit into the management cluster** (ETCD-229, ETCD-230, decision 121).
+   - **Recommended: the change waits, removes nothing, and says so** with an event and in the condition of the
+     member. The cluster keeps all its members and its data.
+   - **What it costs.** A change needs room for one more virtual machine than the cluster has, and it waits without
+     a time limit.
+   - **Not taken: to remove an old member first when the new one does not fit,** which breaks ETCD-061 and, in a
+     cluster of one member without a data disk, loses the data; and **to give up after a time,** which needs a
+     state to go back to.
 
 For the revision for issue #723, the owner decided on 2026-12-30, each as it was recommended. The
 [plan](plan.md#decisions) says what each option costs (decisions 103, 105, and 110 to 112).

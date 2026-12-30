@@ -872,6 +872,183 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      with the test of ETCD-113 that reads it, and until then the specification lists it under "Differences from the
      current behavior".
 
+116. **The size is an object `spec.virtualMachine` with `cpus` and `memory`, not the resources of Kubernetes
+     (ETCD-224, issue #840).** Open question 1 of the specification, for the owner: the names cannot be changed
+     once a release contains them, and `v1beta1` copies the schema. The owner decided on 2026-12-30 that a user
+     chooses "the memory and the CPU of a member". What KubeVirt offers for that, and what each form would mean:
+     - *`spec.domain.resources`, in the form of Kubernetes.* KubeVirt takes `requests` and `limits` for `cpu` and
+       `memory`. The memory of the guest is `requests.memory`, unless `spec.domain.memory.guest` says otherwise
+       (the comment of `Memory.Guest` in
+       [schema.go](https://github.com/kubevirt/kubevirt/blob/v1.10.0/staging/src/kubevirt.io/api/core/v1/schema.go):
+       "Defaults to the requested memory in the resources section if not specified"). The number of virtual CPUs,
+       when `spec.domain.cpu` is not set, is the CPU limit, or else the CPU request, as a whole number
+       (`GetCPUTopology` in
+       [vcpu.go](https://github.com/kubevirt/kubevirt/blob/v1.10.0/pkg/virt-launcher/virtwrap/converter/vcpu/vcpu.go)).
+       A limit is a limit of the Pod that runs the virtual machine. So `requests: {cpu: 500m, memory: 2Gi}` with
+       `limits: {cpu: 2, memory: 4Gi}` is a guest of two virtual CPUs and 2 GiB whose Pod is killed above 4 GiB
+       plus what KubeVirt adds. A user who knows Pods does not read it that way, and the quota and the warning
+       would need a rule for which of the two memories counts.
+     - *Two numbers of the guest.* `spec.domain.cpu.cores` sets the cores of the guest
+       ([Virtual hardware](https://kubevirt.io/user-guide/compute/virtual_hardware/#cpu)), and the memory request
+       sets its memory. These are the two numbers that the experiment of #795 varied or looked at, and that the
+       quota and the warning are computed from. KubeVirt's own instance types describe a size the same way, as
+       `cpu.guest` and `memory.guest`.
+
+     Taken: the second, in an object, so that further settings of the virtual machine have a place and the
+     `NodePool` kind can get the same type later, as it shares `BootImage`. The cost is that a user cannot say what
+     the management cluster reserves for the CPU, nor set a limit (decision 119); both can be added to the object
+     as optional fields. `cpus` is the number that the guest sees, whatever KubeVirt calls the field it goes into.
+     Not taken either: two fields directly under `spec`, which is one level shorter and has no room to grow.
+117. **The smallest size is the size of today, one virtual CPU and `2Gi`, and there is no maximum (ETCD-224).**
+     Open question 2, for the owner. Every member that the operator has ever created had this size: the envtests
+     cannot tell, but every end-to-end run and both experiments (#778, #795) ran it, and nothing smaller. The
+     set-up of a member downloads and unpacks etcd in the guest, and etcd alone took 190 to 320 MB with a small
+     database in #795. Whether `1Gi` carries that on the reference image was not tried. A rule that is loosened
+     later breaks nothing; one that is tightened later rejects objects that a release accepted. So the bound starts
+     at what is known, and can be lowered when someone has run less. No maximum: the largest size that makes sense
+     depends on the nodes of the management cluster, which the schema cannot know, and a size that does not fit is
+     handled by ETCD-229. The quota stops following the memory at `16Gi` and the warning size at `32Gi`
+     (decisions 122 and 125), and more memory than that is accepted all the same.
+118. **The defaults are inside the object, and an object without the field stays without it (ETCD-224,
+     ETCD-227).** A default on `spec.virtualMachine` itself would be applied by the API server to every stored
+     object when it is read, which would show a field that the user did not write and that the previous release
+     did not store. With the defaults on `cpus` and `memory` only, they apply when the user writes the object, also
+     an empty one. The default size is then written in two ways, absent and `{cpus: 1, memory: 2Gi}`, and ETCD-227
+     makes them the same thing, so that writing down the default, or removing it, replaces no member. Without that
+     requirement a user who adds `memory: 2Gi` for clarity would replace every member for nothing.
+119. **What the VirtualMachineInstance gets (ETCD-226).** The memory as `spec.domain.resources.requests.memory`,
+     as today, and for more than one virtual CPU `spec.domain.cpu.cores`. For one virtual CPU nothing is set, as
+     today, and KubeVirt gives the guest one. So the VirtualMachineInstance of a member of the default size is
+     what it is today, field for field. No CPU request: KubeVirt then asks for a tenth of a CPU for each virtual
+     CPU by default (`cpuAllocationRatio`,
+     [Node overcommit](https://kubevirt.io/user-guide/compute/node_overcommit/#node-cpu-allocation-ratio)), which
+     is what it asks for a member today. The memory is requested in full, with what KubeVirt adds for running the
+     guest. No limit. In #795 no member used more than half of its one CPU, also in the runs that failed, so the
+     CPU is the lesser of the two fields, and it is there because the owner asked for both and because etcd's
+     hardware recommendations pair more memory with more CPUs.
+120. **A change of the size replaces the members, as a change of the boot image does (ETCD-060, ETCD-228).** The
+     issue says so. KubeVirt can add memory and CPUs to a running virtual machine in some configurations, which
+     needs live migration, and the members cannot be migrated (a known limitation: the bridge binding). A member
+     that is replaced gets its whole database from the others again, which took about 80 seconds for each member
+     at 489 MB in #795.
+121. **A new member that cannot be scheduled removes nothing, and the operator says so (ETCD-229, ETCD-230).**
+     Open question 6, for the owner. This is what ETCD-061 already gives: the old member goes after the new one is
+     ready, and a virtual machine that does not start is never ready. A member is added to the member list of etcd
+     only when it is set up over SSH (ETCD-151), which needs a running virtual machine, so the cluster does not
+     even have a learner that it waits for, and its quorum is what it was. ETCD-229 states it, for every change
+     and not only for the size, because nothing claimed it. What was missing is a report: in #835 the virtual
+     machine of a third member did not start for lack of memory, and only the `EtcdNode` object knew. KubeVirt
+     copies the condition `PodScheduled` of the Pod onto the VirtualMachineInstance when it is `False`
+     ([lifecycle.go](https://github.com/kubevirt/kubevirt/blob/v1.10.0/pkg/virt-controller/watch/vmi/lifecycle.go)),
+     with the reason `Unschedulable` that the scheduler of Kubernetes sets
+     ([Pod conditions](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-conditions)). The
+     report is an event that is recorded again every 30 minutes, as ETCD-214 has it, and a message in the
+     condition of the member. No condition type of the `Etcd` kind: `MembersHealthy` already says that a member is
+     missing, and a condition for "a change is not making progress" is a larger thing than this revision (a known
+     limitation). Not taken: to remove an old member first, which a cluster of one member without a data disk
+     does not survive, and to give up after a time. What the `Cluster` object shows of it is left to #835.
+122. **The quota follows the memory upwards only: half of the memory, at least etcd's 2 GiB and at most 8 GiB
+     (ETCD-231).** Open question 3, for the owner. What etcd does, from its documentation and source:
+     - The default quota is 2 GiB and "8 GiB is a suggested maximum size for normal environments"
+       ([System limits](https://etcd.io/docs/v3.7/dev-guide/limit/), `DefaultQuotaBytes` and `MaxQuotaBytes` in
+       [quota.go](https://github.com/etcd-io/etcd/blob/v3.7.5/server/storage/quota.go)).
+     - The quota is compared with the size of the file, not with what is in use: `Available` in the same file
+       computes `be.Size() + cost < maxBackendBytes`.
+     - When a member would go over it, "etcd raises a cluster-wide alarm that puts the cluster into a maintenance
+       mode which only accepts key reads and deletes. Only after freeing enough space in the keyspace and
+       defragmenting the backend database, along with clearing the space quota alarm can the cluster resume normal
+       operation" ([Space quota](https://etcd.io/docs/v3.7/op-guide/maintenance/#space-quota)). Each member checks
+       with its own quota when it applies a write, and raises the alarm for all.
+     - A member that joins gets the database as a copy of the file, free pages included (`WriteTo` in
+       [tx.go](https://github.com/etcd-io/bbolt/blob/v1.4.0/tx.go) of bbolt writes the whole size of the file). So
+       replacing a member does not make its file smaller. This is read from the source and was not tried.
+
+     #795 recommended a quota that follows the memory, because the default member fails at about half of the
+     default quota, without the alarm. Half of the memory is where that member failed in every run (1 GB of
+     `2Gi`); for larger members it is inferred, and it errs on the low side, since the memory that etcd needs
+     beside the file (150 to 930 MB in #795) does not grow with the member. What it would do to clusters that
+     exist decides the form:
+     - *Downwards too, 1 GiB for the default size.* The quota is a line of the configuration of etcd in the
+       virtual machine, read when etcd starts. Changing it in a member that exists is a command in its virtual
+       machine and a restart of etcd, which an upgrade must not cause (UPG-015). So it would come with new
+       members only. A cluster of the default size whose file is over 1 GiB then gets the alarm with the first
+       member that is added afterwards, for a scale-up or an update of etcd, and accepts no writes: a Kubernetes
+       cluster on it loses its Leases within seconds. Such a cluster is in trouble already, by #795, but it
+       answers between its compactions, and the way out of the alarm is by hand. To be safe the operator would
+       have to hold a replacement back while a file is over the new quota, and to disarm alarms after a resize.
+     - *Upwards only.* A member of up to `4Gi` has no quota in its configuration and keeps etcd's default, so the
+       configuration of every member that exists, and of every member that is added to a cluster of the default
+       size later, is what it is today. No quota is lowered by this revision. A member of `8Gi` gets 4 GiB and one
+       of `16Gi` or more gets 8 GiB, so a larger member is not stopped at 2 GiB, which is the reason to touch the
+       quota at all once the size can be chosen.
+
+     Taken: upwards only. The cost is that the default member keeps a quota it cannot serve, which the warning has
+     to cover (a known limitation). Not taken either: a field for the quota, which can be added later next to
+     `memory` and would then take precedence, and no change. A smaller size can still lower the quota, from 4 GiB
+     to 2 GiB for a change from `8Gi` to `4Gi`: the user asked for it, the condition reports the alarm, and the
+     known limitations say what happens.
+123. **The quota is written only when it is not etcd's default (ETCD-231, ETCD-232).** `quota-backend-bytes` is the
+     key of the flag `--quota-backend-bytes` in the configuration file
+     ([config.go](https://github.com/etcd-io/etcd/blob/v3.7.5/server/embed/config.go)). Leaving it out for members
+     of up to `4Gi` is what keeps the configuration of a member of the default size byte for byte, so the test of
+     the upgrade can compare files. The operator computes the quota from the memory in the template of the member
+     when it sets the member up, and stores it nowhere.
+124. **The warning is a condition and an event, without a field (ETCD-233 to ETCD-237).** Open question 4, for the
+     owner. For certificates the owner chose a condition, an event, and a field (decision 103). The condition is
+     the report, which `kubectl get`, `kubectl wait`, and a monitoring system read, and which the `Cluster` object
+     can copy. The event is the notice when it changes. The field was there because a time stays true while the
+     operator does not run. A size does not: it would be written with every check, every three minutes for every
+     cluster, and each write wakes everything that watches the object. The message carries the warning size, which
+     does not change, and the current size is one `etcdctl endpoint status` away. A field `status.databaseSize` can
+     be added later, compatibly, when someone needs it in the API.
+125. **The warning is computed from the size in use, at a fifth of the memory of the member (the term "warning
+     size", ETCD-233).** Also open question 4. The operator already sends a status request to every member for
+     `MembersHealthy` (`MemberStatus` in `etcdclient`), and throws the answer away. The answer has both sizes,
+     `dbSize` and `dbSizeInUse`
+     ([rpc.proto](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto), `StatusResponse`), so
+     either costs nothing more.
+     - *In use.* It is what the result of #795 is stated in, and what the user documentation gives (about
+       500 MB). It falls when objects are deleted and the API server compacts, so a user can act on it and the
+       condition can become `True` again without a defragmentation.
+     - *The file.* It is what takes the memory: the same data failed in a file of 1.08 GB and ran cleanly in one of
+       0.75 GB (rows 7 and 9 of #795). But it only falls by a defragmentation, which the operator never does
+       (ADR 0021) and which killed etcd on a default member. A warning that only a risky operation by hand can
+       clear is a poor warning.
+     - *The share.* A quarter of the memory of the default member is 512 MiB, the "about 500 MB" of the
+       documentation, where small objects still ran cleanly and objects of 100 kB already cost two requests. The
+       warning is to come before that, so it is four fifths of it, a fifth of the memory. A share of the quota was
+       not taken: for the default member the quota is four times what it serves.
+
+     For members above `32Gi` the warning size stays at four fifths of the largest quota, so that it is always
+     below the quota of the member. With every member judged by its own memory, a change to a larger size turns the
+     condition `True` when the last old member is gone.
+126. **The condition comes back to `True` only below nine tenths of the warning size (ETCD-233, ETCD-234).** The
+     size in use rises between two compactions of the API server, every five minutes, and falls with each. A
+     database at its warning size would cross the line twice in five minutes, with an event each time. The tenth
+     is a guess at how much a cluster writes in five minutes. The rule needs the stored condition, as the rule for
+     the event does, and nothing else.
+127. **The space alarm is reported and not repaired (the reason `QuotaExceeded`, ETCD-237).** The status answer
+     lists the alarms of the cluster in `errors` (`Status` in
+     [maintenance.go](https://github.com/etcd-io/etcd/blob/v3.7.5/server/etcdserver/api/v3rpc/maintenance.go)), so
+     the operator learns of it for free. Disarming is the last step of a recovery by hand, after space was freed.
+     An operator that disarms by itself has to know that space was freed, or the alarm comes back with the next
+     write, and it would do so on a cluster that is read-only for a reason. Not part of this revision; a known
+     limitation says that the alarm stays after a resize.
+128. **While no member answers, the condition keeps its value, and before the first answer there is none
+     (ETCD-233).** The other choice is `False` with a reason of its own, which makes every new cluster and every
+     short outage look like a database problem to whoever alerts on the condition. `Ready` and `MembersHealthy`
+     already say that members do not answer. `status.version` waits in the same way (ETCD-205).
+129. **The part that checks the health of etcd computes the condition (ETCD-233).** It has the status answers, its
+     own schedule, its own field manager, and since issue #723 a recorder for events. The five minutes of ETCD-234
+     are its interval of three minutes while the cluster is healthy.
+130. **The `Cluster` object gets a condition of its own, and not one shared with a missing member (CLUSTER-161).**
+     Open question 5, for the owner; decision 77 of the [plan of clusters](../cluster/plan.md) has the reasons.
+     #835 is not specified here.
+131. **No record under `docs/adr`, and the numbers.** The field, the condition, and the shares can each be revised
+     in this specification, and what cannot be undone, the names and the minimum, is before the owner as open
+     questions 1 and 2. The requirements take ETCD-224 to ETCD-238, the next free numbers, and the specification
+     stays `approved`.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -2188,6 +2365,186 @@ the condition is `False` (read the log of the operator, check the SSH server of 
 with a change of ETCD-060, which gives it new certificates), and a change file of the kind `Added`. The known
 limitation of the troubleshooting page that names the log as the only place goes.
 
+### The size of a member, and a database near its limit (ETCD-224 to ETCD-238)
+
+Issue #840, decisions 116 to 131. Today `k8s/vmi` gives every VirtualMachineInstance a memory request of `2Gi`
+(`DefaultResourceMemory`) and nothing for the CPU, the template of `etcd.yaml` has no quota, and the prober of the
+`Etcd` object sends a status request to every member and reads only whether it failed. Nothing was run for this
+revision: it is written from the result of #795, from the code at `02877912`, and from the documentation and the
+source of etcd, KubeVirt, and Kubernetes that the decisions link.
+
+#### What was measured and what is inferred (issue #840)
+
+| Statement | Basis |
+|---|---|
+| Members of one virtual CPU and `2Gi`: no failed request up to 510 MB in use with small objects | Measured in #795, three sizes, one run each. |
+| The same members: 2 failed requests of 3,305 at 504 MB of objects of 100 kB | Measured, one run. |
+| The same members: failures from 750 MB in a fragmented file, none in a compact one | Measured, two runs and one. |
+| The same members: not available at 1 GB | Measured, five runs, on two virtual machines. |
+| Members of `3Gi` serve 500 MB of large objects without a failure | Measured, one run. Nothing above 500 MB, and no larger member, was run. |
+| The memory limits it, not the CPU | Measured for the CPU: never above half of one. Inferred for the memory, from the one run with `3Gi` and from where the file left the page cache. |
+| The limit grows in proportion to the memory, so a fifth warns and a half is the quota, for every size | **Inferred.** Two sizes were run. The memory that etcd needs beside the file did not depend on the member, so the shares are on the low side for large members. |
+| A member with more virtual CPUs serves more | **Not known.** Not tried; etcd's hardware recommendations pair them. |
+| A member of less than `2Gi` works | **Not known.** Not tried, so not allowed (decision 117). |
+| The quota is compared with the file size; a member that applies a write over its quota raises the alarm for all; the alarm stays until it is disarmed | Documentation and source of etcd (decision 122). No run of #795 reached a quota. |
+| A member that joins gets the file as it is, free pages included | Source of bbolt, not tried. |
+| The status answer has `dbSize`, `dbSizeInUse`, and the alarms | Source of etcd 3.7.5; the fields exist since 3.4, and the supported versions begin at 3.5.0. |
+| The guest has the memory of the request and the cores of `spec.domain.cpu.cores`; the Pod asks for a tenth of a CPU for each | Documentation and source of KubeVirt (decisions 116 and 119). The guest of today sees 1,896 MiB of its `2Gi` (#795). |
+| A virtual machine that does not fit has `PodScheduled` `False` with `Unschedulable` on its VirtualMachineInstance | Source of KubeVirt 1.10. #835 saw such a virtual machine stay pending; the condition was not read then. |
+| A change of the size replaces members as a change of the boot image does | The same code path. The end-to-end tests replace members for a change of the version, and #795 did so once with 489 MB. A replacement for another size was never run. |
+
+#### The API (ETCD-224, ETCD-225, ETCD-006)
+
+`api/v1alpha1` gets a type that `EtcdSpec` and `ClusterEtcdSpec` share, in a file of its own next to `BootImage`:
+
+```go
+// VirtualMachine is the size of the virtual machine of each etcd member.
+// +kubebuilder:validation:XValidation:rule="!has(self.memory) || quantity(string(self.memory)).isInteger()",message="memory must be a whole number of bytes",fieldPath=".memory"
+// +kubebuilder:validation:XValidation:rule="!has(self.memory) || quantity(string(self.memory)).compareTo(quantity('2Gi')) >= 0",message="memory must be at least 2Gi",fieldPath=".memory"
+type VirtualMachine struct {
+    // CPUs is the number of virtual CPUs.
+    // +kubebuilder:default=1
+    // +kubebuilder:validation:Minimum=1
+    // +optional
+    CPUs *int32 `json:"cpus,omitempty"`
+    // Memory is the memory of the virtual machine. At least 2Gi.
+    // +kubebuilder:default="2Gi"
+    // +optional
+    Memory *resource.Quantity `json:"memory,omitempty"`
+}
+```
+
+and `EtcdSpec` gets `VirtualMachine *VirtualMachine` (`json:"virtualMachine,omitempty"`, `+optional`), with no
+default on the field itself (decision 118). The rules are those of `DataDisk` for its size, with the quantity
+library of the API server
+([CEL in Kubernetes](https://kubernetes.io/docs/reference/using-api/cel/#kubernetes-quantity-library)). The schema
+test comes first and shows what the plan assumes: that a default inside an absent object is not applied, on create
+and when a stored object is read; that `isInteger()` rejects `2147483648500m` and accepts `2.5Gi`; that the rules
+run after the defaults; and that the errors name the fields. If one does not hold, the work stops and reports it,
+because ETCD-224 and ETCD-232 rest on it.
+
+A helper in `api/v1alpha1` returns the size with the defaults applied and tells whether it is the default size, by
+comparing numbers, so that `2048Mi` is `2Gi`. Everything below goes through it.
+
+#### The internal kinds and the hash (ETCD-060, ETCD-227, ETCD-232)
+
+`EtcdNodeSpec` gets the same optional `VirtualMachine *VirtualMachine`, and the templates of `EtcdNodeSet` and
+`EtcdNodeDeployment` with it. The `Etcd` controller copies the size into the template of the `EtcdNodeDeployment`
+**only when it is not the default size**, with both fields set and the memory in its canonical form, and leaves the
+field out otherwise. That gives, by the rule for templates of the
+[plan of upgrades](../upgrade/plan.md#the-rule-for-templates-upg-012-to-upg-016):
+
+- a template that is equal to what the previous release stored for every object without the field, so no new set
+  and no replacement after an upgrade (ETCD-232, UPG-012);
+- the same template for an absent field and for the default size written out (ETCD-227);
+- another template when the size changes, which starts the rollout of ETCD-060.
+
+`computeHash` writes the size into the hasher after the rest, only when the template has it, as it does for
+`ContainerDiskImage` and `DataDisk`, so the values that `TestComputeHashIsStable` pins stay and a case with a size
+gets a hash of its own. `hashshape` does not change. The `EtcdNodeSet` controller passes the field down as it does
+`DataDisk`. The WorkerNode side is not touched: the copy of the Deployment and Set controllers there has no such
+field, and CLAUDE.md asks only that a fix to one copy is checked against the other.
+
+The memory of a member (the term) is read from the template of its `EtcdNode` object, with the default size for an
+absent field, which is also right for every member of an earlier version.
+
+#### The virtual machine (ETCD-226)
+
+`k8s/vmi` gets `WithMemory(quantity)` and `WithCPUs(n)`. The default VirtualMachineInstance keeps its memory request
+of `2Gi`. The `EtcdNode` controller calls the options only when the template has a size: `WithMemory` replaces the
+request, and `WithCPUs` sets `spec.domain.cpu.cores` for more than one. The VirtualMachineInstance of a member is
+created once and never updated, so a member keeps the size it was created with, and a virtual machine that is
+created again for a member (ETCD-174) gets the size of its template. `k8s/vmi` is also used for the nodes of a node
+pool, which do not call the options.
+
+#### The quota (ETCD-231)
+
+`controllers/etcdnode/setup.go` renders `etcd.yaml` from a template. It gets one optional line,
+`quota-backend-bytes: <n>`, written when a function `quotaFor(memory)` returns more than etcd's default:
+`min(max(memory/2, 2 GiB), 8 GiB)`, as an integer. For a member of up to `4Gi` the line is absent and the file is
+what it is today. The function is in `controllers/etcdnode`, and the prober does not need it: it reports the alarm
+that etcd raises, not a comparison of its own.
+
+#### A virtual machine that cannot be scheduled (ETCD-229, ETCD-230, ETCD-115)
+
+Nothing changes in how a replacement proceeds: the `EtcdNodeDeployment` controller adds one member and waits for it
+to be ready, and the `EtcdNode` controller waits for the address of the VirtualMachineInstance before it issues
+certificates and sets the member up, which is when the member is added to the member list. ETCD-229 is claimed by
+tests of that.
+
+For the report, the prober of the `EtcdNode` object, which already reads the VirtualMachineInstance of its member,
+sets the message of `Ready` to a fixed text when the VirtualMachineInstance has `PodScheduled` `False` with
+`Unschedulable`, before its other checks. The text of the scheduler is not copied, because it can differ from one
+attempt to the next (ETCD-115). The prober of the `Etcd` object lists the `EtcdNode` objects of its cluster and
+their VirtualMachineInstances from the cache, as it does for `status.version` and for the report of certificates,
+and records the event for each member whose VirtualMachineInstance has the condition, at most once in 30 minutes
+for each member: it keeps the time of the last event for each member in memory, and after a restart it records one
+again, which ETCD-230 allows. While a member is missing from the member list, `MembersHealthy` is `False` and the
+prober runs every five seconds, so the minute of ETCD-230 holds.
+
+#### The condition (ETCD-233 to ETCD-238, ETCD-111, ETCD-113)
+
+- **`etcdclient`.** `MemberStatus` comes to return what it read: `dbSize`, `dbSizeInUse`, and the alarms of
+  `errors` that are of the type `NOSPACE`, with the member identifiers that they name. The fake of the envtests
+  gets the same, settable by a test for each member. Its callers that only want to know whether the member answers
+  ignore the value.
+- **The prober of the `Etcd` object** (`controllers/etcd/prober.go`, `controllers/etcd/etcd.go`). The loop that
+  checks the members for `MembersHealthy` keeps the answers of the members that answered. A pure function takes
+  them with the memory of each member, from its `EtcdNode` object, and the stored condition, and returns the new
+  condition: `QuotaExceeded` when an answer lists the alarm; `NearLimit` by the warning size, or by nine tenths of
+  it when the stored condition is `False` with `NearLimit`; `WithinLimit` otherwise; and nothing when no member is
+  counted, in which case the prober leaves the stored condition out of what it changes. The members that the
+  message names are those of the answers, and for the alarm the members whose identifier the alarm names, as far
+  as the `EtcdNode` objects record it (`status.memberID`).
+- **The loop stops at the first member that does not answer today,** because `MembersHealthy` needs no more. It
+  comes to ask every member, so that the sizes of the others are still read. The reason and the message of
+  `MembersHealthy` stay those of the first member that fails, as today.
+- **The event** is recorded after the apply succeeded, when the condition was not `False` in the status that was
+  read, when its reason differs, or when the new message names a member that the stored one did not. The names are
+  read back from the stored message, with the function that issue #723 adds for the same purpose, or one like it.
+- **Writing.** The prober applies the condition with `kubernetesimal-etcd-prober`, which comes to own it
+  ([Who owns what](#who-owns-what-etcd-111)).
+- **The interval** stays three minutes while the cluster is healthy, which with the cache gives the five minutes of
+  ETCD-234. After a restart every object is probed once, which gives ETCD-238.
+
+#### A management cluster that runs on itself (#403)
+
+The roadmap ends with a management cluster whose own etcd is an `Etcd` object in itself. What this revision does
+there, by what fails together:
+
+| What happens | What holds |
+|---|---|
+| The database nears the limit | The condition is written while the API server works, long before the cluster stops answering. |
+| The space alarm is raised | The API server accepts no write, so neither the condition nor the event of `QuotaExceeded` is stored. The condition still says `NearLimit`, which it said before. `etcdctl` with the client certificate, from a copy of the Secret that was taken before, is the way in. The user documentation says to keep that copy, as it has to for an expired certificate. |
+| No member answers | Nothing is reported by this condition (decision 128), and nothing could be stored. |
+| The size is changed | The members of the cluster that stores the change are replaced one at a time, as for an update of etcd, which the operator already does while it runs on something else. On itself, each write of the operator goes through the cluster that it changes; ETCD-061 keeps the quorum. Not run. |
+| The new size does not fit | Nothing is removed (ETCD-229). The management cluster needs room for one more virtual machine of its own etcd. |
+| The operator is upgraded | No virtual machine is created again and no file changes (ETCD-232), which is ADR 0019 for the cluster where it matters most. |
+
+Nothing here was tried on such a cluster. What #403 has to look at when it comes: that the warning leaves time to
+act before the alarm for the growth that such a cluster has, and how a user disarms an alarm without an API server
+that accepts writes.
+
+#### API, generated files, permissions, and documentation
+
+What the implementation changes in the directories that the owner reviews:
+
+- **`api/v1alpha1/`**: the type `VirtualMachine` and its helper; the field in `EtcdSpec`, `ClusterEtcdSpec`, and
+  `EtcdNodeSpec`; the constants of the condition types `DatabaseSizeWithinLimit` and
+  `EtcdDatabaseSizeWithinLimit`, of their reasons, and of the three reasons of events; and what
+  `make manifests generate` derives from them (`zz_generated.deepcopy.go` and the apply configurations).
+- **`config/crd/bases/`**: the definitions of `etcds` and `clusters` get the field with its defaults and its two
+  rules, and those of `etcdnodes`, `etcdnodesets`, and `etcdnodedeployments` get it in their templates. Nothing is
+  removed and nothing becomes required, so `make api-check` reports additions only, and
+  `docs/api-breaking-changes.md` gets no entry.
+- **`config/rbac/`**: nothing. No marker `+kubebuilder:rbac` is added or changed.
+- **`docs/user/`**: `api-reference.md` is generated. `concepts.md` says today that the size cannot be set, and the
+  page that the work on #795 adds gives the limit of the default member: both come to say how to choose a size,
+  what it does to the limit and to the quota, that a change replaces the members and needs room for one more, and
+  what to do when the condition is `False`. `troubleshooting.md` gets the condition, the event of a virtual machine
+  that cannot be scheduled, and the way out of a space alarm.
+- **Change files** of the kind `Added`, one for each step that a user notices.
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -2316,6 +2673,18 @@ writing the status of the objects the operator creates.
 | ETCD-111 | envtest | The existing test of the two writers gets the new condition and the field on the side of the prober. |
 | CP-250, CP-251 | envtest | With a short validity, as in the test of CP-024: the `Etcd` object is deleted, so that CP-024 cannot replace the certificate; within one minute after it becomes overdue the condition `EtcdClientCertificateUpToDate` is `False` with `CertificateOverdue`, the message names the Secret and the end, one event is recorded and no second one over further passes, `Available` is unchanged, and the Deployment of the API server keeps its generation. The `Etcd` object comes back: within one minute the condition is `True` and the field is the end of the new certificate. A new control plane has the condition `True` and the field within one minute after its Secret exists. |
 | ETCD-217, ETCD-220, ETCD-221 | end-to-end | `TestControlPlaneCertificateRotation`, which runs with `--etcd-certificate-validity=10m`, gets one step before its replacement: it blocks the SSH port of one member with a NetworkPolicy on its launcher Pod until the condition is `False` and names that member, which is before the certificate expires, removes the policy, and waits for `True` and for a later `status.certificatesExpirationTime`. If the network plugin of the test environment does not enforce policies on the Pod of a virtual machine, the step is left to envtest and the pull request says so. |
+| ETCD-224, ETCD-225, ETCD-006 | envtest | Schema tests with no manager running: every rejection with its field, the defaults inside the object, an empty object, an object without the field that is read back without it, a memory that is not a whole number of bytes, `2Gi` written as `2048Mi`, and an update that sets, changes, lowers, and removes the size. |
+| ETCD-226 | envtest, end-to-end | Envtest: the `spec` of the VirtualMachineInstance of a member for the default size, for more memory, and for more virtual CPUs, field by field, with the fields that must be absent. End to end: `TestEtcdOneMember` creates its cluster of one member with two virtual CPUs and `3Gi`, and reads `nproc` and `MemTotal` of `/proc/meminfo` in the guest, the second within a tenth below `3Gi`, since the kernel keeps some for itself. |
+| ETCD-227 | envtest | A cluster without the field, then the default size written out, then `2048Mi`, then the field removed: the names and UIDs of the `EtcdNodeSet`, the `EtcdNode` objects, and the VirtualMachineInstances stay, and the script that the fake command runner received for a member of each form is the same but for names and addresses. A unit test of `computeHash` and of the helper that compares sizes. |
+| ETCD-228 | envtest, end-to-end | Envtest: a change of the memory, of the virtual CPUs, and of both replaces every member in the order of ETCD-061, with the new size on every new VirtualMachineInstance and no update of an old one. End to end: the steps of `test/e2e/etcd_changes_test.go`, which change a cluster of the end-to-end tests today, also change the size from the default to `3Gi`, and reads a key that was written before (ETCD-062) and the memory of the new guest. |
+| ETCD-229 | envtest | The test plays KubeVirt and gives the VirtualMachineInstance of the new member `PodScheduled` `False` with `Unschedulable`: for a change of the size, for a change of the version, and for an increase of `spec.replicas`. No `EtcdNode` object is deleted, the fake etcd got no request to add a member, `Ready` stays `True`, and the VirtualMachineInstance keeps its UID over several rounds. Then the test lets it run, and the change completes; and in a second case it changes the size back, and the VirtualMachineInstance is deleted while every old member stays. |
+| ETCD-230, ETCD-115 | envtest, unit | The message of `Ready` of the `EtcdNode` object, the event with its reason and what it names within one minute, and no event for a VirtualMachineInstance that is merely not running yet. A unit test with a clock for the 30 minutes. |
+| ETCD-231 | unit, envtest | A unit test of the quota for `2Gi`, `4Gi`, `4Gi` and one byte, `8Gi`, `16Gi`, and `64Gi`. Envtest: the configuration in the script that the fake command runner received has no `quota-backend-bytes` for a member of up to `4Gi`, and the number for a larger one. Not end to end: a member above `4Gi` does not fit beside the rest in the virtual machine of the end-to-end tests. The pull request sets up one member of `5Gi` by hand on the local dev machine, reads `dbSizeQuota` from `etcdctl endpoint status`, and records it in its description. |
+| ETCD-232 | envtest | As the test of ETCD-200: it serves the schema without the field, creates clusters, stops the operator, puts the schema of the tree back, and starts it: no new `EtcdNodeSet`, the same VirtualMachineInstances, and no command to a member that is set up. The test with the stored objects of the previous release (issue #729) covers the same for a real release once it exists. Then `spec.replicas` is increased, and the new member has the default size and a configuration without a quota. |
+| ETCD-233, ETCD-234, ETCD-113, ETCD-111 | unit, envtest, end-to-end | Unit: the pure function for every row, the nine tenths in both directions, members of two sizes, the cap of the warning size, no counted member, and the alarm. Envtest: the test sets the sizes and the alarms that the fake etcd answers for each member, and finds each reason within five minutes, the condition unchanged while no member answers, absent on a new cluster before a member answers, and `True` again after a change to a larger size has replaced the last member. For ETCD-111, the test of the two writers gets the condition. End to end: `TestEtcdOneMember` finds the condition `True` with `WithinLimit` on its cluster, which shows that the sizes of a real etcd are read. A database at its warning size is not filled end to end: 430 MB of writes take minutes on the machines of the tests, and the envtest shows the rule. |
+| ETCD-235, ETCD-236 | unit, envtest | The message for one member and for several, in byte order, with the warning size and without a current size, the same from one check to the next while the sizes move above the line. One event when the condition becomes `False`, one more when a second member comes to be named or the reason changes, none on a restart of the manager, none when it becomes `True`. |
+| ETCD-237 | envtest | While the condition is `False`: `Ready`, `MembersHealthy`, the phase, and the ready replicas are as before, no `EtcdNode` object changes, `spec.virtualMachine` is as the test wrote it, and the fake etcd got no request to defragment, to compact, or to disarm an alarm, which its interface does not even have. |
+| ETCD-238 | envtest | The condition removed from the status with another field manager, as an object of the previous release has it, and the manager restarted: the condition is back within five minutes, `False` with one event for a cluster whose fake reports a size above the line, and no generation and no VirtualMachineInstance changes. |
 
 The end-to-end tests run as [ADR 0003](../../adr/0003-end-to-end-tests-on-hosted-runners.md) decides. ETCD-023's
 login on the console and the preconditions under "Background" are not verified automatically. The requirements on
@@ -2569,6 +2938,40 @@ the revision is merged:
 The condition of its own on the `Cluster` object (decision 111) is a revision of the specification of the `Cluster`
 kind and an implementation of its own, after pull request #797 is merged.
 
+Issue #840 revised this specification so that a user can choose the size of a member, and is warned when the
+database comes near what the members can serve (decisions 116 to 131). After the owner has answered the open
+questions by merging the revision, it is implemented in these steps, each one pull request with its tests committed
+first, each leaving the tests passing, and each with an issue of its own, which are created once the revision is
+approved and not before:
+
+1. **The size: the field, the virtual machine, and the replacement** (ETCD-224 to ETCD-229, ETCD-232, the revised
+   ETCD-006 and ETCD-060, CLUSTER-160, and the row of CLUSTER-021). The type and the three fields,
+   `make manifests generate api-reference`, the helper, the template in the `Etcd` controller, the pass-down in the
+   `EtcdNodeSet` controller, `computeHash`, the two options of `k8s/vmi`, the copy in the `Cluster` controller, the
+   end-to-end steps in `TestEtcdOneMember` and in `test/e2e/etcd_changes_test.go`, `docs/user/concepts.md`, and a
+   change file of the kind `Added`. The pull request lists the changes under `api/` and `config/crd/` and says that
+   `config/rbac/` does not change. The largest step: five definitions, three controllers, and about a dozen tests;
+   about the size of the first step of the data disks (#503). It runs `make e2e-local` for the groups of etcd and of
+   clusters.
+2. **The quota** (ETCD-231). The function, the line of the template, the unit test and the envtest, the run by
+   hand with `5Gi`, and a sentence in `docs/user`. Small: one function and one line. After step 1.
+3. **A virtual machine that cannot be scheduled** (ETCD-230, the revised ETCD-115). The message in the prober of
+   the `EtcdNode` object, the event in the prober of the `Etcd` object, the constant of the reason, the tests, and
+   `docs/user/troubleshooting.md`. Small. Independent of steps 1 and 2. The prober of the `Etcd` object has its
+   recorder since the second pull request of issue #723 (#836).
+4. **The warning on the `Etcd` object** (ETCD-233 to ETCD-238, the revised ETCD-111 and ETCD-113). `etcdclient`
+   and its fake, the loop over the members, the pure function, the condition and the event in the prober, the
+   constants, the tests, the end-to-end check in `TestEtcdOneMember`, `docs/user`, and a change file of the kind
+   `Added`. Medium: about the size of the report of certificates on the `Etcd` side. After step 1, which gives a
+   member its memory. It uses the recorder and the way of reading names back from a message that #836 brought.
+5. **The condition of the `Cluster` object** (CLUSTER-161, CLUSTER-162). Step 12 of the
+   [plan of clusters](../cluster/plan.md#order-of-work-for-issue-840). Small. After step 4.
+
+Steps 1 and 2 give a user the size, and steps 3 to 5 the reports; a release can contain the first two without the
+others. The points of this revision leave "Differences from the current behavior" with the step that implements
+them, and the known limitation of the specification of clusters that the size of the virtual machines cannot be
+set is already narrowed to the nodes by this revision.
+
 ## Risks
 
 - **A claim that a VirtualMachineInstance uses directly, in kind.** The default storage class of kind binds a volume
@@ -2705,3 +3108,32 @@ kind and an implementation of its own, after pull request #797 is merged.
   `installedCertificateNotAfter`, which changes no requirement.
 - **A NetworkPolicy on the Pod of a virtual machine (issue #723).** Whether the environment of the end-to-end tests
   enforces one was not tried. The envtests carry the requirements without it.
+- **The shares (issue #840).** A fifth and a half of the memory are measured for one size and inferred for all
+  others (the table of [what was measured](#what-was-measured-and-what-is-inferred-issue-840)). A member of `8Gi`
+  that fails below its warning size, or serves far more, would show that the limit does not grow with the memory as
+  assumed. The shares are in the terms of the specification and can be revised there; the condition type and its
+  reasons would stay. An experiment with one larger size, as #795 ran `3Gi`, would turn the inference into a
+  measurement, and is not part of the steps above.
+- **Defaults inside an optional object (issue #840).** That the API server does not write a default into an object
+  that is absent, on create and on read, is how structural schemas are documented to default, and is what decision
+  118 and ETCD-232 rest on. The schema test of step 1 shows it before anything else is built.
+- **A template that an earlier build wrote (issue #840).** Step 1 leaves the template of a cluster of the default
+  size as it is, which the test with the stored objects of the previous release checks (ETCD-232). If that test
+  data does not exist yet when step 1 is implemented (#729), the step builds the stored state by hand, as the test
+  of ETCD-069 does, and says so.
+- **The condition `PodScheduled` on a VirtualMachineInstance (issue #840).** That KubeVirt sets it is read from
+  its source at the version that the repository builds against. It is not part of the documented API of KubeVirt,
+  and a version that stops copying it would end the report of ETCD-230 without ending ETCD-229. Step 3 looks at a
+  virtual machine that does not fit, once, on the local dev machine, and records what its VirtualMachineInstance
+  shows.
+- **The memory of the machines of the end-to-end tests (issue #840).** `TestEtcdOneMember` with `3Gi` and a change to
+  `3Gi` in the steps of `etcd_changes_test.go` take 1 to 2 GiB more than today for a short time. #795 ran three
+  members of `3Gi` in a virtual machine of 16 GiB next to a control plane. If a hosted runner does not carry it, the
+  end-to-end step moves to the smaller of the two tests and the pull request says so.
+- **A status request to every member (issue #840).** The loop over the members comes to ask all of them, where it
+  stopped at the first that does not answer. Each request has the timeout of today, so a probe of a cluster with
+  several members that do not answer takes longer by that. The loop asks them one after the other as today; if the
+  envtest of ETCD-048 shows that five minutes get close, it asks them at the same time.
+- **An alarm that names a member that the operator does not run (issue #840).** The alarm is stored in the cluster
+  with the identifier of the member that raised it, and stays after that member is removed. The message then names
+  no member and says that the alarm is raised; the unit test of ETCD-235 has that case.
