@@ -23,8 +23,8 @@ controlplane-rotation TestControlPlaneCertificateRotation
 nodepool TestNodePool
 # Builds a cluster of one etcd member, a control plane, two nodes, and Cilium, and runs the conformance tests against
 # it with hack/conformance/run.sh: the smoke subset by default, or the full suite with E2E_CONFORMANCE=full (#530).
-# TestCluster then applies the sample Cluster object, a cluster of three etcd members and two nodes, and deletes it
-# (D7 of #656). It runs after TestConformance, whose cluster is gone by then.
+# TestCluster applies the sample Cluster object, a cluster of three etcd members and two nodes, and deletes it (D7 of
+# #656). Its source file comes first, so it runs before TestConformance, and its cluster is gone by then.
 conformance TestConformance TestCluster
 
 # These read what the operator did during the whole run, so they come after everything else.
