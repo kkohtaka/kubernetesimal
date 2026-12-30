@@ -1124,7 +1124,8 @@ from the code:
 Decisions 80 to 84 were the five open questions of the draft. **The owner answered the first three on 2026-12-30,
 each as it was recommended:** the name `EtcdMembersHealthy` (80), the count of the members with the reason
 `TooFewMembers` (81), and a condition that is `False` during a replacement, with a message and known limitations
-that say so (82). Decisions 83 and 84 were shown to the owner as they are written, without an objection. Each
+that say so (82). Decisions 83 and 84 were shown to the owner as they are written, and approved with the
+revision on 2026-12-30. Each
 keeps what it cost and what else was possible, as it was put to the owner. Decisions 85 to 90 were taken while
 drafting, and the owner can overrule each of them.
 
@@ -1208,7 +1209,8 @@ drafting, and the owner can overrule each of them.
     object and so on the `Cluster` object, for as long as the virtual machine cannot be scheduled. It is the same
     in a new cluster, after an increase, and in a replacement; in the first two `TooFewMembers` holds as well,
     behind the copied reason.
-    - **As written, without an objection of the owner: nothing more.** The message says where the cause is (CLUSTER-164): in the condition `Ready`
+    - **Shown to the owner as it is written, and approved with the revision on 2026-12-30:
+      nothing more.** The message says where the cause is (CLUSTER-164): in the condition `Ready`
       of the `EtcdNode` object (ETCD-115) and in the events of the `Etcd` object. The sentence of the revision of
       issue #840 that said "nothing on the `Cluster` object" is changed to this.
     - **What it costs.** The `Cluster` object says that a member is missing and not why. A user reads a second
@@ -1220,7 +1222,8 @@ drafting, and the owner can overrule each of them.
     - This holds whether or not ETCD-229 and ETCD-230 are implemented: `MemberMissing` for such a member is in
       the code today, and only the event waits for them.
 84. **No event for the `Cluster` object (open question 5, CLUSTER-165).**
-    - **As written, without an objection of the owner: none,** as decisions 65 and 79 have it for the other copied conditions.
+    - **Shown to the owner as it is written, and approved with the revision on 2026-12-30: none,**
+      as decisions 65 and 79 have it for the other copied conditions.
     - **What it costs.** The `Etcd` kind records no event for `MembersHealthy` either, only for a virtual
       machine that cannot be scheduled (ETCD-230). So a member that stops answering leaves no event anywhere, and
       `lastTransitionTime` is the only record of when.

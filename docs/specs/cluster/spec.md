@@ -1213,7 +1213,8 @@ implemented.
 ## Open questions
 
 The revision for issue #835 had five questions for the owner. **The owner answered the first three on 2026-12-30,
-each as it was recommended,** and was shown questions 4 and 5 as they are written here, without an objection. The
+each as it was recommended.** Questions 4 and 5 were shown to the owner as they are written here, and approved
+with the revision on 2026-12-30. The
 [plan](plan.md#the-revision-of-issue-835) records the answers with their reasons, their costs, and the alternatives
 that were not taken (decisions 80 to 84). Before that, on the same day, the owner had decided that `Ready` and
 `Available` stay as they are and that the `Cluster` object gets a condition of its own for a missing member, not
@@ -1234,11 +1235,11 @@ the specification of etcd clusters).
    ready members, and a reason of its own for a change in progress, which can come later as a revision of the
    specification of etcd clusters.
 4. **What the `Cluster` object says of a member whose virtual machine cannot be scheduled** (ETCD-229, ETCD-230).
-   As written, without an objection of the owner: `EtcdMembersHealthy` is `False` with `MemberMissing`, as for
-   every member that does not come, and the event of the `Etcd` object says why. Not taken: a reason such as
+   Shown to the owner as it is written, and approved with the revision on 2026-12-30:
+   `EtcdMembersHealthy` is `False` with `MemberMissing`, as for every member that does not come, and the event of the `Etcd` object says why. Not taken: a reason such as
    `MemberUnschedulable` on the `Cluster` object.
-5. **Whether an event is recorded for the `Cluster` object** (CLUSTER-165). As written, without an objection of the
-   owner: none, as for the other copied conditions. Not taken: a `Warning` event when the condition becomes
+5. **Whether an event is recorded for the `Cluster` object** (CLUSTER-165).
+   Shown to the owner as it is written, and approved with the revision on 2026-12-30: none, as for the other copied conditions. Not taken: a `Warning` event when the condition becomes
    `False`, which every replacement of a member would record too.
 
 The revision for issue #840 had one question for the owner about the `Cluster` kind, and shared the names with the
