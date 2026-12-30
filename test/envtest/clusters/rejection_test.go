@@ -164,34 +164,57 @@ var _ = Describe("A Cluster object whose update of a child the API server reject
 		Consistently(rejectionEvents(ctx, cluster), noProgressFor, harness.Interval).Should(HaveLen(1))
 	})
 
-	It("[CLUSTER-130] [CLUSTER-131] [CLUSTER-133] [CLUSTER-135] reports a lower minor version of etcd that the "+
-		"Etcd kind rejects (ETCD-201), the example of issue #790", func() {
+	It("[CLUSTER-156] [CLUSTER-130] [CLUSTER-131] [CLUSTER-133] [CLUSTER-135] accepts a change back to a lower "+
+		"minor version while status.etcdVersion is behind, and reports that the Etcd kind rejects it (ETCD-201), "+
+		"the example of issue #790", func() {
 		m := harness.NewMemberModel(ctx, namespace)
-		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.7.0" })
-		cluster := newCluster(ctx, namespace, "lowered", withPools(pool("a", 0)))
+		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.6.0" })
+		cluster := newCluster(ctx, namespace, "lowered", withPools(pool("a", 0)), withEtcd("3.6.18", 1))
 		readyEtcdOf(ctx, m, cluster)
+		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(etcdVersionIs("3.6.18"))
+
+		By("holding status.etcdVersion at 3.6.18 while the etcd cluster comes to 3.7.5")
+		harness.Writes.FailStatus(namespace, "Cluster")
+		changeCluster(ctx, cluster, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.Version = "3.7.5" })
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, etcdOf(ctx, cluster), 1, "3.7.5"))
+		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.7.0" })
 		Eventually(func() (string, error) {
 			var etcd kubernetesimalv1alpha1.Etcd
 			err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &etcd)
 			return etcd.Status.Version, err
 		}, within, harness.Interval).Should(Equal("3.7.5"))
+		Expect(clusterStatus(ctx, cluster)()).To(etcdVersionIs("3.6.18"))
 		etcdBefore, err := etcdSpecOf(ctx, cluster)()
 		Expect(err).NotTo(HaveOccurred())
+		members := m.Members()
 
+		By("changing spec.etcd.version back to 3.6.18, which the Cluster kind accepts by the copy that is behind")
 		changeCluster(ctx, cluster, func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.Etcd.Version = "3.6.18"
 			c.Spec.Etcd.Replicas = ptr.To[int32](3)
 		})
+		harness.Writes.StopFailingStatus(namespace, "Cluster")
 
 		etcd := child{"Etcd", "lowered"}
 		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(SatisfyAll(
 			rejectedWrite("update", etcd, "lowers the minor version: the cluster is at 3.7.5"),
-			ready(metav1.ConditionFalse, childWriteRejected, ContainSubstring("spec.version"))))
+			ready(metav1.ConditionFalse, childWriteRejected, ContainSubstring("spec.version")),
+			etcdVersionIs("3.7.5")))
 		Consistently(etcdSpecOf(ctx, cluster), noProgressFor, harness.Interval).Should(Equal(etcdBefore))
+		Expect(m.Members()).To(Equal(members), "a member was replaced")
 		Expect(rejectionEvents(ctx, cluster)()).To(ConsistOf(
 			SatisfyAll(naming(etcd), ContainSubstring("lowers the minor version"))))
+		// The operator does not change spec.etcd.version itself.
+		var current kubernetesimalv1alpha1.Cluster
+		Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current)).To(Succeed())
+		Expect(current.Spec.Etcd.Version).To(Equal("3.6.18"))
 
-		// Changing the version back repairs it, and the held number of members arrives.
+		By("changing to another version that the Etcd kind rejects, which the Cluster kind now rejects too")
+		expectEtcdVersionRejected(tryEtcdVersion(ctx, cluster, "3.6.17"),
+			"lowers the minor version: the etcd cluster is at 3.7.5")
+
+		By("changing to a version that the Etcd kind accepts, which ends the report, and the held number of " +
+			"members arrives")
 		changeCluster(ctx, cluster, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.Version = "3.7.5" })
 		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(notRejected())
 		Eventually(func() (kubernetesimalv1alpha1.EtcdSpec, error) {
