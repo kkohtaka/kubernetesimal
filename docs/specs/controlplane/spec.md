@@ -1076,9 +1076,16 @@ value and what it was written with, a check, and a rewrite.
   client list and patch, the objects of custom resources and Events among them, an update that changes nothing.
   After it, a value that was plain or written with another key is stored as a value that was written with the write
   key, and the object is the same but for its `metadata.resourceVersion`: its `metadata.generation`, its labels,
-  its annotations, its `spec`, and its `status` are as before. An object whose value was already written with the
-  write key is not stored again and keeps its `metadata.resourceVersion`, so a rewrite that was interrupted and
-  starts again writes only what is still left.
+  its annotations, its `metadata.managedFields`, its `spec`, and its `status` are as before. An object whose value
+  was already written with the write key is not stored again and keeps its `metadata.resourceVersion`, so a rewrite
+  that was interrupted and starts again writes only what is still left. Events, the one resource that the API
+  server of `v1.37.0` serves in two API groups, `v1` and `events.k8s.io/v1`, are rewritten through one of them:
+  every Event gets the update through `v1` and none through `events.k8s.io/v1`, so no Event gets two updates in
+  one rewrite. **One kind of object is an exception to "the same":** an Event whose `metadata.managedFields` has an entry of the API
+  version `events.k8s.io/v1`, as an Event has that a client wrote through that group. The update takes those
+  entries out of its `metadata.managedFields`, and the Event is stored once and gets a new
+  `metadata.resourceVersion`, also when its value was already written with the write key. Nothing else of it
+  changes, and the update of a later rewrite does not store it again.
 - **CP-222**: The rewrite is paced. For one control plane the operator sends one update at a time. After an update
   that stored an object again, it sends the next one no earlier than 50 milliseconds later, and no earlier than one
   second later for every 128 KiB that the object has in the answer of the API server. It sends no update while the
@@ -1643,6 +1650,21 @@ should rely on them staying this way.
 - While the data is rewritten, every object of the workload cluster changes its `metadata.resourceVersion` once, so
   every client that watches sees each object as modified once, and the database of etcd grows by what is written
   until etcd has compacted and reused it. The operator does not look at the quota of the database.
+- **A rewrite changes two things of an Event.** An Event that a client wrote through `events.k8s.io/v1` loses the
+  entries of that API version in `metadata.managedFields`, which say who set which field of it, and is written once
+  more although its value is current (CP-221): the operator rewrites Events through `v1`, and the API server drops
+  the entries of the other group of an Event that is updated through one. Whoever applies such Events again with
+  server-side apply finds the fields without an owner. And every Event that is stored again lives for the time of
+  `--event-ttl`, an hour by default, from the rewrite on, instead of from its last change. In the experiment of
+  [issue #820](https://github.com/kkohtaka/kubernetesimal/issues/820) every Event that the control plane had
+  written itself, 36 of the controller manager and 19 of the scheduler, named `v1` and stayed as it was. **That
+  experiment had no node:** through which group kubelets, kube-proxy, and Cilium write their Events was not seen,
+  and neither was a rewrite of the objects that they write all the time.
+- Events are the one resource that the operator knows to be served in two API groups, and in `v1.37.0` discovery
+  lists no other one twice (CP-221). Discovery does not say that two resources are the same objects, so a resource
+  that another Kubernetes version, or an aggregated API server, serves a second time is rewritten through each
+  group: every object of it gets two updates, of which the second stores nothing unless it is like the Events
+  above.
 - An object that the API server refuses to update, such as one that an admission webhook of the workload cluster
   rejects while it cannot be reached, keeps `DataEncrypted` at `PlainDataLeft` or `OldKeysLeft` until the user
   removes the cause or the object (CP-226).
@@ -1868,6 +1890,14 @@ CP-210 to CP-249 were added, CP-090, the terms, the scope, and the known limitat
 API server encrypts all resources in etcd, in M6 and before backups (decision 4 of ADR 0020), after the experiment
 of issue #778 ([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). The issues that implement them
 follow from the [plan](plan.md#order-of-work-for-the-revision-of-issue-794).
+
+CP-221 was revised, and the two known limitations about Events and about a resource in two API groups added, on
+2026-12-30 for issue #820. Its experiment had tried what the plan of the encryption had not seen, on a control plane
+of the operator with three members of etcd and two replicas, and found that an update that changes nothing stores
+a stale value again for every resource, and that Events, which discovery lists in two API groups, lose entries of
+`metadata.managedFields` when they are updated through the other group. The owner decided on its result that
+Events are rewritten through `v1` only, and that the specification names the exception (decision 164 of the
+[plan](plan.md#decisions)).
 
 CP-194 and CP-206 were revised, the row of CP-206 added, the known limitations about the Cilium agents and about the
 time of CP-194 given the numbers that were measured, and the known limitation about the pre-flight check of Cilium
