@@ -1,3 +1,0 @@
-kind: Changed
-body: 'Creating an etcd cluster no longer replaces its first member: the operator creates exactly as many members as spec.replicas asks for and keeps the first one, so a new cluster of three members is ready one member set-up and one removal sooner. Upgrading the operator replaces no member of an existing etcd cluster; only a cluster that is still being created during the upgrade may have its first member replaced once.'
-time: 2026-12-28T22:36:38.968534367Z

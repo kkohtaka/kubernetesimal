@@ -1,3 +1,0 @@
-kind: Fixed
-body: A worker node is no longer joined again before the delay after its last attempt to join. Before, when the operator's cache had not caught up with the node yet, it could run kubeadm join again right after an attempt, count one attempt fewer than ran, and leave the bootstrap token of that attempt in the workload cluster until it expired.
-time: 2026-12-29T17:09:04.00664314Z

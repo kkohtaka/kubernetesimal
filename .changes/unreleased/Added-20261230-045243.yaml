@@ -1,3 +1,0 @@
-kind: Added
-body: 'A Cluster object shows a certificate of the etcd layer that the operator does not manage to replace: the condition CertificatesUpToDate becomes False with the reason EtcdCertificatesOverdue or ControlPlaneCertificateOverdue, naming the child whose condition says which certificate, and status.certificatesExpirationTime gives the earlier of the times of the Etcd and the ControlPlane object. Ready and Available do not change because of it, and no event is recorded for the Cluster object. The condition is also False with the reason NotReported for a short while after a cluster is created, and with Deleting, EtcdLost, or ControlPlaneLost as Ready is, so an alert has to look at the reason.'
-time: 2026-12-30T04:52:43.63611353Z
