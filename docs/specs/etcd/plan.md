@@ -1094,15 +1094,16 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      it did in the experiment, but to the member that it picks, so the operator asks first and stops only a
      follower. Not taken: to move the leadership at the beginning of a change. It is one move as well, but it moves
      also when the leader stays, as in a decrease that removes followers only.
-135. **The exception of ETCD-239 has numbers that a test can fail (open question 3).** Less than two seconds between
+135. **The exception of ETCD-239 has numbers that a test can fail (open question 3).** Less than one second between
      the failed requests of one change, an answer to each within the ten seconds of the client, and no failed list.
      etcd gives up a move of the leadership after its election timeout, one second, during which the leader accepts
      no proposal: its own are answered at once (`raft proposal dropped`), and those that a follower passed on are
      answered when the follower gives up, after seven seconds (`etcdserver: request timed out`). That is known from
      the source of etcd 3.6.18 and 3.7.5. Seen, at the stops of a leader by the experiment and by hand: the failed
      requests were sent in the 120 to 280 ms of the move, all were answered after seven seconds, and none of 38 had
-     been applied. Not seen: the move by the operator before the stop, which is what ETCD-241 asks for. The numbers
-     wait for the run of the list below. The requirement does not say that a failed write was not applied: the
+     been applied. The move by the operator before the stop, which is what ETCD-241 asks for, was seen in the run of
+     2026-12-30: 13 moves, the failed requests of each sent within 0.12 seconds, answered at once or after seven
+     seconds, none applied. The requirement does not say that a failed write was not applied: the
      source does not rule it out, and 23 of 48 writes that failed with a broken connection on the unchanged
      operator had been applied.
 136. **Nothing is stopped unless the members that are left are a quorum (ETCD-244, ETCD-245, open question 5).**
@@ -2694,10 +2695,13 @@ run again:
 
    The timer is armed before the stop, so that a connection that breaks after the stop leaves no member without
    one, and it is armed again when the step is repeated. A timer of systemd fires within a minute after its time,
-   which gives the "between two and three minutes" of ETCD-247. A failure is a `RequeueError` until the deletion
-   timestamp is 90 seconds old; from then on one failed attempt is enough to go on.
-5. **The removal**, as today, with ETCD-152. The operator asks in the same run as the stop, which is well within
-   the ten seconds of ETCD-244. Then `status.IsMemberFinalized()` is set, and
+   and it is armed some seconds before the unit has stopped, which gives the "between 100 seconds and three
+   minutes" of ETCD-247. A failure is a `RequeueError` until the deletion
+   timestamp is 90 seconds old; from then on no attempt begins, and one that began earlier ends by its timeout, so
+   the removal follows within 120 seconds.
+5. **The removal**, as today, with ETCD-152, but without asking the member who leads once it is stopped: the run of
+   2026-12-30 shows that this question waits five seconds for an answer that cannot come. The operator asks in the
+   same run as the stop, which is well within the ten seconds of ETCD-244. Then `status.IsMemberFinalized()` is set, and
    `finalizeVirtualMachineInstance` follows as today (ETCD-052).
 
 A member that the timer started again after it was removed finds that it is no longer a member, and its etcd ends
@@ -2711,9 +2715,9 @@ again that never left. Whether that is enough is on the list of runs.
 
 #### What only a run can answer
 
-The investigation tried the stop with an experiment, and not the design above. Before the revision is approved,
-one virtual machine of the end-to-end tests, with the probe of the investigation, answers these. The numbers of
-ETCD-239 and ETCD-244 follow the answers.
+The investigation tried the stop with an experiment, and not the design above. This was the list for a run with
+one virtual machine of the end-to-end tests and the probe of the investigation. The run was made on 2026-12-30, and
+[what it found](#what-the-run-of-2026-12-30-found) follows the list.
 
 1. With the move by the operator to the member of ETCD-241, and the stop after it: how many patches fail in a
    replacement of three members, how far apart they were sent, how they are answered and after what time, and
@@ -2731,6 +2735,56 @@ ETCD-239 and ETCD-244 follow the answers.
 7. Two replicas of the API server, and five members, once each, if the machine carries them.
 
 The load of the machine is recorded with every number.
+
+#### What the run of 2026-12-30 found
+
+One virtual machine of the end-to-end tests, the operator of `main` at `23bfabd8` with an experiment that carries
+out steps 2 to 4 in front of the removal of today, three members, one replica of the API server except where it
+says two, and the probe of the investigation: 100 patches and five lists a second, every patch with a key of its
+own. A conformance run used the same machines. The load of the virtual machine was 3 to 18 and that of its host 1
+to 39 during the changes, so every time below is an upper bound; the counts of failed requests depend on the rate of
+the probe and not on the load.
+
+| Change | Times | Moves by the operator | Failed patches for each change |
+|---|---|---|---|
+| Patch version, leader on the member that is removed last | 5 | 1 each | 6, 4, 10, 6, 11 |
+| Patch version, leader on the member that is removed first | 3 | 1 each | 4, 2, 2 |
+| Patch version, the stop of one follower fails; the same, it does not return | 2 | 1 each | 5, 0 |
+| Boot image, Ubuntu to Fedora | 1 | 1 | 6 |
+| Patch version, two replicas of the API server, Fedora | 1 | 1 | 7 |
+| Decrease from four to three, the leader is the oldest member | 1 | 0 | 0 |
+| Decrease from four to three, the leader is the newest member | 1 | 1 | 8 |
+
+- **The exception (list 1).** 71 patches failed in 14 changes, all in the 13 moves, and none at any of the 38
+  removals otherwise. The failed patches of one change were sent within 0.12 seconds at most. Those of one move
+  were all of one kind: `raft proposal dropped`, answered after 3 to 92 ms (57 in nine moves), or
+  `etcdserver: request timed out`, answered after 7.0 to 7.1 seconds (14 in three moves). One move failed nothing.
+  No list failed, of 32,299.
+  None of the failed patches had been applied, with nine more that failed at moves by hand, 80 in all. All of the
+  624,252 patches that were answered with success were found afterwards. So ETCD-239 says one second, which is
+  what etcd allows a move, and not the two of the first draft.
+- **One move (list 2).** Every move went to the oldest ready member of the present specification, was carried out
+  by etcd at the first request, in 0.16 to 0.66 seconds, and was the only one of its change, wherever the leader
+  was.
+- **No wait (list 3).** The stop began 0.6 to 2.8 seconds after the removal began, once the EndpointSlice no
+  longer listed the member as ready. 36 members were stopped so, 23 followers and 13 that had led a moment before,
+  and no request failed.
+- **The times (list 4).** The stop took 1.6 to 2.0 seconds four times and 8.7 to 10.5 seconds otherwise. The
+  removal followed 5.1 to 5.9 seconds after the stop. Those five seconds are of the experiment: the code of today
+  asks the stopped member who leads before it removes it, and waits for the answer. The design asks before the stop
+  only, and the implementation has to leave that question out afterwards.
+- **The timer (list 5).** On Ubuntu 26.04 and on Fedora 45, with the operator stopped, the etcd of a follower was
+  active again 115 to 132 seconds after its stop. So ETCD-247 says from 100 seconds, since the timer is armed
+  before the stop. A member that was taken out of the member list while it was stopped: when the timer started its
+  etcd, etcd ended with a failure once, systemd started it again once, and it ended with the exit code 0 within
+  25 seconds and stayed so. The operator then deleted its virtual machine and ran no command in it.
+- **A stop that fails (list 6).** With a script that fails, the operator tried 15 times and removed the member 90
+  seconds after the removal began. With one that does not return, it tried three times for 30 seconds each and
+  removed the member after 97 seconds. So ETCD-246 says 120 seconds for the removal, and 90 for the last attempt to
+  begin. The change went on, and no request failed at these two removals, which says little: on the unchanged
+  operator the removal of a follower failed requests once in eleven.
+- **Not tried (list 7).** Five members: the machine was too busy for them. Four members were tried in the two
+  decreases.
 
 Not answered by a run on the machines at hand: an etcdadm member, which no supported version creates any more. That
 its unit is `etcd.service` was not verified for this draft. The implementation reads the source of etcdadm for it and
@@ -2759,7 +2813,7 @@ writing the status of the objects the operator creates.
 | ETCD-207 | end-to-end | `TestEtcdMinorUpgrade` of issue #736: from the latest supported `3.6` to the latest supported `3.7`, three members. It records the member list and `/version` of every member during the update and checks ETCD-061, the learner and the promotion of every new member, the keys written before, and the end state. The update from `3.5` to `3.6` is run once by hand for the pull request of #736 and not on every pull request, because it doubles the time of the test; the experiment ran it twice. |
 | ETCD-208 | end-to-end | The same test, before it lets the update complete: when one member of `3.7` is ready and one of `3.6` is gone, it changes the version back, waits for `VersionUpToDate`, and checks that `/version` never answered a cluster version other than `3.6.0`. It then starts the update of ETCD-207 again. About 80 seconds more in the experiment. That the rule accepts the change back is part of the envtest of ETCD-204. |
 | ETCD-209 | envtest | With the fake etcd client: the cluster version is set to `3.7.0` while `status.version` is still `3.6.18`, and `spec.version` is changed back. The new member never becomes ready; no old member is removed, the condition has the reason `ClusterVersionHigher` and names both versions; after the change forward the new member is removed from the member list and deleted, the names and UIDs of the other members are the same, and the condition is `True`. That a real etcd refuses the member and loses nothing is known from three runs of the experiment and is not tested automatically: it would take an update and a failed change back in an end-to-end test. |
-| ETCD-210, ETCD-239, ETCD-240 | end-to-end | `TestEtcdMinorUpgrade` runs the probe of the requirement in a Pod from before the change until the update is complete, through the change back of ETCD-208 as well, each of which is a change of its own. Every patch writes a key of its own. For each change the test fails when a list failed, when more than two patches failed, when two failed patches were sent two seconds apart or more, when a failed patch got no answer within ten seconds, or when the leader that the test records every second was the same before and after the failed patches. At the end it reads the ConfigMap and fails when a key of a patch that was answered with success is missing. The same probe runs in the end-to-end test of a replacement that leaves the minor version as it is (decision 132). Since the revision for issue #838; until then the row said that the test fails on the first request that fails. |
+| ETCD-210, ETCD-239, ETCD-240 | end-to-end | `TestEtcdMinorUpgrade` runs the probe of the requirement in a Pod from before the change until the update is complete, through the change back of ETCD-208 as well, each of which is a change of its own. Every patch writes a key of its own. For each change the test fails when a list failed, when more than one patch failed, when a failed patch got no answer within ten seconds, or when the leader that the test records every second was the same before and after the failed patches. At the end it reads the ConfigMap and fails when a key of a patch that was answered with success is missing. The same probe runs in the end-to-end test of a replacement that leaves the minor version as it is (decision 132). Since the revision for issue #838; until then the row said that the test fails on the first request that fails. |
 | ETCD-211 | envtest | As the test of ETCD-200: it serves the schema without the rules and the new field, creates clusters, among them one with a version that is not supported and one whose `spec.version` was lowered, stops the operator, puts the schema of the tree back, and starts it. Every object is read and accepts an update of `spec.replicas`, the EtcdNodeSets and the virtual machines stay, and the condition and `status.version` appear within one minute. The test with the stored objects of the previous release (issue #729) covers the same for a real release. |
 | ETCD-010 to ETCD-014 | envtest | The certificates are parsed and verified against the authority. |
 | ETCD-015 | end-to-end | Needs a real etcd. |
@@ -2836,7 +2890,7 @@ writing the status of the objects the operator creates.
 | ETCD-243 | envtest, end-to-end | The fake etcd client counts the moves over a whole change: one for a replacement of three whose leader is an old member, none for a decrease from five to three whose leader is the oldest member, and one for the same decrease whose leader is the newest, to the oldest. End to end, `TestEtcdMinorUpgrade` records the leader every second and fails when it changes more than once in a change. |
 | ETCD-244 | envtest | The order of the records of the fake command runner and the fake etcd client for a follower of a cluster of three: the stop script for the virtual machine of the member, then the removal, less than ten seconds apart, then the deletion of the virtual machine. While the test keeps the address ready in the EndpointSlice, nothing is recorded, and after 30 seconds the stop is. For a leader, the move comes first. |
 | ETCD-245 | envtest | A table: the entry has no name; the member does not answer; two voting members; one; three of which another does not answer. In each the fake command runner records nothing, and the member is removed and its virtual machine deleted. |
-| ETCD-246 | envtest | The fake command runner fails, and in a second case does not return: the script is recorded more than once, and the member is out of the member list no later than 90 seconds after the deletion timestamp plus one attempt. In a third case the removal is held back by the fake etcd client until after the 90 seconds: the script is still recorded once. |
+| ETCD-246 | envtest | The fake command runner fails, and in a second case does not return: the script is recorded more than once, no record is later than 90 seconds after the deletion timestamp, and the member is out of the member list no later than 120 seconds after it. In a third case the removal begins later than 90 seconds after the deletion timestamp, because the test holds the move of the leadership back: the script is still recorded once. |
 | ETCD-247 | unit, end-to-end | The unit test compares the script with a golden file. End to end, the test stops the operator, runs the script that the package exports in one member of a cluster of three as the operator would, sees the member stop answering, and sees it answer again between two and three and a half minutes later, with the cluster ready throughout; then it starts the operator again. That a member that was removed in between joins nothing is shown once by hand, in the run of the list above, and reported in the pull request. |
 | ETCD-248 | envtest | The manager is stopped and started after the move, after the stop, and after the removal, in three cases. In each the member ends up out of the member list and its virtual machine deleted, the fake etcd client has recorded one move and one removal, and the fake command runner nothing after the removal. |
 | ETCD-249 | envtest | As the tests of the other upgrades: the manager is stopped, and `EtcdNode` objects that are being deleted are arranged as an earlier version leaves them, one finalized and one not, among them an etcdadm member. After the start, the first has its virtual machine deleted with no command recorded, the second is moved away from, stopped, and removed, and the names and UIDs of all other virtual machines are the same. |
@@ -3178,10 +3232,9 @@ in the moment in which the leadership moves (decisions 132 to 143). The revision
 pull request #843. It is implemented in M6 (part M6b), once the owner has answered the open questions and merged
 it:
 
-1. **The run**, before the revision is approved: the list under
-   [What only a run can answer](#what-only-a-run-can-answer), with the experiment of the investigation changed to
-   the steps of the design. Its numbers go into ETCD-239 and ETCD-244, and what it finds against the design is
-   reported before anything else is done.
+1. **The run**, before the revision is approved: done on 2026-12-30, see
+   [What the run of 2026-12-30 found](#what-the-run-of-2026-12-30-found). Its numbers are in ETCD-239, ETCD-246,
+   and ETCD-247.
 2. **Tests first.** The envtests of ETCD-241 to ETCD-246, ETCD-248, and ETCD-249, the unit tests of ETCD-242 and
    ETCD-247, and the changed test of ETCD-154 and ETCD-163, committed before the code. The fake etcd client comes
    to answer status requests for each member and to record the order of its calls together with the fake command
@@ -3360,13 +3413,12 @@ it:
 - **An alarm that names a member that the operator does not run (issue #840).** The alarm is stored in the cluster
   with the identifier of the member that raised it, and stays after that member is removed. The message then names
   no member and says that the alarm is raised; the unit test of ETCD-235 has that case.
-- **The move by the operator before the stop (issue #838).** The experiment stopped the leader and let etcd move the
-  leadership. That a move that the operator asks for, to a member that it picks, fails as few requests, is expected
-  from the source of etcd, which uses the same transfer for both, and not tried. A member that was promoted a moment
-  ago may not be caught up enough for etcd to accept it, and every request to move that etcd does not carry out
-  costs up to a second of dropped writes. If the run shows more than one such second in a change, the choice of the
-  transferee comes to wait for a member that has been a voting member for some time, which changes no requirement
-  but the numbers of ETCD-239.
+- **A move that etcd does not carry out (issue #838).** In the run of 2026-12-30 etcd carried out each of 13 moves
+  at the first request. A member that was promoted a moment ago may not be caught up enough for etcd to accept it,
+  and every request to move that etcd does not carry out costs up to a second of dropped writes, and a second
+  interval of failed requests that ETCD-239 does not allow. If the end-to-end test shows that, the choice of the
+  transferee comes to wait for a member that has been a voting member for some time, which changes no
+  requirement.
 - **The API server may answer later than the ten seconds (issue #838).** A patch that a follower passed on is
   answered by etcd after seven seconds, and the API server adds its own time. In the investigation every such
   request was answered within the ten seconds of the probe. On a machine that stalls it may not be, and the
@@ -3374,9 +3426,9 @@ it:
   decides, as for ETCD-195.
 - **The timer in the guest (issue #838).** That `systemd-run --on-active` works in both reference images, that a
   transient unit can be armed again after it ran, and that etcd on a member that was removed ends with the exit code
-  0 are known from the documentation of systemd and the source of etcd. The investigation saw the exit code 0 for a
-  member that ran when it was removed, and not for one that starts afterwards. The run and the end-to-end test of
-  ETCD-247 show it.
+  0 were seen in the run of 2026-12-30, on Ubuntu 26.04 and Fedora 45 for the timer and on Ubuntu for the member
+  that was removed. An image with another systemd is covered by the end-to-end test of ETCD-247 only for the
+  reference images.
 - **A machine that is slow to stop etcd (issue #838).** etcd waits up to seven seconds for the watches of its
   clients to end before it closes them, so a stop takes that long on a member with watches. The timeout of the
   command is 30 seconds. If a stop takes longer on a loaded machine, the member is removed without it after 90

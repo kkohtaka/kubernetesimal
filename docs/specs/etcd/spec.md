@@ -619,8 +619,8 @@ a member of an earlier version is left.
   that is until the update is complete (ETCD-206).
 - **ETCD-239**: The one exception to ETCD-210 is the moment in which the leadership of the cluster moves because
   the operator asked for it (ETCD-241). Requests to patch that the client sent in that moment may fail. All the
-  requests to patch that fail during one change were sent less than two seconds apart, so that no more than two of
-  the client of ETCD-210 fail in one change, and the leadership had moved between the last request that succeeded
+  requests to patch that fail during one change were sent less than one second apart, so that no more than one of
+  the client of ETCD-210 fails in one change, and the leadership had moved between the last request that succeeded
   before them and the first that succeeded after them. Each of them is answered with a server error within the ten
   seconds that the client waits. No request to list fails. A change of the `Etcd` object while a change is in
   progress (ETCD-063) is a change of its own.
@@ -928,14 +928,15 @@ learner.
   say. So nothing is stopped in a cluster of one or two voting members.
 - **ETCD-246**: When the virtual machine of the member does not accept the connection of the operator, or the command
   that stops etcd fails or does not return within 30 seconds, the operator tries again. It tries at least once, and
-  it stops trying no later than 90 seconds after the removal began. The member is then removed as ETCD-053 says,
-  without its etcd being stopped.
-- **ETCD-247**: An etcd that the operator stopped starts again by itself between two and three minutes after it was
-  stopped, when its virtual machine still exists then. Neither the operator nor the Kubernetes cluster has to run
+  it begins no attempt later than 90 seconds after the removal began. The member is then removed as ETCD-053 says,
+  without its etcd being stopped, no later than 120 seconds after the removal began unless etcd refuses the removal
+  (ETCD-152).
+- **ETCD-247**: An etcd that the operator stopped starts again by itself between 100 seconds and three minutes after
+  it was stopped, when its virtual machine still exists then. Neither the operator nor the Kubernetes cluster has to run
   for that. So a member that was stopped and not taken out of the member list, because the operator stopped
   running or the cluster lost its quorum in between, votes again. The operator removes such a member as ETCD-244
   says, from the beginning. When the member has been taken out of the member list by then, its etcd joins no
-  cluster, and nothing else follows.
+  cluster and is not running one minute later, and nothing else follows.
 - **ETCD-248**: When the operator stops and starts again during the removal of a member, at any point, the member is
   taken out of the member list and its virtual machine is deleted, in that order. The operator asks for a move of
   the leadership only when the member leads at that time, takes the member out of the member list at most once, and
@@ -951,12 +952,15 @@ Note: between the stop of its etcd and its removal, the cluster has a member tha
 members that is being replaced has four members then, of which three run, and a cluster whose `spec.replicas` is
 decreased from three has three, of which two run: both are a quorum with nothing to spare, so the failure of one
 more member in that time stops the cluster from writing. It writes again when that member is back, or by ETCD-247
-within three minutes, and no data is lost. A cluster of five members keeps one failure to spare. The time is the ten
-seconds of ETCD-244 when nothing fails. Without the stop the cluster of four would run all four members until the
+within three minutes, and no data is lost. A cluster of five members keeps one failure to spare. When nothing fails,
+the time is that of the stop, two to ten seconds in the run of 2026-12-30, and the ten seconds of ETCD-244 at
+most. Without the stop the cluster of four would run all four members until the
 removal, and tolerate one failure throughout. That is the price of ETCD-210.
 
-Note: a removal takes longer than it did. The investigation of #838 saw about 20 seconds more for each member, of
-which five were a wait that the experiment had and ETCD-244 does not ask for.
+Note: a removal takes longer than it did, by the time of the stop. The run of 2026-12-30 saw 8 to 18 seconds from
+the beginning of a removal to its end, of which five were a wait of the experiment that the design does not have, on
+a machine with a load of 3 to 18. A member whose stop fails is removed 90 to 120 seconds later than before
+(ETCD-246).
 
 Note: ETCD-241 and ETCD-242 together give ETCD-243. In a replacement, the member that gets the leadership is built
 from the present specification, so the replacement does not remove it. In a decrease, it is the oldest ready member,
@@ -1728,8 +1732,8 @@ closes M5, the revision of 2026-12-30 for it is not implemented, and the code di
 these points:
 
 - The operator does not stop the etcd of a member before it removes it, and runs no command in its virtual machine
-  (ETCD-244 to ETCD-247, and ETCD-154 and ETCD-163 as they were before the revision). The stop of ETCD-244 was tried
-  in the investigation, with an experiment that is not in the code.
+  (ETCD-244 to ETCD-247, and ETCD-154 and ETCD-163 as they were before the revision). The steps of ETCD-241 to
+  ETCD-247 were tried on 2026-12-30 with an experiment that is not in the code.
 - The operator moves the leadership to the first other member of the member list that has started, which can be a
   member that the change removes next, so the leadership can move once for each member that is removed (ETCD-241,
   ETCD-243). ETCD-242 is what the code does, and no test claims it.
@@ -2212,12 +2216,13 @@ decide, each with a recommendation; the [plan](plan.md#decisions) says more (dec
    that the removal of a member depends on the SSH access to it, for at most 90 seconds (ETCD-246). Decision 133 of
    the plan works both out.
 3. **The numbers of the exception** (ETCD-239): the requests to patch that fail in one change were sent less than
-   two seconds apart, each is answered within the ten seconds of the client, and the leadership moves once.
-   Recommended: these numbers, to be confirmed by a run before the revision is approved. The investigation tried
-   the stop without the move by the operator: the failed requests of each of four removals of a leader were sent in the
-   0.1 to 0.3 seconds in which etcd moved the leadership, and were answered seven seconds
-   later. The run is on the list of the plan; if it shows other numbers, the
-   requirement gets them before it is approved. The alternative is no number, which no test can fail.
+   one second apart, each is answered within the ten seconds of the client, and the leadership moves once.
+   Recommended: these numbers. A run of the design on 2026-12-30 saw them in 14 changes with 13 moves, with 100
+   patches a second: 0 to 11 failed patches for each move, sent within 0.12 seconds at most, and answered either at
+   once or seven seconds later; no failed list, and no failure at a removal of a follower. One second is the time
+   after which etcd gives a move up. The first draft said two seconds, before the run. The
+   [plan](plan.md#what-the-run-of-2026-12-30-found) has the numbers. The alternative is no number, which no test
+   can fail.
 4. **What bounds the time in which the cluster has a stopped member.** Recommended: the etcd that the operator
    stopped starts again by itself after two minutes when its virtual machine is still there (ETCD-247). It needs
    neither the operator nor the management cluster, so it also holds when the operator is down, and in a
