@@ -59,6 +59,9 @@ type children struct {
 	rejected string
 
 	plugin kubernetesimalv1alpha1.NetworkPlugin
+
+	// etcdVersion is spec.etcd.version of the Cluster object (CLUSTER-157).
+	etcdVersion string
 }
 
 // Messages of the conditions of a Cluster object (CLUSTER-073). They are built from the kind, the name, the type, and
@@ -267,6 +270,82 @@ func readyCondition(c children) metav1.Condition {
 	}
 }
 
+// Messages of the condition EtcdVersionUpToDate (CLUSTER-157).
+const (
+	etcdUpToDateMessage = "The etcd cluster runs spec.etcd.version of the Cluster object."
+	// clusterVersionHigherAdvice is added to the message of ClusterVersionHigher (CLUSTER-157, ETCD-209).
+	clusterVersionHigherAdvice = "The operator does not take the etcd cluster back to an earlier minor version: " +
+		"change spec.etcd.version of the Cluster object to a version of the minor version that etcd reports, which " +
+		"the condition VersionUpToDate of the Etcd object names."
+)
+
+// etcdVersionCondition returns the condition EtcdVersionUpToDate of a Cluster object, as the table of CLUSTER-157
+// says, without the observed generation. It depends on the Etcd object alone, and Available and Ready do not depend
+// on it (CLUSTER-158).
+func etcdVersionCondition(c children) metav1.Condition {
+	row := func(status metav1.ConditionStatus, reason, message string) metav1.Condition {
+		return metav1.Condition{
+			Type:    kubernetesimalv1alpha1.ClusterConditionTypeEtcdVersionUpToDate,
+			Status:  status,
+			Reason:  reason,
+			Message: message,
+		}
+	}
+	notUpToDate := func(reason, message string) metav1.Condition {
+		return row(metav1.ConditionFalse, reason, message)
+	}
+	if c.deleting {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonDeleting, "The Cluster object is being deleted.")
+	}
+	e := c.etcd
+	if message := lostMessage(e, c.etcdCreated, c.deleting); message != "" {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonEtcdLost, message)
+	}
+	if e.state != childOwned || !e.existing.GetDeletionTimestamp().IsZero() {
+		_, message, _ := check(e, kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate, true)
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported, message)
+	}
+	etcd := e.existing.(*kubernetesimalv1alpha1.Etcd)
+	if version := ptr.Deref(etcd.Spec.Version, ""); version != c.etcdVersion {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonVersionNotApplied, fmt.Sprintf(
+			"The Etcd object %s has spec.version %s, and spec.etcd.version of the Cluster object is %s. The condition "+
+				"Ready reports it if the update of the Etcd object is rejected.", etcd.Name, version, c.etcdVersion))
+	}
+	// The condition of the Etcd object counts only once it is current: before that, it is about another spec.
+	condition := meta.FindStatusCondition(etcd.Status.Conditions,
+		kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate)
+	if condition == nil || condition.ObservedGeneration != etcd.Generation {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported,
+			fmt.Sprintf("The Etcd object %s has not reported on its latest spec yet.", etcd.Name))
+	}
+	if condition.Status == metav1.ConditionTrue {
+		return row(metav1.ConditionTrue, kubernetesimalv1alpha1.ClusterReasonUpToDate, etcdUpToDateMessage)
+	}
+	message := fmt.Sprintf("The condition %s of the Etcd object %s is %s with the reason %s.", condition.Type,
+		etcd.Name, condition.Status, condition.Reason)
+	switch condition.Reason {
+	case kubernetesimalv1alpha1.EtcdReasonClusterVersionHigher:
+		return notUpToDate(condition.Reason, message+" "+clusterVersionHigherAdvice)
+	case kubernetesimalv1alpha1.EtcdReasonMembersOfAnotherVersion,
+		kubernetesimalv1alpha1.EtcdReasonClusterVersionNotReported:
+		return notUpToDate(condition.Reason, message)
+	}
+	// A reason that ETCD-113 does not give is not one of the rows; it is not taken for a report on the version.
+	return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported, message)
+}
+
+// etcdVersionOf returns status.etcdVersion of a Cluster object, the status.version of its Etcd object, or nil while the
+// Etcd object does not exist, is not owned, or does not have the field (CLUSTER-150).
+func etcdVersionOf(etcd *expected) *string {
+	if etcd.state != childOwned {
+		return nil
+	}
+	if version := etcd.existing.(*kubernetesimalv1alpha1.Etcd).Status.Version; version != "" {
+		return &version
+	}
+	return nil
+}
+
 // statusFields returns status.controlPlaneEndpoint and status.version of a Cluster object from its ControlPlane
 // object, each nil while the ControlPlane object does not exist, is not owned, or does not have the field
 // (CLUSTER-070).
@@ -308,15 +387,18 @@ func removedPools(
 	return removed
 }
 
-// setStatus sets the conditions Available and Ready, status.controlPlaneEndpoint, and status.version of the status of
-// a Cluster object from its children. meta.SetStatusCondition keeps lastTransitionTime while the status of a
-// condition stays the same (CLUSTER-074).
+// setStatus sets the conditions Available, Ready, and EtcdVersionUpToDate, status.controlPlaneEndpoint,
+// status.version, and status.etcdVersion of the status of a Cluster object from its children.
+// meta.SetStatusCondition keeps lastTransitionTime while the status of a condition stays the same (CLUSTER-074).
 func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c children) {
-	for _, condition := range []metav1.Condition{availableCondition(c), readyCondition(c)} {
+	for _, condition := range []metav1.Condition{
+		availableCondition(c), readyCondition(c), etcdVersionCondition(c),
+	} {
 		condition.ObservedGeneration = generation
 		meta.SetStatusCondition(&status.Conditions, condition)
 	}
 	status.ControlPlaneEndpoint, status.Version = statusFields(c.controlPlane)
+	status.EtcdVersion = etcdVersionOf(c.etcd)
 }
 
 // initializationOf returns status.initialization of a Cluster object after a round (CLUSTER-062): a field is true

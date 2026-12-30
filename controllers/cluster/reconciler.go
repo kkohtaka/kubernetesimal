@@ -296,7 +296,7 @@ func (r *Reconciler) doReconcile(
 		c := children{
 			etcd: etcd, controlPlane: controlPlane, pools: all[2:], removed: removedPools(cluster, pools.Items),
 			etcdCreated: etcdCreated, controlPlaneCreated: controlPlaneCreated,
-			plugin: cluster.Spec.Network.Plugin,
+			plugin: cluster.Spec.Network.Plugin, etcdVersion: cluster.Spec.Etcd.Version,
 		}
 		if report != nil {
 			c.rejected = report.message()
@@ -505,12 +505,16 @@ func (r *Reconciler) applyStatus(
 		applied := ac.ClusterStatus().WithConditions(conditions.ApplyConfigurations(s.Conditions,
 			kubernetesimalv1alpha1.ClusterConditionTypeAvailable,
 			kubernetesimalv1alpha1.ClusterConditionTypeReady,
-			kubernetesimalv1alpha1.ClusterConditionTypeNameConflict)...)
+			kubernetesimalv1alpha1.ClusterConditionTypeNameConflict,
+			kubernetesimalv1alpha1.ClusterConditionTypeEtcdVersionUpToDate)...)
 		if e := s.ControlPlaneEndpoint; e != nil {
 			applied.WithControlPlaneEndpoint(ac.APIEndpoint().WithHost(e.Host).WithPort(e.Port))
 		}
 		if s.Version != nil {
 			applied.WithVersion(*s.Version)
+		}
+		if s.EtcdVersion != nil {
+			applied.WithEtcdVersion(*s.EtcdVersion)
 		}
 		if etcdCreated, controlPlaneCreated := created(s.Initialization); etcdCreated || controlPlaneCreated {
 			initialization := ac.ClusterInitializationStatus()

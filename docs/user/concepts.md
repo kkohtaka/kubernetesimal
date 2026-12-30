@@ -335,9 +335,35 @@ While it is `False`, its reason says why: `MembersOfAnotherVersion` while member
 `ClusterVersionNotReported` while etcd has not raised its cluster version or cannot be reached, and
 `ClusterVersionHigher` when `spec.version` is of a lower minor version than etcd, which the operator can never reach:
 change `spec.version` to a version of the minor version that the message names. The operator takes no backup of etcd
-before an update. A `Cluster` object does not check these rules yet: it accepts a change of `spec.etcd.version` that
-they reject, and its `Etcd` object keeps its version and every other change of `spec.etcd` until the `Etcd` kind accepts
-the update, such as after you change `spec.etcd.version` back.
+before an update.
+
+### The version of etcd of a `Cluster` object
+
+A `Cluster` object follows the same rules for `spec.etcd.version`, judged against its `status.etcdVersion`: a copy of
+`status.version` of its `Etcd` object, which the operator writes within a minute after that changes. A change that the
+`Etcd` kind would reject is rejected in the answer to `kubectl apply`, with an error on `spec.etcd.version` that names
+the version that the etcd cluster is at. While `status.etcdVersion` is not set, in the first minutes of a new cluster
+and for up to a minute after an upgrade of the operator, only the patch version can change.
+
+The condition `EtcdVersionUpToDate` of the `Cluster` object says whether the etcd cluster runs `spec.etcd.version`.
+An update is complete when it is `True` with the `observedGeneration` of the change, and `status.etcdVersion` is then
+`spec.etcd.version`:
+
+```sh
+kubectl wait cluster/<name> --for=condition=EtcdVersionUpToDate --timeout=30m
+```
+
+While it is `False`, its reason says why: `VersionNotApplied` until the `Etcd` object has the new version,
+`NotReported` until the `Etcd` object has reported on it, and then the reason of `VersionUpToDate` of the `Etcd`
+object, `MembersOfAnotherVersion`, `ClusterVersionNotReported`, or `ClusterVersionHigher`. The condition `Ready`
+does not change because of an update: the etcd cluster stays ready while its members are replaced.
+
+The copy can be up to a minute behind, and stays behind while the operator does not run. A change back to a lower
+minor version made right when an update has finished can still be accepted for the `Cluster` object then. The `Etcd`
+kind rejects it, the `Etcd` object keeps its version, and `Ready` of the `Cluster` object becomes `False` with the
+reason `ChildWriteRejected` (see [A change is not
+applied](troubleshooting.md#a-change-is-not-applied-childwriterejected)). Change `spec.etcd.version` to a version of
+the minor version that the etcd cluster reports.
 
 ## How much data an etcd cluster holds
 

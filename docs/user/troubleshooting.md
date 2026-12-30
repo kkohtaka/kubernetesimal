@@ -51,6 +51,7 @@ Use `cluster "$CLUSTER"`, `controlplane "$CP"`, or `nodepool "$POOL"` instead of
 | `Cluster` | `Available` | The API server of the cluster answers: `Available` of its `ControlPlane` object is `True`. |
 | | `Ready` | The cluster is as the `Cluster` object describes it and can run workloads. Look at it first: see [A cluster](#a-cluster-the-cluster-kind). |
 | | `NameConflict` | As for `Etcd`. |
+| | `EtcdVersionUpToDate` | The etcd cluster runs `spec.etcd.version`: `VersionUpToDate` of its `Etcd` object is `True` for that version. See [The version of etcd of a `Cluster` object](concepts.md#the-version-of-etcd-of-a-cluster-object). |
 | `Etcd` | `Ready` | etcd answers its health check. |
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
@@ -218,8 +219,8 @@ What to keep in mind when you read the conditions:
   with `metadata.generation` of the object before you trust it.
 - **`Ready` says no more than the parts do.** `Ready` of an `Etcd` object stays `True` while its members are
   replaced, so `Ready` of the `Cluster` object does not show that a change of `spec.etcd` has finished. Look at
-  `VersionUpToDate` of the `Etcd` object for a change of `spec.etcd.version`, as
-  [Updating the version of etcd](concepts.md#updating-the-version-of-etcd) says.
+  `EtcdVersionUpToDate` of the `Cluster` object for a change of `spec.etcd.version`, as
+  [The version of etcd of a `Cluster` object](concepts.md#the-version-of-etcd-of-a-cluster-object) says.
 - **A cluster without nodes is never `Ready`**, also when you declared no node pool on purpose. `Available` says
   whether its API server answers.
 - **Change the `Cluster` object, not its parts.** A field of a part that the `Cluster` object sets, such as
@@ -673,6 +674,10 @@ spec.version: Invalid value: lowers the minor version: the cluster is at 3.7.5. 
 applied until the update is accepted.
 ```
 
+A `Cluster` object rejects such a change of `spec.etcd.version` itself, by its `status.etcdVersion`. The example
+above happens only when that copy is behind: in the minute after an update of etcd has finished, or while the
+operator does not run.
+
 The operator also records an event of the type `Warning` with the reason `ChildWriteRejected` for the `Cluster`
 object when this begins, and when it comes to be about another object:
 
@@ -699,10 +704,9 @@ from.
 - If a policy, a webhook, or a quota of the management cluster refuses the write, change it. The operator tries
   again at least once a minute, without a change of the `Cluster` object.
 
-A refusal that ends by itself, such as a change of the minor version of etcd in the first minute of a new cluster,
-before the etcd cluster has reported its version, is reported all the same. A write that fails for a while, because
-the API server or a webhook does not answer, is not reported on the `Cluster` object: it shows only in the log of the
-operator, and the operator tries again.
+A refusal that ends by itself, such as one of a quota that is raised meanwhile, is reported all the same. A write that
+fails for a while, because the API server or a webhook does not answer, is not reported on the `Cluster` object: it
+shows only in the log of the operator, and the operator tries again.
 
 ### Address ranges overlap
 

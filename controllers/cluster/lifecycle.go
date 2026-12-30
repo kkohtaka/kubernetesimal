@@ -147,7 +147,7 @@ func (r *Reconciler) finalize(
 	setStatus(status, cluster.Generation, children{
 		etcd: etcd, controlPlane: controlPlane,
 		etcdCreated: etcdCreated, controlPlaneCreated: controlPlaneCreated,
-		deleting: true, left: left.names(),
+		deleting: true, left: left.names(), etcdVersion: cluster.Spec.Etcd.Version,
 	})
 	// The watch of the children starts the next round when one of them is gone.
 	return status, errors.Join(failures...)

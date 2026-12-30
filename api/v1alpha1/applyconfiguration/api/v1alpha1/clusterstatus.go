@@ -40,6 +40,10 @@ type ClusterStatusApplyConfiguration struct {
 	// Version is the version that the API server of the cluster last reported. It is absent until the API server has
 	// answered.
 	Version *string `json:"version,omitempty"`
+	// EtcdVersion is the version that the etcd cluster is at, as status.version of the Etcd object of the cluster has
+	// it: the lowest version that a member runs. It is absent while the Etcd object does not exist, is not owned by
+	// the Cluster object, or does not have the field. A change of spec.etcd.version is judged against it.
+	EtcdVersion *string `json:"etcdVersion,omitempty"`
 	// Initialization records what has happened to the cluster at least once. Its fields are never cleared.
 	Initialization *ClusterInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
 	// Conditions are the conditions of the cluster. Look at Ready first: its reason names the part that is not ready.
@@ -48,10 +52,16 @@ type ClusterStatusApplyConfiguration struct {
 	// with the reason ClusterReady, while the cluster is as the Cluster object describes it and can run workloads.
 	// Otherwise it is False with the reason Deleting, EtcdLost, ControlPlaneLost, EtcdNotReady,
 	// ControlPlaneNotAvailable, AddonsNotReady, TunnelNotReady, NodePoolNotReady, NodePoolBeingRemoved, or NoNodes, and
-	// its message names the object whose conditions say more. EtcdLost and ControlPlaneLost mean that the Etcd or the
-	// ControlPlane object was deleted directly; the operator does not create it again. NameConflict exists once an
-	// object with the name of a child was found and not owned by the Cluster object: True with the reason
-	// ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
+	// its message names the object whose conditions say more. Ready is also False with the reason ChildWriteRejected
+	// while the API server rejects a write of a child, and its message holds the answer of the API server. EtcdLost and
+	// ControlPlaneLost mean that the Etcd or the ControlPlane object was deleted directly; the operator does not create
+	// it again. NameConflict exists once an object with the name of a child was found and not owned by the Cluster
+	// object: True with the reason ObjectNotOwned and the object in its message while it is there, then False with the
+	// reason NoConflict. EtcdVersionUpToDate is True, with the reason UpToDate, when the etcd cluster runs
+	// spec.etcd.version; an update of the version of etcd is complete when it is True for the generation of the
+	// change. Otherwise it is False with the reason Deleting, EtcdLost, VersionNotApplied, NotReported,
+	// ClusterVersionHigher, MembersOfAnotherVersion, or ClusterVersionNotReported; the last three are the reason of
+	// the condition VersionUpToDate of the Etcd object. Available and Ready do not depend on it.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
@@ -74,6 +84,14 @@ func (b *ClusterStatusApplyConfiguration) WithControlPlaneEndpoint(value *APIEnd
 // If called multiple times, the Version field is set to the value of the last call.
 func (b *ClusterStatusApplyConfiguration) WithVersion(value string) *ClusterStatusApplyConfiguration {
 	b.Version = &value
+	return b
+}
+
+// WithEtcdVersion sets the EtcdVersion field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the EtcdVersion field is set to the value of the last call.
+func (b *ClusterStatusApplyConfiguration) WithEtcdVersion(value string) *ClusterStatusApplyConfiguration {
+	b.EtcdVersion = &value
 	return b
 }
 
