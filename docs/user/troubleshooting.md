@@ -6,10 +6,9 @@ what to do about the failures that users meet most often. It assumes that you kn
 says.
 
 > [!NOTE]
-> The latest release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has etcd clusters
-> (the kind `Etcd`) only. The sections on control planes (`ControlPlane`) and node pools (`NodePool`) apply to the
-> operator built from the `main` branch, and to the next release. Where v0.1.0 is different for an etcd cluster, the
-> page says so. The `Cluster` kind is newer still: it is on the `main` branch only, and no release contains it yet.
+> The latest release, [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0), has whole clusters (`Cluster`), etcd clusters (`Etcd`), control planes
+> (`ControlPlane`), and node pools (`NodePool`). The first release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), had etcd clusters only. Where v0.1.0 is
+> different for an etcd cluster, the page says so.
 
 The commands on this page work on Linux and macOS. They use shell variables for the namespace and the names of your
 objects. Set them to your own values first. The values below are those of the samples in
@@ -163,9 +162,6 @@ wk get nodes
 The kubeconfig gives full access to the workload cluster. Keep the file private, and delete it when you are done.
 
 ## A cluster: the `Cluster` kind
-
-> [!NOTE]
-> The `Cluster` kind is on the `main` branch only, and no release contains it yet.
 
 A `Cluster` object has no virtual machines or Pods of its own. The operator creates its parts from it, the `Etcd`
 object `<cluster>`, the `ControlPlane` object `<cluster>`, and one `NodePool` object `<cluster>-<pool>` for each entry

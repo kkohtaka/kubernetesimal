@@ -6,11 +6,8 @@ page explains the parts and how they fit together. It does not tell you how to i
 create a cluster step by step.
 
 > **Which version this page describes.** This page describes the operator as it is on the `main` branch. The latest
-> release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has only the `Etcd` kind.
-> `ControlPlane` and `NodePool` are not released yet; to try them, build the operator from a checkout as
-> [Getting started](getting-started.md#install-the-operator) shows. Where v0.1.0 differs in a way that matters, this page says so.
-> The `Cluster` kind is newer still: on `main` the operator creates, keeps, and deletes the parts of a cluster from it.
-> See [One object for a whole cluster](#one-object-for-a-whole-cluster-the-cluster-kind).
+> release, [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0), has the kinds `Cluster`, `Etcd`, `ControlPlane`, and `NodePool`. The first release,
+> [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), had only the `Etcd` kind. Where v0.1.0 differs in a way that matters, this page says so.
 
 ## Two clusters
 
@@ -26,10 +23,6 @@ The workload cluster does not run on separate hardware. Everything it is made of
 its etcd members and its nodes as virtual machines, and its API server, controller manager, and scheduler as Pods.
 
 ## One object for a whole cluster: the `Cluster` kind
-
-> **Not in a release yet.** The `Cluster` kind is on the `main` branch only, and no release contains it. The operator
-> built from `main` creates the parts of a `Cluster` object, keeps them, reports their state in its conditions, and
-> deletes them with it, as this section says.
 
 A `Cluster` object is the way in to a whole workload cluster. It holds the settings of the three layers that the rest
 of this page describes, in one manifest: the Kubernetes version, the address ranges, and the network plugin of the
@@ -488,7 +481,7 @@ while its virtual machines or Pods still run, instead of in the order of the ope
 ## Read more
 
 - The [API reference](api-reference.md) lists every field of the kinds, generated from the API. It describes the
-  `main` branch; v0.1.0 has the kind `Etcd` only.
+  `main` branch; v0.1.0 has the kind `Etcd` only, and v0.2.0 has all four kinds that you create.
 - [Troubleshooting](troubleshooting.md) says where to look when an object does not become ready, and what to do
   about common failures.
 - The specifications say exactly what the operator does, as requirements:
