@@ -44,6 +44,9 @@
 [sig-network] Networking Granular Checks: Pods should function for intra-pod communication: udp [Conformance] [NodeConformance]
 [sig-network] Networking Granular Checks: Pods should function for node-pod communication: http [LinuxOnly] [Conformance] [NodeConformance]
 [sig-network] Networking Granular Checks: Pods should function for node-pod communication: udp [LinuxOnly] [Conformance] [NodeConformance]
+# Host ports, which the network plugin serves: with Cilium, through the chained portmap plugin (decision 173 of
+# docs/specs/controlplane/plan.md).
+[sig-network] HostPort validates that there is no conflict between pods with same hostPort but different hostIP and protocol [LinuxOnly] [Conformance]
 
 # TokenRequest and projected volumes.
 [sig-auth] ServiceAccounts should mount an API token into pods [Conformance]
