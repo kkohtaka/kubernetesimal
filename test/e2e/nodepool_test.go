@@ -511,6 +511,12 @@ func TestNodePool(t *testing.T) {
 		verifyNetworkPolicy(t, s)
 	})
 
+	t.Run("[CP-252] [CP-253] with Cilium, a host port is reached at the address of its node from a Pod and from the "+
+		"network of the other node and from its own node, at 127.0.0.1 from its node, over TCP and UDP, and at its "+
+		"hostIP alone, and once its Pod is deleted it is no longer reached, and a new Pod with it is", func(t *testing.T) {
+		verifyHostPorts(t, s)
+	})
+
 	t.Run("[CP-191] [CP-209] with nodes and a running Cilium, the CustomResourceDefinitions of cilium.io and the "+
 		"objects of their kinds have no entry of the operator, and every object with one is an object of the "+
 		"control plane in the workload cluster", func(t *testing.T) {
