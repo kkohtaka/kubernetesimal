@@ -145,9 +145,9 @@ as JSON.
 
 Some failures are seen only inside the workload cluster, for example a node that is `NotReady`. To run `kubectl`
 against it, use the administrator's kubeconfig in the Secret `<name>-kubeconfig` of the control plane. Its server is
-reachable only inside the management cluster, so forward a local port to it, as the
-[README](../../README.md#try-a-control-plane) shows. The function `wk` below runs `kubectl` against the workload
-cluster in bash and zsh:
+reachable only inside the management cluster, so forward a local port to it, as
+[Getting started](getting-started.md#get-the-kubeconfig) shows. The function `wk` below runs `kubectl` against the
+workload cluster in bash and zsh:
 
 ```sh
 kubectl -n "$NS" get secret "$CP-kubeconfig" -o jsonpath='{.data.value}' | base64 -d > "$CP.kubeconfig"
