@@ -97,6 +97,54 @@ func membersOfVersion(ctx context.Context, namespace, version string) func(strin
 	}
 }
 
+// etcdSettledAt returns an error until the etcd cluster of a Cluster object has the given number of members, all of
+// them ready and of the given etcd version, as many EtcdNode objects, and a status that says so. It is
+// harness.SettledAt for a namespace that also has the virtual machines of the nodes of the cluster.
+func etcdSettledAt(
+	ctx context.Context,
+	m *harness.MemberModel,
+	cluster *kubernetesimalv1alpha1.Cluster,
+	replicas int,
+	version string,
+) func() error {
+	return func() error {
+		members := m.Members()
+		if len(members) != replicas {
+			return fmt.Errorf("the member list is %v", members)
+		}
+		for _, name := range members {
+			var ready bool
+			m.Set(func(m *harness.MemberModel) { ready = m.Ready[name] })
+			if !ready {
+				return fmt.Errorf("%s is not ready", name)
+			}
+			v, err := harness.MemberVersion(ctx, m.Namespace, name)
+			if err != nil {
+				return err
+			}
+			if v != version {
+				return fmt.Errorf("%s runs etcd %s", name, v)
+			}
+		}
+		var nodes kubernetesimalv1alpha1.EtcdNodeList
+		if err := harness.K8sClient.List(ctx, &nodes, client.InNamespace(cluster.Namespace)); err != nil {
+			return err
+		}
+		if len(nodes.Items) != replicas {
+			return fmt.Errorf("the cluster has %d EtcdNode objects", len(nodes.Items))
+		}
+		var etcd kubernetesimalv1alpha1.Etcd
+		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &etcd); err != nil {
+			return err
+		}
+		if etcd.Status.Phase != kubernetesimalv1alpha1.EtcdPhaseRunning || int(etcd.Status.ReadyReplicas) != replicas {
+			return fmt.Errorf("the status has the phase %s and %d ready replicas", etcd.Status.Phase,
+				etcd.Status.ReadyReplicas)
+		}
+		return nil
+	}
+}
+
 // etcdOf reads the Etcd object of a cluster.
 func etcdOf(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) *kubernetesimalv1alpha1.Etcd {
 	var etcd kubernetesimalv1alpha1.Etcd
@@ -338,11 +386,25 @@ var _ = Describe("The version of etcd of a Cluster object", Serial, func() {
 		))
 
 		By("the last old member is gone, and etcd has not raised its cluster version yet")
-		m.Drive(membersOfVersion(ctx, namespace, "3.7.5"),
-			harness.SettledAt(ctx, m, etcdOf(ctx, cluster), 3, "3.7.5"))
+		m.Drive(membersOfVersion(ctx, namespace, "3.7.5"), etcdSettledAt(ctx, m, cluster, 3, "3.7.5"))
 		Eventually(moment, within, harness.Interval).Should(atMoment(
 			etcdVersionIs("3.6.18"),
 			etcdVersionUpToDate(metav1.ConditionFalse, "ClusterVersionNotReported", Not(BeEmpty())),
+		))
+
+		// The Etcd object reports a cluster version that is higher only while its own condition is not True: once it
+		// is, its prober looks every three minutes.
+		By("etcd reporting a cluster version of a higher minor version than spec.etcd.version")
+		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.8.0" })
+		Eventually(moment, within, harness.Interval).Should(atMoment(
+			etcdVersionIs("3.6.18"),
+			etcdVersionUpToDate(metav1.ConditionFalse, "ClusterVersionHigher", SatisfyAll(
+				HavePrefix("The condition VersionUpToDate of the Etcd object update is False with the reason "+
+					"ClusterVersionHigher."),
+				ContainSubstring("does not take the etcd cluster back to an earlier minor version"),
+				ContainSubstring("spec.etcd.version of the Cluster object"),
+			)),
+			ready(metav1.ConditionTrue, "ClusterReady", Not(BeEmpty())),
 		))
 
 		By("etcd reports the cluster version 3.7.0: the update is complete")
@@ -356,21 +418,6 @@ var _ = Describe("The version of etcd of a Cluster object", Serial, func() {
 				HaveField("ObservedGeneration", generation),
 			))),
 		))
-
-		By("etcd reporting a cluster version of a higher minor version than spec.etcd.version")
-		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.8.0" })
-		Eventually(moment, within, harness.Interval).Should(atMoment(
-			etcdVersionUpToDate(metav1.ConditionFalse, "ClusterVersionHigher", SatisfyAll(
-				HavePrefix("The condition VersionUpToDate of the Etcd object update is False with the reason "+
-					"ClusterVersionHigher."),
-				ContainSubstring("does not take the etcd cluster back to an earlier minor version"),
-				ContainSubstring("spec.etcd.version of the Cluster object"),
-			)),
-			ready(metav1.ConditionTrue, "ClusterReady", Not(BeEmpty())),
-		))
-		m.Set(func(m *harness.MemberModel) { m.ClusterVersion = "3.7.0" })
-		Eventually(moment, within, harness.Interval).Should(atMoment(
-			etcdVersionUpToDate(metav1.ConditionTrue, "UpToDate", Not(BeEmpty()))))
 		expectWellFormedConditions(ctx, cluster)
 
 		// CLUSTER-158: no event for the Cluster object, and no change of another child because of it.
