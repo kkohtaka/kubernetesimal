@@ -339,6 +339,103 @@ before an update. A `Cluster` object does not check these rules yet: it accepts 
 they reject, and its `Etcd` object keeps its version and every other change of `spec.etcd` until the `Etcd` kind accepts
 the update, such as after you change `spec.etcd.version` back.
 
+## How much data an etcd cluster holds
+
+Every etcd member is a virtual machine of one CPU and 2 GiB of memory, and the size cannot be set yet. That is less
+than the smallest machine that the [hardware recommendations of etcd](https://etcd.io/docs/v3.7/op-guide/hardware/)
+describe, and it limits how much the workload cluster can store. **Keep the database of etcd under about 500 MB in
+use.** Expect trouble before that while objects of 100 kB or more are written in bulk, such as large ConfigMaps or
+Secrets.
+
+The numbers come from an experiment in one environment, an etcd cluster of three members in a kind cluster in a
+virtual machine, and most of them from one run each
+([#795](https://github.com/kkohtaka/kubernetesimal/issues/795) has them all):
+
+- Up to about 500 MB of small objects, no request failed, also while every object was written again and while the
+  API servers were replaced. At about 1 GB the cluster was not available in any of five runs. Between the two, it
+  depended on the size of the objects and on how fragmented the database was.
+- With 500 MB of objects of 100 kB that had just been written, a few requests failed.
+- What limits it is the memory of a member, not its CPU. Once the database no longer fits into memory beside the rest
+  of etcd, every compaction reads it from the disk, and the API server asks for one every five minutes.
+
+**What you see when the database is too large.** Every few minutes, for minutes at a time, requests to the workload
+cluster time out or fail, also with no load on it. The controller manager and the scheduler of the workload cluster
+restart. Between the compactions the cluster answers again. The quota of etcd, 2 GB by default, is not reached first,
+so etcd raises no alarm.
+
+**How to read the size.** The operator does not report it. The API server of the workload cluster reports the size
+of the database file of the member that it is connected to, as the metric `apiserver_storage_size_bytes`. The file
+is at least as large as the data in use, and larger after objects were deleted:
+
+```sh
+wk get --raw /metrics | grep '^apiserver_storage_size_bytes'
+```
+
+```text
+apiserver_storage_size_bytes{storage_cluster_id="etcd-0"} 708608
+```
+
+`wk` is the function of [Getting started](getting-started.md#get-the-kubeconfig). etcd itself reports both sizes of
+every member. This Pod asks it with the client certificate of the `Etcd` object, in the Secret `api-client-<name>`, and
+with the certificate of its authority in the Secret `ca-<name>`, of which it mounts only the certificate:
+
+```sh
+NS=kubernetesimal-test ETCD=etcd-sample   # the namespace and the name of your Etcd object
+cat <<EOF | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: etcd-size
+  namespace: $NS
+spec:
+  restartPolicy: Never
+  containers:
+  - name: etcdctl
+    image: quay.io/coreos/etcd:v3.7.5
+    command: [etcdctl, --endpoints=https://$ETCD.$NS.svc:2379, --cacert=/ca/tls.crt, --cert=/client/tls.crt,
+      --key=/client/tls.key, endpoint, status, --cluster, --write-out=table]
+    volumeMounts:
+    - {name: ca, mountPath: /ca, readOnly: true}
+    - {name: client, mountPath: /client, readOnly: true}
+  volumes:
+  - name: ca
+    secret:
+      secretName: ca-$ETCD
+      items: [{key: tls.crt, path: tls.crt}]
+  - name: client
+    secret:
+      secretName: api-client-$ETCD
+EOF
+kubectl -n "$NS" wait pod etcd-size --for=jsonpath='{.status.phase}'=Succeeded --timeout=3m
+kubectl -n "$NS" logs etcd-size
+kubectl -n "$NS" delete pod etcd-size
+```
+
+The column `IN USE` is the size that counts, and `DB SIZE` the size of the file. In this cut of the table, the
+columns after `QUOTA` are left out, and the addresses are examples:
+
+```text
+│         ENDPOINT         │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA  │
+│ https://192.0.2.109:2379 │ a3c3e234f035a2cb │   3.7.5 │           3.7.0 │  1.3 MB │ 1.2 MB │                    1% │ 2.1 GB │
+│ https://192.0.2.121:2379 │ ee45936132b68bd9 │   3.7.5 │           3.7.0 │  1.2 MB │ 1.2 MB │                    0% │ 2.1 GB │
+│ https://192.0.2.117:2379 │ fe4528cc97cd9f62 │   3.7.5 │           3.7.0 │  1.2 MB │ 1.2 MB │                    0% │ 2.1 GB │
+```
+
+For a `Cluster` object, the `Etcd` object has the name of the cluster. The client certificate gives full access to
+etcd, so delete the Pod when you are done.
+
+**Do not defragment a member by hand** unless the database is well under 500 MB. The operator never defragments. A
+defragmentation blocks the member for as long as it runs: 23 s at 500 MB of small objects, and one to three and a half
+minutes at 750 to 800 MB, while most requests that reach that member fail. With 500 MB of objects of 100 kB, etcd ran
+out of memory and was killed, both times it was tried.
+
+**The API server needs memory too.** Each replica of the API server of the workload cluster used about four times the
+size of the database in memory: about 2.2 GB at 500 MB, and 3.9 GB at 1 GB. Its Pods request 256 MiB and have no
+limit, so the management cluster has to have that memory free on the nodes where they run.
+
+Choosing the size of a member, and a warning from the operator when the database comes near what the member can
+serve, are planned for a later release ([#840](https://github.com/kkohtaka/kubernetesimal/issues/840)).
+
 ## Creating and deleting the layers
 
 A `Cluster` object creates and deletes the three objects for you, as

@@ -1644,9 +1644,13 @@ should rely on them staying this way.
   about 17 minutes and 456 MB about an hour, and the check reads 456 MB in about two minutes (CP-220). In the
   experiment, an unpaced rewrite of 27 MB failed no request, and an unpaced rewrite of 456 MB in objects of 100 kB,
   on one member with one CPU, was followed by a compaction during which requests failed for about two minutes. At
-  that size the API server also failed requests when its Pods were replaced with no encryption at all. Up to which
-  size a cluster stays available is the question of
-  [issue #795](https://github.com/kkohtaka/kubernetesimal/issues/795), and the pace was not tried.
+  that size the API server also failed requests when its Pods were replaced with no encryption at all. The
+  experiment of [issue #795](https://github.com/kkohtaka/kubernetesimal/issues/795) found that the rewrite is not
+  what makes a large database unsafe: with three members of the size that the operator creates, a rewrite at the
+  pace of CP-222 for 11 minutes failed no request up to about 500 MB of small objects, and a database of about 1 GB
+  failed requests at every compaction, with or without a rewrite. What limits the size is the memory of an etcd
+  member, which the known limitations of the [specification of etcd clusters](../etcd/spec.md#known-limitations)
+  describe. A whole rewrite of a large database takes hours at this pace, and none was run to its end.
 - While the data is rewritten, every object of the workload cluster changes its `metadata.resourceVersion` once, so
   every client that watches sees each object as modified once, and the database of etcd grows by what is written
   until etcd has compacted and reused it. The operator does not look at the quota of the database.
@@ -1926,11 +1930,11 @@ The owner answered the one later question of the revision on 2026-12-30 too: onl
 (`age1pq1...`) are accepted as recovery keys (BKP-095), as the
 [specification of backups](../backup/spec.md#open-questions) records.
 
-One answer can come back to the owner: **no setting turns the rotation off.** Every rotation rewrites the whole
-database, and how safe that is for a large one is what
-[#795](https://github.com/kkohtaka/kubernetesimal/issues/795) is to find out. If it finds that it is not safe, the
-choice is between a switch and a longer interval, and it is the owner's (see the
-[plan](plan.md#risks-of-the-revision-of-issue-794)).
+**No setting turns the rotation off.** Every rotation rewrites the whole database. The experiment of
+[#795](https://github.com/kkohtaka/kubernetesimal/issues/795) found that a database that is too large for its etcd
+members fails at every compaction without any rewrite, and that the rewrite at the pace of CP-222 ran cleanly on one
+that fits, so the rotation needs no switch. The owner decided on 2026-12-30 on that result that neither a switch nor
+a slower rewrite is added, and that CP-225 keeps its 32 MiB.
 
 The decisions of the coordinator of the work and those that were taken while drafting are in the
 [plan](plan.md#decisions), so that they can be overruled. These are worth a look because a user sees them:

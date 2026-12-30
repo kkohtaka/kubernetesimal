@@ -816,6 +816,18 @@ again by itself needs nothing.
 To keep a change away from writes that must not fail, make it at another time: the operator starts to replace the
 members as soon as you change the object.
 
+### Requests time out every few minutes: a large etcd database
+
+**What you see.** Requests to the workload cluster time out or fail for minutes at a time, every few minutes, also
+with no load on it, and the controller manager and the scheduler of the workload cluster restart.
+
+**Why.** The database of etcd is larger than its members can serve: about 500 MB in use with the members of 2 GiB
+that the operator creates, and less while large objects are written. The size of a member cannot be set yet.
+
+**What to do.** Read the size, and keep the database under that, as
+[How much data an etcd cluster holds](concepts.md#how-much-data-an-etcd-cluster-holds) says. Do not defragment a
+member by hand to make room: that page says why.
+
 ### A node whose kubelet stopped is not replaced
 
 **What you see.** A node stays `NotReady` in the workload cluster while its virtual machine runs. `Ready` of the
