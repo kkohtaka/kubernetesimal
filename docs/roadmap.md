@@ -18,7 +18,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Done |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
-| [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | In progress |
+| [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Exit criteria met; the release and the check of the getting-started steps against it remain |
 | [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
@@ -270,12 +270,81 @@ All hold:
 
 **Goal:** One resource creates a whole cluster, and it stays conformant in CI.
 
-- A `Cluster` resource that owns etcd, the control plane, and the node pools.
+M5 started from the breakdown of [#656](https://github.com/kkohtaka/kubernetesimal/issues/656), whose decisions D1 to
+D10 the owner made on 2026-12-28.
+
+Done:
+
+- The `Cluster` kind and its controller
+  ([ADR 0016](adr/0016-the-cluster-kind-and-what-it-owns.md), the [specification of clusters](specs/cluster/spec.md)):
+  one object holds the settings of the etcd cluster, the control plane, and the node pools, and the operator creates an
+  `Etcd`, a `ControlPlane`, and one `NodePool` object per pool from it, owned by the `Cluster` object. It puts back a
+  direct change of what it sets, reports in the conditions `Available` and `Ready` whether the cluster is usable and
+  which part holds it up, reports a write to a child that the API server rejects (`ChildWriteRejected`), does not
+  create a lost `Etcd` or `ControlPlane` object again, and deletes all of its children at once. `Etcd`,
+  `ControlPlane`, and `NodePool` stay usable on their own.
+- The specifications that M5 wrote or revised: every requirement of M5 in them is claimed by a test, and
+  `make spec-check` passes. The [specification of node pools](specs/nodepool/spec.md) is `implemented`. Those of
+  [clusters](specs/cluster/spec.md), [control planes](specs/controlplane/spec.md), and
+  [etcd clusters](specs/etcd/spec.md) stay `approved`, because revisions for M6 that are already merged added
+  requirements to them that are not implemented yet (the encryption of M6d, the size of etcd members, a missing
+  member shown on a `Cluster` object, and the update of the etcd minor version of M6b, ETCD-210 among them, see
+  [#838](https://github.com/kkohtaka/kubernetesimal/issues/838)).
+- The network plugin: the operator installs Cilium in the workload cluster when `spec.network.plugin` is `Cilium`, and
+  none when it is `None` ([ADR 0017](adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)). flannel is
+  no longer installed by the end-to-end tests. Host ports are served by the chained `portmap` plugin
+  ([ADR 0022](adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)).
+- The changes of the API that the review of [#717](https://github.com/kkohtaka/kubernetesimal/issues/717) asked for
+  before the first release from which upgrades are guaranteed: `spec.version` of `Etcd` is required and has no
+  default, `spec.imagePersistentVolumeClaimRef` is removed from `Etcd`, and the ranges of a `ControlPlane` are under
+  `spec.network`, as those of a `Cluster` are. They are recorded in
+  [`api-breaking-changes.md`](api-breaking-changes.md).
+- The conformance runs moved to a cluster created from one `Cluster` object
+  ([#655](https://github.com/kkohtaka/kubernetesimal/issues/655)). The tests of the layers stay as they are.
+- The user documentation of [#491](https://github.com/kkohtaka/kubernetesimal/issues/491) under
+  [`docs/user`](user): [installation](user/installation.md), [getting started](user/getting-started.md) with one
+  `Cluster` object, [concepts](user/concepts.md), the [API reference](user/api-reference.md), which `make api-reference`
+  generates from the types, and [troubleshooting](user/troubleshooting.md), linked from the README.
+
+Remaining:
+
+- The release that contains the `Cluster` kind, which the owner makes ([Releasing](releasing.md)), and following the
+  steps of the getting-started page against it, with the sample `Cluster` object unchanged, with three etcd members
+  ([#662](https://github.com/kkohtaka/kubernetesimal/issues/662), D8 of #656). Then #491 and #656 are closed.
 
 **Exit criteria:**
 
 - One manifest creates a working cluster in an end-to-end test.
 - The conformance checks of M4 keep passing in CI against a cluster created this way.
+
+Both hold:
+
+- `TestCluster` in `test/e2e/cluster_test.go` applies the sample `Cluster` object of `config/samples`, with one etcd
+  member instead of three (a change of D7 of #656 that the owner decided on 2026-12-30, because three members did not
+  fit into the memory of a hosted runner), and no `Etcd`, `ControlPlane`, or `NodePool` object. Without changing it,
+  its subtests check that the children exist (`[CLUSTER-020] [CLUSTER-021] [CLUSTER-112]`), that `Available` and
+  `Ready` become `True` with no network plugin that the test installs (`[CLUSTER-071] [CLUSTER-072] [CLUSTER-073]`),
+  that `kubectl get nodes` with the published kubeconfig shows the declared nodes, all ready (`[CLUSTER-022]`), that
+  a Pod on each node reaches the Pod on the other node through the name of a Service (`[CLUSTER-072]`), that a direct
+  change of a child is put back (`[CLUSTER-040] [CLUSTER-041]`), and that deleting the `Cluster` object, while a
+  PodDisruptionBudget allows no eviction, removes the children, the virtual machines, the Secrets, the Services, and
+  the claims of the data disks before the `Cluster` object is gone (`[CLUSTER-090] [CLUSTER-091] [CLUSTER-092]
+  [CLUSTER-093]`). It runs in the shard `conformance` of the job "Run end-to-end tests" of the workflow `main`, for
+  every pull request.
+- In the same shard, `TestConformance` in `test/e2e/conformance_test.go` creates one `Cluster` object from the sample,
+  with one etcd member, and runs the 40 tests of `hack/conformance/smoke-tests` against it. The list has every line
+  that it had when M4 was closed, the test of OIDC discovery of
+  [#640](https://github.com/kkohtaka/kubernetesimal/issues/640) among them, and one more, the test of host ports of
+  [#850](https://github.com/kkohtaka/kubernetesimal/issues/850). No test was removed.
+- The full suite: the owner decided on 2026-12-30 that the release that closes M5 does not wait for the scheduled run
+  of the workflow `conformance`, and that one full run in a throwaway virtual machine, on `main` with the fix of #850,
+  has to pass every test instead
+  ([the decision on #655](https://github.com/kkohtaka/kubernetesimal/issues/655#issuecomment-8221908825)). That run
+  passed on 2026-12-30 on the local dev machine, with `make conformance-local CONFORMANCE=full` on `main` at
+  `86906cf4`, against a cluster that `TestConformance` created from one `Cluster` object with Cilium: 462 of 462
+  `[Conformance]` tests of Kubernetes v1.37.0, none failed, in 2 hours 1 minute of tests
+  ([the result on #655](https://github.com/kkohtaka/kubernetesimal/issues/655#issuecomment-8234312318)). It is one
+  run. The scheduled run stays as a check afterwards, and what it finds is fixed in a later release.
 
 ## M6. Day-2 operations
 
@@ -435,5 +504,19 @@ publishes ([ADR 0009](adr/0009-os-images-of-the-virtual-machines.md)), that the 
 configuring etcd, issuing the certificates of members, and changing the membership itself, with a guest that fetches
 etcd with a pinned checksum unless its image has it ([ADR 0010](adr/0010-what-replaces-etcdadm.md)), that the
 scheduled full conformance run uses a just-in-time runner in a throwaway virtual machine on the local dev machine,
-started by a timer there ([ADR 0011](adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md)), and that
-hydrophone runs the conformance tests ([ADR 0012](adr/0012-conformance-tests-run-with-hydrophone.md)).
+started by a timer there ([ADR 0011](adr/0011-scheduled-conformance-run-on-a-self-hosted-runner.md), with the
+additions of [ADR 0018](adr/0018-additions-to-the-scheduled-conformance-run.md)), that hydrophone runs the conformance
+tests ([ADR 0012](adr/0012-conformance-tests-run-with-hydrophone.md)), that a pull request is ready to merge by its
+own state ([ADR 0005](adr/0005-merge-readiness-from-the-pull-request.md)), that new Kubernetes minor versions are not
+left to Dependabot ([ADR 0013](adr/0013-kubernetes-minor-versions-outside-dependabot.md)), that the slow checks of a
+pull request run in parallel jobs ([ADR 0015](adr/0015-parallel-jobs-for-the-slow-checks-of-pull-requests.md)), that
+a `Cluster` object contains the settings of its layers and owns what it creates
+([ADR 0016](adr/0016-the-cluster-kind-and-what-it-owns.md)), that the operator installs Cilium as the network plugin
+of a workload cluster, or none ([ADR 0017](adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md)), and
+serves host ports with the chained `portmap` plugin
+([ADR 0022](adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)), that upgrades of the operator are
+guaranteed from the release that closes M5 to the next minor release, one at a time, and create no virtual machine
+again ([ADR 0019](adr/0019-in-place-upgrades-of-the-operator.md)), that backups of etcd go to object storage and a
+cluster is restored into its own objects ([ADR 0020](adr/0020-backups-of-etcd-and-restoring-a-cluster.md)), and that
+the API server encrypts the data in etcd, with a wrapped copy of the keys in every backup
+([ADR 0021](adr/0021-encryption-of-the-data-in-etcd.md)).
