@@ -623,9 +623,10 @@ a member of an earlier version is left.
   the time at which the last of them was sent. The leadership moved between the last request that succeeded before
   the interval and the first that succeeded after it. No request to patch fails outside such an interval, and no
   request to list fails at all. The client of ETCD-210, which sends one request to patch a second, so has at most
-  one failed request for each move, and by ETCD-243 at most one in a change. Each failed request is answered with a
-  server error within the ten seconds that the client waits. A change of the `Etcd` object while a change is in
-  progress (ETCD-063) is a change of its own.
+  one failed request for each move. By ETCD-243 that is at most one in a change, and at most two in a change that
+  begins while a replacement is in progress. Each failed request is answered with a server error within the ten
+  seconds that the client waits. A change of the `Etcd` object while a change is in progress (ETCD-063) is a change
+  of its own.
 - **ETCD-240**: Every request to patch of the client of ETCD-210 that was answered with success is applied: when
   each request writes a key of its own, every such key is in the ConfigMap after the change.
 - **ETCD-211**: When the operator is upgraded from a version that did not have ETCD-201 to ETCD-206, every `Etcd`
@@ -901,21 +902,31 @@ learner.
 - **ETCD-241**: Before the operator stops the etcd of a member that leads the cluster, or takes such a member out of
   the member list, it asks etcd to move the leadership to another voting member, and goes on only once another member
   leads. It asks for the member that was created first among the voting members that are built from the present
-  specification of the `Etcd` object, are ready, and are not being removed. When there is no such member, it asks
-  for another voting member that has started. When there is none either, or when the member that is removed does not
-  answer, it goes on without a move (ETCD-053). While etcd does not move the leadership, the member is kept, and the
-  operator asks again no later than ten seconds after. The operator asks etcd to move the leadership at no other
-  time.
+  specification of the `Etcd` object, are ready, and are not being removed. When members that are built from the
+  present specification and are not being removed exist, and none of them is a ready voting member, the operator
+  waits until one is: it asks for no move, does not stop the etcd of the member that leads, and does not take it out
+  of the member list. When no member that is built from the present specification exists apart from members that
+  are being removed, there is nothing to wait for, and the operator asks for another voting member that has
+  started. When there is none either, or when the member that is removed does not answer, it goes on without a move
+  (ETCD-053). While etcd does not move the leadership, the member is kept, and the operator asks again no later than
+  ten seconds after. The operator asks etcd to move the leadership at no other time.
+- **ETCD-250**: While the operator waits as ETCD-241 says, the member that leads stays in the member list and keeps
+  leading, its virtual machine stays, and the operator removes no other member and adds none. The member receives
+  no new connection through the cluster Service, as ETCD-032 says of a member that is being removed, and the `Etcd`
+  object shows the member that is not ready as it shows every such member (ETCD-040, ETCD-042). The wait has no end
+  of its own. It ends when a member that is built from the present specification becomes ready, when the
+  specification of the `Etcd` object is changed, after which ETCD-241 is read with the new specification, or when
+  the `Etcd` object is deleted.
 - **ETCD-242**: When `spec.replicas` is decreased, the operator removes a member that is not ready before one that
   is, and among those that are ready the one that was created last.
-- **ETCD-243**: During one change of ETCD-210, the leadership moves at most once because of the operator: once when
-  the change removes the member that leads when it begins, to a member that the change does not remove, and not at
-  all otherwise. This holds while ETCD-241 finds a ready member that is built from the present specification each
-  time the operator removes a member that leads, which is so in a replacement unless a new member stops being ready
-  after the operator began to remove an old one (ETCD-061), and in a decrease unless no member that stays is ready.
-  When ETCD-241 finds none and moves the leadership to a member that the change removes later, the leadership moves
-  once more for each such member, when that member is removed. A request to move that etcd does not carry out, and
-  an election that follows the failure of a member, are not counted.
+- **ETCD-243**: During one change of ETCD-210 that begins while no other change is in progress, the leadership moves
+  exactly once because of the operator when the change removes the member that leads when it begins, to a member
+  that the change does not remove, and not at all otherwise. A change that begins while a replacement is in progress
+  (ETCD-063) can have one move before that one, and no more: when the operator removes a member that leads before
+  the first member of the latest specification exists, the leadership moves to another voting member that has
+  started, as ETCD-241 says, and from that member to a member of the latest specification when it is removed in
+  turn. A request to move that etcd does not carry out, and an election that follows the failure of a member, are
+  not counted.
 - **ETCD-244**: Before the operator asks etcd to take a member out of the member list, it stops etcd in the virtual
   machine of the member, by stopping the unit `etcd.service`, and asks only once the unit has stopped, when all of
   this holds:
@@ -970,7 +981,14 @@ a machine with a load of 3 to 18. A member whose stop fails is removed 90 to 120
 
 Note: ETCD-241 and ETCD-242 together give ETCD-243. In a replacement, the member that gets the leadership is built
 from the present specification, so the replacement does not remove it. In a decrease, it is the oldest ready member,
-which ETCD-242 removes last.
+which ETCD-242 removes last. While a member of the present specification exists, the operator waits for it instead
+of moving the leadership to a member that the change removes. In a replacement one exists whenever an old member
+is removed, because ETCD-061 adds a new member first, with one exception: a specification that changes again while
+a replacement is in progress. The cluster then has `spec.replicas` plus one members, none of the latest
+specification, and the operator has to remove one before it can add the first, so there is no member to wait
+for. That is the one move more of ETCD-243. The same rule of ETCD-241 covers a cluster that has not become ready
+for the first time (ETCD-064): its first member has no other member to give the leadership to, and is removed
+without a move. ETCD-210 does not speak of that cluster.
 
 ### Upgrading from a version that set up members with etcdadm
 
@@ -1741,8 +1759,9 @@ these points:
   (ETCD-244 to ETCD-247, and ETCD-154 and ETCD-163 as they were before the revision). The steps of ETCD-241 to
   ETCD-247 were tried on 2026-12-30 with an experiment that is not in the code.
 - The operator moves the leadership to the first other member of the member list that has started, which can be a
-  member that the change removes next, so the leadership can move once for each member that is removed (ETCD-241,
-  ETCD-243). ETCD-242 is what the code does, and no test claims it.
+  member that the change removes next, so the leadership can move once for each member that is removed, and it
+  does not wait for a member of the present specification that is not ready (ETCD-241, ETCD-243, ETCD-250).
+  ETCD-242 is what the code does, and no test claims it.
 - No test claims ETCD-239, ETCD-240, ETCD-248, and ETCD-249.
 - ETCD-210 does not hold, with or without the exception of ETCD-239.
   When the operator removes a member, a request to the API server that writes to etcd, such
@@ -2242,6 +2261,18 @@ same day, each as it was recommended. The [plan](plan.md#decisions) says more (d
    members, a stopped one leaves no quorum to remove it with. The cost is that the replacement of a cluster of one
    member, and a decrease to one, can still fail a write, which stays a known limitation. No alternative is known
    that keeps the quorum.
+
+The review of the pull request of the revision raised one more question, which the owner answered on 2026-12-31,
+as it was recommended (decision 134 of the plan):
+
+6. **When members of the present specification exist and none is ready, the operator waits** with the removal of a
+   member that leads: it neither moves the leadership nor removes the member until one is ready (ETCD-241,
+   ETCD-250). So the leadership moves exactly once in a change (ETCD-243). The cost is that the member that leads
+   stays out of the cluster Service and keeps leading for as long as the new member is not ready, that the wait has
+   no end of its own, and that it was not tried on real machines. The alternative was to move the leadership to
+   another member that has started at once, as the operator does today, which moves it a second time when that
+   member is removed. That stays only where no member of the present specification exists, since there is nothing
+   to wait for.
 
 For the revision for issue #723, the owner decided on 2026-12-30, each as it was recommended. The
 [plan](plan.md#decisions) says what each option costs (decisions 103, 105, and 110 to 112).
