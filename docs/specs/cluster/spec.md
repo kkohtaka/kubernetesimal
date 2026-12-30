@@ -990,29 +990,23 @@ the [plan](plan.md#decided-by-the-owner-for-issue-790) records the answers with 
 and 52). The other decisions of the owner and the decisions that were taken while drafting are listed in the
 [plan](plan.md#decisions) too, so that they can be overruled.
 
-The revision for issues #723 and #735 has three questions that only the owner can answer. The draft is written with
-the recommendation of each, and the [plan](plan.md#open-for-the-owner-issues-723-and-735) has the reasons, the
-costs, and the alternatives (decisions 59 to 61). Each of them fixes a name or a behavior that cannot be taken back
-once a release contains it.
+The revision for issues #723 and #735 had three questions that only the owner could answer. **The owner answered
+them on 2026-12-30, each as it was recommended,** and the
+[plan](plan.md#decided-by-the-owner-for-issues-723-and-735) records the answers with their reasons, their costs, and
+the alternatives that were not taken (decisions 59 to 61). Each of them fixes a name or a behavior that cannot be
+taken back once a release contains it.
 
-1. **The name of the condition for certificates** (CLUSTER-142). Recommended: `CertificatesUpToDate`, the name that
-   the `Etcd` kind uses, meaning "no certificate that the operator replaces is overdue". Today those are the
+1. **The name of the condition for certificates** (CLUSTER-142). Decided: `CertificatesUpToDate`, the name that the
+   `Etcd` kind uses, meaning "no certificate that the operator replaces is overdue". Today those are the
    certificates of the etcd layer; when the operator comes to replace more (#724), the same condition covers them.
-   It costs a name that promises more than it holds today: the authorities and the other certificates of the
-   control plane are not counted. The alternative is `EtcdCertificatesUpToDate`, which says exactly what is counted
-   today, and needs a second condition, or a name that no longer fits, when more certificates are replaced.
-2. **Whether the `Cluster` object also has the time at which the first certificate expires** (CLUSTER-144).
-   Recommended: yes, `status.certificatesExpirationTime`, the earlier of the two fields of the children. A user
-   reads on one object how much time is left, also while the operator does not run and the condition is stale. It
-   costs one more field of the status that stays for good. The alternative is the condition alone: the message
-   names the child, and the user reads the time there.
-3. **What an update of the version of etcd does to `Ready`** (CLUSTER-157, CLUSTER-158). Recommended: nothing. The
+   Not taken: `EtcdCertificatesUpToDate`.
+2. **Whether the `Cluster` object also has the time at which the first certificate expires** (CLUSTER-144). Decided:
+   yes, `status.certificatesExpirationTime`, the earlier of the two fields of the children. Not taken: the condition
+   alone.
+3. **What an update of the version of etcd does to `Ready`** (CLUSTER-157, CLUSTER-158). Decided: nothing. The
    `Cluster` object gets a condition of its own, `EtcdVersionUpToDate`, copied from its `Etcd` object, and `Ready`
-   stays `True` during an update and while the `Etcd` object reports `ClusterVersionHigher`, because the cluster
-   serves throughout. It costs a sixth condition type, and a tool that looks at `Ready` alone does not see that an
-   update is still going on, or that a version was asked for that will never be reached. The alternatives: a row of
-   `Ready` for `ClusterVersionHigher` alone, the state that needs the user, next to `ChildWriteRejected`; or `Ready`
-   `False` for the whole update, which makes `kubectl wait --for=condition=Ready` wait for the end of an update and
-   reports a cluster that serves as not ready for the minutes or hours that it takes. Either alternative changes
-   when a cluster is `Ready`, so it should be in before the release that closes M5 (#662); the recommendation does
-   not have to be.
+   stays as it is during an update and while the `Etcd` object reports `ClusterVersionHigher`. Not taken: a row of
+   `Ready` for `ClusterVersionHigher`, and `Ready` `False` for the whole update. So nothing of this revision has to
+   be in before the release that closes M5 (#662).
+
+No question is open.
