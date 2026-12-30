@@ -251,3 +251,34 @@ func TestCertificatesExpirationTime(t *testing.T) {
 		})
 	}
 }
+
+// TestSetStatusKeepsTheTimeWhileTheClusterIsDeleted checks that status.certificatesExpirationTime is set from the
+// children, and keeps its value while the Cluster object is being deleted and its children go (CLUSTER-144).
+func TestSetStatusKeepsTheTimeWhileTheClusterIsDeleted(t *testing.T) {
+	early := metav1.NewTime(time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC))
+	late := metav1.NewTime(time.Date(2027, 9, 1, 0, 0, 0, 0, time.UTC))
+	c := certificateChildren()
+	c.etcd.existing.(*kubernetesimalv1alpha1.Etcd).Status.CertificatesExpirationTime = &early
+	c.controlPlane.existing.(*kubernetesimalv1alpha1.ControlPlane).Status.EtcdClientCertificateExpirationTime = &late
+
+	t.Run("[CLUSTER-144] the earlier of the two while the Cluster object is not being deleted", func(t *testing.T) {
+		var status kubernetesimalv1alpha1.ClusterStatus
+		setStatus(&status, statusTestGeneration, c)
+		if status.CertificatesExpirationTime == nil || !status.CertificatesExpirationTime.Equal(&early) {
+			t.Errorf("got %v, want %v", status.CertificatesExpirationTime, early)
+		}
+	})
+	t.Run("[CLUSTER-144] kept while the Cluster object is being deleted and the Etcd object is gone",
+		func(t *testing.T) {
+			status := kubernetesimalv1alpha1.ClusterStatus{CertificatesExpirationTime: early.DeepCopy()}
+			deleted := certificateChildren()
+			deleted.etcd = missing(etcdObject())
+			deleted.controlPlane.existing.(*kubernetesimalv1alpha1.ControlPlane).Status.
+				EtcdClientCertificateExpirationTime = &late
+			deleted.deleting = true
+			setStatus(&status, statusTestGeneration, deleted)
+			if status.CertificatesExpirationTime == nil || !status.CertificatesExpirationTime.Equal(&early) {
+				t.Errorf("got %v, want %v", status.CertificatesExpirationTime, early)
+			}
+		})
+}
