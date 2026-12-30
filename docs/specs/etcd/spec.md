@@ -1655,10 +1655,12 @@ on them staying this way.
 - An update to the next minor version was tried with three members, a database of a few hundred kilobytes, and
   short requests of one client. A cluster of one or of five members, a large database, watches, leases, and the
   oldest patch versions that ETCD-203 allows were not tried.
-- The rules of ETCD-201 to ETCD-203 are not in the schema of the `Cluster` kind. A change of `spec.etcd.version` of
-  a `Cluster` object that they would reject is accepted for the `Cluster` object, and the operator's update of the
-  `Etcd` object is then rejected, so the change is not carried out until `spec.etcd.version` is corrected. The
-  specification of the `Cluster` kind is revised for it in a pull request of its own.
+- The `Cluster` kind has the same rules for `spec.etcd.version`, judged against `status.etcdVersion`, a copy of
+  `status.version` of its `Etcd` object (CLUSTER-150 to CLUSTER-159 of the
+  [specification of clusters](../cluster/spec.md)). The copy can be up to a minute behind, and while it is, a change
+  that ETCD-201 to ETCD-203 or ETCD-212 reject can be accepted for the `Cluster` object; the operator's update of the
+  `Etcd` object is then rejected, so the change is not carried out until `spec.etcd.version` is corrected
+  (CLUSTER-156).
 - Nothing checks that `spec.version` is a version of etcd that the Kubernetes version of a control plane on the
   cluster supports.
 - When the containerDisk of `spec.bootImage` cannot be pulled, the virtual machine of a member does not start and
