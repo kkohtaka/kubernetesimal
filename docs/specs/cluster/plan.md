@@ -299,6 +299,144 @@ were taken while drafting.
 58. **A rejection is not logged as an error with every attempt.** It is logged once when it begins, at the level of
     the other messages of the controller, and the round ends with a `RequeueError`.
 
+### Open for the owner: issues #723 and #735
+
+Drafted on 2026-12-30 with CLUSTER-142 to CLUSTER-145 for
+[issue #723](https://github.com/kkohtaka/kubernetesimal/issues/723) and CLUSTER-150 to CLUSTER-159 for
+[issue #735](https://github.com/kkohtaka/kubernetesimal/issues/735). What is decided already: the `Cluster` object
+gets a condition of its own for certificates and `Ready` stays as it is (the owner, 2026-12-30, decision 111 of the
+[plan of etcd clusters](../etcd/plan.md)); and the `Cluster` kind gets the four rules of the `Etcd` kind, with a
+copy of the status to compare with (decision 99 there, and decision 46 here). Decisions 59 to 61 are the three open
+questions of the specification. The draft is written with the recommendation of each.
+
+59. **The condition for certificates is named `CertificatesUpToDate` (open question 1, CLUSTER-142).**
+    - **Recommended: `CertificatesUpToDate`,** defined as "no certificate that the operator replaces is overdue".
+      It is the name of the condition of the `Etcd` kind, so a user who knows one knows the other. Today the
+      operator replaces the certificates of the etcd layer and no others. When it comes to replace the certificates
+      of the control plane (#724), their report joins the same condition, as one more row, and the `Cluster` object
+      still has one condition for "a certificate needs you".
+    - **What it costs.** The name promises more than the condition holds today. A `Cluster` object has authorities
+      and certificates of the control plane that are valid for ten years and that nothing reports, and a user can
+      read `True` as "all certificates of my cluster are fine". The specification says so under Known limitations.
+      Decision 110 of the plan of etcd clusters avoided exactly this for the `ControlPlane` kind, with the name
+      `EtcdClientCertificateUpToDate`, because that kind holds the other certificates itself.
+    - **The alternative: `EtcdCertificatesUpToDate`.** It says what is counted today, and reads well next to
+      `EtcdVersionUpToDate`. When #724 comes, the `Cluster` object then needs a second condition for the other
+      certificates, or a condition named after etcd that counts more than etcd.
+    - **Why it is the owner's.** A condition type of a released kind cannot be renamed: clients wait for it by
+      name. The name is fixed by the first release that contains it.
+60. **The `Cluster` object has the time at which the first certificate expires (open question 2, CLUSTER-144).**
+    The task left this to be weighed.
+    - **Recommended: yes,** `status.certificatesExpirationTime`, the earlier of the two fields of the children.
+      The condition says that something is overdue, and the field says by when it has to be repaired. It is the one
+      part of the report that stays right while the operator does not run, which is when the condition is stale
+      (decision 107 of the plan of etcd clusters, and its table of what is seen when). A user with many clusters
+      reads one field of one kind, instead of two fields with two names on two kinds. The owner chose "a condition,
+      an event, and a field" for the `Etcd` kind (decision 103 there), and the field is the cheap part here: it is
+      a copy, written when a certificate is replaced, a few times a year for each cluster.
+    - **What it costs.** One more field in a status that decision 5 keeps small, for good: a field of a released
+      kind is not removed before `v1beta1`, and `v1beta1` copies the schema (D8 of #716). CLUSTER-076 gets a longer
+      list. The field is the earlier of what the children report, so it says no more than they do: while one child
+      has not reported, it is the time of the other alone.
+    - **The alternative: the condition alone.** The message names the child, and the user reads the time there.
+      The field can be added later, compatibly, when someone asks for it; it cannot be taken away later.
+61. **An update of the version of etcd does not change `Ready`, and shows in a condition of its own (open
+    question 3, CLUSTER-157, CLUSTER-158).** Decision 99 of the plan of etcd clusters asks what the `Cluster`
+    object shows while an update is in progress and when its `Etcd` object reports `ClusterVersionHigher`.
+    - **Recommended: a condition `EtcdVersionUpToDate`, copied from `VersionUpToDate` of the `Etcd` object, and
+      `Ready` as it is.** During an update the etcd cluster stays ready (ETCD-061) and, with three members or more,
+      the API server answers every request (ETCD-210), so the cluster can run workloads, which is what `Ready` says.
+      With `ClusterVersionHigher` nothing is lost and nothing stops either (ETCD-209). The condition gives
+      `kubectl wait` something to wait for, and the status has the version that the etcd cluster is at. It is the
+      same choice that the owner made for certificates on 2026-12-30: a condition of its own, and a cluster that
+      works stays `Ready`. It adds nothing to `Ready`, so it can come after the release that closes M5.
+    - **What it costs.** A sixth condition type on the main kind (`Available`, `Ready`, `NameConflict`,
+      `DataEncrypted`, and the two of this revision). A tool that shows `Ready` alone shows a cluster as fine while
+      its `Cluster` object asks for a version that will never be reached (`ClusterVersionHigher`), where the same
+      mistake a minute later is `Ready` `False` with `ChildWriteRejected`. That state needs both copies to be
+      behind, so it is rare.
+    - **Alternative (a): a row of `Ready` for `ClusterVersionHigher` alone,** after `ChildWriteRejected`, with a
+      reason such as `EtcdVersionNotReachable`. The two ways in which a change back comes too late then look alike.
+      A cluster that serves is then not `Ready`, which is what the owner did not want for certificates.
+    - **Alternative (b): `Ready` is `False` for the whole update,** with a reason such as `EtcdVersionUpdating`.
+      `kubectl wait --for=condition=Ready` then waits for the end of an update. It breaks what "settled" means in
+      the specification of upgrades for a cluster in an update, and it is not what a change of the boot image or of
+      the number of members does, which also replace members.
+    - **Why it is the owner's, and why now.** Both alternatives change when a cluster is `Ready`. After the release
+      that closes M5 that is a change of behavior for clusters that a release reported as `Ready`, so either of
+      them should be in before that release. The recommendation does not have to be.
+
+### Decided while drafting for issues #723 and #735
+
+Smaller choices between behaviors that a user can observe. The owner can overrule each of them.
+
+62. **The condition for certificates has reasons of its own, which name the child, and does not copy the reason of
+    a child (CLUSTER-142).** CLUSTER-141 copies the reason, because it has one source. Here there are two, and
+    their reasons would be hard to tell apart on the `Cluster` object: `ClientCertificateOverdue` of the `Etcd`
+    object is the client certificate of the operator, and `CertificateOverdue` of the `ControlPlane` object is the
+    etcd client certificate of the API server. `EtcdCertificatesOverdue` and `ControlPlaneCertificateOverdue` say
+    which object to read, as the reasons of `Ready` do, and the message has the reason of the child.
+63. **An overdue certificate comes before a lost child, and the conditions of the children need not be current
+    (CLUSTER-142).** A child that still exists and reports an overdue certificate is to be heard whatever happened
+    to the other child; the loss itself is in `Available` and `Ready`. Decision 33 asks for a current condition
+    where a condition depends on the `spec` of the child. Whether a certificate is overdue does not, and the
+    conditions of an `Etcd` object are brought up to date by its prober, some time after a change. Asking for
+    current conditions would turn `CertificatesUpToDate` to `False` and back with every change of `spec.etcd` or
+    of the control plane, on a condition that people set alerts on. `EtcdVersionUpToDate` does ask for it
+    (decision 67): it is about the `spec`.
+64. **While a child has not reported, both conditions are `False` with `NotReported`, as CLUSTER-141 has it.**
+    CLUSTER-074 allows `True` and `False` only. `True` would say that all is well while nobody has looked. An
+    absent condition, as for `NameConflict`, makes `kubectl wait` fail in another way and gives a client two
+    states to handle. The cost: `False` is not always an alarm, so an alert has to look at the reason or wait a
+    few minutes after a cluster is created. The specification says so under Known limitations.
+65. **No event for the `Cluster` object, and no message of a child in the message (CLUSTER-143, CLUSTER-145,
+    CLUSTER-158).** The children record the events (ETCD-219, CP-250), with the names of the certificates, and a
+    second event for the same thing would only repeat them. CLUSTER-141 records none either. The messages follow
+    decision 16. The messages of ETCD-218 and of CP-250 are stable and could be copied; they are not, so that the
+    two conditions of this revision and `DataEncrypted` follow one rule. Both can be added later.
+66. **The copy is `status.etcdVersion`, the `status.version` of the `Etcd` object as it is (CLUSTER-150).** The
+    name stands next to `status.version`, which is the version of Kubernetes that the control plane reports, and
+    decision 46 already used it. `status.etcd.version` would mirror `spec.etcd.version` and leave room for more
+    fields of the etcd cluster; no other is planned, and a nested object is one more thing that is absent or empty
+    in a rule. The operator copies and computes nothing: what the version means is ETCD-205 alone.
+67. **`EtcdVersionUpToDate` is `True` only when the `Etcd` object has the version of the `Cluster` object and
+    reports on it (CLUSTER-157).** The condition of the `Etcd` object is about its own `spec.version`. Between the
+    change of the `Cluster` object and the update of the `Etcd` object, and for as long as that update is
+    rejected, the `Etcd` object is up to date with a version that the `Cluster` object no longer asks for. The
+    reason `VersionNotApplied` covers that, and `NotReported` the time until the prober has seen the new `spec`.
+    So "the update is complete" is one check on the `Cluster` object, as ETCD-206 is on the `Etcd` object.
+68. **The rules are those of the `Etcd` kind, and the same answer is a requirement (CLUSTER-155).** Four CEL rules
+    on the object, with `spec.etcd.version` and `status.etcdVersion` in place of `spec.version` and
+    `status.version`. They cannot share code with the rules of the `Etcd` kind: markers are text. So CLUSTER-155
+    states that both kinds give the same answer for the same versions, and one table-driven test runs every case
+    against both. The minimum patch versions stand in two rules, and that test is what keeps them equal.
+69. **A copy that is behind is reported, not prevented (CLUSTER-156).** A rule of a schema sees its own object
+    only. Reading the `Etcd` object when a `Cluster` object is updated needs an admission webhook, which the
+    operator does not have, and the `status.version` of the `Etcd` object is itself up to a minute behind the
+    cluster (ETCD-209). CLUSTER-130 to CLUSTER-136 exist for a rejected write since #805, and this revision uses
+    them as they are: no second report, and no change of those requirements.
+70. **While the copy is not there, only the patch version can change (CLUSTER-154).** It is ETCD-212, for the
+    reason given there: the `spec.etcd.version` before the update cannot stand in for the version that the cluster
+    is at. On a `Cluster` object the lock lasts a little longer than on an `Etcd` object alone, because the copy
+    comes after the original. A cluster whose etcd cluster never answers cannot change its minor version; it can
+    be deleted.
+71. **No printer column.** `kubectl get clusters` keeps `Version`, `Available`, `Ready`, and `Age`. A column is
+    part of what a user sees, and the owner has not asked for one (decision 112 of the plan of etcd clusters).
+72. **No record under `docs/adr`.** Decision 99 of the plan of etcd clusters says why for the rules: a rule can be
+    loosened and a status field left unused. The conditions are copies. What cannot be undone after a release are
+    the names, which decisions 59 to 61 put before the owner.
+73. **The numbers.** CLUSTER-142 to CLUSTER-145 for certificates and CLUSTER-150 to CLUSTER-159 for the version of
+    etcd. CLUSTER-140 and CLUSTER-141 are taken by the revision of issue #794. CLUSTER-137 to CLUSTER-139 and
+    CLUSTER-146 to CLUSTER-149 stay free.
+74. **Three sentences of requirements that exist are changed:** CLUSTER-004 (an update may change the version as
+    the new rules allow), CLUSTER-011 (the exception is now only the copy that is behind), and CLUSTER-076 (the
+    two new fields of the status). CLUSTER-130 to CLUSTER-136 are not changed. The example in the text before
+    them, and one row of the table of what a user sees, are, because the `Cluster` kind now rejects that example
+    itself.
+75. **A restore gets no row in the new conditions.** BKP-074 gives `Available` and `Ready` the reason
+    `EtcdRestoring`. The two conditions of this revision copy what the children say during a restore, whatever
+    that is. The specification of backups is not revised here.
+
 ## What the experiments found
 
 E1 and E2 of #656 were run on 2026-12-28 with an operator built from `main` at 9eb862e. The full record is the
@@ -707,3 +845,130 @@ The specification of control planes has the API server encrypt the data in etcd
 It is implemented with step 2 (the field) and step 4 (the condition) of the
 [order of work](../controlplane/plan.md#order-of-work-for-the-revision-of-issue-794) of the control plane. The
 revision of issue #790, which is open at the same time, uses CLUSTER-130 to CLUSTER-136.
+
+## The revision of issues #723 and #735
+
+Two things that the `Cluster` object lacked, in one revision because both change the same file: what it shows of a
+certificate that is not replaced (CLUSTER-142 to CLUSTER-145, issue #723), and the rules and the report for an
+update of the version of etcd (CLUSTER-150 to CLUSTER-159, issue #735, decision 99 of the
+[plan of etcd clusters](../etcd/plan.md)). The decisions are 59 to 75 [above](#open-for-the-owner-issues-723-and-735).
+Nothing was run for this revision: it was written from the specifications of the layers and from the code of
+`api/v1alpha1` and `controllers/cluster` at ff90c44.
+
+### Design
+
+All of it is in `api/v1alpha1/cluster_types.go` and `controllers/cluster`. The controller still needs nothing
+outside the API server of the management cluster: it reads the status of the `Etcd` and of the `ControlPlane`
+object, which it reads already, and it watches both (`Owns`), so a change of a condition or of a field of a child
+starts a round.
+
+- **The types.** `ClusterStatus` gets `EtcdVersion *string` (`etcdVersion`) and
+  `CertificatesExpirationTime *metav1.Time` (`certificatesExpirationTime`), both optional. The condition types
+  `CertificatesUpToDate` and `EtcdVersionUpToDate` and their reasons are constants in the same file. The reasons
+  that `EtcdVersionUpToDate` copies are the constants of the `Etcd` kind.
+- **The rules** are four `XValidation` markers on the `Cluster` type, next to the rule for the names of the pools,
+  each a copy of the rule of the `Etcd` type in `api/v1alpha1/etcd_types.go` with `self.spec.etcd.version`,
+  `oldSelf.spec.etcd.version`, and `self.status.etcdVersion`, and `fieldPath=".spec.etcd.version"`. They stand on
+  the object because they need the `spec` and the status. A write of the status leaves `spec.etcd.version` as it
+  is, so the first clause of each rule accepts it (CLUSTER-155). `spec.etcd.version` is always a supported version
+  (CLUSTER-004), so the clause of ETCD-212 for a version that is not of the form `MAJOR.MINOR.PATCH` is not needed.
+- **The status.** `statusFields` of `controllers/cluster/status.go` returns the two new fields with the two that
+  it returns today. Two pure functions, `certificatesCondition` and `etcdVersionCondition`, stand next to
+  `availableCondition` and `readyCondition` and are called from `setStatus`. `etcdVersionCondition` compares
+  `spec.etcd.version` with the `spec.version` of the `Etcd` object that was read. `check` gets a variant that does
+  not ask for a current condition, for decision 63. The condition `DataEncrypted` of CLUSTER-141 is a third
+  function of the same shape, from step 4 of the order of work of the encryption (#823); whichever comes second
+  finds the helper.
+- **Writing.** The status is applied by the one field manager as today, and only when it differs. The new fields
+  are part of the applied configuration from the first round of the new operator on, which is what gives an object
+  of the previous release its fields (CLUSTER-145, CLUSTER-159).
+- **No event, no new watch, no permission, no flag.**
+
+### How the requirements of this revision are tested
+
+The schema tests are in `api/v1alpha1`, with no manager running. The envtests are in `test/envtest/clusters`, on
+the harness that runs every controller with fakes, so the conditions of the children are written by the real
+controllers of the layers.
+
+| Requirement | Kind of test | How |
+|---|---|---|
+| CLUSTER-142, CLUSTER-143 | unit, envtest | A unit test for every row, the order of the rows, the message of each, and the message with both children overdue. Envtests bring about an overdue certificate of each child with the means of the envtests of ETCD-217 and CP-250 (a short validity, and a replacement that the fakes make fail), and find the condition, its reason, and that it becomes `True` again. A change of `spec.etcd.replicas` while the condition is `True` leaves its `lastTransitionTime`. |
+| CLUSTER-144 | unit, envtest | Unit: the earlier of two times, one alone, and none. Envtest: the field follows a replacement of a certificate of each child, and is the same after the clock of the test has passed the time. |
+| CLUSTER-145 | envtest | With an overdue certificate: `Available` and `Ready` are `True`, no event is recorded for the `Cluster` object, and no `metadata.generation` of a child changes. For the upgrade: the test removes the condition and the field from the status with another field manager, as an object of the previous release has it, restarts the manager, and finds both again without a change of a generation. |
+| CLUSTER-150 | envtest | The field follows the `status.version` of the `Etcd` object, is absent before the fake etcd answers, and is absent for an `Etcd` object of the name that is not owned. |
+| CLUSTER-151 to CLUSTER-155 | envtest | Schema tests, with no manager running, in the shape of `api/v1alpha1/etcd_version_update_schema_test.go`: the test writes `status.etcdVersion` through the status subresource and then updates `spec.etcd.version`. One table of changes, each from every supported minor version and with the status set and not set, is run against a `Cluster` object and against an `Etcd` object with the same versions, and the two answers are compared, with the field and the text of each error. Every write of the status and every update that leaves the version are accepted. |
+| CLUSTER-156 | envtest | `harness.Writes` refuses the writes of the status of the `Cluster` object, so that `status.etcdVersion` stays at `3.6.18` while the fake etcd and the `Etcd` object come to `3.7.5`. A change back to `3.6.18` is then accepted for the `Cluster` object, the update of the `Etcd` object is rejected by ETCD-201, and once the writes pass again `Ready` reports `ChildWriteRejected` with the text of the rule and `status.etcdVersion` is `3.7.5`. A change to `3.7.5` is accepted and ends the report. This replaces the case of `test/envtest/clusters/rejection_test.go` that changes a `Cluster` object from `3.7.5` to `3.6.18`, which CLUSTER-151 now rejects; that test keeps its claims of CLUSTER-130 to CLUSTER-135 in the new form. |
+| CLUSTER-157, CLUSTER-158 | unit, envtest, end-to-end | A unit test for every row and its message. An envtest takes a cluster of three members from `3.6.18` to `3.7.5` with the fake etcd and reads the rows of the table of the specification in their order, with `Ready` `True` wherever the condition `Ready` of the `Etcd` object is current, and no event; a second one brings about `ClusterVersionHigher` with the fake. End to end, `TestEtcdMinorUpgrade` of issue #736 changes `spec.etcd.version` of a `Cluster` object, waits for `EtcdVersionUpToDate` with the generation of the change, reads `status.etcdVersion`, and finds a change back rejected with the message of CLUSTER-151. |
+| CLUSTER-159 | envtest | As for CLUSTER-145: the status of an object of the previous release, a restart of the manager, an update that changes nothing, and a change of the minor version that is rejected until the field is there. |
+
+Every requirement can be verified automatically.
+
+### What has to be in before the release that closes M5
+
+From the release that closes M5 ([#662](https://github.com/kkohtaka/kubernetesimal/issues/662)) on, a change of
+`v1alpha1` is compatible or waits for `v1beta1` (ADR 0019, D2 of #716): an object that the release stored has to
+work with the next one. Measured by that:
+
+| Part | What it is | Has to be in before #662? | What is fixed once a release contains it |
+|---|---|---|---|
+| The condition `CertificatesUpToDate` (CLUSTER-142, CLUSTER-143, CLUSTER-145) | A new condition type. `Ready` is not changed. | **No.** An addition. | The name of the type and of its reasons (open question 1). |
+| `status.certificatesExpirationTime` (CLUSTER-144) | A new optional field of the status. | **No.** An addition. | The field: it is not removed before `v1beta1`, which copies the schema (open question 2). |
+| `status.etcdVersion` (CLUSTER-150) | A new optional field of the status. | **No.** An addition. | The field. |
+| The four rules (CLUSTER-151 to CLUSTER-155) | A tightened validation of a kind that exists. | **No, by the reading that the owner agreed to for the `Etcd` kind** (decision 98 of the plan of etcd clusters): they are transition rules, every stored object is read and an update that changes nothing is accepted (UPG-002, CLUSTER-159), and what they reject was never carried out before either, but refused for the `Etcd` object and reported. **It is cheaper before:** after the release, the rules take away a change that a release accepted, the entry in `docs/api-breaking-changes.md` is about a released kind, and the release ships the known limitation that `kubectl apply` accepts what is then refused. | The rules can be loosened later, not tightened further without the same question. |
+| The condition `EtcdVersionUpToDate` (CLUSTER-157, CLUSTER-158), as recommended | A new condition type. `Ready` is not changed. | **No.** An addition. | The name of the type and of its reasons. |
+| The same, by an alternative of open question 3 | A new row of `Ready`. | **Yes, it should.** After the release it changes when a cluster that a release reported as `Ready` is `Ready`. | The row. |
+
+So nothing of the draft as recommended has to wait for or to hurry before #662. Two things speak for doing step 10
+before it all the same: the tightening is then no change of a released kind, and the release does not ship the
+limitation. Step 9 cannot come before the second pull request of #723, which is not in M5.
+
+### Order of work for issues #723 and #735
+
+The steps continue the [order of work](#order-of-work) above. Each is one pull request, tests first, and leaves
+the tests passing. Both change `api/v1alpha1/cluster_types.go` and `controllers/cluster/status.go`, as step 4 of
+the order of work of the encryption does (#823, CLUSTER-141), so the three are worked on one after the other, in
+any order.
+
+9. **The report of certificates ([#829](https://github.com/kkohtaka/kubernetesimal/issues/829)).** After this revision
+   is approved, with the answers to open questions 1 and 2, and after the second pull request of #723, which gives the
+   children their conditions and fields. The unit tests and the envtests of the table, committed before the code; then
+   the field, the constants, the two functions of the status, `make manifests generate api-reference`, a section in
+   `docs/user/troubleshooting.md`, the sentences of the specifications of etcd clusters and of control planes that say
+   that the `Cluster` object shows nothing, and a change file of the kind `Added`. Claims CLUSTER-142 to CLUSTER-145.
+   Lists the changes under `api/` and `config/crd/`.
+10. **The rules and the report of an update of etcd
+    ([#735](https://github.com/kkohtaka/kubernetesimal/issues/735)).** After this revision is approved, with the
+    answer to open question 3. The `Etcd` side of that issue is merged (#800), so this is what is left of it. The
+    schema tests with the table for both kinds, the unit tests, and the envtests, committed before the code; then
+    the field, the four rules, the constants, the functions of the status, the changed case of
+    `rejection_test.go`, `make manifests generate api-reference`, the entry in `docs/api-breaking-changes.md`,
+    written by hand because `make api-check` does not compare rules, `docs/user`, and a change file of the kind
+    `Changed`. Claims CLUSTER-150 to CLUSTER-159, the end-to-end claim excepted. Lists the changes under `api/` and
+    `config/crd/`, and says that `config/rbac/` does not change.
+11. **End to end (#736).** `TestEtcdMinorUpgrade` adds the end-to-end claim of CLUSTER-157. No issue of its own.
+
+The specification stays `approved` until the last requirement is claimed.
+
+### Not verified by this revision
+
+- **Nothing was run.** That the conditions of an `Etcd` object are not current for a while after a change of its
+  `spec`, which decision 63 rests on, is read from the prober and from decision 33, not measured.
+- **The conditions and the fields of the children that are copied** are approved and not implemented (ETCD-216 to
+  ETCD-223, CP-250, CP-251). Step 9 builds on what the second pull request of #723 brings.
+- **The cost of four more CEL rules** on the `Cluster` kind against the budget of the API server for the rules of
+  one definition. The `Etcd` kind carries the same four. The schema tests of step 10 show it when the CRD is
+  installed.
+- **That `harness.Writes` can hold the status of a `Cluster` object back** while the controllers of the layers go
+  on, as the envtest of CLUSTER-156 needs. It refuses writes of the status for CLUSTER-078 today.
+- **What the conditions of the children say during a restore** (decision 75).
+
+### Risks of this revision
+
+| Risk | What is done about it |
+|---|---|
+| The rules of the two kinds drift apart, or a release adds a minor version of etcd to one table of minimum patch versions only | CLUSTER-155 states the same answer as a requirement, and one table-driven test runs every case against both kinds. |
+| A user is locked out of a change of the version that would be right, because the copy is wrong | The copy is rebuilt from the `Etcd` object within a minute (CLUSTER-076), a change within the minor version is always accepted, and with the copy in place the `Cluster` kind accepts what the `Etcd` kind accepts (CLUSTER-155). |
+| A change is accepted and never carried out | CLUSTER-156 and CLUSTER-157: `Ready` with `ChildWriteRejected`, or `EtcdVersionUpToDate` with `ClusterVersionHigher`. Open question 3 is about the second. |
+| `CertificatesUpToDate` is read as "every certificate" | Open question 1, and the known limitation. |
+| An alert fires on `False` with `NotReported` or `Deleting` | The known limitation says to look at the reason. Decision 64 has the alternatives. |
+| Six condition types on the main kind | Three of them are copies with one rule (decisions 62 to 65). The promotion to `v1beta1` copies the schema and adds no work for them. |
