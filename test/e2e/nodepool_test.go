@@ -513,7 +513,8 @@ func TestNodePool(t *testing.T) {
 
 	t.Run("[CP-252] [CP-253] with Cilium, a host port is reached at the address of its node from a Pod and from the "+
 		"network of the other node and from its own node, at 127.0.0.1 from its node, over TCP and UDP, and at its "+
-		"hostIP alone, and once its Pod is deleted it is no longer reached, and a new Pod with it is", func(t *testing.T) {
+		"hostIP alone, and once its Pods are deleted it is no longer reached over TCP or UDP, and new Pods with it "+
+		"are, ten times out of ten", func(t *testing.T) {
 		verifyHostPorts(t, s)
 	})
 
