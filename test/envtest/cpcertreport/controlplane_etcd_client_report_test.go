@@ -280,6 +280,39 @@ var _ = Describe("The report of the etcd client certificate of a control plane",
 		Eventually(overdueEvents(ctx, cp), harness.Timeout, harness.Interval).Should(HaveLen(1))
 	})
 
+	It("[CP-250] is False once the certificate is overdue while the status of the Etcd object names no authority",
+		func() {
+			harness.RestartManagerWithValidity(validity)
+			cptest.ReadyControlPlane(ctx, namespace, 1)
+			cp, err := cptest.ControlPlaneOf(ctx, namespace, controlPlane)()
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(clientCondition(ctx, namespace), harness.Timeout, harness.Interval).Should(beUpToDate())
+
+			By("removing the authority from the status of the Etcd object, which the operator cannot write back")
+			harness.Writes.FailStatus(namespace, "Etcd")
+			var etcds kubernetesimalv1alpha1.EtcdList
+			Expect(harness.K8sClient.List(ctx, &etcds, client.InNamespace(namespace))).To(Succeed())
+			Expect(etcds.Items).To(HaveLen(1))
+			e := &etcds.Items[0]
+			patch := client.MergeFrom(e.DeepCopy())
+			e.Status.CACertificateRef = nil
+			e.Status.CAPrivateKeyRef = nil
+			Expect(harness.K8sClient.Status().Patch(ctx, e, patch)).To(Succeed())
+
+			end, err := etcdClientEnd(ctx, namespace)
+			Expect(err).NotTo(HaveOccurred())
+			overdueAt := end.Add(-validity/3 + gracePeriod)
+			Expect(time.Now()).To(BeTemporally("<", overdueAt))
+			Eventually(clientCondition(ctx, namespace), time.Until(overdueAt)+reportWithin, harness.Interval).
+				Should(beOverdue(controlPlane+cptest.EtcdClientSuffix, end))
+			Eventually(overdueEvents(ctx, cp), harness.Timeout, harness.Interval).Should(HaveLen(1))
+
+			By("checking that the Etcd object still names no authority")
+			Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(e), e)).To(Succeed())
+			Expect(e.Status.CACertificateRef).To(BeNil())
+			Expect(e.Status.CAPrivateKeyRef).To(BeNil())
+		})
+
 	It("[CP-250] is False within one minute after the operator runs again when the certificate became overdue while "+
 		"it did not run, with one event", func() {
 		harness.RestartManagerWithValidity(validity)
