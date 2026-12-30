@@ -618,11 +618,13 @@ a member of an earlier version is left.
   `spec.replicas` members, all built from its specification, and no other member. For a change of `spec.version`
   that is until the update is complete (ETCD-206).
 - **ETCD-239**: The one exception to ETCD-210 is the moment in which the leadership of the cluster moves because
-  the operator asked for it (ETCD-241). Requests to patch that the client sent in that moment may fail. All the
-  requests to patch that fail during one change were sent less than one second apart, so that no more than one of
-  the client of ETCD-210 fails in one change, and the leadership had moved between the last request that succeeded
-  before them and the first that succeeded after them. Each of them is answered with a server error within the ten
-  seconds that the client waits. No request to list fails. A change of the `Etcd` object while a change is in
+  the operator asked for it (ETCD-241). For each such move, requests to patch may fail that the client sent within
+  one interval of less than one second, counted from the time at which the first of the failed requests was sent to
+  the time at which the last of them was sent. The leadership moved between the last request that succeeded before
+  the interval and the first that succeeded after it. No request to patch fails outside such an interval, and no
+  request to list fails at all. The client of ETCD-210, which sends one request to patch a second, so has at most
+  one failed request for each move, and by ETCD-243 at most one in a change. Each failed request is answered with a
+  server error within the ten seconds that the client waits. A change of the `Etcd` object while a change is in
   progress (ETCD-063) is a change of its own.
 - **ETCD-240**: Every request to patch of the client of ETCD-210 that was answered with success is applied: when
   each request writes a key of its own, every such key is in the ConfigMap after the change.
@@ -908,8 +910,12 @@ learner.
   is, and among those that are ready the one that was created last.
 - **ETCD-243**: During one change of ETCD-210, the leadership moves at most once because of the operator: once when
   the change removes the member that leads when it begins, to a member that the change does not remove, and not at
-  all otherwise. A request to move that etcd does not carry out, and an election that follows the failure of a
-  member, are not counted.
+  all otherwise. This holds while ETCD-241 finds a ready member that is built from the present specification each
+  time the operator removes a member that leads, which is so in a replacement unless a new member stops being ready
+  after the operator began to remove an old one (ETCD-061), and in a decrease unless no member that stays is ready.
+  When ETCD-241 finds none and moves the leadership to a member that the change removes later, the leadership moves
+  once more for each such member, when that member is removed. A request to move that etcd does not carry out, and
+  an election that follows the failure of a member, are not counted.
 - **ETCD-244**: Before the operator asks etcd to take a member out of the member list, it stops etcd in the virtual
   machine of the member, by stopping the unit `etcd.service`, and asks only once the unit has stopped, when all of
   this holds:
