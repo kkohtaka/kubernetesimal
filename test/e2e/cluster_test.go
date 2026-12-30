@@ -863,6 +863,7 @@ func checkDeletionOrder(t *testing.T, sample clusterSample, requested map[string
 // disks of the members, exist before the Cluster object is deleted, so that their deletion shows something.
 func checkBeforeDeletion(t *testing.T, sample clusterSample) {
 	t.Helper()
+	logMemoryRequests(t)
 	waitForEtcdMembers(t, sample.name, sample.etcdReplicas, clusterMembersTimeout)
 	before := clusterRemnants(t, sample.name)
 	t.Logf("before the deletion: %v", before)
@@ -881,6 +882,7 @@ func checkBeforeDeletion(t *testing.T, sample clusterSample) {
 // of the EtcdNode object, and the phase of its VirtualMachineInstance and why it is not scheduled.
 func waitForEtcdMembers(t *testing.T, cluster string, replicas int, timeout time.Duration) {
 	t.Helper()
+	start := time.Now()
 	wait.Poll{What: fmt.Sprintf("the %d etcd members of the Etcd object %s to be ready", replicas, cluster),
 		Within: timeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		members := etcdMemberStates(t, cluster)
@@ -896,6 +898,38 @@ func waitForEtcdMembers(t *testing.T, cluster string, replicas int, timeout time
 		return false, fmt.Sprintf("%d of %d members exist, these are not ready: %s", len(members), replicas,
 			strings.Join(waiting, "; "))
 	})
+	t.Logf("the %d etcd members of the Etcd object %s were ready %v after the wait began", replicas, cluster,
+		time.Since(start).Round(time.Second))
+}
+
+// logMemoryRequests logs, for each node of the management cluster, the memory that its Pods request against the
+// memory that it can allocate, as kubectl describe node sums them up. The scheduler places a virtual machine by these
+// requests, not by the memory in use that logResourceUsage logs. It is for the record only and fails nothing.
+func logMemoryRequests(t *testing.T) {
+	t.Helper()
+	for _, node := range strings.Fields(mustOutput(t, kubectl("get", "nodes", "-o",
+		"jsonpath={.items[*].metadata.name}"))) {
+		allocatable, err := output(kubectl("get", "node", node, "-o", "jsonpath={.status.allocatable.memory}"))
+		if err != nil {
+			t.Logf("the allocatable memory of the node %s cannot be read: %v", node, err)
+			continue
+		}
+		described, err := output(kubectl("describe", "node", node))
+		if err != nil {
+			t.Logf("the node %s cannot be described: %v", node, err)
+			continue
+		}
+		_, allocated, _ := strings.Cut(described, "Allocated resources:")
+		requests := "unknown"
+		for line := range strings.Lines(allocated) {
+			if fields := strings.Fields(line); len(fields) >= 3 && fields[0] == "memory" {
+				requests = fields[1] + " " + fields[2]
+				break
+			}
+		}
+		t.Logf("the Pods on the node %s request %s of the memory that it can allocate, %s", node, requests,
+			strings.TrimSpace(allocatable))
+	}
 }
 
 // etcdMemberState is an EtcdNode object of a cluster, and the VirtualMachineInstance that it names.

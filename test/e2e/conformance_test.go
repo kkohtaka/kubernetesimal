@@ -95,6 +95,7 @@ func TestConformance(t *testing.T) {
 	cluster, applied := startCluster(t, sample)
 	waitForClusterReady(t, sample, cluster.Metadata.Generation, clusterReadyTimeout)
 	t.Logf("the cluster became ready %v after the Cluster object was applied", time.Since(applied).Round(time.Second))
+	logMemoryRequests(t)
 	admin := startAdminClientOf(t, conformanceClusterName)
 	waitForJoinedNodes(t, admin, conformancePoolName, conformancePoolReplicas, nodeJoinTimeout)
 	waitForConformanceCluster(t, admin)
