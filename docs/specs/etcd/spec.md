@@ -1623,6 +1623,17 @@ on them staying this way.
   [#599](https://github.com/kkohtaka/kubernetesimal/issues/599).
 - The size of a data disk is never expanded. A change of `spec.dataDisk.size` replaces the members (ETCD-060). The
   quota of etcd stays at its default, whatever the size.
+- **A member serves a database of about 500 MB in use at most, far below the quota.** Every member has one CPU and
+  2 GiB of memory, which cannot be set. In the experiment of
+  [#795](https://github.com/kkohtaka/kubernetesimal/issues/795), with three members and mostly one run each,
+  requests went on without a failure up to about 500 MB of small objects, failed at about 1 GB in every run, also
+  without any load beyond the compactions that the API server asks for every five minutes, and began to fail near
+  500 MB while objects of 100 kB were written. Memory limits it: once the database does not fit into the memory of
+  a member beside the rest of etcd, every compaction reads it from the disk for minutes. The default quota of 2 GB is
+  therefore not reached first, and etcd raises no alarm. A defragmentation, which the operator never runs, blocked a
+  member for 23 s at 500 MB of small objects and for minutes at 750 to 800 MB, and got etcd killed for memory at
+  500 MB of objects of 100 kB. The operator reports no size of the database. Choosing the size of a member, and a
+  warning near what it can serve, are [#840](https://github.com/kkohtaka/kubernetesimal/issues/840) in M6.
 - When the Secrets of ETCD-010 to ETCD-012 are deleted, they are created again with new keys, which the running
   members do not have.
 - **The operator has no way back from a complete update to the next minor version.** Once the condition
