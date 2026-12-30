@@ -1,3 +1,0 @@
-kind: Fixed
-body: An `EtcdNode` whose member has not been set up yet, for example because its set-up fails, now has the condition `Ready` `False` with the reason `HealthCheckFailed` and a message that says that the member has not been set up, instead of no condition `Ready`.
-time: 2026-12-28T22:20:01.299181071Z

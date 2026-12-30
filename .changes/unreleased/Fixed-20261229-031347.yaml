@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'The message of the condition Provisioned of an EtcdNode whose etcd cluster does not answer now says what the operator was doing: adding the member, promoting it, changing its peer URL, or removing it. Before, it always said that the operator was waiting for the cluster to remove the member, even for a new member that could not join.'
-time: 2026-12-29T03:13:47.866093535Z
