@@ -306,6 +306,11 @@ for any other change. The API server judges the change against `status.version`,
 the lowest version that a member runs, which the operator writes while etcd reports a cluster version of the same
 minor version.
 
+While the operator removes a member, a request to the API server that writes can fail with a server error, for about
+a second for each member that is removed, and a write that failed can have been applied all the same. Reads were not
+seen to fail. This is so for every change that removes a member, not only for an update of the version: see
+[A write fails while a member of etcd is removed](troubleshooting.md#a-write-fails-while-a-member-of-etcd-is-removed).
+
 - A change of the patch version, up or down, is accepted.
 - An update goes one minor version at a time: from `3.5` to `3.6`, and from `3.6` to `3.7`. A change that skips a
   minor version is rejected.
