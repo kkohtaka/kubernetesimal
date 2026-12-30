@@ -6,7 +6,9 @@
 packer {
   required_plugins {
     qemu = {
-      source  = "github.com/hashicorp/qemu"
+      source = "github.com/hashicorp/qemu"
+      # hack/nodeimage/build.sh installs this version, checked against the SHA-256 that it pins, and stops when the two
+      # differ: change both together.
       version = "= 1.1.8"
     }
   }

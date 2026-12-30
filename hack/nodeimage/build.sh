@@ -12,7 +12,8 @@
 #
 # Needs a usable /dev/kvm, docker with a running daemon, qemu-system-x86_64, qemu-img, xorriso, jq, python3, curl,
 # unzip, ssh, and ssh-keygen. On Ubuntu: apt-get install qemu-system-x86 qemu-utils xorriso jq python3 curl unzip
-# openssh-client. Packer is downloaded into bin/ when the pinned version is not on PATH.
+# openssh-client. Packer is downloaded into bin/ when the pinned version is not on PATH, and its QEMU plugin is
+# installed into the plugin directory of Packer when the pinned version is not there: see below.
 #
 # Usage: build.sh
 #
@@ -44,7 +45,22 @@ CHECK=${CHECK:-true}
 PUSH=${PUSH:-false}
 OUTPUT=${OUTPUT:-}
 REFERENCE_FILE=${REFERENCE_FILE:-}
+
+# Packer and its QEMU plugin, at pinned versions, each with the SHA-256 of its archive for linux_amd64. The hashes are
+# copied from the SHA256SUMS files that HashiCorp publishes next to the archives:
+#   https://releases.hashicorp.com/packer/<version>/packer_<version>_SHA256SUMS
+#   https://releases.hashicorp.com/packer-plugin-qemu/<version>/packer-plugin-qemu_<version>_SHA256SUMS
+# The plugin is downloaded from there directly, not through 'packer init', which needs the index of
+# releases.hashicorp.com, or the GitHub releases of the plugin when the index does not answer.
+#
+# To raise a version, change it here with its hash from the new SHA256SUMS file (check the file with its .sig next to
+# it, against the public key of HashiCorp), and for the plugin also the constraint in hack/nodeimage/node-image.pkr.hcl,
+# which must name the same version: the build stops when they differ. Nothing else names these versions: Dependabot
+# does not follow them, and docs/ does not name them.
 PACKER_VERSION=1.16.3
+PACKER_SHA256=9d625866a239583652e6ea210234abfd6416a27459cd482e5a03a845b9726d6c
+QEMU_PLUGIN_VERSION=1.1.8
+QEMU_PLUGIN_SHA256=dbdec022f362c9c0c351c860deb1a52a135fdfa71e126048ba45030e12714904
 
 if ! [[ "${KUBERNETES_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "KUBERNETES_VERSION=${KUBERNETES_VERSION} is not a full Kubernetes version such as v1.37.0." >&2
@@ -73,6 +89,16 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 
+# download fetches a URL into a file, and stops the build unless the file has the given SHA-256.
+download() {
+  local url=$1 sha256=$2 file=$3
+  curl -fsSL -o "${file}" "${url}"
+  if ! sha256sum --check --quiet --status - <<<"${sha256}  ${file}"; then
+    echo "${url} does not have the SHA-256 ${sha256} that $0 pins, but $(sha256sum "${file}" | cut -d ' ' -f 1)." >&2
+    exit 1
+  fi
+}
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Packer, at the pinned version.
 
@@ -84,13 +110,37 @@ if [ -z "${packer}" ] || ! grep -q "v${PACKER_VERSION}" <<<"$("${packer}" versio
   if [ ! -x "${packer}" ]; then
     log "Downloading Packer ${PACKER_VERSION}."
     mkdir -p "$(dirname "${packer}")"
-    curl -fsSL -o "${work}/packer.zip" \
-      "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip"
+    download "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" \
+      "${PACKER_SHA256}" "${work}/packer.zip"
     unzip -o -q "${work}/packer.zip" packer -d "${work}"
     mv -f "${work}/packer" "${packer}.tmp.$$"
     mv -f "${packer}.tmp.$$" "${packer}"
     rm -f "${work}/packer.zip"
   fi
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The QEMU plugin of Packer, at the pinned version, in the plugin directory of Packer (PACKER_PLUGIN_PATH, or
+# ~/.config/packer/plugins by default), where 'packer build' finds it. 'packer plugins install --path' names and
+# places the binary from what the binary itself says about its version, as a download by 'packer init' would. A
+# plugin that is there already is used as it is.
+
+if ! grep -q "version *= *\"= ${QEMU_PLUGIN_VERSION}\"" "${repo}/hack/nodeimage/node-image.pkr.hcl"; then
+  echo "hack/nodeimage/node-image.pkr.hcl does not require version ${QEMU_PLUGIN_VERSION} of the QEMU plugin," \
+    "which $0 installs." >&2
+  exit 1
+fi
+plugin=github.com/hashicorp/qemu/packer-plugin-qemu_v${QEMU_PLUGIN_VERSION}_x
+if ! "${packer}" plugins installed | grep -q "/${plugin}"; then
+  log "Installing the QEMU plugin ${QEMU_PLUGIN_VERSION} of Packer."
+  url=https://releases.hashicorp.com/packer-plugin-qemu/${QEMU_PLUGIN_VERSION}
+  download "${url}/packer-plugin-qemu_${QEMU_PLUGIN_VERSION}_linux_amd64.zip" "${QEMU_PLUGIN_SHA256}" \
+    "${work}/packer-plugin-qemu.zip"
+  mkdir -p "${work}/packer-plugin-qemu"
+  unzip -o -q "${work}/packer-plugin-qemu.zip" 'packer-plugin-qemu_*' -d "${work}/packer-plugin-qemu"
+  binary=$(find "${work}/packer-plugin-qemu" -type f -name 'packer-plugin-qemu_*' | head -n 1)
+  "${packer}" plugins install --path "${binary}" github.com/hashicorp/qemu
+  rm -rf "${work}/packer-plugin-qemu" "${work}/packer-plugin-qemu.zip"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -123,6 +173,7 @@ ssh_authorized_keys:
   - $(cat "${work}/packer-key.pub")
 EOF
 echo "instance-id: node-image-build" >"${work}/seed/meta-data"
+# With the plugin in place, 'packer init' only checks that it meets the constraint of the template, and asks no index.
 "${packer}" init "${repo}/hack/nodeimage/node-image.pkr.hcl"
 "${packer}" build -color=false \
   -var "base=${base}" \
