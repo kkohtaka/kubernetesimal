@@ -443,7 +443,17 @@ var _ = Describe("A Cluster object, while the operator is not running", func() {
 		for _, version := range []string{"3.5.0", "3.5.1", "3.5.37", "3.6.0", "3.6.18", "3.7.0", "3.7.5"} {
 			It(fmt.Sprintf("[CLUSTER-004] [CLUSTER-012] is accepted with the supported version %s, on create and "+
 				"update", version), func() {
-				expectClusterAcceptedOnCreateAndUpdate(clusterSpecWith(version, "etcd", "version"))
+				By("creating the object")
+				Expect(k8sClient.Create(ctx, newClusterObject(clusterSpecWith(version, "etcd", "version")))).
+					To(Succeed())
+
+				// The update starts from another patch version of the same minor version, because CLUSTER-154
+				// rejects a change of the minor version while the object has no status.etcdVersion, as here.
+				By("updating an object to it")
+				object := newClusterObject(clusterSpecWith(otherPatchVersion(version), "etcd", "version"))
+				Expect(k8sClient.Create(ctx, object)).To(Succeed())
+				object.Object["spec"] = clusterSpecWith(version, "etcd", "version")
+				Expect(k8sClient.Update(ctx, object)).To(Succeed())
 			})
 		}
 	})
