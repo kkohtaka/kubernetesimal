@@ -1865,8 +1865,6 @@ claimed by a test that passes.
 |---|---|
 | CP-210 to CP-249 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `encryption-config-<etcd>`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, the operator reads no value of an etcd cluster, and no key is rotated. |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
-| CP-203, the key `cni-chaining-mode` | The ConfigMap `cilium-config` has no such key, and Cilium chains no plugin. |
-| CP-252, CP-253 | No host port is reachable with `Cilium`: nothing on a node handles it. The conformance test of host ports fails, alone and in the full suite (issue #850, ADR 0022). |
 | CP-206, while the agent of a node is replaced | Holds as far as the experiment of issue #728 saw it: a NetworkPolicy that existed stayed enforced, and one that was created meanwhile was enforced 17 to 28 seconds after the new agent was ready. The test that claims CP-206 replaces no agent, so no test shows this part. |
 
 The rows of CP-110 to CP-156 were added on 2026-12-22 for issue #512, when the owner decided for issue #495 how nodes
@@ -1967,7 +1965,8 @@ Background, and three known limitations about host ports added, on 2026-12-30 fo
 conformance run with the Cilium of the operator had failed in the test of host ports, the experiment of
 [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) had confirmed the cause and tried two
 ways on a cluster of the operator, and the owner had decided on its result that Cilium chains the `portmap` plugin
-(decisions 169 to 174 of the [plan](plan.md#decisions)).
+(decisions 169 to 174 of the [plan](plan.md#decisions)). Their rows were removed on the same day, when Cilium came
+to chain the plugin and the end-to-end test of node pools came to claim CP-252 and CP-253 (issue #850).
 
 ## Open questions
 
