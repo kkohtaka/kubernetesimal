@@ -1,6 +1,6 @@
 # 0022. With Cilium, host ports are served by the chained `portmap` plugin
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-30
 
 ## Context
@@ -114,13 +114,19 @@ the chart has no such value: it is the replacement of kube-proxy as a whole, or 
 
 ## Decision
 
-Proposed: **option 1, A**. The owner decides.
+The owner decided on 2026-12-30, on the measurements above:
 
-The reason is that A adds host ports and changes nothing else. ADR 0017 kept the kube-proxy of the operator as the
-one implementation of Services, and A keeps that; B gives it up in fact, while the specification and the status still
-say otherwise, and does so with the one measured harm of this experiment, the cut connections. What A costs is a file
-on the node that the node image already has, and that every node built from the packages of the Kubernetes project
-has.
+1. **Option 1, A:** Cilium chains the `portmap` plugin (`cni.chainingMode: portmap`), and the kube-proxy of the
+   operator stays as it is. B was not taken.
+2. **The `portmap` binary on a node is a precondition of the specification, and nothing checks it in M5.** A check
+   is [issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852), for M7, when physical machines join.
+3. **The smoke subset of the conformance tests gets the HostPort test,** with the implementation.
+
+The reason for A is that it adds host ports and changes nothing else. ADR 0017 kept the kube-proxy of the operator as
+the one implementation of Services, and A keeps that; B gives it up in fact, while the specification and the status
+still say otherwise, and does so with the one measured harm of this experiment, the cut connections. What A costs is a
+file on the node that the node image already has, and that every node built from the packages of the Kubernetes
+project has.
 
 When a later revision replaces kube-proxy (option 3), chaining is dropped again, and host ports become Cilium's own.
 That revision has to deal with the rules of `portmap` on the nodes, as it has to deal with those of kube-proxy.
@@ -132,11 +138,13 @@ That revision has to deal with the rules of `portmap` on the nodes, as it has to
   `portmap` binary becomes a precondition of the nodes with `Cilium`.
 - **A release with this change replaces the Pods of the agents once** in every workload cluster with `Cilium`, one
   node at a time (CP-207, CP-195). No release contains `ControlPlane` yet.
-- **A node image has to keep `portmap`.** Today nothing checks it: the check of a node before it joins (NP-020) does
-  not look for it, and the contract of a node image does not name it. Whether either should is a question of the
-  revision.
-- **The smoke subset of the conformance tests** can get the HostPort test, so that a pull request shows such a gap.
-  It took 21 to 28 seconds alone and added nothing measurable to the subset.
+- **A node image has to keep `portmap`.** Nothing checks it: the check of a node before it joins (NP-020) does not
+  look for it, and the contract of a node image does not name it. A node without it joins, stays `Ready`, and starts
+  no new Pod. Issue #852 adds a check for M7.
+- **A Pod with a host port that ran before the change is not reachable until it is created again.** No release
+  contains `ControlPlane` yet, so this concerns only clusters built from `main`.
+- **The smoke subset of the conformance tests gets the HostPort test,** so that a pull request shows such a gap. It
+  took 21 to 28 seconds alone and added nothing measurable to the subset.
 - **KubeVirt on a cluster of kubernetesimal (M7, M8).** Nothing changes against ADR 0017: the traffic of a virtual
   machine to a Service goes through the rules of kube-proxy, and the socket load balancer stays off, so
   `socketLB.hostNamespaceOnly` is still not needed. A host port of a Pod of KubeVirt would be one more rule of
