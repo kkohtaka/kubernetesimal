@@ -32,10 +32,12 @@ On a management cluster that you have, install the release v0.2.0 or a later one
 [Installing the operator](installation.md#install-the-operator) says, and go on with
 [Create the cluster](#create-the-cluster).
 
-Without a management cluster, or to try the `main` branch, build the operator from a checkout of this repository.
-These two steps create a kind cluster named `e2e`
-with Calico and KubeVirt, the script that the end-to-end tests use, and install the operator in it. They need Linux
-with hardware virtualization (`/dev/kvm`), Docker, `kubectl`, and `curl`.
+Without a management cluster, or to try the `main` branch, use a checkout of this repository. These two steps create
+a kind cluster named `e2e` with Calico and KubeVirt, with the script that the end-to-end tests use, and install the
+operator built from the checkout in it. They need Linux with hardware virtualization (`/dev/kvm`), Docker, `kubectl`,
+and `curl`. To run a release on that kind cluster instead, do step 1, which also builds an image that the release
+does not use, and then install the release as [Installing the operator](installation.md#install-the-operator) says
+in place of step 2.
 
 1. Create the kind cluster, and build the operator image and load it into the cluster. Building and loading the image
    took about two minutes; creating the kind cluster, Calico, and KubeVirt the first time takes longer, mostly to
@@ -77,7 +79,7 @@ pool of two nodes, and Cilium as its network plugin. Its comments say what each 
    object `cluster-sample`, and the `NodePool` object `cluster-sample-workers` from it, and those create the virtual
    machines and Pods of the cluster.
 
-2. Wait until the cluster is ready. It took seven to nine minutes in two tries:
+2. Wait until the cluster is ready. It took six and a half to nine minutes in three tries:
 
    ```sh
    kubectl -n kubernetesimal-test wait cluster cluster-sample --for=condition=Ready --timeout=30m

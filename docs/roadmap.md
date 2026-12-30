@@ -18,7 +18,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Done |
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
-| [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Exit criteria met; the release and the check of the getting-started steps against it remain |
+| [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Done |
 | [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | Not started |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
@@ -304,13 +304,17 @@ Done:
 - The user documentation of [#491](https://github.com/kkohtaka/kubernetesimal/issues/491) under
   [`docs/user`](user): [installation](user/installation.md), [getting started](user/getting-started.md) with one
   `Cluster` object, [concepts](user/concepts.md), the [API reference](user/api-reference.md), which `make api-reference`
-  generates from the types, and [troubleshooting](user/troubleshooting.md), linked from the README.
-
-Remaining:
-
-- The release that contains the `Cluster` kind, which the owner makes ([Releasing](releasing.md)), and following the
-  steps of the getting-started page against it, with the sample `Cluster` object unchanged, with three etcd members
-  ([#662](https://github.com/kkohtaka/kubernetesimal/issues/662), D8 of #656). Then #491 and #656 are closed.
+  generates from the types, and [troubleshooting](user/troubleshooting.md), linked from the README. It is plain
+  Markdown, read on GitHub, as D8 of #656 decided.
+- The release that contains the `Cluster` kind,
+  [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0), and the steps of the getting-started page
+  followed against it from start to end, with the sample `Cluster` object unchanged, with three etcd members, in a
+  throwaway virtual machine on the local dev machine
+  ([the result on #491](https://github.com/kkohtaka/kubernetesimal/issues/491#issuecomment-8237808701)). The cluster
+  was ready after 6 minutes 34 seconds, and was deleted with nothing left. The third etcd member fitted only after
+  memory was freed on a node with 15.6 GiB to allocate, as the page says can happen. The one difference with the page,
+  that it did not say how to run a release without a management cluster, is fixed
+  ([#662](https://github.com/kkohtaka/kubernetesimal/issues/662), D8 of #656).
 
 **Exit criteria:**
 
