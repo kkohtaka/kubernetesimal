@@ -45,7 +45,7 @@
 #                   "first conformance last".
 #   E2E_CONFORMANCE, E2E_CONFORMANCE_FOCUS, E2E_CONFORMANCE_DIR, E2E_CONFORMANCE_DENYLIST, E2E_CONFORMANCE_TIMEOUT
 #                   the settings of the conformance tests of the group conformance: see hack/conformance/run.sh
-#   E2E_TIMEOUT     the time limit of 'go test' for each group (default: 60m)
+#   E2E_TIMEOUT     the time limit of 'go test' for each group (default: 60m, and 90m for the group conformance)
 #   E2E_LOGS_DIR    where a failed run keeps the log of the operator and the objects, in a directory of its own
 #                   (default: ~/.cache/kubernetesimal/e2e-logs)
 #   E2E_BOOT_IMAGE  the boot image of the etcd virtual machines: empty for the reference image, or fedora for the
@@ -194,6 +194,12 @@ fi
 step "Create or reuse a cluster with KubeVirt" hack/e2e/cluster.sh
 groups=${E2E_GROUPS:-$(go run ./hack/testshard e2e-groups)}
 for group in ${groups}; do
-  step "Run the end-to-end tests of the group ${group}" hack/e2e/group.sh "${group}"
+  # The group conformance starts two clusters one after the other, on a machine that other runs share, so a local run
+  # gives it 90 minutes instead of 60 (#655). CI keeps its own limits.
+  if [ "${group}" = conformance ] && [ -z "${E2E_TIMEOUT:-}" ]; then
+    step "Run the end-to-end tests of the group ${group}" env E2E_TIMEOUT=90m hack/e2e/group.sh "${group}"
+  else
+    step "Run the end-to-end tests of the group ${group}" hack/e2e/group.sh "${group}"
+  fi
 done
 report
