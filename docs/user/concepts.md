@@ -241,7 +241,7 @@ overwrite the contents of a claim in place, the operator does not notice, and ne
 contents next to old ones that run the old contents.
 
 > **v0.1.0:** an `Etcd` object of v0.1.0 has no `spec.bootImage`. It names a PersistentVolumeClaim with
-> `spec.imagePersistentVolumeClaimRef`, which the `main` branch no longer has: see
+> `spec.imagePersistentVolumeClaimRef`, which v0.2.0 no longer has: see
 > [v0.1.0 and boot images](installation.md#v010-and-boot-images) for what to do before an upgrade. v0.1.0 also creates no
 > login user of its own: it logs in as the default user `fedora` of the image, such as a Fedora Cloud image.
 

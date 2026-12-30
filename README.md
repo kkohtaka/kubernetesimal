@@ -11,8 +11,8 @@ you asked for. You describe a control plane with one `ControlPlane` object that 
 operator runs kube-apiserver, kube-controller-manager, and kube-scheduler for it as Pods, and publishes a kubeconfig
 for administrators. You describe a group of worker nodes with one `NodePool` object that names a `ControlPlane`
 object, and the operator boots them as virtual machines from a node image and joins them to the cluster of that
-control plane. A cluster built this way passed the full Kubernetes conformance suite, all 462 tests. On the `main`
-branch, one `Cluster` object describes a whole cluster, and the operator creates the three objects from it. The
+control plane. One `Cluster` object describes a whole cluster, and the operator creates the three objects from it.
+A cluster created from one `Cluster` object passed the full Kubernetes conformance suite, all 462 tests. The
 [roadmap](docs/roadmap.md) says what comes next.
 
 ## Status
