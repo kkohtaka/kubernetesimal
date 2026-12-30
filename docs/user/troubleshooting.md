@@ -777,6 +777,45 @@ another etcd cluster, and the objects of its workload cluster are lost with the 
 and the `ControlPlane` object, and create them again, naming the new `Etcd` object. The old `Etcd` object can be
 deleted even though its members do not answer.
 
+### A write fails while a member of etcd is removed
+
+**What you see.** While the operator replaces or removes the members of an etcd cluster, a request to the API server
+of its control plane that writes, such as `kubectl create`, `apply`, or `patch`, fails with a server error. The
+message is one of etcd:
+
+- `rpc error: code = Unknown desc = raft: stopped`
+- `rpc error: code = Unknown desc = raft proposal dropped`
+- `rpc error: code = Unavailable desc = error reading from server: EOF`, or the same with
+  `connection reset by peer`
+- `etcdserver: request timed out`, about seven seconds after the request was sent
+
+It happens when a member is removed, which is once for each member in a replacement of all of them. In a measurement
+with three members and one replica of the API server, on a busy machine, the requests that failed at one removal were
+sent within about one second, and within three seconds at the longest, and writes failed at about half of the
+removals: 9 of 20. A request that reads, such as `kubectl get`, was not seen to fail. No write that was answered
+with success was lost.
+
+**Why.** The API server keeps connections to single members of the etcd cluster. A member that is removed stops
+taking writes while its connections are still open, and when it is the leader, the leadership moves to another
+member first, which fails the writes that are in flight. The API server does not try a write again by itself. The
+operator does not end the connections of a member before it removes it yet.
+
+This was seen for these changes of an `Etcd` object: a change of `spec.version`, by a patch version or a minor
+version, of `spec.bootImage`, and of `spec.dataDisk`, and a decrease of `spec.replicas`. The operator removes a
+member in the same way for every other change that replaces the members, such as a change of
+`spec.loginPasswordSecretKeySelector`, and a `Cluster` object passes its `spec.etcd` on to its `Etcd` object, so the
+same holds for these fields there. An increase of `spec.replicas` removes no member, and no request failed during
+one.
+
+**What to do.** Run the request again. Before you do, know that a write that failed can have been applied: in the
+measurement, 23 of 158 failed writes were, all of them among those that failed with `error reading from server`. So a
+creation that you run again can answer `AlreadyExists`, and an update that names a `resourceVersion` can answer with
+a conflict: read the object to see what is there. `kubectl apply` can be run again as it is. A controller that tries
+again by itself needs nothing.
+
+To keep a change away from writes that must not fail, make it at another time: the operator starts to replace the
+members as soon as you change the object.
+
 ### A node whose kubelet stopped is not replaced
 
 **What you see.** A node stays `NotReady` in the workload cluster while its virtual machine runs. `Ready` of the

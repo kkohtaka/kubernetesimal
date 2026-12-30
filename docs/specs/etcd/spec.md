@@ -629,6 +629,9 @@ nothing to a client that talks to etcd itself through the cluster Service. Such 
 second in which a member is removed, as 2 of about 2,400 requests did in the experiment, and has to try again
 itself. ETCD-061 and ETCD-062 hold for it as for everyone.
 
+ETCD-210 does not hold yet: a request that writes can fail while a member is removed (issue #838). See
+[Differences from the current behavior](#differences-from-the-current-behavior).
+
 A change that skips a minor version or lowers it and that a version before ETCD-201 to ETCD-203 accepted is not
 undone by the upgrade (ETCD-211). The operator carries a skip out as before, and ETCD-209 holds for a lowered
 version.
@@ -1374,6 +1377,37 @@ this specification in these points:
 - ETCD-207 and ETCD-208 are what the experiment of #719 saw the code do, in five updates and one change back. No test
   claims them: the end-to-end tests change the version by a patch version only.
 - ETCD-210 is what the experiment measured. No test claims it.
+
+Until issue #838 is fixed, which the owner decided on 2026-12-30 to do in M6 (part M6b) and not for the release that
+closes M5, the code differs from this specification in this point:
+
+- ETCD-210 does not hold. When the operator removes a member, a request to the API server that writes to etcd, such
+  as a patch or a creation, can fail. The client gets a server error with a text of etcd: `raft: stopped`,
+  `raft proposal dropped`, `etcdserver: request timed out`, or `error reading from server` with `EOF` or
+  `connection reset by peer`. Three things cause it. When the member is the leader, the operator moves the leadership
+  away first (ETCD-061), and etcd drops the writes that are in flight during the move. A member that has been
+  removed takes no write any more, and its etcd listens for about one more second. And its etcd ends with requests
+  in flight. The etcd client of the API server tries a read again and does not try a write again, and the API server
+  passes the error on. The API server has one connection to etcd for each resource, which ends at one member, so the
+  last two hit the resources whose connection ends at the removed member, and the first hits every resource.
+
+  The investigation of #838 measured it with three members, one replica of the API server, a database of at most
+  62 MB, a client that sent 20 to 100 patches and five lists a second, and a machine that was busy throughout:
+  - Patches failed at 9 of 20 removals, 176 of about 288,000, and in each of the seven changes that removed a
+    member. No list failed, of 27,558.
+  - The failed requests of one removal were sent within 0 to 2.9 seconds, 0.9 seconds in the middle. They were
+    answered within that time, except those that were answered `etcdserver: request timed out`, which were answered
+    seven seconds after they were sent.
+  - Of 158 failed writes that were checked afterwards, 23 had been applied all the same: 23 of the 48 that ended
+    with `error reading from server`, and none of the others.
+  - No write that was answered with success was missing afterwards, of 274,837 that were checked, as ETCD-062 says.
+
+  The same was seen for every change that removes a member, and not only for an update to the next minor version: a
+  change of the patch version, of the boot image, and of `spec.dataDisk`, and a decrease of `spec.replicas`. An
+  increase of `spec.replicas` removes no member, and no request failed during one. ETCD-210 is the only requirement
+  that promises something about requests during such a change, so no other requirement differs from the code
+  because of this. The note under ETCD-210 says that the etcd client of the API server tries a request again when a
+  member goes away: that is so for reads, and not for writes.
 
 Every other requirement is met by the code and claimed by a test that passes.
 
