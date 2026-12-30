@@ -351,9 +351,9 @@ The numbers come from an experiment in one environment, an etcd cluster of three
 virtual machine, and most of them from one run each
 ([#795](https://github.com/kkohtaka/kubernetesimal/issues/795) has them all):
 
-- Up to about 500 MB of small objects, no request failed, also while every object was written again and while the
-  API servers were replaced. At about 1 GB the cluster was not available in any of five runs. Between the two, it
-  depended on the size of the objects and on how fragmented the database was.
+- Up to about 500 MB of small objects, no request failed, also while objects were written again for 11 minutes at
+  20 a second, and while the API servers were replaced. At about 1 GB the cluster was not available in any of five
+  runs. Between the two, it depended on the size of the objects and on how fragmented the database was.
 - With 500 MB of objects of 100 kB that had just been written, a few requests failed.
 - What limits it is the memory of a member, not its CPU. Once the database no longer fits into memory beside the rest
   of etcd, every compaction reads it from the disk, and the API server asks for one every five minutes.
