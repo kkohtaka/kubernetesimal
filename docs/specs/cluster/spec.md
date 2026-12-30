@@ -977,17 +977,17 @@ CLUSTER-142 to CLUSTER-145 were added on 2026-12-30 for
 [issue #723](https://github.com/kkohtaka/kubernetesimal/issues/723), and CLUSTER-150 to CLUSTER-159 for
 [issue #735](https://github.com/kkohtaka/kubernetesimal/issues/735) (decision 99 of the
 [plan of etcd clusters](../etcd/plan.md)), with the changed sentences of CLUSTER-004, CLUSTER-011, and CLUSTER-076.
-Nothing of them exists in the code. Today:
+Today:
 
 - The `Cluster` object has no condition `CertificatesUpToDate` and no `status.certificatesExpirationTime`. The
   conditions and the fields of the children that they copy do not exist either: ETCD-216 to ETCD-223, CP-250, and
   CP-251 are approved and not implemented (the second pull request of issue #723).
-- The `Cluster` kind accepts every change of `spec.etcd.version` to a supported version. The `Etcd` kind has its
-  rules (ETCD-201 to ETCD-212, in the code since pull request #800), so a change that they reject is reported with
-  `ChildWriteRejected`, as an envtest of CLUSTER-130 shows with the example of issue #790. With CLUSTER-151 that
-  example is rejected for the `Cluster` object, and the envtest changes with it
-  (see the [plan](plan.md#how-the-requirements-of-this-revision-are-tested)).
-- The `Cluster` object has no `status.etcdVersion` and no condition `EtcdVersionUpToDate`.
+- CLUSTER-150 to CLUSTER-159 are in the code since pull request #848, step 10 of the
+  [order of work](plan.md#order-of-work-for-issues-723-and-735), and tests claim each of them: the `Cluster` kind
+  has `status.etcdVersion`, the four rules on `spec.etcd.version`, and the condition `EtcdVersionUpToDate`. The
+  envtest of CLUSTER-130 with the example of issue #790 holds `status.etcdVersion` behind, as CLUSTER-156 says, since
+  CLUSTER-151 rejects that example otherwise. What is left is the end-to-end claim of CLUSTER-157, which step 11
+  gives to issue #736.
 
 ## Open questions
 
