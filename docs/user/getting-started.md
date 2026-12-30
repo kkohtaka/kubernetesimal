@@ -5,11 +5,8 @@ deletes it. It takes about a quarter of an hour once the operator runs. [Concept
 operator builds, and [Troubleshooting](troubleshooting.md) helps when a step does not finish.
 
 > [!NOTE]
-> **The `Cluster` kind is not in a release yet.** The latest release,
-> [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has etcd clusters (the kind `Etcd`) only.
-> Until a release contains `Cluster`, follow this page with the operator built from the `main` branch, as
-> [Install the operator](#install-the-operator) says. The end-to-end tests apply the same manifest to the operator of
-> `main` on every pull request.
+> The `Cluster` kind is in the releases from [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0) on. The end-to-end tests apply the same manifest to the
+> operator of the `main` branch on every pull request.
 
 The cluster where you install the operator is called the **management cluster**, and the cluster that the operator
 builds the **workload cluster**, as in [Concepts](concepts.md#two-clusters).
@@ -30,11 +27,12 @@ builds the **workload cluster**, as in [Concepts](concepts.md#two-clusters).
 
 ## Install the operator
 
-Once a release contains the `Cluster` kind, install that release as
+On a management cluster that you have, install the release v0.2.0 or a later one as
 [Installing the operator](installation.md#install-the-operator) says, and go on with
 [Create the cluster](#create-the-cluster).
 
-Until then, build the operator from a checkout of this repository. These two steps create a kind cluster named `e2e`
+Without a management cluster, or to try the `main` branch, build the operator from a checkout of this repository.
+These two steps create a kind cluster named `e2e`
 with Calico and KubeVirt, the script that the end-to-end tests use, and install the operator in it. They need Linux
 with hardware virtualization (`/dev/kvm`), Docker, `kubectl`, and `curl`.
 

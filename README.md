@@ -17,9 +17,9 @@ branch, one `Cluster` object describes a whole cluster, and the operator creates
 
 ## Status
 
-The project is pre-release. Version [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0) has
-etcd clusters only; control planes, node pools, and the `Cluster` kind come with the next version. Until then,
-[Getting started](docs/user/getting-started.md) builds the operator from a checkout.
+The project is pre-release, and its API is `v1alpha1`. Version [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0) has etcd clusters, control
+planes, node pools, and the `Cluster` kind; [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0)
+had etcd clusters only. [Installing the operator](docs/user/installation.md) installs a release.
 
 ## What the operator needs
 
@@ -35,8 +35,8 @@ for every virtual machine, and address ranges of each workload cluster that over
 ## Try a cluster
 
 [Getting started](docs/user/getting-started.md) creates a whole cluster from one `Cluster` object, gets its
-kubeconfig, looks at its nodes, and deletes it. It builds the operator from a checkout until a release contains the
-`Cluster` kind. [Concepts](docs/user/concepts.md) explains what the operator builds and what runs where, and
+kubeconfig, looks at its nodes, and deletes it, with the operator of a release or one built from a checkout.
+[Concepts](docs/user/concepts.md) explains what the operator builds and what runs where, and
 [Troubleshooting](docs/user/troubleshooting.md) helps when a step does not finish.
 
 ## How it is built

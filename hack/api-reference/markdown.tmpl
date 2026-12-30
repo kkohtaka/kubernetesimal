@@ -13,11 +13,11 @@ with these changes:
 This page is generated from the CustomResourceDefinitions of the operator with `make api-reference`. Do not edit it
 by hand.
 
-It describes the kinds of the `main` branch. **The latest release, v0.1.0, contains the kind `Etcd` only,** and its
-`Etcd` has no `spec.bootImage` and no `spec.dataDisk`, and requires `spec.imagePersistentVolumeClaimRef`: see
-[v0.1.0 and boot images](installation.md#v010-and-boot-images).
+It describes the kinds of the `main` branch. The latest release, v0.2.0, contains all the kinds that you create. The
+first release, v0.1.0, contains the kind `Etcd` only, and its `Etcd` has no `spec.bootImage` and no `spec.dataDisk`,
+and requires `spec.imagePersistentVolumeClaimRef`: see [v0.1.0 and boot images](installation.md#v010-and-boot-images).
 
-You create `Etcd`, `ControlPlane`, and `NodePool` objects. The operator creates the other kinds itself; they are listed
+You create `Cluster` objects, or their parts, `Etcd`, `ControlPlane`, and `NodePool` objects. The operator creates the other kinds itself; they are listed
 so that you can read what it writes. [Concepts](concepts.md) says how the kinds fit together.
 
 The tables show the rules that the API server checks on each field. Rules on an object as a whole, such as the length

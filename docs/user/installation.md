@@ -6,9 +6,10 @@ here. The clusters that the operator builds run in virtual machines and Pods of 
 work, see [Troubleshooting](troubleshooting.md).
 
 > [!NOTE]
-> The latest release, [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), has etcd clusters
-> (the kind `Etcd`) only. Control planes (`ControlPlane`) and node pools (`NodePool`) come with the next release.
-> The steps on this page are the same for v0.1.0 and the next release. Where v0.1.0 is different, the page says so.
+> The latest release, [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0), has etcd clusters (`Etcd`), control planes (`ControlPlane`), node pools
+> (`NodePool`), and whole clusters (`Cluster`). The first release,
+> [v0.1.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.1.0), had etcd clusters only. The steps on this
+> page are the same for both. Where v0.1.0 is different, the page says so.
 
 ## What the operator needs
 
@@ -93,7 +94,7 @@ Every release publishes the manifests that install it as the file `install.yaml`
 apply its manifests, and wait until the operator is available. This usually takes less than a minute.
 
 ```sh
-VERSION=v0.1.0
+VERSION=v0.2.0
 kubectl apply -f "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml"
 kubectl -n kubernetesimal wait deployment kubernetesimal-controller-manager --for=condition=Available --timeout=5m
 ```
@@ -114,16 +115,17 @@ Check which kinds the cluster now has:
 kubectl api-resources --api-group kubernetesimal.kkohtaka.org
 ```
 
-The kinds that you create are `Etcd` and, from the next release, `ControlPlane` and `NodePool`. The operator creates
+The kinds that you create are `Cluster`, or its parts `Etcd`, `ControlPlane`, and `NodePool`; v0.1.0 has `Etcd`
+only. The operator creates
 the others itself. The [API reference](api-reference.md) lists their fields as the `main` branch has them.
 
 ### v0.1.0 and boot images
 
 An `Etcd` object of v0.1.0 names its boot image only as a PersistentVolumeClaim, in
-`spec.imagePersistentVolumeClaimRef`. The next release replaces that field with `spec.bootImage`, which takes a
+`spec.imagePersistentVolumeClaimRef`. v0.2.0 replaces that field with `spec.bootImage`, which takes a
 PersistentVolumeClaim or a containerDisk, and requires it. It no longer has `spec.imagePersistentVolumeClaimRef` at all.
 
-Upgrades are guaranteed only from the release after v0.1.0 on. If you upgrade from v0.1.0 all the same, do this for
+Upgrades are guaranteed only from v0.2.0 on. If you upgrade from v0.1.0 all the same, do this for
 every `Etcd` object that you keep:
 
 1. **Before the upgrade**, write down the name of its claim. After the upgrade the API server no longer shows the
@@ -153,7 +155,7 @@ without `spec.bootImage` is rejected.
 v0.1.0 also logs in to the virtual machines as the user `fedora`, so it needs an image that has that user, such as a
 Fedora cloud image. With an image that does not have it, such as the Ubuntu image that later versions are tested
 with, the members of the etcd cluster are never set up: the `EtcdNode` objects stay in the phase `Creating`, and
-their condition `Provisioned` says that SSH could not authenticate. From the next release on, the operator creates a
+their condition `Provisioned` says that SSH could not authenticate. From v0.2.0 on, the operator creates a
 user of its own in every virtual machine and works with images of other distributions.
 
 ## Configure the operator
@@ -200,7 +202,7 @@ cat > kubernetesimal/kustomization.yaml <<'EOF'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- https://github.com/kkohtaka/kubernetesimal/releases/download/v0.1.0/install.yaml
+- https://github.com/kkohtaka/kubernetesimal/releases/download/v0.2.0/install.yaml
 patches:
 - target:
     kind: Deployment
@@ -267,7 +269,7 @@ etcd clusters, control planes, or node pools you need:
   without being created again and without a pause of their API servers, while the operator moves to a newer release,
   is planned for a later milestone ([#543](https://github.com/kkohtaka/kubernetesimal/issues/543)). No end-to-end
   test of the project installs one release and then moves to the next yet.
-- **From v0.1.0 to the next release**, the [specification of etcd clusters](../specs/etcd/spec.md#the-login-user)
+- **From v0.1.0 to v0.2.0**, the [specification of etcd clusters](../specs/etcd/spec.md#the-login-user)
   requires that the members of an etcd cluster that v0.1.0 created are kept: none is replaced, removed, or created
   again because of the move (ETCD-123 and ETCD-160). They keep relying on the user `fedora` of their image until they
   are replaced, for example by a change of `spec.version`.
@@ -288,7 +290,7 @@ run to delete the virtual machines, Secrets, and volumes of an object.
 > Deleting an `Etcd` object deletes its etcd cluster and its data, and deleting a `ControlPlane` object stops the
 > workload cluster of that control plane. Nothing of them can be brought back.
 
-1. If you run an operator built from the `main` branch and created `Cluster` objects, delete them first, and wait
+1. If you created `Cluster` objects, delete them first, and wait
    until they are gone. A `Cluster` object is gone only after its parts:
 
    ```sh
@@ -311,7 +313,7 @@ run to delete the virtual machines, Secrets, and volumes of an object.
 2. Delete the manifests of the release that you installed:
 
    ```sh
-   VERSION=v0.1.0   # the installed release
+   VERSION=v0.2.0   # the installed release
    kubectl delete -f "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml"
    ```
 
@@ -330,7 +332,7 @@ running. To finish:
 1. Stop the command, and apply the manifests of the same release again. The operator starts, and deletes the objects
    that are being deleted.
 2. Wait until no such object is left. The command below then reports `No resources found`, or that the server does
-   not have the resource type. With the next release, check `nodepools` and `controlplanes` in the same way.
+   not have the resource type. From v0.2.0 on, check `clusters`, `nodepools`, and `controlplanes` in the same way.
 
    ```sh
    kubectl get etcds --all-namespaces
