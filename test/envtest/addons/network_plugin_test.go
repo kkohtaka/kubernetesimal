@@ -673,13 +673,15 @@ var _ = Describe("The network plugin of a control plane", func() {
 			Expect(oneNodeAtATime(ctx, agents)()).To(Succeed())
 
 			By("changing maxUnavailable as someone else")
-			changeRollingUpdate(ctx, agents(), ptrTo(intstr.FromInt32(2)), nil)
-			Expect(oneNodeAtATime(ctx, agents)()).NotTo(Succeed())
+			changed := agents()
+			changeRollingUpdate(ctx, changed, ptrTo(intstr.FromInt32(2)), nil)
+			Expect(oneNodeAtATimeOf(changed)).NotTo(Succeed(), "the change as the API server answered it")
 			Eventually(oneNodeAtATime(ctx, agents), writtenWithin, harness.Interval).Should(Succeed())
 
 			By("changing maxSurge as someone else")
-			changeRollingUpdate(ctx, agents(), nil, ptrTo(intstr.FromInt32(1)))
-			Expect(oneNodeAtATime(ctx, agents)()).NotTo(Succeed())
+			changed = agents()
+			changeRollingUpdate(ctx, changed, nil, ptrTo(intstr.FromInt32(1)))
+			Expect(oneNodeAtATimeOf(changed)).NotTo(Succeed(), "the change as the API server answered it")
 			Eventually(oneNodeAtATime(ctx, agents), writtenWithin, harness.Interval).Should(Succeed())
 		})
 

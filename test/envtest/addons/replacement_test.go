@@ -196,21 +196,27 @@ func oneNodeAtATime(ctx context.Context, newObject func() client.Object) func() 
 		if err := getWorkload(ctx, obj); err != nil {
 			return err
 		}
-		strategy, unavailable, surge := rollingUpdateOf(obj)
-		switch {
-		case strategy != "RollingUpdate":
-			return fmt.Errorf("%s has the strategy %q", harness.WorkloadObjectNameOf(obj), strategy)
-		case unavailable == nil || unavailable.String() != "1":
-			return fmt.Errorf("%s has maxUnavailable %v", harness.WorkloadObjectNameOf(obj), unavailable)
-		case surge == nil || surge.String() != "0":
-			return fmt.Errorf("%s has maxSurge %v", harness.WorkloadObjectNameOf(obj), surge)
-		}
-		return nil
+		return oneNodeAtATimeOf(obj)
 	}
 }
 
+// oneNodeAtATimeOf fails unless a DaemonSet as read has a rolling update with maxUnavailable 1 and maxSurge 0.
+func oneNodeAtATimeOf(obj client.Object) error {
+	strategy, unavailable, surge := rollingUpdateOf(obj)
+	switch {
+	case strategy != "RollingUpdate":
+		return fmt.Errorf("%s has the strategy %q", harness.WorkloadObjectNameOf(obj), strategy)
+	case unavailable == nil || unavailable.String() != "1":
+		return fmt.Errorf("%s has maxUnavailable %v", harness.WorkloadObjectNameOf(obj), unavailable)
+	case surge == nil || surge.String() != "0":
+		return fmt.Errorf("%s has maxSurge %v", harness.WorkloadObjectNameOf(obj), surge)
+	}
+	return nil
+}
+
 // changeRollingUpdate changes maxUnavailable, and maxSurge when it is not nil, of the rolling update of a DaemonSet or
-// a Deployment, as someone else would.
+// a Deployment, as someone else would. obj is left as the API server answered the update, before the operator can put
+// the fields back.
 func changeRollingUpdate(ctx context.Context, obj client.Object, unavailable, surge *intstr.IntOrString) {
 	harness.Change(ctx, workload(), obj, func() {
 		switch o := obj.(type) {
@@ -311,11 +317,13 @@ var _ = Describe("Replacing the Pods of an add-on", func() {
 			"maxUnavailable 1 of two replicas keeps one ready")
 
 		By("changing them as someone else")
-		changeRollingUpdate(ctx, kubeProxy(), ptrTo(intstr.FromInt32(2)), nil)
-		changeRollingUpdate(ctx, agents(), nil, ptrTo(intstr.FromInt32(1)))
+		changedKubeProxy, changedAgents := kubeProxy(), agents()
+		changeRollingUpdate(ctx, changedKubeProxy, ptrTo(intstr.FromInt32(2)), nil)
+		changeRollingUpdate(ctx, changedAgents, nil, ptrTo(intstr.FromInt32(1)))
 		changeRollingUpdate(ctx, coreDNS(), ptrTo(intstr.FromInt32(2)), nil)
-		Expect(oneNodeAtATime(ctx, kubeProxy)()).NotTo(Succeed())
-		Expect(oneNodeAtATime(ctx, agents)()).NotTo(Succeed())
+		// What the API server answered to the change: the operator may put the fields back at any moment after it.
+		Expect(oneNodeAtATimeOf(changedKubeProxy)).NotTo(Succeed())
+		Expect(oneNodeAtATimeOf(changedAgents)).NotTo(Succeed())
 
 		By("finding them put back")
 		deadline := time.Now().Add(writtenWithin)
