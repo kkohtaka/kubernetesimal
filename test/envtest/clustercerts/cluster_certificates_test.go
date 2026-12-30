@@ -86,7 +86,7 @@ var _ = Describe("What a Cluster object shows of its certificates", Serial, func
 					"ClientCertificateOverdue, and the condition EtcdClientCertificateUpToDate of the ControlPlane "+
 					"object both is False with the reason CertificateOverdue. Their messages name the certificates "+
 					"and the end of their validity.")))
-		overdue := conditionOf(ctx, cluster, certificatesUpToDate)
+		overdue := certificatesConditionOf(ctx, cluster)
 		Expect(overdue.ObservedGeneration).To(Equal(before["Cluster"]))
 
 		By("checking over further rounds that nothing else changes")
@@ -100,7 +100,7 @@ var _ = Describe("What a Cluster object shows of its certificates", Serial, func
 					"ClusterReady", Not(BeEmpty())),
 				certificates(metav1.ConditionFalse, "EtcdCertificatesOverdue", Equal(overdue.Message)),
 			))
-			g.Expect(conditionOf(ctx, cluster, certificatesUpToDate).LastTransitionTime).
+			g.Expect(certificatesConditionOf(ctx, cluster).LastTransitionTime).
 				To(Equal(overdue.LastTransitionTime))
 			g.Expect(generations(ctx, cluster)()).To(Equal(before))
 			g.Expect(clusterEvents(ctx, cluster)()).To(BeEmpty())
@@ -132,7 +132,7 @@ var _ = Describe("What a Cluster object shows of its certificates", Serial, func
 		status := clusterStatus(ctx, cluster)
 		readyEtcdOf(ctx, m, cluster)
 		Eventually(status, within, harness.Interval).Should(upToDate())
-		since := conditionOf(ctx, cluster, certificatesUpToDate).LastTransitionTime
+		since := certificatesConditionOf(ctx, cluster).LastTransitionTime
 
 		By("changing spec.etcd.replicas")
 		Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -150,7 +150,7 @@ var _ = Describe("What a Cluster object shows of its certificates", Serial, func
 		}, within, harness.Interval).Should(Succeed())
 		Consistently(func(g Gomega) {
 			g.Expect(status()).To(upToDate())
-			g.Expect(conditionOf(ctx, cluster, certificatesUpToDate).LastTransitionTime).To(Equal(since))
+			g.Expect(certificatesConditionOf(ctx, cluster).LastTransitionTime).To(Equal(since))
 		}, passes, harness.Interval).Should(Succeed())
 
 		By("rejecting the updates of the etcd client Secret of the API server")
