@@ -1,4 +1,4 @@
-# 0022. Stopping etcd before its member is removed
+# 0023. Stopping etcd before its member is removed
 
 - Status: accepted
 - Date: 2026-12-30

@@ -1061,13 +1061,15 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      `spec.dataDisk`, and a decrease of `spec.replicas`. What fails them is in the removal of a member, and so is the
      fix. An increase removes no member and failed nothing, and it is not named, because only the increase from one to
      three was tried. The requirement keeps "three or more before and after": with fewer, decision 136 stops nothing.
+     A change of the size of the members (ETCD-228) is a change of ETCD-060, so it is covered as well; it was not
+     tried, since it did not exist when the run was made.
      - **What it costs.** The probe runs in one more end-to-end test, of a replacement that is not an update of the
        minor version. A decrease has no end-to-end test with three or more members after it, which needs a cluster
        of four: its promise rests on the envtests of the steps and on the removal that it shares.
      - **Not taken: the update of the minor version only.** The code would be the same, and a user would have no
        word on the changes that happen more often.
 133. **etcd is stopped by a command in the guest (A), not by shutting the virtual machine down (A2) (decided by the
-     owner on 2026-12-30, question 2).** [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md)
+     owner on 2026-12-30, question 2).** [ADR 0023](../../adr/0023-stopping-etcd-before-its-member-is-removed.md)
      records it. Worked out against the three texts that the two ways touch:
 
      | | A: `systemctl stop etcd.service` over SSH | A2: delete the VirtualMachineInstance, then remove the member |
@@ -3231,9 +3233,8 @@ set is already narrowed to the nodes by this revision.
 
 Issue #838 revises this specification so that no request of an API server fails while a member is removed, except
 in the moment in which the leadership moves (decisions 132 to 143). The revision is a pull request of its own, with
-[ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md), after the pull requests of M5 and after
-pull request #843. The owner answered its questions on 2026-12-30. It is implemented in M6 (part M6b), once the
-revision is merged:
+[ADR 0023](../../adr/0023-stopping-etcd-before-its-member-is-removed.md). The owner answered its questions on
+2026-12-30. It is implemented in M6 (part M6b), once the revision is merged:
 
 1. **The run**: done on 2026-12-30, before the owner answered, see
    [What the run of 2026-12-30 found](#what-the-run-of-2026-12-30-found). Its numbers are in ETCD-239, ETCD-246,

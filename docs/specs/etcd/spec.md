@@ -2078,8 +2078,9 @@ on them staying this way.
   (ETCD-245). The same holds for a member that is removed while another member does not answer.
 - Between the stop of the etcd of a member and its removal, a cluster of three members tolerates no failure of
   another member (the note after ETCD-249).
-- ETCD-210 was measured with one replica of the API server, three members, and a database of at most 62 MB. Two
-  replicas, five members, and a larger database were not tried.
+- The revision for issue #838 was tried with three and with four members, with one and with two replicas of the API
+  server, and, where it was measured, a database of at most 62 MB. Five members and a larger database were not
+  tried.
 - An update to the next minor version was tried with three members, a database of a few hundred kilobytes, and
   short requests of one client. A cluster of one or of five members, a large database, watches, leases, and the
   oldest patch versions that ETCD-203 allows were not tried.
@@ -2213,7 +2214,7 @@ same day, each as it was recommended. The [plan](plan.md#decisions) says more (d
    the member is still in the member list, which was not tried, cannot be taken back, and leaves a cluster that then
    loses its quorum with a member that only the operator and KubeVirt can bring back. The cost of A is that ETCD-154
    and ETCD-163 are revised, that
-   [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md) changes one sentence of ADR 0010,
+   [ADR 0023](../../adr/0023-stopping-etcd-before-its-member-is-removed.md) changes one sentence of ADR 0010,
    "Nothing is run in the guest to leave the cluster", and that the removal of a member depends on the SSH access to
    it, for at most 120 seconds (ETCD-246). Decision 133 of the plan works both out.
 3. **The numbers of the exception** (ETCD-239): the requests to patch that fail in one change were sent less than
@@ -2290,8 +2291,9 @@ overrule.
 
 The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
 overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, for issue #502, decisions 42
-to 56, for issue #504, decisions 57 to 74, for issue #671, decisions 77 to 84, and for issue #723, decisions 103
-to 115. The owner decided on 2026-12-29, from finding 1 of the review of the API in issue #717, that `spec.version` of
+to 56, for issue #504, decisions 57 to 74, for issue #671, decisions 77 to 84, for issue #723, decisions 103
+to 115, and for issue #838, decisions 132 to 143.
+The owner decided on 2026-12-29, from finding 1 of the review of the API in issue #717, that `spec.version` of
 `Etcd` becomes required and loses its default `3.5.1` before the release that closes M5 (issue #756, decision 86). The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20), and that
 `spec.imagePersistentVolumeClaimRef` is removed before the release that closes M5 on 2026-12-29 (issue #769,
