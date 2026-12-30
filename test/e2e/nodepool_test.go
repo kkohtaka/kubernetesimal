@@ -1684,8 +1684,11 @@ func verifyScaling(t *testing.T, s *nodePoolSuite) {
 		if ok {
 			samples = append(samples, sample)
 		}
-		return ok && !sample.nodeExists && !sample.machineExists && sample.workerNodes == nodePoolReplicas,
-			fmt.Sprint(samples[len(samples)-1:])
+		state := "no sample yet"
+		if len(samples) > 0 {
+			state = fmt.Sprint(samples[len(samples)-1:])
+		}
+		return ok && !sample.nodeExists && !sample.machineExists && sample.workerNodes == nodePoolReplicas, state
 	})
 
 	checkScaleDown(t, samples)
