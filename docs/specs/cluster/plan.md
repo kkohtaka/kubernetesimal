@@ -349,6 +349,12 @@ was possible, as it was put to the owner.
     - **Decided: a condition `EtcdVersionUpToDate`, copied from `VersionUpToDate` of the `Etcd` object, and
       `Ready` as it is.** During an update the etcd cluster stays ready (ETCD-061) and, with three members or more,
       the API server answers every request (ETCD-210), so the cluster can run workloads, which is what `Ready` says.
+      Corrected on 2026-12-30: the API server does not answer every request. The investigation of issue #838 found
+      that a request that writes can fail in the seconds in which a member of etcd is removed, 176 of about 288,000
+      patches in 20 removals, while no request that reads failed. ETCD-210 has an exception since then (ETCD-239),
+      and until the fix of #838 is implemented it does not hold for writes at all. The decision stands on what is
+      left: the etcd cluster stays ready, the API server stays available, and a client that sends a failed request
+      again gets its answer, so the cluster runs workloads throughout.
       With `ClusterVersionHigher` nothing is lost and nothing stops either (ETCD-209). The condition gives
       `kubectl wait` something to wait for, and the status has the version that the etcd cluster is at. It is the
       same choice that the owner made for certificates on 2026-12-30: a condition of its own, and a cluster that

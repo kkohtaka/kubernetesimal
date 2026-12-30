@@ -609,11 +609,23 @@ a member of an earlier version is left.
   run, which ETCD-204 accepts, the operator removes every member that it had created for the lower version, taking
   its entry out of the member list as ETCD-052 and ETCD-153 say, replaces no other member, and the condition
   `VersionUpToDate` becomes `True`.
-- **ETCD-210**: While an update to the next minor version is in progress in a cluster of three or more members that
-  the API server of a `ControlPlane` object uses, a client of that API server that sends it one request to list the
-  ConfigMaps of a namespace and one request to patch a ConfigMap every second, and waits at most ten seconds for
-  each answer, gets a successful answer to every request, from the change of `spec.version` until the update is
-  complete.
+- **ETCD-210**: While the operator replaces the members of a cluster (ETCD-060), of which an update to the next
+  minor version is one case, or removes members because `spec.replicas` was decreased (ETCD-051), in a cluster that
+  the API server of a `ControlPlane` object uses and whose `spec.replicas` is three or more before and after the
+  change, a client of that API server that sends it one request to list the ConfigMaps of a namespace and one
+  request to patch a ConfigMap every second, and waits at most ten seconds for each answer, gets a successful
+  answer to every request, except as ETCD-239 says, from the change of the `Etcd` object until the cluster has
+  `spec.replicas` members, all built from its specification, and no other member. For a change of `spec.version`
+  that is until the update is complete (ETCD-206).
+- **ETCD-239**: The one exception to ETCD-210 is the moment in which the leadership of the cluster moves because
+  the operator asked for it (ETCD-241). Requests to patch that the client sent in that moment may fail. All the
+  requests to patch that fail during one change were sent less than two seconds apart, so that no more than two of
+  the client of ETCD-210 fail in one change, and the leadership had moved between the last request that succeeded
+  before them and the first that succeeded after them. Each of them is answered with a server error within the ten
+  seconds that the client waits. No request to list fails. A change of the `Etcd` object while a change is in
+  progress (ETCD-063) is a change of its own.
+- **ETCD-240**: Every request to patch of the client of ETCD-210 that was answered with success is applied: when
+  each request writes a key of its own, every such key is in the ConfigMap after the change.
 - **ETCD-211**: When the operator is upgraded from a version that did not have ETCD-201 to ETCD-206, every `Etcd`
   object that exists stays as it is and can still be updated: an update that leaves `spec.version` as it is is
   accepted, whatever version the object has, and a change of `spec.version` is judged by ETCD-201 to ETCD-204 and
@@ -655,13 +667,21 @@ and until 3.5.24 a new member could take that wrong state over from an old one
 [etcd-io/etcd#20793](https://github.com/etcd-io/etcd/issues/20793)). Every member but the first one of a cluster of
 this operator is a promoted learner (ETCD-151).
 
-ETCD-210 promises what the experiment of #719 measured for the API server, whose etcd client tries a request again
-when a member goes away: no request failed in about 3,100 during five updates and one change back. It promises
-nothing to a client that talks to etcd itself through the cluster Service. Such a client can lose a request in the
-second in which a member is removed, as 2 of about 2,400 requests did in the experiment, and has to try again
-itself. ETCD-061 and ETCD-062 hold for it as for everyone.
+ETCD-210 is about the API server. It promises nothing to a client that talks to etcd itself through the cluster
+Service. Such a client can lose a request in the second in which a member is removed, as 2 of about 2,400 requests
+did in the experiment of #719, and has to try again itself. ETCD-061 and ETCD-062 hold for it as for everyone.
 
-ETCD-210 does not hold yet: a request that writes can fail while a member is removed (issue #838). See
+Corrected on 2026-12-30: until then this note said that ETCD-210 promises what the experiment of #719 measured for
+the API server, "whose etcd client tries a request again when a member goes away", and that no request failed in
+about 3,100. The count is what that experiment saw, with one request to patch a second. The explanation was wrong.
+The etcd client of the API server tries a request that reads again, and a request that writes only while it has no
+connection at all. A write that is in flight when its member stops, is removed, or gives the leadership away is
+answered with an error, and the API server passes the error on (issue #838). So ETCD-210 never held for writes,
+and it holds since this revision only with the exception of ETCD-239 and with what ETCD-241 to ETCD-247 make the
+operator do before it removes a member. A request to patch that fails as ETCD-239 allows may have been applied all
+the same: a client that needs to know reads the object again before it sends the request again.
+
+The revision for issue #838 is not implemented yet. See
 [Differences from the current behavior](#differences-from-the-current-behavior).
 
 A change that skips a minor version or lowers it and that a version before ETCD-201 to ETCD-203 accepted is not
@@ -858,8 +878,10 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
 - **ETCD-153**: When a member is removed after it was added to the member list but before its etcd started, its entry
   in the member list, which has the peer URL of ETCD-140 and no name, is taken out of the member list before the
   virtual machine is deleted, as ETCD-052 says.
-- **ETCD-154**: When a member is removed, or its `Etcd` object is deleted, the operator runs no command in its virtual
-  machine. A member leaves the member list only through the cluster, as ETCD-052 and ETCD-053 say.
+- **ETCD-154**: When a member is removed, the operator runs no command in its virtual machine except the one that
+  stops its etcd, as ETCD-244 and ETCD-247 say. When its `Etcd` object is deleted, the operator runs no command in the
+  virtual machine of any of its members. A member leaves the member list only through the cluster, as ETCD-052 and
+  ETCD-053 say.
 - **ETCD-155**: The operator starts the etcd of a member as a new cluster only for a first member, and only while no
   other member of the cluster is set up. A first member whose set-up starts while another member of the cluster is set
   up joins the cluster of that member as ETCD-151 says, and reports its cluster identifier. A member that has started is
@@ -867,6 +889,78 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   the operator restarts, or the operator is upgraded (ETCD-069). The one exception is the first member in the case
   of ETCD-029, which can only happen before the cluster has become ready for the first time. So the members of an
   `Etcd` object whose cluster has become ready for the first time never form a second cluster.
+
+### Removing a member while the cluster is in use
+
+The removal of a member begins when the operator marks the internal object of the member for deletion. A member
+*answers* when its etcd answers a request of the operator for its status. A *voting member* is a member that is not a
+learner.
+
+- **ETCD-241**: Before the operator stops the etcd of a member that leads the cluster, or takes such a member out of
+  the member list, it asks etcd to move the leadership to another voting member, and goes on only once another member
+  leads. It asks for the member that was created first among the voting members that are built from the present
+  specification of the `Etcd` object, are ready, and are not being removed. When there is no such member, it asks
+  for another voting member that has started. When there is none either, or when the member that is removed does not
+  answer, it goes on without a move (ETCD-053). While etcd does not move the leadership, the member is kept, and the
+  operator asks again no later than ten seconds after. The operator asks etcd to move the leadership at no other
+  time.
+- **ETCD-242**: When `spec.replicas` is decreased, the operator removes a member that is not ready before one that
+  is, and among those that are ready the one that was created last.
+- **ETCD-243**: During one change of ETCD-210, the leadership moves at most once because of the operator: once when
+  the change removes the member that leads when it begins, to a member that the change does not remove, and not at
+  all otherwise. A request to move that etcd does not carry out, and an election that follows the failure of a
+  member, are not counted.
+- **ETCD-244**: Before the operator asks etcd to take a member out of the member list, it stops etcd in the virtual
+  machine of the member, by stopping the unit `etcd.service`, and asks only once the unit has stopped, when all of
+  this holds:
+  - the etcd of the member has started, and the member answers;
+  - the member does not lead the cluster, which ETCD-241 sees to;
+  - the cluster has three or more voting members, and the voting members other than this one that answer are more
+    than half of all its voting members;
+  - the EndpointSlice of the cluster Service does not list the address of the member as ready (ETCD-032). The
+    operator waits for that for no longer than 30 seconds after the removal began.
+
+  The operator asks etcd to take the member out of the member list no later than ten seconds after the unit has
+  stopped, and deletes the virtual machine after that, as ETCD-052 says.
+- **ETCD-245**: When the etcd of the member has not started, the member does not answer, or the cluster has fewer
+  than three voting members or would be left without a quorum of members that answer, the operator does not stop
+  the etcd of the member and runs no command in its virtual machine. The member is removed as ETCD-052 and ETCD-053
+  say. So nothing is stopped in a cluster of one or two voting members.
+- **ETCD-246**: When the virtual machine of the member does not accept the connection of the operator, or the command
+  that stops etcd fails or does not return within 30 seconds, the operator tries again. It tries at least once, and
+  it stops trying no later than 90 seconds after the removal began. The member is then removed as ETCD-053 says,
+  without its etcd being stopped.
+- **ETCD-247**: An etcd that the operator stopped starts again by itself between two and three minutes after it was
+  stopped, when its virtual machine still exists then. Neither the operator nor the Kubernetes cluster has to run
+  for that. So a member that was stopped and not taken out of the member list, because the operator stopped
+  running or the cluster lost its quorum in between, votes again. The operator removes such a member as ETCD-244
+  says, from the beginning. When the member has been taken out of the member list by then, its etcd joins no
+  cluster, and nothing else follows.
+- **ETCD-248**: When the operator stops and starts again during the removal of a member, at any point, the member is
+  taken out of the member list and its virtual machine is deleted, in that order. The operator asks for a move of
+  the leadership only when the member leads at that time, takes the member out of the member list at most once, and
+  runs no command in the virtual machine of a member that is out of the member list.
+- **ETCD-249**: When the operator is upgraded from a version that did not have ETCD-241 to ETCD-248 while a member
+  is being removed, a member that is out of the member list has its virtual machine deleted and no command run in
+  it, and a member that is still in the member list is removed as ETCD-241 to ETCD-247 say. That holds for every
+  member that an earlier version set up, an etcdadm member included (ETCD-163). No member is removed, replaced, or
+  stopped because of the upgrade, and no virtual machine is created again. ETCD-243 counts from the upgrade on:
+  when the earlier version had moved the leadership to a member that the change removes, it moves once more.
+
+Note: between the stop of its etcd and its removal, the cluster has a member that does not vote. A cluster of three
+members that is being replaced has four members then, of which three run, and a cluster whose `spec.replicas` is
+decreased from three has three, of which two run: both are a quorum with nothing to spare, so the failure of one
+more member in that time stops the cluster from writing. It writes again when that member is back, or by ETCD-247
+within three minutes, and no data is lost. A cluster of five members keeps one failure to spare. The time is the ten
+seconds of ETCD-244 when nothing fails. Without the stop the cluster of four would run all four members until the
+removal, and tolerate one failure throughout. That is the price of ETCD-210.
+
+Note: a removal takes longer than it did. The investigation of #838 saw about 20 seconds more for each member, of
+which five were a wait that the experiment had and ETCD-244 does not ask for.
+
+Note: ETCD-241 and ETCD-242 together give ETCD-243. In a replacement, the member that gets the leadership is built
+from the present specification, so the replacement does not remove it. In a decrease, it is the oldest ready member,
+which ETCD-242 removes last.
 
 ### Upgrading from a version that set up members with etcdadm
 
@@ -880,8 +974,8 @@ the authority does not leave it, as [ADR 0010](../../adr/0010-what-replaces-etcd
   `spec.replicas` is increased or because members are replaced (ETCD-060), is set up as ETCD-131 to ETCD-146 and
   ETCD-150 to ETCD-152 say, and joins the cluster. The etcdadm members and the new members accept each other's peer
   connections, and ETCD-061 holds throughout a replacement of etcdadm members.
-- **ETCD-163**: An etcdadm member is removed as ETCD-154 says: no `etcdadm reset` and no other command is run in its
-  virtual machine.
+- **ETCD-163**: An etcdadm member is removed as any other member, as ETCD-154 says: no `etcdadm reset` is run in its
+  virtual machine, and no other command than the one that stops its etcd.
 
 Note: the operator does not replace etcdadm members by itself, by ETCD-160, so an etcdadm member keeps the private key
 of the authority in its virtual machine and in its Secret `userdata-<member>` until it is replaced. Any change of
@@ -1630,9 +1724,18 @@ this specification in these points:
 - ETCD-210 is what the experiment measured. No test claims it.
 
 Until issue #838 is fixed, which the owner decided on 2026-12-30 to do in M6 (part M6b) and not for the release that
-closes M5, the code differs from this specification in this point:
+closes M5, the revision of 2026-12-30 for it is not implemented, and the code differs from this specification in
+these points:
 
-- ETCD-210 does not hold. When the operator removes a member, a request to the API server that writes to etcd, such
+- The operator does not stop the etcd of a member before it removes it, and runs no command in its virtual machine
+  (ETCD-244 to ETCD-247, and ETCD-154 and ETCD-163 as they were before the revision). The stop of ETCD-244 was tried
+  in the investigation, with an experiment that is not in the code.
+- The operator moves the leadership to the first other member of the member list that has started, which can be a
+  member that the change removes next, so the leadership can move once for each member that is removed (ETCD-241,
+  ETCD-243). ETCD-242 is what the code does, and no test claims it.
+- No test claims ETCD-239, ETCD-240, ETCD-248, and ETCD-249.
+- ETCD-210 does not hold, with or without the exception of ETCD-239.
+  When the operator removes a member, a request to the API server that writes to etcd, such
   as a patch or a creation, can fail. The client gets a server error with a text of etcd: `raft: stopped`,
   `raft proposal dropped`, `etcdserver: request timed out`, or `error reading from server` with `EOF` or
   `connection reset by peer`. Three things cause it. When the member is the leader, the operator moves the leadership
@@ -1966,6 +2069,13 @@ on them staying this way.
   ready.
 - A client that talks to etcd itself through the cluster Service can lose a request in the second in which a member
   is removed during a replacement, and has to try again. ETCD-210 is about clients of an API server.
+- In a cluster of one or two members, a request to the API server that writes can fail while a member is removed:
+  the etcd of the member is not stopped first, because the members that are left would be no quorum without it
+  (ETCD-245). The same holds for a member that is removed while another member does not answer.
+- Between the stop of the etcd of a member and its removal, a cluster of three members tolerates no failure of
+  another member (the note after ETCD-249).
+- ETCD-210 was measured with one replica of the API server, three members, and a database of at most 62 MB. Two
+  replicas, five members, and a larger database were not tried.
 - An update to the next minor version was tried with three members, a database of a few hundred kilobytes, and
   short requests of one client. A cluster of one or of five members, a large database, watches, leases, and the
   oldest patch versions that ETCD-203 allows were not tried.
@@ -2080,6 +2190,46 @@ permanent.
    cluster has, and that it waits without a time limit. The alternatives were to remove an old member first when
    the new one does not fit, which breaks ETCD-061 and, in a cluster of one member without a data disk, loses the
    data; and to give up after a time, which needs a state to go back to.
+
+For the revision for issue #838, of 2026-12-30, which is drafted and not approved yet. The owner decided on that day
+that the fix is to end the connections of a member before it is removed (way A of the investigation) and to move the
+leadership once, and that ETCD-210 gets an exception for the moment in which the leadership moves. What is left to
+decide, each with a recommendation; the [plan](plan.md#decisions) says more (decisions 132 to 143):
+
+1. **Which changes ETCD-210 covers.** Recommended: every change that replaces members (ETCD-060) and every decrease
+   of `spec.replicas`, in a cluster of three or more members before and after, as the revised ETCD-210 says. The
+   investigation saw the same failures in all of them, and the fix is in the removal of a member, which they share.
+   The cost is one more end-to-end probe, in the test of another change than the update of the minor version, of
+   about a minute on a cluster that the test has anyway. The alternative is to leave the promise at the update to
+   the next minor version: the operator behaves the same, and nothing is promised for the rest.
+2. **How etcd is stopped: by a command in the virtual machine (A), or by shutting the virtual machine down (A2).**
+   Recommended: A, as ETCD-244 says. It keeps ETCD-052 as it is, was tried in nine removals, takes seconds, and can
+   be taken back: the etcd of a stopped member starts again. A2 keeps ETCD-154 and ADR 0010 as they are, and has to
+   turn ETCD-052 around: the virtual machine would be deleted while the member is still in the member list, which
+   was not tried, cannot be taken back, and leaves a cluster that then loses its quorum with a member that only the
+   operator and KubeVirt can bring back. The cost of A is that ETCD-154 and ETCD-163 are revised, that
+   [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md) changes one sentence of ADR 0010, and
+   that the removal of a member depends on the SSH access to it, for at most 90 seconds (ETCD-246). Decision 133 of
+   the plan works both out.
+3. **The numbers of the exception** (ETCD-239): the requests to patch that fail in one change were sent less than
+   two seconds apart, each is answered within the ten seconds of the client, and the leadership moves once.
+   Recommended: these numbers, to be confirmed by a run before the revision is approved. The investigation tried
+   the stop without the move by the operator: the failed requests of each of four removals of a leader were sent in the
+   0.1 to 0.3 seconds in which etcd moved the leadership, and were answered seven seconds
+   later. The run is on the list of the plan; if it shows other numbers, the
+   requirement gets them before it is approved. The alternative is no number, which no test can fail.
+4. **What bounds the time in which the cluster has a stopped member.** Recommended: the etcd that the operator
+   stopped starts again by itself after two minutes when its virtual machine is still there (ETCD-247). It needs
+   neither the operator nor the management cluster, so it also holds when the operator is down, and in a
+   management cluster that runs on itself (#403), where a cluster without a quorum has no operator to help it. The
+   cost is a timer in the guest and an end-to-end test of it. The alternatives are that the operator starts it
+   again, which needs a time in the status of the internal object and does not help when the operator is the one
+   that is down, and nothing: the operator asks for the removal within ten seconds of the stop, and a second failure
+   in those seconds costs the quorum until the member that failed is back.
+5. **A cluster of one or two members.** Recommended: nothing is stopped there, and nothing is promised (ETCD-245).
+   With two voting members, a stopped one leaves no quorum to remove it with. The cost is that the replacement of
+   a cluster of one member, and a decrease to one, can still fail a write, which stays a known limitation. No
+   alternative is known that keeps the quorum.
 
 For the revision for issue #723, the owner decided on 2026-12-30, each as it was recommended. The
 [plan](plan.md#decisions) says what each option costs (decisions 103, 105, and 110 to 112).
