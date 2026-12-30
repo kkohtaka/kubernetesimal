@@ -461,9 +461,16 @@ var _ = Describe("The version of etcd of a new Cluster object", func() {
 
 	It("[CLUSTER-150] [CLUSTER-157] is absent while an Etcd object of the name is not owned, whatever version it "+
 		"has", func() {
-		foreign := foreignChild(ctx, namespace, child{"Etcd", "foreign"}).(*kubernetesimalv1alpha1.Etcd)
-		foreign.Status.Version = "3.7.4"
-		Expect(harness.K8sClient.Status().Update(ctx, foreign)).To(Succeed())
+		// The controller of etcd clusters writes the object too, so the status is written again after a conflict.
+		foreign := foreignChild(ctx, namespace, child{"Etcd", "foreign"})
+		Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			var current kubernetesimalv1alpha1.Etcd
+			if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(foreign), &current); err != nil {
+				return err
+			}
+			current.Status.Version = "3.7.4"
+			return harness.K8sClient.Status().Update(ctx, &current)
+		})).To(Succeed())
 		cluster := newCluster(ctx, namespace, "foreign")
 		status := clusterStatus(ctx, cluster)
 
