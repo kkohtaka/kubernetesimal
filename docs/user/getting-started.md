@@ -5,8 +5,9 @@ deletes it. It takes about a quarter of an hour once the operator runs. [Concept
 operator builds, and [Troubleshooting](troubleshooting.md) helps when a step does not finish.
 
 > [!NOTE]
-> The `Cluster` kind is in the releases from [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0) on. The end-to-end tests apply the same manifest to the
-> operator of the `main` branch on every pull request.
+> The `Cluster` kind is in the releases from [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0)
+> on. On every pull request, an end-to-end test applies the same manifest to the operator of the `main` branch, with
+> one etcd member instead of three, so that it fits on the machine of the test.
 
 The cluster where you install the operator is called the **management cluster**, and the cluster that the operator
 builds the **workload cluster**, as in [Concepts](concepts.md#two-clusters).
@@ -66,8 +67,11 @@ pool of two nodes, and Cilium as its network plugin. Its comments say what each 
 
    ```sh
    kubectl create namespace kubernetesimal-test
-   kubectl apply -f config/samples/kubernetesimal_v1alpha1_cluster.yaml
+   kubectl apply -f https://raw.githubusercontent.com/kkohtaka/kubernetesimal/v0.2.0/config/samples/kubernetesimal_v1alpha1_cluster.yaml
    ```
+
+   This is the sample of the release v0.2.0. With the operator built from a checkout, apply the sample of that
+   checkout instead: `kubectl apply -f config/samples/kubernetesimal_v1alpha1_cluster.yaml`.
 
    That is the only object you create. The operator creates the `Etcd` object `cluster-sample`, the `ControlPlane`
    object `cluster-sample`, and the `NodePool` object `cluster-sample-workers` from it, and those create the virtual
