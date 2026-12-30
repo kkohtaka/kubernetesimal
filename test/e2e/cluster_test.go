@@ -25,9 +25,10 @@ SOFTWARE.
 */
 
 // The test of this file is the end-to-end test of the Cluster kind (issue #654): one manifest, the sample Cluster
-// object of config/samples, creates a working cluster. It applies the sample and nothing else of the operator's
-// kinds, and installs nothing in the workload cluster: the sample has the network plugin Cilium, which the operator
-// installs (D2 of #656). It needs the operator, which TestInstall installs.
+// object of config/samples, creates a working cluster. It applies the sample, with one etcd member instead of three
+// (clusterEtcdReplicas), and nothing else of the operator's kinds, and installs nothing in the workload cluster: the
+// sample has the network plugin Cilium, which the operator installs (D2 of #656). It needs the operator, which
+// TestInstall installs.
 package e2e
 
 import (
@@ -52,8 +53,13 @@ const (
 	clusterSamplePath = "config/samples/kubernetesimal_v1alpha1_cluster.yaml"
 	// clusterWithin is the minute within which CLUSTER-020, CLUSTER-040, and CLUSTER-091 say that something happens.
 	clusterWithin = time.Minute
-	// clusterReadyTimeout is how long the cluster may take to become ready after the sample is applied: three etcd
-	// members, a control plane, two nodes that boot and join, and Cilium, whose images the nodes pull.
+	// clusterEtcdReplicas is the number of etcd members of the cluster of TestCluster, one instead of the three of the
+	// sample. With three, the Pods on the node of a hosted runner requested 97 % of the memory that it can allocate,
+	// less than one virtual machine from not fitting, and on a local e2e virtual machine of the same size the third
+	// member did not fit (#655). An etcd cluster of three members keeps its end-to-end tests through the Etcd kind.
+	clusterEtcdReplicas = 1
+	// clusterReadyTimeout is how long the cluster may take to become ready after the sample is applied: an etcd
+	// member, a control plane, two nodes that boot and join, and Cilium, whose images the nodes pull.
 	clusterReadyTimeout = 30 * time.Minute
 	// clusterSettleTimeout is how long the node pool may take to be back at its declared nodes after a direct change.
 	clusterSettleTimeout = nodeRemovalTimeout
@@ -104,15 +110,9 @@ func (s clusterSample) children() []string {
 	return children
 }
 
-// readClusterSample reads the sample Cluster object. The test applies it as it is, but in etcdNamespace, where the
-// helpers of the tests create their client Pods; the sample names a namespace of its own.
-func readClusterSample(t *testing.T) clusterSample {
-	t.Helper()
-	return readClusterSampleAs(t, "", 0)
-}
-
-// readClusterSampleAs reads the sample Cluster object as readClusterSample does, but with another name and another
-// number of etcd members than the sample, unless they are empty.
+// readClusterSampleAs reads the sample Cluster object, with another name and another number of etcd members than the
+// sample, unless they are empty. The tests apply it in etcdNamespace, where the helpers of the tests create their
+// client Pods; the sample names a namespace of its own.
 func readClusterSampleAs(t *testing.T, name string, etcdReplicas int) clusterSample {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(repositoryRoot, clusterSamplePath))
@@ -255,14 +255,14 @@ func collectClusterDiagnostics(t *testing.T) {
 	}
 }
 
-// TestCluster applies the sample Cluster object, and nothing else of the operator's kinds: no Etcd, no ControlPlane,
-// and no NodePool object. It installs nothing in the workload cluster. It verifies the children of the Cluster
+// TestCluster applies the sample Cluster object with clusterEtcdReplicas etcd members, and nothing else of the
+// operator's kinds: no Etcd, no ControlPlane, and no NodePool object. It installs nothing in the workload cluster. It verifies the children of the Cluster
 // object, waits for the condition Ready without changing the Cluster object, lists the nodes with the published
 // kubeconfig, has a Pod reach a Pod on another node through the name of a Service, changes a child directly and sees
 // the change put back, and deletes the Cluster object while a PodDisruptionBudget allows no eviction. The checks
 // share the cluster, so their order matters.
 func TestCluster(t *testing.T) {
-	sample := readClusterSample(t)
+	sample := readClusterSampleAs(t, "", clusterEtcdReplicas)
 	cluster, applied := startCluster(t, sample)
 
 	t.Run("[CLUSTER-020] [CLUSTER-021] [CLUSTER-112] within one minute, the Etcd, the ControlPlane, and the NodePool "+

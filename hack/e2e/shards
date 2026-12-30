@@ -21,8 +21,9 @@ controlplane-rotation TestControlPlaneCertificateRotation
 # Boots two nodes of 2 GiB next to one etcd member and a control plane, and changes and deletes their node pool, so it
 # has a cluster of its own (D13 of #495).
 nodepool TestNodePool
-# TestCluster applies the sample Cluster object, a cluster of three etcd members and two nodes, and deletes it (D7 of
-# #656). Its source file comes first, so it runs before TestConformance, and its cluster is gone by then.
+# TestCluster applies the sample Cluster object with one etcd member instead of three, so a cluster of one etcd member
+# and two nodes, and deletes it (D7 of #656). With three, the Pods requested 97 % of the memory of the node on a hosted
+# runner (#655). Its source file comes first, so it runs before TestConformance, and its cluster is gone by then.
 # TestConformance creates one Cluster object of one etcd member, a control plane, two nodes, and Cilium (#655), and
 # runs the conformance tests against it with hack/conformance/run.sh: the smoke subset by default, or the full suite
 # with E2E_CONFORMANCE=full (#530).

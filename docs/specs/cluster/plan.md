@@ -670,7 +670,7 @@ of #654.
 |---|---|---|
 | CLUSTER-001 to CLUSTER-010, CLUSTER-012 | envtest | Schema tests in `api/v1alpha1`, with no manager running, which gives CLUSTER-012: each rejection with the field in the error, each default, and each update that is and is not allowed. |
 | CLUSTER-011 | envtest | A table of `Cluster` specifications, valid and invalid one rule at a time. For each, the test creates the `Cluster` object and the children that CLUSTER-021 gives, and both are accepted or both rejected; the same for updates. A second test compares the enumerations of the etcd versions in the two CRDs. From step 3 on, the children of the table are built by the functions of the controller. |
-| CLUSTER-020, CLUSTER-021 | envtest, end-to-end | The children, their owner references, and every field of the table, for a cluster with and without the optional fields, with a name of 53 characters, and with a pool whose name fills the 40. `TestCluster` applies the sample and finds the children. |
+| CLUSTER-020, CLUSTER-021 | envtest, end-to-end | The children, their owner references, and every field of the table, for a cluster with and without the optional fields, with a name of 53 characters, and with a pool whose name fills the 40. `TestCluster` applies the sample, with one etcd member instead of three (#655), and finds the children. |
 | CLUSTER-022 | envtest, end-to-end | The Secrets `<cluster>-kubeconfig` and `<cluster>-ca` and the Service `<cluster>-apiserver` exist, and no Secret or Service is owned by the `Cluster` object. `TestCluster` uses the kubeconfig. |
 | CLUSTER-023 | envtest | Two clusters of one name in two namespaces, and two in one namespace. |
 | CLUSTER-030, CLUSTER-031 | envtest | Each field of the table changed on the `Cluster` object; the same manifest applied again leaves every `metadata.generation`. |
@@ -729,7 +729,9 @@ requests, steps 3 and 4. The specification stays `approved` until the last requi
    `docs/api-breaking-changes.md`. If #675 gave the field another rule than "cannot be changed", this specification
    is revised first. A change file. Steps 2 to 5 do not wait for it.
 7. **The end-to-end test (#654),** after steps 5 and 6, #529, and #530. `TestCluster`, in the group of
-   `TestConformance` in `hack/e2e/shards`. Adds the end-to-end claims of the table. Whichever of steps 5, 6, and 7
+   `TestConformance` in `hack/e2e/shards`. Adds the end-to-end claims of the table. Since #655, it applies the
+   sample with one etcd member instead of three: with three, the Pods requested 97 % of the memory of the node on a
+   hosted runner. Whichever of steps 5, 6, and 7
    is merged last finds every requirement claimed and sets `status: implemented`.
 
 8. **A rejected write (issue #790),** after step 5, which it builds on, and independent of steps 6 and 7. First
