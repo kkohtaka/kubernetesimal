@@ -156,12 +156,12 @@ func upToDate() gomegatypes.GomegaMatcher {
 	return certificates(metav1.ConditionTrue, "UpToDate", Equal("No certificate that the operator replaces is overdue."))
 }
 
-// transitionOf returns the condition of a type of a Cluster object.
-func conditionOf(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, conditionType string) metav1.Condition {
+// certificatesConditionOf returns the condition CertificatesUpToDate of a Cluster object.
+func certificatesConditionOf(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) metav1.Condition {
 	current, err := clusterOf(ctx, cluster)()
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	c := meta.FindStatusCondition(current.Status.Conditions, conditionType)
-	ExpectWithOffset(1, c).NotTo(BeNil(), "the Cluster object has no condition %s", conditionType)
+	c := meta.FindStatusCondition(current.Status.Conditions, certificatesUpToDate)
+	ExpectWithOffset(1, c).NotTo(BeNil(), "the Cluster object has no condition %s", certificatesUpToDate)
 	return *c
 }
 
