@@ -1088,19 +1088,40 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      member in its list whose machine is gone, and the last two rows are what decide for a management cluster that
      runs on itself (decision 142).
 134. **The operator moves the leadership itself, before the stop, to the oldest ready member that is built from the
-     present specification (ETCD-241 to ETCD-243).** The owner decided on one move. Today `handOverLeadership` asks
-     the first other started member of the member list, which is often an old member that is removed next, so the
-     leadership moves up to once for each member. A member of the present specification is not removed by a
-     replacement. For a decrease, ETCD-242 writes down what `pickEtcdNodeToDelete` does, so that the oldest ready
-     member is the one that is removed last. etcd would move the leadership by itself when a leader is stopped, as it
-     did in the experiment, but to the member that it picks, so the operator asks first and stops only a follower. The
-     fallback of ETCD-241, another started member when no member of the present specification is ready, is what the
-     operator does today. It keeps a leader from being removed without a handover, which ETCD-061 needs, and it can
-     cost a second move, which ETCD-243 says: ETCD-061 has a new member ready before an old one is removed, so the
-     fallback is taken only when that member stops being ready in between. Not taken: to wait for a member of the
-     present specification, which holds the change up for as long as the new member is not ready, with a member that
-     is half removed. Not taken: to move the leadership at the beginning of a change. It is one move as well, but it
-     moves also when the leader stays, as in a decrease that removes followers only.
+     present specification, and waits for one when none is ready (ETCD-241 to ETCD-243, ETCD-250).** The owner decided
+     on one move on 2026-12-30, and on the wait on 2026-12-31, as it was recommended, when the review of the pull
+     request of the revision asked. Today `handOverLeadership` asks the first other started member of the member list,
+     which is often an old member that is removed next, so the leadership moves up to once for each member. A member
+     of the present specification is not removed by a replacement. For a decrease, ETCD-242 writes down what
+     `pickEtcdNodeToDelete` does, so that the oldest ready member is the one that is removed last. etcd would move the
+     leadership by itself when a leader is stopped, as it did in the experiment, but to the member that it picks, so
+     the operator asks first and stops only a follower.
+     - **The wait.** ETCD-061 has a new member ready before an old one is removed, so a ready member of the present
+       specification is there unless that member stops being ready in between. The operator then waits for it, and
+       does not move the leadership to an old member as it does today, which would move it a second time when that
+       member is removed. The first text of the revision kept that move and made ETCD-243 conditional; the owner
+       decided against it.
+     - **What it costs.** The member that leads is being removed, so it is out of the cluster Service, and it keeps
+       leading for as long as the new member is not ready. The rollout does nothing while a member is being removed,
+       so no member is added or removed in that time, and nothing ends the wait but the new member, a change of the
+       specification, or the deletion of the `Etcd` object (ETCD-250). A replacement whose new member is not ready
+       does not go on in any case, because ETCD-061 removes no further old member then. The wait was not tried on real
+       machines: in the run of 2026-12-30 a ready member was there at each of the 13 moves. It adds no call to etcd
+       and no command, so the envtests carry it.
+     - **Where the move of today stays.** When no member of the present specification exists, there is nothing to wait
+       for. In a change of ETCD-210 that is so in one case: the specification changes again while a replacement is in
+       progress (ETCD-063). The cluster then has `spec.replicas` plus one ready members, none of the latest
+       specification, and `stepRollout` removes one of the oldest set before it adds the first new one, because the
+       surge is one. If that member leads, the leadership goes to another started member, which the change removes
+       later, and once more from there. ETCD-061 lets only one ready member go before the first new member is ready,
+       so this happens at most once in a change, and ETCD-243 and ETCD-239 count it: two moves, and at most two failed
+       requests of the client, in a change that begins while a replacement is in progress. To wait there would wait
+       for a member that the rollout cannot add. The change back of ETCD-208 is not such a case: the members of the
+       earlier version are of the present specification again.
+     - **ETCD-064.** A cluster that has not become ready has one member, with no other to give the leadership to, so
+       it is removed without a move, as today. No API server uses that cluster yet.
+     - **Not taken: to move the leadership at the beginning of a change.** It is one move as well, but it moves also
+       when the leader stays, as in a decrease that removes followers only.
 135. **The exception of ETCD-239 has numbers that a test can fail (decided by the owner on 2026-12-30,
      question 3).** Less than one second between
      the failed requests of one change, an answer to each within the ten seconds of the client, and no failed list.
@@ -1267,7 +1288,7 @@ When the cluster cannot be reached at all, removal is retried. That can only las
 see the next section.
 
 The revision for issue #838 changes which member gets the leadership and stops the etcd of the member before the
-removal, see [Removing a member while the cluster is in use](#removing-a-member-while-the-cluster-is-in-use-etcd-239-to-etcd-249).
+removal, see [Removing a member while the cluster is in use](#removing-a-member-while-the-cluster-is-in-use-etcd-239-to-etcd-250).
 
 ### Deleting a cluster (ETCD-070, ETCD-071)
 
@@ -2666,7 +2687,7 @@ What the implementation changes in the directories that the owner reviews:
   that cannot be scheduled, and the way out of a space alarm.
 - **Change files** of the kind `Added`, one for each step that a user notices.
 
-### Removing a member while the cluster is in use (ETCD-239 to ETCD-249)
+### Removing a member while the cluster is in use (ETCD-239 to ETCD-250)
 
 Only `controllers/etcdnode` changes, and one helper moves into `controllers/membership`. No type, field, marker, or
 permission changes: the manager already reads EndpointSlices and `EtcdNode` objects.
@@ -2686,8 +2707,11 @@ run again:
    the first started member: it lists the `EtcdNode` objects of the `Etcd` object, keeps those without a deletion
    timestamp that are ready and whose template hash is that of the newest `EtcdNodeSet` of the
    `EtcdNodeDeployment`, sorts them by creation time and name, and takes the first whose member is a voting member
-   of the member list. Without one it falls back to the loop of today. After `MoveLeader` returns, it asks the
-   member again who leads and goes on only when it is another member.
+   of the member list. Without one it looks at the same list without the test for readiness: when it holds an
+   object, a member of the present specification exists and is not ready, and the step returns a `RequeueError` with
+   a delay of ten seconds, which the watch of the `EtcdNode` objects cuts short when the member becomes ready
+   (ETCD-250). Only when the list is empty it falls back to the loop of today. After `MoveLeader` returns, it asks
+   the member again who leads and goes on only when it is another member.
 3. **Whether to stop (ETCD-244, ETCD-245).** The entry has a name and client URLs, and the member answers a status
    request. Every other voting member is asked for its status, with a timeout of two seconds, and those that
    answer are counted against the member list. The EndpointSlice of the cluster Service is read: while it lists
@@ -2794,7 +2818,8 @@ the probe and not on the load.
   begin. The change went on, and no request failed at these two removals, which says little: on the unchanged
   operator the removal of a follower failed requests once in eleven.
 - **Not tried (list 7).** Five members: the machine was too busy for them. Four members were tried in the two
-  decreases.
+  decreases. The wait of ETCD-250, which the owner decided on after the run, and a specification that changes again
+  during a replacement: a ready member of the present specification was there at every move of the run.
 
 Not answered by a run on the machines at hand: an etcdadm member, which no supported version creates any more. That
 its unit is `etcd.service` was not verified for this draft. The implementation reads the source of etcdadm for it and
@@ -2823,7 +2848,7 @@ writing the status of the objects the operator creates.
 | ETCD-207 | end-to-end | `TestEtcdMinorUpgrade` of issue #736: from the latest supported `3.6` to the latest supported `3.7`, three members. It records the member list and `/version` of every member during the update and checks ETCD-061, the learner and the promotion of every new member, the keys written before, and the end state. The update from `3.5` to `3.6` is run once by hand for the pull request of #736 and not on every pull request, because it doubles the time of the test; the experiment ran it twice. |
 | ETCD-208 | end-to-end | The same test, before it lets the update complete: when one member of `3.7` is ready and one of `3.6` is gone, it changes the version back, waits for `VersionUpToDate`, and checks that `/version` never answered a cluster version other than `3.6.0`. It then starts the update of ETCD-207 again. About 80 seconds more in the experiment. That the rule accepts the change back is part of the envtest of ETCD-204. |
 | ETCD-209 | envtest | With the fake etcd client: the cluster version is set to `3.7.0` while `status.version` is still `3.6.18`, and `spec.version` is changed back. The new member never becomes ready; no old member is removed, the condition has the reason `ClusterVersionHigher` and names both versions; after the change forward the new member is removed from the member list and deleted, the names and UIDs of the other members are the same, and the condition is `True`. That a real etcd refuses the member and loses nothing is known from three runs of the experiment and is not tested automatically: it would take an update and a failed change back in an end-to-end test. |
-| ETCD-210, ETCD-239, ETCD-240 | end-to-end | `TestEtcdMinorUpgrade` runs the probe of the requirement in a Pod from before the change until the update is complete, through the change back of ETCD-208 as well, each of which is a change of its own. Every patch writes a key of its own. For each change the test fails when a list failed, when more than one patch failed (the probe sends one a second, so two failed patches are a second apart or more), when a failed patch got no answer within ten seconds, or when the leader that the test records every second was the same before and after the failed patches. At the end it reads the ConfigMap and fails when a key of a patch that was answered with success is missing. The same probe runs in the end-to-end test of a replacement that leaves the minor version as it is (decision 132). Since the revision for issue #838; until then the row said that the test fails on the first request that fails. |
+| ETCD-210, ETCD-239, ETCD-240 | end-to-end | `TestEtcdMinorUpgrade` runs the probe of the requirement in a Pod from before the change until the update is complete, through the change back of ETCD-208 as well, each of which is a change of its own. Every patch writes a key of its own. For each change the test fails when a list failed, when more than one patch failed (the probe sends one a second, so two failed patches are a second apart or more; no change of the test begins with a third specification while a replacement is in progress, which is the one case with two moves), when a failed patch got no answer within ten seconds, or when the leader that the test records every second was the same before and after the failed patches. At the end it reads the ConfigMap and fails when a key of a patch that was answered with success is missing. The same probe runs in the end-to-end test of a replacement that leaves the minor version as it is (decision 132). Since the revision for issue #838; until then the row said that the test fails on the first request that fails. |
 | ETCD-211 | envtest | As the test of ETCD-200: it serves the schema without the rules and the new field, creates clusters, among them one with a version that is not supported and one whose `spec.version` was lowered, stops the operator, puts the schema of the tree back, and starts it. Every object is read and accepts an update of `spec.replicas`, the EtcdNodeSets and the virtual machines stay, and the condition and `status.version` appear within one minute. The test with the stored objects of the previous release (issue #729) covers the same for a real release. |
 | ETCD-010 to ETCD-014 | envtest | The certificates are parsed and verified against the authority. |
 | ETCD-015 | end-to-end | Needs a real etcd. |
@@ -2895,9 +2920,10 @@ writing the status of the objects the operator creates.
 | ETCD-152 | envtest | The fake etcd client refuses the addition, the promotion, and the removal with `ErrUnhealthy`, and the promotion with `ErrMemberLearnerNotReady`, a few times each, and records the time of each call: no two attempts are more than ten seconds apart, the operator logs no error, and the change completes. |
 | ETCD-153 | envtest | The fake command runner fails the setup of the second member for good after its addition, and the test decreases `spec.replicas`: the entry without a name, found by its peer URL, is removed before the virtual machine is deleted. |
 | ETCD-154, ETCD-163 | envtest | The fake command runner records no call while the `Etcd` object is deleted, and no call but the stop script while a member is removed, for members of both kinds. Since the revision for issue #838; until then it recorded none in both cases. |
-| ETCD-241 | envtest | With the fake etcd client, which records every call and whose leader the test sets. A cluster of three is replaced and the old leader is removed last: `MoveLeader` is recorded once, for the member of the oldest ready `EtcdNode` object of the new set, before the stop script and before the removal. Cases: no member of the present specification is ready, and another started member is asked; the member does not answer, and nothing is asked; the fake refuses the move, the member stays in the member list, and the move is asked again within ten seconds. |
+| ETCD-241 | envtest | With the fake etcd client, which records every call and whose leader the test sets. A cluster of three is replaced and the old leader is removed last: `MoveLeader` is recorded once, for the member of the oldest ready `EtcdNode` object of the new set, before the stop script and before the removal. Cases: no member of the present specification exists, because the specification changed again while the first replacement was in progress, and another started member is asked; the cluster has one member that has not become ready (ETCD-064), and nothing is asked; the member does not answer, and nothing is asked; the fake refuses the move, the member stays in the member list, and the move is asked again within ten seconds. |
 | ETCD-242 | unit, envtest | A table for `pickEtcdNodeToDelete`, and a decrease from three to one in which the objects that are deleted are the newest, one at a time. |
-| ETCD-243 | envtest, end-to-end | The fake etcd client counts the moves over a whole change: one for a replacement of three whose leader is an old member, none for a decrease from five to three whose leader is the oldest member, and one for the same decrease whose leader is the newest, to the oldest. In a replacement in which the test keeps the new member from being ready while the old leader is removed, the move goes to an old member, and a second move is counted when that member is removed. End to end, `TestEtcdMinorUpgrade` records the leader every second and fails when it changes more than once in a change. |
+| ETCD-243 | envtest, end-to-end | The fake etcd client counts the moves over a whole change: one for a replacement of three whose leader is an old member, none for a decrease from five to three whose leader is the oldest member, and one for the same decrease whose leader is the newest, to the oldest. In a replacement in which the test makes the new member not ready while the old leader is removed, no move is counted until it is ready again, and one over the whole change. In a replacement whose specification changes again once the first new member is ready, with the leader on the member of the oldest set that is removed next, two moves are counted for the second change, the first to a started member and the second to a member of the latest specification. End to end, `TestEtcdMinorUpgrade` records the leader every second and fails when it changes more than once in a change; its change back of ETCD-208 is a change in which the members of the earlier version are of the present specification, so one move is the limit there as well. |
+| ETCD-250 | envtest | In a replacement of three, the test makes the only new member not ready once the object of the old leader is being deleted. For two minutes the fake etcd client records no move and no removal, the fake command runner nothing, the virtual machine of the leader exists, no `EtcdNode` object is created or deleted, the EndpointSlice lists the leader as not ready, and `status.readyReplicas` counts the new member out. Then, in three cases: the member is made ready, and the move, the stop, and the removal follow; the specification is changed again, and the leadership moves to another started member and the leader is removed; the `Etcd` object is deleted, and everything goes without a move. |
 | ETCD-244 | envtest | The order of the records of the fake command runner and the fake etcd client for a follower of a cluster of three: the stop script for the virtual machine of the member, then the removal, less than ten seconds apart, then the deletion of the virtual machine. While the test keeps the address ready in the EndpointSlice, nothing is recorded, and after 30 seconds the stop is. For a leader, the move comes first. |
 | ETCD-245 | envtest | A table: the entry has no name; the member does not answer; two voting members; one; three of which another does not answer. In each the fake command runner records nothing, and the member is removed and its virtual machine deleted. |
 | ETCD-246 | envtest | The fake command runner fails, and in a second case does not return: the script is recorded more than once, no record is later than 90 seconds after the deletion timestamp, and the member is out of the member list no later than 120 seconds after it. In a third case the removal begins later than 90 seconds after the deletion timestamp, because the test holds the move of the leadership back: the script is still recorded once. |
@@ -3244,7 +3270,7 @@ in the moment in which the leadership moves (decisions 132 to 143). The revision
 1. **The run**: done on 2026-12-30, before the owner answered, see
    [What the run of 2026-12-30 found](#what-the-run-of-2026-12-30-found). Its numbers are in ETCD-239, ETCD-246,
    and ETCD-247.
-2. **Tests first.** The envtests of ETCD-241 to ETCD-246, ETCD-248, and ETCD-249, the unit tests of ETCD-242 and
+2. **Tests first.** The envtests of ETCD-241 to ETCD-246, ETCD-248 to ETCD-250, the unit tests of ETCD-242 and
    ETCD-247, and the changed test of ETCD-154 and ETCD-163, committed before the code. The fake etcd client comes
    to answer status requests for each member and to record the order of its calls together with the fake command
    runner.
@@ -3422,6 +3448,9 @@ in the moment in which the leadership moves (decisions 132 to 143). The revision
 - **An alarm that names a member that the operator does not run (issue #840).** The alarm is stored in the cluster
   with the identifier of the member that raised it, and stays after that member is removed. The message then names
   no member and says that the alarm is raised; the unit test of ETCD-235 has that case.
+- **A wait that does not end (issue #838).** ETCD-250 lets a removal wait for a new member for as long as it takes.
+  If a new member that does not become ready turns out to be common, for a cause that the operator could repair, the
+  repair is a revision of its own: this one adds no way to give a new member up.
 - **A move that etcd does not carry out (issue #838).** In the run of 2026-12-30 etcd carried out each of 13 moves
   at the first request. A member that was promoted a moment ago may not be caught up enough for etcd to accept it,
   and every request to move that etcd does not carry out costs up to a second of dropped writes, and a second
