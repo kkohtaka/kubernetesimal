@@ -6,6 +6,8 @@ routingMode: tunnel
 tunnelProtocol: vxlan
 ipam: {mode: kubernetes}
 kubeProxyReplacement: false
+# Host ports come from the CNI plugin portmap, which Cilium chains, while kube-proxy stays (CP-203, decision 169).
+cni: {chainingMode: portmap}
 envoy: {enabled: false}
 l7Proxy: false
 hubble: {enabled: false}
