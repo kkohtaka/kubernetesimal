@@ -283,6 +283,11 @@ func (in *ClusterStatus) DeepCopyInto(out *ClusterStatus) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.EtcdVersion != nil {
+		in, out := &in.EtcdVersion, &out.EtcdVersion
+		*out = new(string)
+		**out = **in
+	}
 	if in.Initialization != nil {
 		in, out := &in.Initialization, &out.Initialization
 		*out = new(ClusterInitializationStatus)

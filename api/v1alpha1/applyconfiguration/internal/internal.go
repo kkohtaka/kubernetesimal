@@ -180,6 +180,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: controlPlaneEndpoint
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.APIEndpoint
+    - name: etcdVersion
+      type:
+        scalar: string
     - name: initialization
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterInitializationStatus

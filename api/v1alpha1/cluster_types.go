@@ -92,7 +92,10 @@ type ClusterNetworkSpec struct {
 type ClusterEtcdSpec struct {
 	// Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
 	// accepts, and has no default. A change replaces every member of the etcd cluster, one at a time, as for an Etcd
-	// object.
+	// object, and is judged against status.etcdVersion as a change of spec.version of an Etcd object is judged against
+	// its status.version: it may go to another patch version of the minor version that the etcd cluster is at, or to
+	// the next minor version once the etcd cluster is at least at 3.5.32 before 3.6, or at 3.6.11 before 3.7. A change
+	// to another minor version is rejected while status.etcdVersion is not set.
 	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
 	//+kubebuilder:validation:Enum="3.5.0";"3.5.1";"3.5.2";"3.5.3";"3.5.4";"3.5.5";"3.5.6";"3.5.7";"3.5.8";"3.5.9";"3.5.10";"3.5.11";"3.5.12";"3.5.13";"3.5.14";"3.5.15";"3.5.16";"3.5.17";"3.5.18";"3.5.19";"3.5.20";"3.5.21";"3.5.22";"3.5.23";"3.5.24";"3.5.25";"3.5.26";"3.5.27";"3.5.28";"3.5.29";"3.5.30";"3.5.31";"3.5.32";"3.5.33";"3.5.34";"3.5.35";"3.5.36";"3.5.37";"3.6.0";"3.6.1";"3.6.2";"3.6.3";"3.6.4";"3.6.5";"3.6.6";"3.6.7";"3.6.8";"3.6.9";"3.6.10";"3.6.11";"3.6.12";"3.6.13";"3.6.14";"3.6.15";"3.6.16";"3.6.17";"3.6.18";"3.7.0";"3.7.1";"3.7.2";"3.7.3";"3.7.4";"3.7.5"
 	Version string `json:"version"`
@@ -164,6 +167,14 @@ type ClusterStatus struct {
 	//+optional
 	Version *string `json:"version,omitempty"`
 
+	// EtcdVersion is the version that the etcd cluster is at, as status.version of the Etcd object of the cluster has
+	// it: the lowest version that a member runs. It is absent while the Etcd object does not exist, is not owned by
+	// the Cluster object, or does not have the field. A change of spec.etcd.version is judged against it.
+	//+kubebuilder:validation:MaxLength=32
+	//+kubebuilder:validation:Pattern=`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
+	//+optional
+	EtcdVersion *string `json:"etcdVersion,omitempty"`
+
 	// Initialization records what has happened to the cluster at least once. Its fields are never cleared.
 	//+optional
 	Initialization *ClusterInitializationStatus `json:"initialization,omitempty"`
@@ -174,10 +185,16 @@ type ClusterStatus struct {
 	// with the reason ClusterReady, while the cluster is as the Cluster object describes it and can run workloads.
 	// Otherwise it is False with the reason Deleting, EtcdLost, ControlPlaneLost, EtcdNotReady,
 	// ControlPlaneNotAvailable, AddonsNotReady, TunnelNotReady, NodePoolNotReady, NodePoolBeingRemoved, or NoNodes, and
-	// its message names the object whose conditions say more. EtcdLost and ControlPlaneLost mean that the Etcd or the
-	// ControlPlane object was deleted directly; the operator does not create it again. NameConflict exists once an
-	// object with the name of a child was found and not owned by the Cluster object: True with the reason
-	// ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
+	// its message names the object whose conditions say more. Ready is also False with the reason ChildWriteRejected
+	// while the API server rejects a write of a child, and its message holds the answer of the API server. EtcdLost and
+	// ControlPlaneLost mean that the Etcd or the ControlPlane object was deleted directly; the operator does not create
+	// it again. NameConflict exists once an object with the name of a child was found and not owned by the Cluster
+	// object: True with the reason ObjectNotOwned and the object in its message while it is there, then False with the
+	// reason NoConflict. EtcdVersionUpToDate is True, with the reason UpToDate, when the etcd cluster runs
+	// spec.etcd.version; an update of the version of etcd is complete when it is True for the generation of the
+	// change. Otherwise it is False with the reason Deleting, EtcdLost, VersionNotApplied, NotReported,
+	// ClusterVersionHigher, MembersOfAnotherVersion, or ClusterVersionNotReported; the last three are the reason of
+	// the condition VersionUpToDate of the Etcd object. Available and Ready do not depend on it.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -206,6 +223,8 @@ const (
 	// ClusterConditionTypeNameConflict is True while an object with an expected name exists and is not owned by the
 	// Cluster object.
 	ClusterConditionTypeNameConflict = "NameConflict"
+	// ClusterConditionTypeEtcdVersionUpToDate is True when the etcd cluster runs spec.etcd.version (CLUSTER-157).
+	ClusterConditionTypeEtcdVersionUpToDate = "EtcdVersionUpToDate"
 )
 
 // The reasons of the conditions of a cluster (CLUSTER-071, CLUSTER-072, CLUSTER-102).
@@ -244,6 +263,14 @@ const (
 	ClusterReasonObjectNotOwned = "ObjectNotOwned"
 	// ClusterReasonNoConflict is the reason of NameConflict when it is False.
 	ClusterReasonNoConflict = "NoConflict"
+	// ClusterReasonVersionNotApplied is the reason of EtcdVersionUpToDate while the spec.version of the Etcd object is
+	// not spec.etcd.version (CLUSTER-157).
+	ClusterReasonVersionNotApplied = "VersionNotApplied"
+	// ClusterReasonNotReported is the reason of EtcdVersionUpToDate while the Etcd object does not exist yet, is not
+	// owned, or has not reported on its latest spec (CLUSTER-157).
+	ClusterReasonNotReported = "NotReported"
+	// ClusterReasonUpToDate is the reason of EtcdVersionUpToDate when it is True (CLUSTER-157).
+	ClusterReasonUpToDate = "UpToDate"
 )
 
 // The reasons of the events of a cluster (CLUSTER-063, CLUSTER-102, CLUSTER-132).
@@ -268,6 +295,10 @@ const (
 //+kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 53",message="the name of a Cluster must be at most 53 characters long"
 //+kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="the name of a Cluster must consist of lower-case letters, digits, and hyphens only, begin with a letter, and end with a letter or a digit"
 //+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(self.spec.nodePools) || self.spec.nodePools.all(p, self.metadata.name.size() + p.name.size() < 40)",messageExpression="'the name of the NodePool object of the node pool %s, <cluster>-<pool>, would be longer than 40 characters'.format([self.spec.nodePools.filter(p, self.metadata.name.size() + p.name.size() >= 40)[0].name])",fieldPath=".spec.nodePools"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version == oldSelf.spec.etcd.version || (has(self.status) && has(self.status.etcdVersion)) || (int(self.spec.etcd.version.split('.')[0]) == int(oldSelf.spec.etcd.version.split('.')[0]) && int(self.spec.etcd.version.split('.')[1]) == int(oldSelf.spec.etcd.version.split('.')[1]))",message="changes the minor version before the operator has reported the version of the etcd cluster in status.etcdVersion",fieldPath=".spec.etcd.version"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version == oldSelf.spec.etcd.version || !has(self.status) || !has(self.status.etcdVersion) || (int(self.spec.etcd.version.split('.')[0]) == int(self.status.etcdVersion.split('.')[0]) && int(self.spec.etcd.version.split('.')[1]) >= int(self.status.etcdVersion.split('.')[1]))",messageExpression="'lowers the minor version: the etcd cluster is at ' + self.status.etcdVersion",fieldPath=".spec.etcd.version"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version == oldSelf.spec.etcd.version || !has(self.status) || !has(self.status.etcdVersion) || int(self.spec.etcd.version.split('.')[0]) != int(self.status.etcdVersion.split('.')[0]) || int(self.spec.etcd.version.split('.')[1]) <= int(self.status.etcdVersion.split('.')[1]) + 1",messageExpression="'skips a minor version: the etcd cluster is at ' + self.status.etcdVersion",fieldPath=".spec.etcd.version"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version == oldSelf.spec.etcd.version || !has(self.status) || !has(self.status.etcdVersion) || int(self.spec.etcd.version.split('.')[0]) != int(self.status.etcdVersion.split('.')[0]) || int(self.spec.etcd.version.split('.')[1]) != int(self.status.etcdVersion.split('.')[1]) + 1 || !(int(self.status.etcdVersion.split('.')[1]) in {5: 32, 6: 11}) || int(self.status.etcdVersion.split('.')[2]) >= {5: 32, 6: 11}[int(self.status.etcdVersion.split('.')[1])]",messageExpression="'needs a later patch version first: the etcd cluster is at ' + self.status.etcdVersion + '; an update to 3.6 needs 3.5.32 or later, and an update to 3.7 needs 3.6.11 or later'",fieldPath=".spec.etcd.version"
 //+kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 //+kubebuilder:printcolumn:name="Available",type=string,JSONPath=`.status.conditions[?(@.type=="Available")].status`
 //+kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`

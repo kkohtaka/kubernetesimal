@@ -20,6 +20,28 @@ This file is also the history of how the API broke, so entries are never removed
   because ... Existing objects that omit the field have to set it before upgrading.
 -->
 
+### 2026-12-30
+
+For the kind `Cluster`, whose changes of `spec.etcd.version` are now judged against the new `status.etcdVersion`, a
+copy of `status.version` of its `Etcd` object, by the rules of the `Etcd` kind (CLUSTER-150 to CLUSTER-159 of the
+[specification of clusters](specs/cluster/spec.md), step 10 of the order of work for issues #723 and #735 in its
+[plan](specs/cluster/plan.md), decisions 66 to 70, issue #735). `make api-check` does not report this change, because
+it does not compare CEL rules, so it is recorded here by hand:
+
+- Four rules at the root of the schema tighten the validation of an update that changes `spec.etcd.version`. Such a
+  change was accepted for every supported version, and is now rejected when it lowers the minor version below that
+  of `status.etcdVersion` or changes the major version (CLUSTER-151), skips a minor version (CLUSTER-152), goes to
+  the next minor version while `status.etcdVersion` is below `3.5.32` for `3.6` or below `3.6.11` for `3.7`
+  (CLUSTER-153), or changes the minor version while `status.etcdVersion` is not set (CLUSTER-154). These are the
+  changes that the `Etcd` kind rejects for its `Etcd` object (ETCD-201 to ETCD-203, ETCD-212): until now the
+  `Cluster` object accepted them, and its `Etcd` object kept its version and reported the rejection in `Ready` with
+  the reason `ChildWriteRejected`. The rules judge only an update that changes `spec.etcd.version`: every object that
+  is stored stays valid, and an update that leaves `spec.etcd.version` as it is is accepted (CLUSTER-159). A change
+  of the minor version of an object that exists is rejected until the new operator has written
+  `status.etcdVersion`, within a minute after it has started. No release contains the `Cluster` kind.
+- `status.etcdVersion` and the condition `EtcdVersionUpToDate` are added. They are optional, and the operator writes
+  them.
+
 ### 2026-12-29
 
 For the kind `Cluster`, which now says which network plugin its workload cluster gets and passes it on to its

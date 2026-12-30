@@ -37,7 +37,10 @@ import (
 type ClusterEtcdSpecApplyConfiguration struct {
 	// Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
 	// accepts, and has no default. A change replaces every member of the etcd cluster, one at a time, as for an Etcd
-	// object.
+	// object, and is judged against status.etcdVersion as a change of spec.version of an Etcd object is judged against
+	// its status.version: it may go to another patch version of the minor version that the etcd cluster is at, or to
+	// the next minor version once the etcd cluster is at least at 3.5.32 before 3.6, or at 3.6.11 before 3.7. A change
+	// to another minor version is rejected while status.etcdVersion is not set.
 	Version *string `json:"version,omitempty"`
 	// Replicas is the number of members of the etcd cluster. A change adds or removes members one at a time.
 	Replicas *int32 `json:"replicas,omitempty"`

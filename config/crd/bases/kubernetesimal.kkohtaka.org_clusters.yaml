@@ -185,7 +185,10 @@ spec:
                     description: |-
                       Version is the version of etcd, in the form MAJOR.MINOR.PATCH. It is one of the versions that an Etcd object
                       accepts, and has no default. A change replaces every member of the etcd cluster, one at a time, as for an Etcd
-                      object.
+                      object, and is judged against status.etcdVersion as a change of spec.version of an Etcd object is judged against
+                      its status.version: it may go to another patch version of the minor version that the etcd cluster is at, or to
+                      the next minor version once the etcd cluster is at least at 3.5.32 before 3.6, or at 3.6.11 before 3.7. A change
+                      to another minor version is rejected while status.etcdVersion is not set.
                     enum:
                     - 3.5.0
                     - 3.5.1
@@ -414,10 +417,16 @@ spec:
                   with the reason ClusterReady, while the cluster is as the Cluster object describes it and can run workloads.
                   Otherwise it is False with the reason Deleting, EtcdLost, ControlPlaneLost, EtcdNotReady,
                   ControlPlaneNotAvailable, AddonsNotReady, TunnelNotReady, NodePoolNotReady, NodePoolBeingRemoved, or NoNodes, and
-                  its message names the object whose conditions say more. EtcdLost and ControlPlaneLost mean that the Etcd or the
-                  ControlPlane object was deleted directly; the operator does not create it again. NameConflict exists once an
-                  object with the name of a child was found and not owned by the Cluster object: True with the reason
-                  ObjectNotOwned and the object in its message while it is there, then False with the reason NoConflict.
+                  its message names the object whose conditions say more. Ready is also False with the reason ChildWriteRejected
+                  while the API server rejects a write of a child, and its message holds the answer of the API server. EtcdLost and
+                  ControlPlaneLost mean that the Etcd or the ControlPlane object was deleted directly; the operator does not create
+                  it again. NameConflict exists once an object with the name of a child was found and not owned by the Cluster
+                  object: True with the reason ObjectNotOwned and the object in its message while it is there, then False with the
+                  reason NoConflict. EtcdVersionUpToDate is True, with the reason UpToDate, when the etcd cluster runs
+                  spec.etcd.version; an update of the version of etcd is complete when it is True for the generation of the
+                  change. Otherwise it is False with the reason Deleting, EtcdLost, VersionNotApplied, NotReported,
+                  ClusterVersionHigher, MembersOfAnotherVersion, or ClusterVersionNotReported; the last three are the reason of
+                  the condition VersionUpToDate of the Etcd object. Available and Ready do not depend on it.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -495,6 +504,14 @@ spec:
                 - host
                 - port
                 type: object
+              etcdVersion:
+                description: |-
+                  EtcdVersion is the version that the etcd cluster is at, as status.version of the Etcd object of the cluster has
+                  it: the lowest version that a member runs. It is absent while the Etcd object does not exist, is not owned by
+                  the Cluster object, or does not have the field. A change of spec.etcd.version is judged against it.
+                maxLength: 32
+                pattern: ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
+                type: string
               initialization:
                 description: Initialization records what has happened to the cluster
                   at least once. Its fields are never cleared.
@@ -529,6 +546,38 @@ spec:
             self.metadata.name.size() + p.name.size() >= 40)[0].name])'
           rule: '!has(self.spec) || !has(self.spec.nodePools) || self.spec.nodePools.all(p,
             self.metadata.name.size() + p.name.size() < 40)'
+        - fieldPath: .spec.etcd.version
+          message: changes the minor version before the operator has reported the
+            version of the etcd cluster in status.etcdVersion
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version ==
+            oldSelf.spec.etcd.version || (has(self.status) && has(self.status.etcdVersion))
+            || (int(self.spec.etcd.version.split(''.'')[0]) == int(oldSelf.spec.etcd.version.split(''.'')[0])
+            && int(self.spec.etcd.version.split(''.'')[1]) == int(oldSelf.spec.etcd.version.split(''.'')[1]))'
+        - fieldPath: .spec.etcd.version
+          messageExpression: '''lowers the minor version: the etcd cluster is at ''
+            + self.status.etcdVersion'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version ==
+            oldSelf.spec.etcd.version || !has(self.status) || !has(self.status.etcdVersion)
+            || (int(self.spec.etcd.version.split(''.'')[0]) == int(self.status.etcdVersion.split(''.'')[0])
+            && int(self.spec.etcd.version.split(''.'')[1]) >= int(self.status.etcdVersion.split(''.'')[1]))'
+        - fieldPath: .spec.etcd.version
+          messageExpression: '''skips a minor version: the etcd cluster is at '' +
+            self.status.etcdVersion'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version ==
+            oldSelf.spec.etcd.version || !has(self.status) || !has(self.status.etcdVersion)
+            || int(self.spec.etcd.version.split(''.'')[0]) != int(self.status.etcdVersion.split(''.'')[0])
+            || int(self.spec.etcd.version.split(''.'')[1]) <= int(self.status.etcdVersion.split(''.'')[1])
+            + 1'
+        - fieldPath: .spec.etcd.version
+          messageExpression: '''needs a later patch version first: the etcd cluster
+            is at '' + self.status.etcdVersion + ''; an update to 3.6 needs 3.5.32
+            or later, and an update to 3.7 needs 3.6.11 or later'''
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.etcd.version ==
+            oldSelf.spec.etcd.version || !has(self.status) || !has(self.status.etcdVersion)
+            || int(self.spec.etcd.version.split(''.'')[0]) != int(self.status.etcdVersion.split(''.'')[0])
+            || int(self.spec.etcd.version.split(''.'')[1]) != int(self.status.etcdVersion.split(''.'')[1])
+            + 1 || !(int(self.status.etcdVersion.split(''.'')[1]) in {5: 32, 6: 11})
+            || int(self.status.etcdVersion.split(''.'')[2]) >= {5: 32, 6: 11}[int(self.status.etcdVersion.split(''.'')[1])]'
     served: true
     storage: true
     subresources:
