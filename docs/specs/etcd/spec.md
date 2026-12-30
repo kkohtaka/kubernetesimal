@@ -2195,46 +2195,46 @@ permanent.
    the new one does not fit, which breaks ETCD-061 and, in a cluster of one member without a data disk, loses the
    data; and to give up after a time, which needs a state to go back to.
 
-For the revision for issue #838, of 2026-12-30, which is drafted and not approved yet. The owner decided on that day
-that the fix is to end the connections of a member before it is removed (way A of the investigation) and to move the
-leadership once, and that ETCD-210 gets an exception for the moment in which the leadership moves. What is left to
-decide, each with a recommendation; the [plan](plan.md#decisions) says more (decisions 132 to 143):
+For the revision for issue #838, the owner decided on 2026-12-30 that the fix is to end the connections of a member
+before it is removed (way A of the investigation) and to move the leadership once, and that ETCD-210 gets an
+exception for the moment in which the leadership moves. The owner answered the five questions of the revision on the
+same day, each as it was recommended. The [plan](plan.md#decisions) says more (decisions 132 to 143).
 
-1. **Which changes ETCD-210 covers.** Recommended: every change that replaces members (ETCD-060) and every decrease
-   of `spec.replicas`, in a cluster of three or more members before and after, as the revised ETCD-210 says. The
-   investigation saw the same failures in all of them, and the fix is in the removal of a member, which they share.
-   The cost is one more end-to-end probe, in the test of another change than the update of the minor version, of
-   about a minute on a cluster that the test has anyway. The alternative is to leave the promise at the update to
-   the next minor version: the operator behaves the same, and nothing is promised for the rest.
-2. **How etcd is stopped: by a command in the virtual machine (A), or by shutting the virtual machine down (A2).**
-   Recommended: A, as ETCD-244 says. It keeps ETCD-052 as it is, was tried in nine removals, takes seconds, and can
-   be taken back: the etcd of a stopped member starts again. A2 keeps ETCD-154 and ADR 0010 as they are, and has to
-   turn ETCD-052 around: the virtual machine would be deleted while the member is still in the member list, which
-   was not tried, cannot be taken back, and leaves a cluster that then loses its quorum with a member that only the
-   operator and KubeVirt can bring back. The cost of A is that ETCD-154 and ETCD-163 are revised, that
-   [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md) changes one sentence of ADR 0010, and
-   that the removal of a member depends on the SSH access to it, for at most 90 seconds (ETCD-246). Decision 133 of
-   the plan works both out.
+1. **ETCD-210 covers every change that replaces members (ETCD-060) and every decrease of `spec.replicas`**, in a
+   cluster of three or more members before and after. The investigation saw the same failures in all of them, and
+   the fix is in the removal of a member, which they share. The cost is one more end-to-end probe, in the test of
+   another change than the update of the minor version, of about a minute on a cluster that the test has anyway.
+   The alternative was to leave the promise at the update to the next minor version: the operator behaves the same,
+   and nothing is promised for the rest.
+2. **etcd is stopped by a command in the virtual machine (A)**, the command over SSH that stops the unit
+   `etcd.service`, as ETCD-244 says, and not by shutting the virtual machine down (A2). A keeps ETCD-052 as it is,
+   was tried, takes seconds, and can be taken back: the etcd of a stopped member starts again. A2 would keep
+   ETCD-154 and ADR 0010 as they are, and has to turn ETCD-052 around: the virtual machine would be deleted while
+   the member is still in the member list, which was not tried, cannot be taken back, and leaves a cluster that then
+   loses its quorum with a member that only the operator and KubeVirt can bring back. The cost of A is that ETCD-154
+   and ETCD-163 are revised, that
+   [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md) changes one sentence of ADR 0010,
+   "Nothing is run in the guest to leave the cluster", and that the removal of a member depends on the SSH access to
+   it, for at most 120 seconds (ETCD-246). Decision 133 of the plan works both out.
 3. **The numbers of the exception** (ETCD-239): the requests to patch that fail in one change were sent less than
-   one second apart, each is answered within the ten seconds of the client, and the leadership moves once.
-   Recommended: these numbers. A run of the design on 2026-12-30 saw them in 14 changes with 13 moves, with 100
-   patches a second: 0 to 11 failed patches for each move, sent within 0.12 seconds at most, and answered either at
-   once or seven seconds later; no failed list, and no failure at a removal of a follower. One second is the time
-   after which etcd gives a move up. The first draft said two seconds, before the run. The
-   [plan](plan.md#what-the-run-of-2026-12-30-found) has the numbers. The alternative is no number, which no test
-   can fail.
-4. **What bounds the time in which the cluster has a stopped member.** Recommended: the etcd that the operator
-   stopped starts again by itself after two minutes when its virtual machine is still there (ETCD-247). It needs
-   neither the operator nor the management cluster, so it also holds when the operator is down, and in a
-   management cluster that runs on itself (#403), where a cluster without a quorum has no operator to help it. The
-   cost is a timer in the guest and an end-to-end test of it. The alternatives are that the operator starts it
-   again, which needs a time in the status of the internal object and does not help when the operator is the one
-   that is down, and nothing: the operator asks for the removal within ten seconds of the stop, and a second failure
-   in those seconds costs the quorum until the member that failed is back.
-5. **A cluster of one or two members.** Recommended: nothing is stopped there, and nothing is promised (ETCD-245).
-   With two voting members, a stopped one leaves no quorum to remove it with. The cost is that the replacement of
-   a cluster of one member, and a decrease to one, can still fail a write, which stays a known limitation. No
-   alternative is known that keeps the quorum.
+   one second apart, each is answered within the ten seconds of the client, and the leadership moves once. A run
+   of the design on 2026-12-30 saw them in 14 changes with 13 moves, with 100 patches a second: 0 to 11 failed
+   patches for each move, sent within 0.12 seconds at most, and answered either at once or seven seconds later; no
+   failed list, and no failure at a removal of a follower. One second is the time after which etcd gives a move
+   up. The [plan](plan.md#what-the-run-of-2026-12-30-found) has the numbers. The alternative was no number, which
+   no test can fail.
+4. **The etcd that the operator stopped starts again by itself** when its virtual machine is still there
+   (ETCD-247), which bounds the time in which the cluster has a stopped member. It needs neither the operator nor
+   the management cluster, so it also holds when the operator is down, and in a management cluster that runs on
+   itself (#403), where a cluster without a quorum has no operator to help it. The cost is a timer in the guest and
+   an end-to-end test of it. The alternatives were that the operator starts it again, which needs a time in the
+   status of the internal object and does not help when the operator is the one that is down, and nothing: the
+   operator asks for the removal within ten seconds of the stop, and a second failure in those seconds costs the
+   quorum until the member that failed is back.
+5. **In a cluster of one or two members nothing is stopped, and nothing is promised** (ETCD-245). With two voting
+   members, a stopped one leaves no quorum to remove it with. The cost is that the replacement of a cluster of one
+   member, and a decrease to one, can still fail a write, which stays a known limitation. No alternative is known
+   that keeps the quorum.
 
 For the revision for issue #723, the owner decided on 2026-12-30, each as it was recommended. The
 [plan](plan.md#decisions) says what each option costs (decisions 103, 105, and 110 to 112).
