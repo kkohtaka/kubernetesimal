@@ -250,9 +250,10 @@ All hold:
   this run does not show it; the check that reports missing runs is still to come
   ([#532](https://github.com/kkohtaka/kubernetesimal/issues/532)).
 - The shard `conformance` of the job "Run end-to-end tests" of the workflow `main` runs for every pull request.
-  `TestConformance` in `test/e2e/conformance_test.go` builds a cluster of one etcd member, a control plane of two
-  replicas, two nodes, and flannel, and runs the tests of `hack/conformance/smoke-tests` against it, two at a time;
-  the shard fails when a test fails, or when the tests that ran are not exactly that list. One known flake of the
+  `TestConformance` in `test/e2e/conformance_test.go` creates one Cluster object from the sample, with one etcd member
+  instead of three: a control plane of two replicas, two nodes, and Cilium, which the operator installs
+  ([#655](https://github.com/kkohtaka/kubernetesimal/issues/655)). It runs the tests of `hack/conformance/smoke-tests`
+  against it, two at a time; the shard fails when a test fails, or when the tests that ran are not exactly that list. One known flake of the
   smoke subset, a 503 of the sample aggregated API server
   ([#699](https://github.com/kkohtaka/kubernetesimal/issues/699)), came from a node of one vCPU with no idle CPU
   time while four tests ran at a time. Two at a time leaves the nodes idle time in the local runs of
