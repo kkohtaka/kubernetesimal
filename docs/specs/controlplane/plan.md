@@ -951,9 +951,15 @@ Each of these is a choice that the owner may overrule.
      API server compares the object with what is stored and writes it again only when the stored value was not
      written with the first provider, which is what `kubectl replace` relied on in the experiment and what a
      migration relies on. A patch that changes nothing cannot overwrite a change that someone else made in between,
-     as a `replace` of an object that was read earlier can. That an empty patch stores a stale value again was
-     **not tried**; the first step of the implementation tries it and stops if it does not hold (see
-     [Not verified](#not-verified-by-the-revision-of-issue-794)).
+     as a `replace` of an object that was read earlier can. ~~That an empty patch stores a stale value again was
+     **not tried**; the first step of the implementation tries it and stops if it does not hold.~~
+
+     **Corrected on 2026-12-30, after the experiment of issue #820** (decisions 164 and 165). It was tried, and it
+     holds: an empty patch stored every stale value again, plain or of an old key, for every resource of the
+     cluster, and no current one. What does not hold is "every resource that discovery lists": discovery lists
+     Events twice, as `events` of `v1` and of `events.k8s.io/v1`, and both are the same objects. So the resources
+     are chosen like this: those that discovery lists with the verbs `list` and `patch`, without the subresources,
+     and without `events` of `events.k8s.io`. Events are rewritten through `v1` only.
 126. ~~**A rotation is asked for with a number, `spec.encryption.keyGeneration`,** that can only grow.~~ Replaced by
      decision 148 on 2026-12-30: with a rotation on a schedule, a number that the operator passes by itself is no
      longer a desired state that a manifest can hold. Still not taken: an annotation, which is an action written
@@ -1010,6 +1016,14 @@ Each of these is a choice that the owner may overrule.
      it only after the write and waits afterwards. An update that stored nothing (the same `resourceVersion` in
      the answer) costs nothing of the bound, so a rewrite that starts again passes quickly over what is done. The
      numbers are fixed, not settings, and **were not tried**.
+
+     **Made exact on 2026-12-30, after the experiment of issue #820:** "the same `resourceVersion`" is compared
+     with the one that the list gave for the object, which is all that the operator has. An object that someone
+     else wrote between the list and the update comes back with another `resourceVersion` although the update
+     stored nothing (seen once, with a Lease that its holder had renewed). It is then counted as stored and
+     costs a wait. The other way round cannot happen: an update that stored the object always changes its
+     `resourceVersion`. So CP-222 holds as it is written, and a rewrite over objects that change all the time is a
+     little slower than the bound.
 133. **The replicas are found through the EndpointSlices of the Service `<name>-apiserver`** (CP-214), which list
      every Pod that has an address, also one that is not ready and one that is stopping, with the name of the Pod.
      The operator has the permission, and gets none on Pods. It compares their number with `status.replicas` of
@@ -1018,6 +1032,17 @@ Each of these is a choice that the owner may overrule.
      value after a check. The operator asks each Pod for `/metrics` at its address, with the administrator's
      certificate, verifying the certificate of CP-013 under the endpoint name, and reads the one metric from the
      stream.
+
+     **Corrected on 2026-12-30, after the experiment of issue #820.** The decision stands: the EndpointSlice listed
+     each of six stopping Pods, with its name, until 2 to 16 ms after its containers were reported as terminated.
+     What changes is the comparison. `status.replicas` of a Deployment counts the Pods that are not terminating,
+     so the operator compares it with the number of endpoints whose condition `terminating` is not true, and not
+     with the number of all endpoints: with all of them, a stopping Pod would hide a new Pod that has no address
+     yet. The endpoints that are terminating are asked as well, and each holds a step back like every other
+     replica. `status.terminatingReplicas` is not used: it is a beta field. Seen with it: a stopping Pod refuses
+     new connections ten seconds after its deletion (`--shutdown-delay-duration`) and runs for a minute more, so
+     it cannot be asked for that minute and holds the next change back until it is gone, as CP-214 says. A new Pod
+     was in no slice for 0.8 to 2.0 s, until it had an address, and `status.replicas` counted it from its creation.
 134. **One condition, `DataEncrypted`, and nothing waits for it** (CP-240, CP-245). It is `True` when no replica
      serves plain data, also during a rotation, whose steps are reasons of `True`: the data is encrypted then,
      with an older key. `Available` of a `ControlPlane` and `Ready` of a `Cluster` do not depend on it, because an
@@ -1287,6 +1312,59 @@ Each of these is a choice that the owner may overrule. None of them is part of t
 163. **Nothing was run for this revision.** It relies on the experiment of issue #728 and on the upgrade guide of
      Cilium 1.20, which was read again for the quotations above on 2026-12-29. What that experiment did not try
      stays unknown and is listed [below](#not-verified-by-the-revision-of-issue-728).
+
+### Decided for the result of issue #820
+
+The experiment of issue #820 was step 1 of the [order of work](#order-of-work-for-the-revision-of-issue-794): it
+tried what this plan had assumed and nobody had tried, on a control plane of the operator from `main` with three
+members of etcd and two replicas, without a node. Its result is
+[a comment of that issue](https://github.com/kkohtaka/kubernetesimal/issues/820#issuecomment-8209778434), and it
+marks what the documentation of Kubernetes says, what its code does, what was seen, and what is inferred. Four of
+its five points hold as decisions 119, 133, 151, and 152 assumed. The first holds for every resource but one.
+
+**By the owner, on 2026-12-30:**
+
+164. **The rewrite patches Events through `v1` only, a resource that discovery lists in two groups is patched
+     once, and the specification names the exception** (option (a) of the result; CP-221). What was seen: an
+     update that changes nothing, sent to an Event through the API group that its `metadata.managedFields` do not
+     name, removes those entries and stores the Event, also when its value is current (9 of 9, in both
+     directions; a second update changes nothing). Sent through the group that the entries name, it is like an
+     update of every other object (12 stale Events stored again with their entries, 2 current ones not stored).
+     A rewrite through both groups, as decision 125 read, wrote every Event twice and left none with
+     `managedFields` (8 of 8). The cause was read in the code and not traced: the field manager cannot convert
+     the fields of an Event of one group into the other's and drops such an entry without an error
+     (`merge.Updater` of `sigs.k8s.io/structured-merge-diff`). Every Event that the cluster of the experiment had
+     written itself named `v1`: 36 of the controller manager and 19 of the scheduler. Not taken:
+     - **(b) The group is chosen for each Event from its `managedFields`.** No Event would lose an entry, except
+       one with entries of both groups. The list of Events would have to carry `managedFields`, and the rewrite
+       would get a rule for one resource, with its tests.
+     - **(c) Events are not rewritten and left to expire.** Nothing of an Event would change. The check would find
+       stale Events for up to an hour (`--event-ttl`), so turning the encryption on and every rotation would take
+       at least that long, against decision 121.
+
+**While drafting,** each for the owner to overrule:
+
+165. **The operator knows of one resource in two groups, by name: `events` of `events.k8s.io` is left out.**
+     Discovery does not say that two resources are the same objects. A rule that finds it out, by the same name
+     and kind in two groups, would also match unrelated custom resources (`clusters` exists in many groups), and
+     one that compares the UIDs of the objects needs every UID of a pass in memory. In `v1.37.0` no other
+     resource is listed twice, so the list has one entry, CP-221 names Events and not a general rule, and the
+     known limitations say what happens to a resource that the operator does not know: two updates for each
+     object, of which the second stores nothing unless the resource is like Events.
+166. **CP-221 now lists `metadata.managedFields` among what a rewrite leaves as it is.** The requirement did not
+     name them, and the exception is an exception to that. It held in the experiment for every object but the
+     Events of decision 164: 434 and 487 objects of 65 resources, with entries of `kubectl`, of server-side apply,
+     and of the components.
+167. **The end-to-end test of the rewrite moves to the test of node pools,** which has nodes, kube-proxy, and
+     Cilium, and already has a rotation for CP-223 and CP-226. The experiment had no node, so it did not see
+     through which group kubelets, kube-proxy, and Cilium write their Events, nor a rewrite of objects that the
+     agents of Cilium write all the time. The test records, for each component that wrote an Event, the API
+     versions of the entries, so that the first run answers it, and it creates one Event through each group
+     itself, so that the exception is shown whatever the components do. See
+     [the tests](#how-each-requirement-of-the-revision-of-issue-794-is-tested).
+168. **A rewritten Event lives an hour from the rewrite,** because the API server gives the key of an Event a new
+     lease of `--event-ttl` with every write (seen: a lease of 3,660 s). Nothing is done about it: with a rotation
+     every 90 days it is an hour for each Event that is there then. The known limitations say so.
 
 ## Design
 
@@ -1977,7 +2055,10 @@ written by someone else, with the write key. The token bucket of decision 132 is
 worker stops when the reconciler says that `Available` is not `True`, and starts again from the first resource
 when it is.
 
-A resource that appears twice in discovery, as Events do, is passed twice, and the second pass stores nothing.
+A resource that appears twice in discovery is passed once: `events` of `events.k8s.io` is left out, by name, and
+Events are patched through `v1` (decisions 164 and 165). The first draft passed them twice and expected the second
+pass to store nothing, which the experiment of issue #820 showed to be wrong. "Stored nothing" is the
+`resourceVersion` of the answer against the one of the list (decision 132).
 
 #### Rotation, and the keys of backups (CP-232 to CP-234)
 
@@ -2541,7 +2622,7 @@ encryption: it is the only test with a cluster that exists as CP-215 means it.
 | CP-216 | envtest, end-to-end | End-to-end measures the five minutes. |
 | CP-217 | envtest | The manager is restarted in every step; replicas are added, removed, and replaced in every step. |
 | CP-220 | unit, envtest | Unit: the pages, the pace on a fake clock, and the memory with values of 1.5 MiB. envtest: the counts in the status. |
-| CP-221 | envtest, end-to-end | envtest: the patches that the fake records, and none for an object that is current. End-to-end: objects are compared before and after a rotation, and their `resourceVersion` after a second pass. |
+| CP-221 | envtest, end-to-end of node pools | envtest: the patches that the fake records, none for an object that is current, and none through `events.k8s.io` while discovery lists `events` in both groups. End-to-end, in `TestNodePool` (two nodes, kube-proxy, Cilium), around the rotation of the row of CP-223: the test creates a Secret, a ConfigMap, an object of a custom resource, and one Event through `v1` and one through `events.k8s.io/v1`, and reads them and every Event of the cluster before and after, with `metadata.managedFields`. Afterwards no value of etcd was written with the old key; each of its objects, and each Event that no component changed in between and whose entries name `v1` only, differs in `metadata.resourceVersion` and in nothing else; the Event that was created through `events.k8s.io/v1`, and every other Event with an entry of that API version, has no such entry any more and is otherwise the same. Then `rotateKeysOlderThan` is not changed, the objects are sent the same update by the test, and none gets another `metadata.resourceVersion`. The test logs, for each component that wrote an Event (the kubelets, kube-proxy, the agents and the operator of Cilium, the controller manager, the scheduler), the API versions of its entries: the experiment of issue #820 had no node and did not see them. |
 | CP-222 | envtest | The times of the recorded patches on the fake clock, for small and for large objects, with `Available` `False`, and after a 429 and a 503. |
 | CP-223, CP-226 | envtest | The fake rejects the patch of one object. In the end-to-end test of node pools, once: a ValidatingAdmissionPolicy that rejects every update of one ConfigMap, during a rotation. |
 | CP-224 | envtest, end-to-end | End-to-end: the test puts a plain value into etcd under the key of a ConfigMap, and a `get` of it fails. |
@@ -2591,7 +2672,10 @@ These are listed and not written here:
 ## Not verified by the revision of issue #794
 
 Nothing was run for this revision: other work used the host for end-to-end tests. It rests on the experiment of
-issue #778, which was done by hand, with **one member of etcd, two replicas, and no node.**
+issue #778, which was done by hand, with **one member of etcd, two replicas, and no node.** The experiment of
+issue #820, on 2026-12-30, tried five of the points below, with three members of etcd, two replicas, and again no
+node. They are marked, and [what that experiment did not see](#not-verified-by-the-experiment-of-issue-820) follows
+the list.
 
 - **Three members of etcd.** The rewrite, the check, and the compaction with a leader and followers; a check
   through the cluster Service, which reaches any member.
@@ -2603,11 +2687,16 @@ issue #778, which was done by hand, with **one member of etcd, two replicas, and
 - **An empty JSON merge patch as the update that changes nothing** (decision 125): that the API server stores a
   stale value again for it, for built-in and for custom resources, that it leaves `metadata.managedFields` and
   `metadata.generation` as they are, and what it does to an Event. The experiment used `kubectl replace`.
+  **Tried in issue #820:** it holds for every resource, and an Event that is patched through the group that its
+  `managedFields` do not name loses those entries and is stored (decision 164).
 - **The pace** of the rewrite and of the check (decisions 130 and 132). No number of them was tried.
 - **The name and the labels of the metric** that reports the loaded configuration, beyond what the experiment
-  says: that every replica reported the SHA-256 of the file, with and without the reload.
+  says: that every replica reported the SHA-256 of the file, with and without the reload. **Tried in issue #820:**
+  `apiserver_encryption_config_controller_last_config_info` has the labels `apiserver_id_hash`
+  and `hash`, and `hash` is `sha256:` and the SHA-256 of the file in hexadecimal digits, as decision 119 assumed.
 - **That the EndpointSlices of the Service list a Pod that is stopping** for as long as it runs, in the Kubernetes
-  version of the management cluster of the tests (decision 133).
+  version of the management cluster of the tests (decision 133). **Tried in issue #820:** they do, and the
+  comparison with `status.replicas` was corrected.
 - **A replica that starts in the middle of a step, and a slow kubelet.** A Pod that starts mounts the Secret as its
   kubelet knows it. See the risks.
 - **A new control plane that starts in the form `WriteKey`** (decision 135). The experiment turned the encryption on
@@ -2619,9 +2708,33 @@ issue #778, which was done by hand, with **one member of etcd, two replicas, and
   what holds a rotation back, or of a rotation that waits for a backup.
 - **The recovery bundle and age.** Nothing was run: what decision 151 says of the library is from its repository
   and its documentation. Not tried: encrypting to a post-quantum recipient, the size of a bundle, decrypting it
-  with the `age` program, and the way back through `kubectl create` and CP-238.
+  with the `age` program, and the way back through `kubectl create` and CP-238. **Tried in issue #820:** one
+  round with the library and the program, to two post-quantum recipients and back with each identity; decisions
+  151 and 152 hold. The way back through `kubectl create` and CP-238 was not tried.
 - **The annotation of the retired keys on a Secret that the API server reads as a file.** The annotation is not
-  part of the file, so a change of it should not make a replica load anything. Not tried.
+  part of the file, so a change of it should not make a replica load anything. **Tried in issue #820:** no replica
+  loaded anything.
+
+### Not verified by the experiment of issue #820
+
+It ran once, by hand, on one management cluster of one node, with the operator of `main` and a control plane
+without the encryption of this revision: the configuration and the keys were put in place by hand.
+
+- **Nodes, and the Events of their components.** The control plane had no node. Through which API group
+  kubelets, kube-proxy, and the agents and the operator of Cilium write their Events was not seen, and neither
+  was a rewrite of the objects that they write all the time: Leases, the status of Nodes, and the custom
+  resources of Cilium. The end-to-end test of CP-221 has nodes and records it (decision 167).
+- **Why the entries of `managedFields` go.** That an update through the other group drops them was seen, nine
+  times of nine. That the field manager does it because it cannot convert them was read in the code and not
+  traced.
+- **A resource other than Events in two groups.** `v1.37.0` lists none, and what an update through a second
+  group does to such an object was not seen.
+- **Objects that are being deleted, objects with a finalizer, and admission webhooks** of the workload cluster
+  during a rewrite.
+- **The pace.** The sweeps sent their updates one after the other, as fast as the API server answered, over 434
+  and 487 objects. Decisions 130 and 132 are still not tried.
+- **More than a few runs.** Most numbers are of one run, and none of a failure in the middle: a replica that
+  stops during a sweep, or a sweep that is interrupted and starts again.
 
 ## Risks of the revision of issue #794
 
@@ -2678,7 +2791,9 @@ come after.
    the EndpointSlice of a stopping Pod; an annotation on the Secret that changes while replicas run; and one round
    of age with the library and the program: encrypt a list of Secrets to two post-quantum recipients, decrypt it
    with each. The results are a comment on the issue. If one does not hold, stop and report: decision 125, 133,
-   151, or 152 changes, and the requirements stay.
+   151, or 152 changes, and the requirements stay. **Done on 2026-12-30 (issue #820).** One did not hold as it
+   was written, the empty patch on an Event, so decisions 125, 132, and 133 were corrected, decisions 164 to 168
+   were added, and, against what this step expected, one requirement changed: CP-221 got an exception.
 2. **The API:** `spec.encryption` with its two fields, `status.encryption`, the condition type, the printer
    column, and the schema tests (CP-230). The same pull request adds the fields to the `Cluster` kind
    (CLUSTER-140).
@@ -2690,12 +2805,14 @@ come after.
    CP-214, CP-216, CP-217, CP-220, CP-224, CP-240 to CP-246; CLUSTER-141). The end-to-end test of CP-212.
 5. **Lost keys, and a control plane that is created again** (CP-235 to CP-239).
 6. **The rewrite and its pace** (CP-221 to CP-223, CP-226), still without a cluster that needs it: tested with
-   stale values that the tests put into the fakes, and by step 8 end to end.
+   stale values that the tests put into the fakes, and by step 8 end to end. The resources are chosen as decision
+   125 says since its correction: Events through `v1` only.
 7. **A control plane that exists** (CP-215): from here on an upgrade of the operator encrypts. The record of
    UPG-050 gets its entries, and the change file says what the release does to every cluster.
 8. **The rotation without backups:** when it is due, on request and on the schedule, what holds it back, the
    retired keys, and the events (CP-231, CP-232, CP-233 and CP-234 without backups, CP-247, CP-249), with its
-   end-to-end test and CP-225. **Before this step is released, the result of issue #795 is looked at** (decision
+   end-to-end test and CP-225, and with the rotation in the end-to-end test of node pools that claims CP-221,
+   CP-223, and CP-226 (decision 167). **Before this step is released, the result of issue #795 is looked at** (decision
    144).
 9. **With the backups (issue #748):** the recovery keys of the backup settings, the list of the keys that a
    backup needs, the recovery bundle, and the backup for a new key (BKP-094 to BKP-098), and here the rotation
