@@ -127,7 +127,7 @@ func TestCheckListOfTheSmokeList(t *testing.T) {
 	t.Chdir("../..")
 	code, stdout, stderr := runCommand(t, "", "check-list")
 	require.Equal(t, 0, code, stderr)
-	assert.Equal(t, "hack/conformance/smoke-tests lists 39 tests.\n", stdout)
+	assert.Equal(t, "hack/conformance/smoke-tests lists 40 tests.\n", stdout)
 }
 
 func TestCheckListRejectsWhatTheSmokeSubsetCannotRun(t *testing.T) {
