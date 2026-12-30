@@ -24,9 +24,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// The test of this file runs the Kubernetes conformance tests against a cluster that the operator built (issue
-// #530): an etcd cluster of one member, a control plane of two replicas, and a node pool of two nodes of the node
-// image with Cilium, which the operator installs, as decision D13 of issue #495 sizes it. hack/conformance/run.sh
+// The test of this file runs the Kubernetes conformance tests against a cluster that the operator built from one
+// Cluster object (issues #530 and #655): the sample Cluster object with one etcd member instead of three, so a control
+// plane of two replicas and a node pool of two nodes of the node image with Cilium, which the operator installs, as
+// decision D13 of issue #495 sizes it. hack/conformance/run.sh
 // runs the tests with hydrophone (ADR 0012); E2E_CONFORMANCE selects the smoke subset or the full suite. It needs the
 // operator, which TestInstall installs.
 package e2e
@@ -41,10 +42,15 @@ import (
 )
 
 const (
-	// conformancePoolName is the NodePool object of the nodes that the conformance tests run on. It differs from the
-	// node pools of TestNodePool, so that 'make e2e-local', which runs every group on one cluster, never mixes them.
-	conformancePoolName = "np-conformance"
-	// conformancePoolReplicas is the number of nodes: the suite needs at least two untainted nodes.
+	// conformanceClusterName is the Cluster object of the conformance tests, and so its ControlPlane object. It
+	// differs from the objects of the other tests, so that 'make e2e-local', which runs every group on one cluster,
+	// never mixes them.
+	conformanceClusterName = "conformance"
+	// conformancePoolName is the NodePool object of the nodes that the conformance tests run on: that of the entry
+	// workers of the sample.
+	conformancePoolName = conformanceClusterName + "-workers"
+	// conformancePoolReplicas is the number of nodes, as the sample has them: the suite needs at least two untainted
+	// nodes.
 	conformancePoolReplicas = 2
 	// conformanceEtcdReplicas is the number of members of the etcd cluster of the control plane.
 	conformanceEtcdReplicas = 1
@@ -74,31 +80,27 @@ func conformanceDir() string {
 	return dir
 }
 
-// TestConformance creates an etcd cluster of one member and a control plane of two replicas on it, and once the
-// control plane is available, a node pool of two nodes of the node image. The control plane has the network plugin
-// Cilium, and the test installs no plugin. Once the nodes and the add-ons are ready, it runs hack/conformance/run.sh
-// against the control plane, and fails when the script fails. On a failure, it writes diagnostics of the workload
-// cluster and of the nodes into the directory of the results, where the checks for secrets of hack/conformance run on
-// them too.
+// TestConformance creates one Cluster object, the sample with the name conformanceClusterName and one etcd member,
+// and nothing else of the operator's kinds. The Cluster object has the network plugin Cilium, and the test installs no
+// plugin. Once the Cluster object is ready, and so are the nodes and the add-ons, it runs hack/conformance/run.sh
+// against its control plane, and fails when the script fails. The Cluster object is deleted when the test ends. On a
+// failure, it writes diagnostics of the workload cluster and of the nodes into the directory of the results, where the
+// checks for secrets of hack/conformance run on them too.
 func TestConformance(t *testing.T) {
-	startControlPlane(t, conformanceEtcdReplicas, "Cilium")
-	// Registered after the deletion of the control plane, so that the node pool goes first: its nodes are drained
-	// while the control plane is available.
-	t.Cleanup(func() {
-		if out, err := output(kubectl("-n", etcdNamespace, "delete", "nodepool", conformancePoolName,
-			"--ignore-not-found", "--timeout=10m")); err != nil {
-			t.Logf("the NodePool object %s could not be deleted: %v\n%s", conformancePoolName, err, out)
-		}
-	})
-	waitUntilSettled(t, controlPlaneEtcd, conformanceEtcdReplicas)
-	admin := startAdminClient(t)
-	waitUntilAvailable(t, controlPlaneAvailableTimeout)
-	createNodePool(t, conformancePoolName, conformancePoolReplicas, nodeImage(t))
+	sample := readClusterSampleAs(t, conformanceClusterName, conformanceEtcdReplicas)
+	if len(sample.poolOrder) != 1 || sample.pools[conformancePoolName] != conformancePoolReplicas {
+		t.Fatalf("the sample Cluster object has the node pools %v, want %d nodes in %s", sample.pools,
+			conformancePoolReplicas, conformancePoolName)
+	}
+	cluster, applied := startCluster(t, sample)
+	waitForClusterReady(t, sample, cluster.Metadata.Generation, clusterReadyTimeout)
+	t.Logf("the cluster became ready %v after the Cluster object was applied", time.Since(applied).Round(time.Second))
+	admin := startAdminClientOf(t, conformanceClusterName)
 	waitForJoinedNodes(t, admin, conformancePoolName, conformancePoolReplicas, nodeJoinTimeout)
 	waitForConformanceCluster(t, admin)
 
 	// The script prints only the progress and the result: the whole output goes to the results.
-	run := command("hack/conformance/run.sh", etcdNamespace, controlPlaneName)
+	run := command("hack/conformance/run.sh", etcdNamespace, conformanceClusterName)
 	run.Stdout = os.Stdout
 	run.Stderr = os.Stderr
 	recorder := startConformanceRecorder(t)
@@ -201,7 +203,7 @@ func collectConformanceDiagnostics(t *testing.T, started time.Time, recorded str
 		}
 	}
 
-	admin := startAdminClient(t)
+	admin := startAdminClientOf(t, conformanceClusterName)
 	out, err := admin.run("kubectl get nodes -o wide; kubectl get pods -A -o wide")
 	write("workload.txt", out, err)
 	out, err = admin.run("kubectl get events -A --sort-by=.lastTimestamp")

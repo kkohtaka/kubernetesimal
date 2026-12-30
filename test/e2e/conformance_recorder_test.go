@@ -197,7 +197,7 @@ wait
 		name, etcdNamespace,
 		recorderWorkloadContainer, etcdClientImage, encode(workload), recordMount,
 		recorderNodesContainer, sshClientImage, encode(nodes.String()), recordMount, strings.Join(sshMounts, ","),
-		controlPlaneName+"-kubeconfig", name, strings.Join(sshVolumes, ","))
+		conformanceClusterName+"-kubeconfig", name, strings.Join(sshVolumes, ","))
 
 	// The templates of the watches go in a ConfigMap, so that no shell quotes them.
 	configMap := map[string]any{
@@ -382,7 +382,7 @@ func writeRecorded(t *testing.T, recorded, dir string) {
 // that apiServerLogLine matches, each under a line that names its Pod.
 func apiServerLogs(since time.Time) (string, error) {
 	pods, err := output(kubectl("-n", etcdNamespace, "get", "pods", "-o", "name", "-l",
-		"app.kubernetes.io/instance="+controlPlaneName+",app.kubernetes.io/component=apiserver"))
+		"app.kubernetes.io/instance="+conformanceClusterName+",app.kubernetes.io/component=apiserver"))
 	if err != nil {
 		return pods, err
 	}
