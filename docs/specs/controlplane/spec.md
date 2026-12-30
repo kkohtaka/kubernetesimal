@@ -44,8 +44,7 @@ copy of them that only the holder of a recovery key of the user can read
 A revision for the full conformance suite makes a `hostPort` of a Pod reachable in a workload cluster with `Cilium`:
 the operator has Cilium chain the CNI plugin `portmap`, and kube-proxy stays as it is
 ([issue #850](https://github.com/kkohtaka/kubernetesimal/issues/850),
-[ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)). It is a draft until the owner has
-answered its [open questions](#open-questions).
+[ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)).
 
 ## Scope
 
@@ -1796,11 +1795,13 @@ should rely on them staying this way.
   Pod is created, next to the rules of kube-proxy. Cilium only calls the plugin. A node without the plugin (see the
   Background) starts no Pod except those on the network of the node: each stays in `ContainerCreating` with an event
   that names `portmap`, also a Pod without any host port, while the node stays `Ready` and `AddonsReady` stays
-  `True`. The operator does not check for the plugin
-  ([ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) measured this).
+  `True`. Neither the operator nor the check of a node before it joins (NP-020) looks for the plugin
+  ([ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) measured this);
+  [issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852) adds a check for M7.
 - With `Cilium`, a Pod with a host port that was created before its node got the configuration of CP-203 with
   `cni-chaining-mode`, such as in a cluster that a release before this revision built, is not reached at its host
-  port until it is created again: the operator restarts no Pod of the user's (CP-197). Everything else of such a Pod
+  port until it is created again: the operator restarts no Pod of the user's (CP-197). No release contains
+  `ControlPlane` yet, so this concerns only clusters built from `main`. Everything else of such a Pod
   goes on as before. When the agents were replaced for this change in the experiment of ADR 0022, no request to a
   Service failed and no open connection was cut.
 - With `None`, whether a host port works is a matter of the plugin that the user installs.
@@ -1962,32 +1963,25 @@ Cilium (decisions 157 to 159 of the [plan](plan.md#decisions)). The rule of the 
 the minor version of Cilium got its two additions on the same day (decision 161).
 
 CP-203 was revised, CP-252 and CP-253 and their rows added, the precondition of the `portmap` plugin added to the
-Background, and three known limitations about host ports added, on 2026-12-30 as a draft for issue #850. The first
-full conformance run with the Cilium of the operator had failed in the test of host ports, and the experiment of
+Background, and three known limitations about host ports added, on 2026-12-30 for issue #850. The first full
+conformance run with the Cilium of the operator had failed in the test of host ports, the experiment of
 [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) had confirmed the cause and tried two
-ways on a cluster of the operator (decisions 169 to 174 of the [plan](plan.md#decisions)).
+ways on a cluster of the operator, and the owner had decided on its result that Cilium chains the `portmap` plugin
+(decisions 169 to 174 of the [plan](plan.md#decisions)).
 
 ## Open questions
 
-Three, of the revision of issue #850. Each has a recommendation, which the draft follows, and the
-[plan](plan.md#decided-while-drafting-the-revision-of-issue-850) has the options in full.
+None. The owner answered the three questions of the draft of the revision of issue #850 on 2026-12-30, on the
+measurements of [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md), and the
+[plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-850) records the answers with the options that were not
+taken:
 
-1. **The way to host ports** (decision 169). The draft takes chaining with `portmap` and leaves kube-proxy as it is
-   (CP-203, CP-252, CP-253). The other ways: the replacement of kube-proxy by Cilium next to the kube-proxy of the
-   operator, which cut every open connection through a Service when a cluster changed over; replacing kube-proxy
-   entirely, a revision of its own that
-   [ADR 0017](../../adr/0017-cilium-as-the-network-plugin-that-the-operator-installs.md) names; or no host ports,
-   and a full conformance suite that does not pass. The measurements are in
-   [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md).
-2. **Whether anything checks for the `portmap` plugin on a node** (decision 171). The draft makes it a precondition
-   only, and a node without it starts no Pod and reports nothing. The other ways: the check of a node before it joins
-   (NP-020) looks for the file, so that such a node fails with `ImageCheckFailed` instead of joining, and the
-   contract of a node image names it, both a revision of the [specification of node pools](../nodepool/spec.md); or
-   only the contract names it.
-3. **Whether the smoke subset of the conformance tests gets the test of host ports** (decision 173). The draft says
-   yes: it ran alone in 21 to 28 seconds, and the subset with it took 4 minutes 0 seconds where the subset without
-   it took 3 minutes 36 and 3 minutes 57. `hack/conformance/smoke-tests` is a guardrail file, so it is changed only
-   on the owner's word. Without it, only the scheduled full run shows a host port that stopped working.
+1. **The way to host ports:** Cilium chains the `portmap` plugin, and the kube-proxy of the operator stays as it is
+   (CP-203, CP-252, CP-253). The replacement of kube-proxy by Cilium next to the kube-proxy of the operator was not
+   taken.
+2. **The `portmap` plugin on a node:** a precondition of the Background, which nothing checks in M5. A check is
+   [issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852), for M7.
+3. **The smoke subset of the conformance tests:** it gets the test of host ports, with the implementation.
 
 The owner answered the four questions of the first drafts of the revision of
 issue #794 on 2026-12-30, and the [plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-794) records the

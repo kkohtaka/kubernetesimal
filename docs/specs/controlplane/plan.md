@@ -58,7 +58,7 @@ test of host ports failed, and on the experiment of
 cause on a cluster of the operator, changed that cluster over to two forms of Cilium and back, and ran the test of
 host ports and the smoke subset with each. Its decisions are 169 to 174, its design is in
 [The revision of issue #850](#the-revision-of-issue-850), and its tests, what it did not verify, its risks, and its
-steps are the last sections. It is a draft: the owner has not decided decisions 169, 171, and 173.
+steps are the last sections. The owner decided its three questions on 2026-12-30 (decisions 169, 171, and 173).
 
 ## Decisions
 
@@ -1375,15 +1375,14 @@ its five points hold as decisions 119, 133, 151, and 152 assumed. The first hold
      lease of `--event-ttl` with every write (seen: a lease of 3,660 s). Nothing is done about it: with a rotation
      every 90 days it is an hour for each Event that is there then. The known limitations say so.
 
-### Decided while drafting the revision of issue #850
+### Decided by the owner for the revision of issue #850
 
-Each of these is a choice that the owner may overrule, and 169, 171, and 173 are the
-[open questions](spec.md#open-questions) of the specification: the draft follows the recommendation, and nothing is
-decided. The measurements behind them are in
-[ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md).
+The owner decided 169, 171, and 173 on 2026-12-30, on the measurements of
+[ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md), which records the decision. 170,
+172, and 174 were decided while drafting, and the owner may overrule them.
 
 169. **Host ports come from the CNI plugin `portmap`, which Cilium chains, and kube-proxy stays as it is** (CP-203,
-     CP-252, CP-253). **Open, question 1.** It is the way that Cilium documents for a Cilium that does not replace
+     CP-252, CP-253). It is the way that Cilium documents for a Cilium that does not replace
      kube-proxy, it adds host ports and changes nothing else, and it keeps decision 85: the kube-proxy of the
      operator is the one implementation of Services. A cluster that was changed over failed no request and cut no
      connection. Not taken:
@@ -1415,14 +1414,15 @@ decided. The measurements behind them are in
      belongs to the proxy of DNS, which is off. CP-203 names only `cni-chaining-mode`, the key that a user sees
      the effect of. The agent then writes `/etc/cni/net.d/05-cilium.conflist` with two plugins, `cilium-cni` and
      `portmap`, and stays the only network plugin (`cni-exclusive` is unchanged).
-171. **The `portmap` plugin on a node is a precondition, and nothing checks it.** **Open, question 2.** The node
-     image has it through the package of the kubelet, and so has every node that is built from the packages of the
+171. **The `portmap` plugin on a node is a precondition, and nothing checks it in M5.** The owner approved the way
+     of decision 169 with the binary written into the specification as a precondition. A check is
+     [issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852), for M7. The node image has it through the package of the kubelet, and so has every node that is built from the packages of the
      Kubernetes project. Not taken:
      - **The check of NP-020 looks for `/opt/cni/bin/portmap`, and the contract of a node image names it,** a
        revision of the specification of node pools. A node without it then fails before it joins, with
        `ImageCheckFailed` and the name of the check, instead of joining and starting no Pod. It is the better
        behavior, and costs a revision of a second specification and a check that is true only with `Cilium`, which
-       a node pool reads from its control plane. Recommended as a follow-up when physical machines join (M7),
+       a node pool reads from its control plane. Issue #852 takes it up for M7, when physical machines join,
        whose images the project does not build.
      - **Only the contract names it.** Costs a sentence, and catches nothing.
      - **The operator installs the plugin,** such as with an init container of a DaemonSet. One more thing to pin
@@ -1432,14 +1432,15 @@ decided. The measurements behind them are in
      so only clusters built from `main` are concerned. Not taken: the operator deleting such Pods, which CP-191 and
      CP-197 forbid.
 173. **The smoke subset of the conformance tests gets the test of host ports,** as its 40th test, with the
-     implementation. **Open, question 3:** `hack/conformance/smoke-tests` is a guardrail file. The test is
+     implementation. `hack/conformance/smoke-tests` is a guardrail file, and the owner's decision is the word that
+     changes it. The test is
      `[Conformance]` and neither `[Serial]`, `[Slow]`, nor `[Disruptive]`, so the check of the list accepts it. It
      took 21 and 28 seconds alone, and the subset with it 4 min 0 s, where the subset without it took 3 min 36 s and
      3 min 57 s. Not taken: leaving the subset as it is, so that only the scheduled full run, once a week, shows a
      host port that stopped working, as it did for this issue.
 174. **CP-252 and CP-253 are verified end to end, in the test of node pools,** next to CP-205 and CP-206, with Pods
      of the test's own and not through the conformance test, whose result claims no requirement. The conformance
-     test of host ports is the second evidence, in the smoke subset if decision 173 stands and in the full run.
+     test of host ports is the second evidence, in the smoke subset (decision 173) and in the full run.
 
 ## Design
 
@@ -2928,8 +2929,8 @@ the making and the keeping of a recovery key, and the way back from a bundle.
 | CP-253 | end-to-end of node pools | The first Pod of CP-252 is deleted. A connection to its host port at the address of the node then fails. A new Pod with the same host port on that node answers with its own host name, ten times out of ten, so that no rule still leads to the Pod that is gone. |
 
 The conformance test of host ports checks the last sentence of CP-252, with the same `hostPort` at `127.0.0.1` and at
-the address of the node over TCP, and over UDP. It runs in the full suite, and in the smoke subset if decision 173
-stands. It claims nothing, as no conformance test does.
+the address of the node over TCP, and over UDP. It runs in the full suite and, from the implementation on, in the
+smoke subset (decision 173). It claims nothing, as no conformance test does.
 
 ## Not verified by the revision of issue #850
 
@@ -2968,14 +2969,20 @@ with two nodes, once. Not verified:
 
 ## Order of work for issue #850
 
-After the owner has answered the open questions and this revision is merged, one pull request:
+After this revision is merged, one pull request, in these commits:
 
-1. **The tests first:** the key in the unit test of the rendering and in the envtest of CP-203, and the check of
-   CP-252 and CP-253 in the end-to-end test of node pools. They fail on the rendering of `main`.
-2. **The values and the rendering:** the line of decision 170 and `make cilium-manifests`. The workflow
-   `cilium-manifests` checks that the file is what the values render.
-3. **If decision 173 stands, the smoke subset:** the test of host ports in `hack/conformance/smoke-tests`, on the
-   owner's word.
+1. **The tests first:** the key `cni-chaining-mode` in the unit test of the rendering
+   (`controllers/controlplane/cilium_manifests_test.go`) and in the envtest of CP-203
+   (`test/envtest/addons/network_plugin_test.go`), and the check of CP-252 and CP-253 in the end-to-end test of node
+   pools (`test/e2e/nodepool_cilium_test.go`), as
+   [the table of the tests](#how-each-requirement-of-the-revision-of-issue-850-is-tested) says. They fail on the
+   rendering of `main`.
+2. **The values and the rendering:** the line of decision 170 in `hack/cilium/values.yaml`, and
+   `make cilium-manifests`, which writes `controllers/controlplane/cilium/manifests.yaml` and leaves
+   `controllers/controlplane/retired-addons.yaml` as it is. The workflow `cilium-manifests` checks that the file is
+   what the values render.
+3. **The smoke subset:** the line of the test of host ports in `hack/conformance/smoke-tests`, under the tests of
+   the network plugin, by decision 173. `go run ./hack/conformance check-list` then counts 40 tests.
 4. **The change file,** for someone who uses the operator: a host port now works with `Cilium`, and the Pods of the
    agents are replaced once. If the record of UPG-050 of the [specification of upgrades](../upgrade/spec.md) exists
    by then, it names that replacement.
