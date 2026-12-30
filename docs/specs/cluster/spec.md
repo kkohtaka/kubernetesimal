@@ -22,7 +22,8 @@ observe as a result of creating, changing, and deleting one: its specification a
 and `NodePool` objects that the operator creates for it and their names, how a change of the `Cluster` object reaches
 them, what happens when one of them is changed or deleted directly, what the `Cluster` object shows when the API
 server rejects what the operator writes to one of them, what it shows of a certificate that is not replaced, of an
-update of the version of etcd, and of a database of etcd that comes near what its members can serve, which changes
+update of the version of etcd, of a database of etcd that comes near what its members can serve, and of a member of
+the etcd cluster that is missing or does not answer, which changes
 of the version of etcd it accepts, how a `Cluster` object is deleted,
 and objects with the name of a child that the operator does not own.
 
@@ -149,7 +150,8 @@ more.
 | `spec.etcd.version` was changed back when the update had just finished | `EtcdVersionUpToDate` is `False` with `ClusterVersionHigher`, or `Ready` is `False` with `ChildWriteRejected` (CLUSTER-156, CLUSTER-157) | Change `spec.etcd.version` to a version of the minor version that the etcd cluster reports. Nothing is lost meanwhile (ETCD-209). |
 | A certificate of the etcd layer was not replaced in time | `CertificatesUpToDate` is `False` with `EtcdCertificatesOverdue` or `ControlPlaneCertificateOverdue`, and `status.certificatesExpirationTime` says when the first certificate expires. `Ready` stays as it is (CLUSTER-142 to CLUSTER-144) | Read the condition of the child that the message names, and the log of the operator, before that time. |
 | The database of etcd comes near what the members can serve, or its quota is exceeded | `EtcdDatabaseSizeWithinLimit` is `False` with `NearLimit` or `QuotaExceeded`. `Ready` stays as it is (CLUSTER-161, CLUSTER-162) | Give the members more memory with `spec.etcd.virtualMachine.memory`, or delete data. Read the condition `DatabaseSizeWithinLimit` of the `Etcd` object, which names the members. |
-| A new size of the etcd members does not fit into the management cluster | Nothing on the `Cluster` object. The `Etcd` object has a `Warning` event with the reason `MemberUnschedulable`, and no member is removed (ETCD-229, ETCD-230) | Make room in the management cluster, or change `spec.etcd.virtualMachine` back. |
+| A member of the etcd cluster is missing or does not answer, such as one whose virtual machine does not start | `EtcdMembersHealthy` is `False` with `MemberMissing`, `MemberNotAnswering`, `MemberUnexpected`, or `TooFewMembers`. `Ready` stays as it is while a majority of the members answers (CLUSTER-163 to CLUSTER-165) | Read the condition `MembersHealthy` of the `Etcd` object `<cluster>`, which names the member, and then the condition `Ready` of the `EtcdNode` object of that member. The same shows for some minutes while a member is added or replaced: see the table under CLUSTER-165. |
+| A new size of the etcd members, or any other new member, does not fit into the management cluster | `EtcdMembersHealthy` is `False` with `MemberMissing` for as long as the virtual machine cannot be scheduled (CLUSTER-163). The `Etcd` object has a `Warning` event with the reason `MemberUnschedulable`, and no member is removed (ETCD-229, ETCD-230) | Make room in the management cluster, or change `spec.etcd.virtualMachine` back. |
 | The API server rejects a change of a child, such as a field that an admission policy of the management cluster refuses | `Ready` is `False` with `ChildWriteRejected`, with a `Warning` event. The message names the child and holds the message of the API server. No change of that child is applied meanwhile (CLUSTER-130 to CLUSTER-136) | Correct the `Cluster` object, or what refuses the write in the management cluster. The operator goes on within one minute. |
 | A child was changed directly | The fields that the `Cluster` object sets are put back within one minute (CLUSTER-040) | Change the `Cluster` object instead. |
 | The deletion of the `Cluster` object does not finish | `Ready` is `False` with `Deleting`, and the message names the children that are left (CLUSTER-092) | Read the conditions of those children. |
@@ -681,6 +683,81 @@ certificates and for the version of etcd do.
   upgrade: a `Cluster` object without `spec.etcd.virtualMachine` keeps an `Etcd` object without
   `spec.virtualMachine` (CLUSTER-021), whose members are kept (ETCD-232).
 
+### The members of the etcd cluster
+
+An etcd cluster of three members serves while two of them answer, and the condition `Ready` of its `Etcd` object is
+`True` then (ETCD-041), so `Ready` of the `Cluster` object is too (CLUSTER-072). Such a cluster works, and it does
+not survive the loss of another member. The `Etcd` object says that a member is missing or does not answer in its
+condition `MembersHealthy` (ETCD-042), and how many members are ready in `status.readyReplicas` (ETCD-040). These
+requirements show the same on the `Cluster` object, in a condition of its own, as the owner decided on 2026-12-30:
+`Ready` and `Available` stay as they are, and the condition is not shared with the size of the database
+(CLUSTER-161). The terms **is true** and **is false** of a condition of a child are defined under [Terms](#terms).
+
+- **CLUSTER-163**: A `Cluster` object has the condition `EtcdMembersHealthy` within one minute after it is created,
+  and keeps it. It says whether the etcd cluster has the members that `spec.etcd.replicas` asks for, and whether
+  each of them answers. Its `status` and `reason` are those of the first case of this table, from the top, that
+  applies.
+
+  | Status | Reason | Case |
+  |---|---|---|
+  | `False` | `Deleting` | Deletion of the `Cluster` object has been requested. |
+  | `False` | `EtcdLost` | The `Etcd` object is lost. The message names it. |
+  | `False` | `NotReported` | The `Etcd` object does not exist yet, is not owned, or does not have the condition `MembersHealthy`. The message is as CLUSTER-073 says. |
+  | `False` | `MemberListUnavailable`, `MemberUnexpected`, `MemberNotAnswering`, or `MemberMissing` | The condition `MembersHealthy` of the `Etcd` object is false. The reason is the reason of that condition (ETCD-113). |
+  | `False` | `TooFewMembers` | The `status.readyReplicas` of the `Etcd` object is absent or is less than `spec.etcd.replicas` of the `Cluster` object. |
+  | `True` | `MembersHealthy` | None of the above: the condition `MembersHealthy` of the `Etcd` object is true, and the etcd cluster has at least `spec.etcd.replicas` ready members. |
+
+  The condition of the `Etcd` object need not be current, as in CLUSTER-142: a change of the `Cluster` object that
+  adds, replaces, or removes no member does not turn the condition `False` for a moment. CLUSTER-074 and CLUSTER-075
+  apply to the condition, and so it follows `status.readyReplicas` of the `Etcd` object as it follows a condition of
+  it. A change that raises `spec.etcd.replicas` above the number of ready members that the etcd cluster has turns
+  the condition `False` within one minute, and it is `True` again, with an `observedGeneration` of the
+  `metadata.generation` that the change gave the `Cluster` object, only once the etcd cluster has that many ready
+  members.
+- **CLUSTER-164**: The message of `EtcdMembersHealthy` with a reason that is copied from the `Etcd` object names the
+  kind and the name of the `Etcd` object and the type and the `reason` of its condition, and says that the message
+  of that condition names the member. With `MemberMissing`, `MemberUnexpected`, and `MemberNotAnswering` it also
+  says that the condition is `False` in the same way for the minutes in which a member is added, replaced, or
+  removed, and that the condition `Ready` of the `EtcdNode` object of the member and the events of the `Etcd`
+  object say why a member does not come. With `TooFewMembers` the message names the `Etcd` object and says that its
+  `status.readyReplicas` is less than `spec.etcd.replicas` of the `Cluster` object. The message does not repeat the
+  message of the condition of the `Etcd` object, and holds no name of a member, no number, and nothing else that
+  differs between two reconciliations while the case and the `reason` of the `Etcd` object stay the same.
+- **CLUSTER-165**: A member that is missing or does not answer changes nothing else of a `Cluster` object: the
+  conditions `Available` and `Ready` do not depend on the condition `EtcdMembersHealthy`, so a cluster with such a
+  member is `Ready` when CLUSTER-072 says so, and no child is changed because of the condition. The operator
+  records no event for the `Cluster` object when the condition changes. When the operator is upgraded from a
+  version that did not have CLUSTER-163, every `Cluster` object that exists has the condition within one minute
+  after the new operator has started, with the `status` and the `reason` that the table gives for its `Etcd` object
+  as it is then, without a change of the `Cluster` object or of a child. No child is changed and no member is
+  added, replaced, or removed because of the upgrade.
+
+What the condition shows, by CLUSTER-163, ETCD-042, and what the operator does with the members (ETCD-025, ETCD-050
+to ETCD-053, ETCD-061, ETCD-229). The table is a summary, not a requirement. Each row comes up to a minute after
+the same state of the `Etcd` object, which itself shows a member that stops answering within five minutes
+(ETCD-048) and one that becomes ready within 30 seconds (ETCD-047).
+
+| What happens | `EtcdMembersHealthy` |
+|---|---|
+| The cluster is new, and its `Etcd` object is not there or has not reported | `False`, `NotReported` |
+| No member answers yet, or a majority of the members is gone | `False`, `MemberListUnavailable`. `Ready` is `False` with `EtcdNotReady` |
+| The first members answer, and others are still to come, one at a time | `False`, with `TooFewMembers` or with a reason of the `Etcd` object |
+| Every member that `spec.etcd.replicas` asks for is ready, is listed, and answers | `True`, `MembersHealthy` |
+| A member stops answering, or its virtual machine is gone | `False`, `MemberNotAnswering` or `MemberMissing`, until the member answers again or is replaced |
+| `spec.etcd.replicas` is raised | `False`, with `TooFewMembers` from the first minute and with a reason of the `Etcd` object while a member joins, until every member is ready |
+| `spec.etcd.replicas` is lowered | `True`. It can be `False` with `MemberMissing` for the moments in which a member has left the member list and its object is not gone yet |
+| Members are replaced, as by a change of `spec.etcd.version`, of the boot image, of the data disk, or of the size | `True` and `False` in turns: `False` with a reason of the `Etcd` object while the new member has not joined yet and while the old one is going, for each member. The etcd cluster has `spec.etcd.replicas` ready members throughout (ETCD-061) |
+| The virtual machine of a new member cannot be scheduled, in a new cluster, after `spec.etcd.replicas` was raised, or in a replacement | `False`, `MemberMissing`, for as long as it cannot be scheduled. No member is removed meanwhile (ETCD-229) |
+| The cluster has one member | `True` while that member answers. `False` with `MemberListUnavailable` while it does not, and `Ready` is `False` then |
+| The `Etcd` object is deleted directly | `False`, `EtcdLost` |
+| The `Cluster` object is being deleted | `False`, `Deleting` |
+
+So a replacement that goes well and a member that never comes show the same for a while: the `Etcd` object compares
+the member list of etcd with the members that the operator runs, and during a replacement there is a member that
+the operator runs and that etcd does not list yet, as there is when a virtual machine does not start. What tells
+them apart is time, and the `lastTransitionTime` of the condition has it: a replacement turns the condition `True`
+again after each member, and a member that does not come leaves it `False`.
+
 ### Staying in operation
 
 - **CLUSTER-120**: When the operator cannot create, update, or delete a child, it tries again until it succeeds. The
@@ -723,7 +800,7 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `status.certificatesExpirationTime` | time | The operator | **Added by the revision of issue #723.** The earliest end of the validity of a certificate of the etcd layer. Absent until a child has its field (CLUSTER-144). |
 | `status.initialization.etcdCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
 | `status.initialization.controlPlaneCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
-| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102); `DataEncrypted` (CLUSTER-141), added by the revision of issue #794; `CertificatesUpToDate` (CLUSTER-142), added by the revision of issue #723; `EtcdVersionUpToDate` (CLUSTER-157), added by the revision of issue #735; and `EtcdDatabaseSizeWithinLimit` (CLUSTER-161), added by the revision of issue #840. |
+| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102); `DataEncrypted` (CLUSTER-141), added by the revision of issue #794; `CertificatesUpToDate` (CLUSTER-142), added by the revision of issue #723; `EtcdVersionUpToDate` (CLUSTER-157), added by the revision of issue #735; `EtcdDatabaseSizeWithinLimit` (CLUSTER-161), added by the revision of issue #840; and `EtcdMembersHealthy` (CLUSTER-163), added by the revision of issue #835. |
 
 - The name of a `Cluster` object is limited as CLUSTER-001 says, by a rule in the schema. A cluster whose name has
   more than 38 characters can have no node pool, because no `<cluster>-<pool>` of 40 characters is left.
@@ -873,6 +950,34 @@ spec:
       memory: 8Gi
 ```
 
+### The members of the etcd cluster (CLUSTER-163 to CLUSTER-165)
+
+These requirements change the API of the `Cluster` kind as follows, for issue #835. No other kind changes.
+
+- **A condition type, `EtcdMembersHealthy`,** with the reasons `MembersHealthy`, `TooFewMembers`,
+  `MemberListUnavailable`, `MemberUnexpected`, `MemberNotAnswering`, `MemberMissing`, `EtcdLost`, `NotReported`, and
+  `Deleting`. `TooFewMembers` is new; the others are reasons of the `Etcd` kind (ETCD-113) or of the other
+  conditions of the `Cluster` kind. The type and the reasons are part of the API. Conditions are not part of the
+  schema, so the generated CRD changes only in the description of `status.conditions`, if the comment of the field
+  comes to name the condition.
+- **The conditions `Available` and `Ready` keep their reasons,** and no row of their tables changes.
+- No field of the `spec` or of the status, no rule, no event, and no printer column.
+
+```yaml
+status:
+  conditions:
+    - type: EtcdMembersHealthy
+      status: "False"
+      reason: MemberMissing
+      message: >-
+        The condition MembersHealthy of the Etcd object sample is False with the reason MemberMissing, and its
+        message names the member. ...
+      observedGeneration: 1
+      lastTransitionTime: "2026-12-30T09:00:00Z"
+```
+
+The wording of the message is not part of the API; CLUSTER-164 says what it holds.
+
 ### The children
 
 The operator sets on every child an owner reference to the `Cluster` object with `controller: true`. The `Etcd`,
@@ -895,7 +1000,7 @@ permission on Secrets, Services, virtual machines, or anything in a workload clu
 cluster only for a `ControlPlane` or a `NodePool` object, as their specifications say.
 
 CLUSTER-130 to CLUSTER-136 need no new permission: the operator already writes the status of `Cluster` objects and
-records events for them. CLUSTER-142 to CLUSTER-162 need none either: the operator already reads the `Etcd` and the
+records events for them. CLUSTER-142 to CLUSTER-165 need none either: the operator already reads the `Etcd` and the
 `ControlPlane` object of a cluster with their status, and writes the status of the `Cluster` object.
 
 A user who may create `Cluster` objects in a namespace thereby has the operator create `Etcd`, `ControlPlane`, and
@@ -948,20 +1053,34 @@ rely on them staying this way.
   `Etcd` object stays `True` while its members are replaced, so `Ready` of the `Cluster` object does not show that a
   change of `spec.etcd` has finished. For a change of `spec.etcd.version`, the condition `EtcdVersionUpToDate` shows
   it (CLUSTER-157). For a change of the boot image, of the data disk, of the size of the members, or of the number
-  of members, nothing on the `Cluster` object does: read the conditions of the `Etcd` object. A new size that does
-  not fit into the management cluster shows only there too, in an event of the `Etcd` object (ETCD-230).
+  of members, nothing on the `Cluster` object says that it has finished: read the conditions of the `Etcd` object.
+  `EtcdMembersHealthy` says that an increase of the number of members has finished (CLUSTER-163), and says of the
+  other changes only that a member is missing at the moment, which is so in the middle of each of them.
 - `EtcdDatabaseSizeWithinLimit` is `False` not only for a database near its limit: also for a cluster that is new,
   that is being deleted, or that has lost its `Etcd` object (CLUSTER-161). The reason says which. It warns from the
   size in use at a fifth of the memory of a member, a number that is measured for the default size and inferred for
   every other, and it comes up to six minutes after the database, five for the `Etcd` object (ETCD-234) and one
   for the copy. The limitations that the specification of etcd clusters states for its report hold here too.
-- **A missing etcd member does not show on the `Cluster` object.** The condition `Ready` of an `Etcd` object is
-  `True` while a majority of its members are healthy, so `Ready` of the `Cluster` object becomes and stays `True`
-  while a member is missing, also while the cluster is created and a member does not start, such as a virtual
-  machine that does not fit into the management cluster. The condition `MembersHealthy` of the `Etcd` object
-  `<cluster>` shows it. A condition of the `Cluster` object for it is planned for M6
-  ([#835](https://github.com/kkohtaka/kubernetesimal/issues/835)). The condition `EtcdDatabaseSizeWithinLimit` is
-  not about that, and does not change because a member is missing.
+- **A missing etcd member does not show in `Ready`.** The condition `Ready` of an `Etcd` object is `True` while a
+  majority of its members are healthy, so `Ready` of the `Cluster` object becomes and stays `True` while a member
+  is missing, also while the cluster is created and a member does not start, such as a virtual machine that does
+  not fit into the management cluster. The condition `EtcdMembersHealthy` shows it (CLUSTER-163), so a user who
+  wants every member waits for that condition and not for `Ready` alone. The condition
+  `EtcdDatabaseSizeWithinLimit` is not about that, and does not change because a member is missing.
+- **`EtcdMembersHealthy` is `False` during every change that adds or replaces a member,** for some minutes for each
+  member, with the reasons that a member that never comes has (the table under CLUSTER-165). Nothing on the
+  `Cluster` object tells the two apart but the time. An alert on the condition has to wait longer than a member
+  takes to join, which this specification does not bound, or to be silenced for a change of `spec.etcd`. It is
+  also `False` for a cluster that is new, that is being deleted, or that has lost its `Etcd` object, and the reason
+  says which.
+- `EtcdMembersHealthy` comes up to six minutes after a member has stopped answering, five for the `Etcd` object
+  (ETCD-048) and one for the copy, and it is not kept up to date while the operator does not run. It does not name
+  the member: the condition `MembersHealthy` of the `Etcd` object does. The `Cluster` object has no reason of its
+  own for a virtual machine that cannot be scheduled: it shows `MemberMissing`, and the event of the `Etcd` object
+  says why (ETCD-230). Only a virtual machine that the scheduler reports is reported there.
+- `EtcdMembersHealthy` with `True` says that every member that was asked for is there and answers. It does not say
+  that the etcd cluster survives the loss of a member: a cluster of one or of two members never does. While
+  `spec.etcd.replicas` is lowered it can be `True` although members are still being removed.
 - `CertificatesUpToDate` is `False` not only for an overdue certificate: also for a cluster that is new, that is
   being deleted, or that has lost a child (CLUSTER-142). The reason says which. An alert on the condition has to
   look at the reason, or to wait for the minutes that a new cluster takes.
@@ -1083,7 +1202,44 @@ clusters that lets a user choose the size of a member (ETCD-224 to ETCD-238). No
 the `Cluster` kind has no `spec.etcd.virtualMachine` and no condition `EtcdDatabaseSizeWithinLimit`, and the field
 and the condition of the `Etcd` kind that they copy do not exist either.
 
+CLUSTER-163 to CLUSTER-165 were added on 2026-12-30 for
+[issue #835](https://github.com/kkohtaka/kubernetesimal/issues/835), with the changed rows of the table of what a
+user sees and the changed known limitations. Nothing of them exists in the code: the `Cluster` object has no
+condition `EtcdMembersHealthy`, and a missing member shows on the `Etcd` object only. What they copy is in the code:
+the condition `MembersHealthy` and `status.readyReplicas` of the `Etcd` kind (ETCD-040, ETCD-042, ETCD-113). The
+event of ETCD-230, which the messages and the tables point to, is approved with the revision of issue #840 and not
+implemented.
+
 ## Open questions
+
+The revision for issue #835 had five questions for the owner. **The owner answered the first three on 2026-12-30,
+each as it was recommended,** and was shown questions 4 and 5 as they are written here, without an objection. The
+[plan](plan.md#the-revision-of-issue-835) records the answers with their reasons, their costs, and the alternatives
+that were not taken (decisions 80 to 84). Before that, on the same day, the owner had decided that `Ready` and
+`Available` stay as they are and that the `Cluster` object gets a condition of its own for a missing member, not
+one shared with the size of the database (question 1 of the revision for issue #840 below, which is question 5 of
+the specification of etcd clusters).
+
+1. **The name of the condition** (CLUSTER-163). Decided: `EtcdMembersHealthy`, the name of the condition of the
+   `Etcd` kind with `Etcd` before it, as `EtcdVersionUpToDate` and `EtcdDatabaseSizeWithinLimit` are named. Not
+   taken: `EtcdMembersReady`, and a name for what the user fears, such as `EtcdRedundant`. The name cannot be
+   changed once a release contains it.
+2. **Whether the condition also counts the members** (the row `TooFewMembers` of CLUSTER-163). Decided: yes. `True`
+   means that every member that `spec.etcd.replicas` asks for is ready, is listed, and answers. Not taken: the
+   plain copy of the condition of the `Etcd` object, which can be `True` for some minutes with fewer members than
+   were asked for.
+3. **What the condition shows while members are replaced** (CLUSTER-163, CLUSTER-164, the table under
+   CLUSTER-165). Decided: what the `Etcd` object shows, which is `False` for some minutes for each member, and the
+   message and the known limitations say so. Not taken: `True` while the etcd cluster has `spec.etcd.replicas`
+   ready members, and a reason of its own for a change in progress, which can come later as a revision of the
+   specification of etcd clusters.
+4. **What the `Cluster` object says of a member whose virtual machine cannot be scheduled** (ETCD-229, ETCD-230).
+   As written, without an objection of the owner: `EtcdMembersHealthy` is `False` with `MemberMissing`, as for
+   every member that does not come, and the event of the `Etcd` object says why. Not taken: a reason such as
+   `MemberUnschedulable` on the `Cluster` object.
+5. **Whether an event is recorded for the `Cluster` object** (CLUSTER-165). As written, without an objection of the
+   owner: none, as for the other copied conditions. Not taken: a `Warning` event when the condition becomes
+   `False`, which every replacement of a member would record too.
 
 The revision for issue #840 had one question for the owner about the `Cluster` kind, and shared the names with the
 [questions of the specification of etcd clusters](../etcd/spec.md#open-questions). **The owner decided on
