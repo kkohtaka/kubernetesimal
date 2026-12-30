@@ -93,7 +93,11 @@ list above, as the Fedora images that those versions were used with do. ETCD-161
 
 - A **member** is one virtual machine that runs one etcd process which belongs to the cluster.
 - A member is **ready** when its own etcd answers a health check and is a voting member of the cluster, not a
-  learner.
+  learner. The **health check** of a member is two requests to its own etcd, each on a new connection: one for
+  `/health`, which waits at most two seconds for the answer, and then a status request, which waits at most one
+  second and tells whether the member is a learner. It fails when one of the two is refused or not answered in time,
+  when `/health` is answered with another HTTP status than 200, or when the member is a learner. A member that is
+  ready stays ready through one failed health check when the next one succeeds, as ETCD-251 says.
 - The **authority** of the cluster is the certificate authority of ETCD-010, and the **private key of the authority**
   is the `tls.key` of the Secret `ca-<name>`.
 - The **address** of a member is the IPv4 address that the VirtualMachineInstance of the member reports in
@@ -391,6 +395,30 @@ objects are in the namespace of that object.
 By ETCD-044 to ETCD-046, the phase is `Creating`, not `Running`, when the condition `Ready` is `True` and
 `status.readyReplicas` differs from `spec.replicas`, as while a healthy cluster is resized. This is intended, for the
 reason given in decision 8 of the [plan](plan.md#decisions).
+
+A member that is ready and fails one health check is asked a second time before it counts as not ready (the
+[plan](plan.md#a-second-health-check-for-a-ready-member-etcd-251-to-etcd-253)).
+
+- **ETCD-251**: When the health check of a member that is ready fails, the operator makes the whole health check a
+  second time: both requests, on new connections, with the same time limits, and with the certificates that the
+  Secrets hold at that time. The second health check starts one second after the first one has failed. When it
+  succeeds, the member has been ready all the time: the condition `Ready` of its `EtcdNode` object stays `True` with
+  the same `lastTransitionTime`, `status.readyReplicas` and `status.phase` of the `Etcd` object do not change, the
+  address of the member stays among the ready endpoints of the EndpointSlice of the cluster Service, and no member
+  is added, removed, or replaced because of the failed health check.
+- **ETCD-252**: When the second health check of ETCD-251 fails as well, the member is not ready, and the condition
+  `Ready` of its `EtcdNode` object is `False` within ten seconds after the first of the two health checks began,
+  with a message for the failure of the second one, as ETCD-115 says. There is no third health check before that.
+  From then on the member is a member that is not ready, and ETCD-253 applies to it.
+- **ETCD-253**: Nothing else gets a second health check. A member that is not ready becomes ready with the first
+  health check that succeeds, and stays not ready with every one that fails; that holds for a member that has
+  never been ready, a learner among them, and for one that stopped being ready. A member is not ready at once,
+  without a health check and without a second one, when the operator finds without asking the member that it cannot
+  be ready: its virtual machine is gone or is another one than the one it was set up in (ETCD-175, ETCD-177,
+  ETCD-178), it has not been set up, or the Service or a Secret that the health check needs is missing.
+
+  Note: ETCD-048 is unchanged. The second health check adds at most four seconds, one for the wait and three for
+  the two requests, to the time after which a member that stopped is shown as not ready.
 
 ### Writing the status
 
@@ -1744,6 +1772,14 @@ sizes and the alarms come from etcd with the client certificate, and the operato
 
 ## Differences from the current behavior
 
+Until the revision of 2026-12-30 for issue #627 is implemented, the code differs from this specification in these
+points:
+
+- ETCD-251 to ETCD-253: one failed health check makes a ready member not ready, with no second one. During the
+  replacement of the certificates of a member (ETCD-193) the health check of the operator can so meet the moment
+  between the renames of the key and of the certificate, and the member is then not ready for about five seconds,
+  against ETCD-194. The end-to-end test of ETCD-194 saw it on 2026-12-30, and it fits what it saw on 2026-12-27.
+
 Until the end-to-end test of the revision of 2026-12-29 for issue #734 is written (issue #736), the code differs from
 this specification in these points:
 
@@ -2221,6 +2257,25 @@ permanent.
    the new one does not fit, which breaks ETCD-061 and, in a cluster of one member without a data disk, loses the
    data; and to give up after a time, which needs a state to go back to.
 
+For the revision for issue #627 (ETCD-251 to ETCD-253), the owner decided on 2026-12-30, each as it was
+recommended. The [plan](plan.md#decisions) says what each option costs (decisions 145 and 149).
+
+1. **The second health check starts one second after the first one failed** (ETCD-251), and not at once, as the
+   first decision of that day read. A health check can fail within milliseconds: when it is `/health` that meets
+   the two renames of ETCD-193, etcd refuses the handshake at once, and a second health check that starts at once
+   can meet the same renames. In the failure of 2026-12-30 it was the status request that was refused, which gives
+   up only after its one second, so that "at once" would have been late enough there by chance. The cost is one
+   second more until a member that stopped is not ready, at most seven seconds in place of six after the first
+   health check began. The alternative was at once, which is simpler to say and leaves the case of a refused
+   `/health` uncovered.
+2. **The conditions `Ready` and `MembersHealthy` of the `Etcd` object stay as they are, and the weakness is named
+   as a risk** (the [risks](plan.md#risks) of the plan). `Ready` (ETCD-041) asks `/health` through the cluster
+   Service, and `MembersHealthy` (ETCD-042) sends every member a status request that waits at most one second;
+   neither tries a second time, so one handshake that etcd refuses between the two renames makes the condition
+   `False` until the next check, five seconds later. No run has shown it, the test of ETCD-194 does not look at
+   it, and with a check every three minutes it is rare. The alternatives were the same second try for both in this
+   revision, which adds two requirements and their tests, and an issue of its own.
+
 For the revision for issue #838, the owner decided on 2026-12-30 that the fix is to end the connections of a member
 before it is removed (way A of the investigation) and to move the leadership once, and that ETCD-210 gets an
 exception for the moment in which the leadership moves. The owner answered the five questions of the revision on the
@@ -2329,8 +2384,10 @@ overrule.
 The decisions that were taken while drafting are listed in the [plan](plan.md#decisions), so that they can be
 overruled: for issue #506, decisions 21 to 23, for issue #499, decisions 24 to 41, for issue #502, decisions 42
 to 56, for issue #504, decisions 57 to 74, for issue #671, decisions 77 to 84, for issue #723, decisions 103
-to 115, and for issue #838, decisions 132 to 143.
-The owner decided on 2026-12-29, from finding 1 of the review of the API in issue #717, that `spec.version` of
+to 115, for issue #838, decisions 132 to 143, and for issue #627, decisions 144 to 149. The owner decided on
+2026-12-30 for issue #627 that a ready member that fails one health check is asked a second time, and is not ready
+only when that fails too (decision 144), that the second health check starts one second after the first one failed
+(decision 145), and that the conditions of the `Etcd` object stay as they are (decision 149). The owner decided on 2026-12-29, from finding 1 of the review of the API in issue #717, that `spec.version` of
 `Etcd` becomes required and loses its default `3.5.1` before the release that closes M5 (issue #756, decision 86). The owner decided that `Etcd` gets `spec.bootImage` next to
 `spec.imagePersistentVolumeClaimRef`, mutually exclusive with it, on 2026-12-19 (decision 20), and that
 `spec.imagePersistentVolumeClaimRef` is removed before the release that closes M5 on 2026-12-29 (issue #769,

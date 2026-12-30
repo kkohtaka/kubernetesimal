@@ -1187,6 +1187,119 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      since decision 133 the stop is. The texts of both stay above as they were decided. Decision 61 of the plan of
      clusters is corrected in its place.
 
+144. **A ready member that fails one health check is asked a second time (ETCD-251 to ETCD-253).** Decided by the
+     owner on 2026-12-30 for issue #627: when one health check of a ready member fails, it is tried again, and
+     `Ready` becomes `False` only when the second try fails too. The end-to-end test of ETCD-194 keeps its timing,
+     and the issue stays #627, in M6. The cause is in
+     [the comment of 2026-12-30 on the issue](https://github.com/kkohtaka/kubernetesimal/issues/627#issuecomment-8222075310):
+     the health check of the operator met the time between the renames of `server.key` and `server.crt` (ETCD-193),
+     etcd refused the handshake, the status request gave up after its one second without a second dial, and a
+     member that had not stopped was not ready for five seconds, against ETCD-194. The cost is a change of when a
+     member counts as not ready, at most four seconds later than today (decision 146), a prober that holds one of
+     its workers for up to seven seconds in place of three, and that a ready member whose etcd fails one health
+     check and answers the next is never shown as not ready; that is the purpose, and such a failure is still in
+     the log (decision 146). Not taken:
+     - **One file that holds the key and the certificate** (B), the fallback that the risks named. It removes the
+       time between the renames for every client, and changes the files of ETCD-140, the configuration of etcd in
+       every member, and needs a way to bring the members that exist there without the restart that ETCD-194
+       forbids. Other clients that are refused once dial again, as before.
+     - **A prober that does not ask a member while its certificates are installed** (C): two writers that would
+       have to know of each other, where each writer of the status owns its fields ([Who owns
+       what](#who-owns-what-etcd-111)), for less than the second try gives.
+     - **Another validity in the end-to-end test** (D), which would leave the fault and stop the test from finding
+       it. The test's ten minutes put the third health check of a member, 360 seconds after it became ready, on
+       the replacement, 400 seconds after the certificates were issued, in most runs, and that is what proves the
+       fix.
+     - **A weaker ETCD-194** (E), which would allow a member to be not ready for some seconds during a replacement
+       for any reason.
+     - **Leaving it** (F): two failures of ETCD-194 in 329 jobs of the shard.
+145. **The second health check starts one second after the first one failed (ETCD-251).** Decided by the owner
+     on 2026-12-30, as it was recommended; the first decision of that day said "at once". A health check does not
+     always take a second to fail: a handshake that etcd refuses fails `/health` within milliseconds, and a second
+     health check right after it can fall between the same two renames, which are several commands apart (see
+     [the risk](#what-a-running-etcd-the-api-server-and-the-operator-do-with-a-replaced-certificate)). On
+     2026-12-30 it was the status request that was refused, and the etcd client reported that only when its one
+     second was over, so "at once" would have come late enough, by chance. One second is the time limit of that
+     request, so the wait makes both cases alike. It is also longer than the whole installation took in the six
+     replacements that were measured (0.67 to 0.78 seconds, with the SSH connection). It is not long enough for an
+     election (ETCD-061 allows two seconds), and it is not meant to be. The alternative, at once, costs nothing and
+     leaves a refused `/health` uncovered.
+146. **What the second health check is, and what it costs a member that stopped (ETCD-251, ETCD-252).** It is the
+     whole health check again, `/health` and the status request, on new connections, with the time limits of today,
+     two seconds and one second, and with a TLS configuration that is built again from the Secrets, so that a
+     client certificate that was replaced in between is the one presented. It repeats both requests and not only
+     the one that failed, because the two together are what "ready" means, and a member that stopped answers
+     neither. There is one second try and no third: two failures in a row, more than a second apart, are a member
+     that is not ready. The times, from the start of the first health check to `Ready` `False`:
+
+     | A member whose etcd | Today | With the second health check |
+     |---|---|---|
+     | refuses connections (the process stopped) | at once | about 1 second |
+     | does not answer (the virtual machine hangs or is cut off) | 2 seconds | 2 + 1 + 2 = 5 seconds |
+     | answers `/health` and not the status request | up to 3 seconds | up to 3 + 1 + 3 = 7 seconds |
+
+     A ready member is asked every three minutes (decision 7), so a member that stops is not ready after at most
+     3 minutes and 7 seconds, where it is 3 minutes and 3 seconds today, and ETCD-048 gives five minutes. A member
+     whose virtual machine is gone is still not ready at once (ETCD-253), without either health check. The limits
+     that the owner chose for issue #388 (decision 13) are untouched: they are about a cluster that is down, whose
+     members are not ready and get no second try, and the interval of five seconds for a member that is not ready
+     stays, so ETCD-047 holds as before. The first failure is logged, as information and not as an error, with the
+     member and the cause, so that a member that fails one health check now and then can be found in the log.
+147. **To which members it applies (ETCD-251, ETCD-253).** To a member whose condition `Ready` is `True` when the
+     health check begins, and to nothing else:
+     - **A member that is not ready yet**, while a cluster is created, a member is added, or a member comes back
+       in a new virtual machine: no second try. It becomes ready with the first health check that succeeds and is
+       asked every five seconds until then, so a second try would only make each round longer.
+     - **A learner** is not ready (the term "ready"), so it has none either. A ready member does not become a
+       learner again; if a status request ever said so, it would be a failed health check like any other.
+     - **While the version, the image, or the size is changed** (ETCD-060, ETCD-207), the new member is not ready
+       yet and the old one that is being removed is being deleted, which the prober does not ask at all. The old
+       members that still wait have the second try, as every ready member. During the election that follows the
+       removal of the leader, a member that answers `/health` that it has no leader is asked again a second later;
+       the exception of ETCD-061 stays as it is, because an election can take longer than that.
+     - **Every failed outcome of the two requests**, also an answer of etcd itself such as "no leader", gets the
+       second try, and not only a refused or broken connection. Telling the two apart would need a list of errors
+       that mean "ask again", and one of 2026-12-30 would not have been on a list written before it.
+     - **What the operator finds without asking the member** gets none: no virtual machine, another virtual machine
+       than the one the member was set up in, a member that was not set up, a missing Service or Secret. Those are
+       read from the management cluster and do not get better within a second, and for the first three the
+       operator is told at once (the triggers of the prober), which a wait would only delay.
+     - **An etcdadm member** is asked in the same way and has the same second try.
+148. **What reads the condition, and why none of it changes (ETCD-251).** All of these read the condition `Ready`
+     of the `EtcdNode` or the phase that follows it, and with the second try they see fewer changes and no new
+     state:
+     - `status.phase` of the `EtcdNode`, the ready replicas of the `EtcdNodeSet` and the `EtcdNodeDeployment`, and
+       `status.readyReplicas` and `status.phase` of the `Etcd` object (ETCD-040, ETCD-044, ETCD-045).
+     - The EndpointSlice of the cluster Service, which lists a member as ready from the condition (ETCD-030,
+       ETCD-035). A ready member that fails one health check is no longer taken out for five seconds.
+     - The order of a replacement (ETCD-025, ETCD-050, ETCD-051, ETCD-061), which waits for ready members, and the
+       choice of the member to remove, which takes one that is not ready first (ETCD-065, ETCD-066). A member that
+       fails one health check during a replacement no longer holds the replacement up for a round, and is no longer
+       chosen for removal before a member that is in fact worse.
+     - The control plane reads `Ready` of the `Etcd` object, not of a member (decision 149).
+     - **The removal of a member while the cluster is in use** (ETCD-241 to ETCD-250, issue #838). The member
+       that is removed is being deleted, so the prober does not ask it and it has no second try; the operator stops
+       its etcd and takes it out of the member list on what its own status requests say (the term "answers"), not
+       on the condition, and its endpoint leaves the EndpointSlice because it is being removed (ETCD-032). The
+       member that the leadership moves to is a ready member of the present specification (ETCD-241). A member
+       that has stopped can stay ready up to four seconds longer than today, where without the second try it can
+       already stay ready for up to three minutes between two health checks; a move to it that etcd does not carry
+       out is asked again within ten seconds (ETCD-241) and is not counted (ETCD-243). The wait of ETCD-250 ends
+       when a member of the present specification becomes ready, which has no second try (ETCD-253) and so comes
+       no later than today. A member of the present specification that fails one health check and answers the
+       next no longer makes the operator wait as ETCD-250 says for those seconds, or move the leadership to
+       another member than the oldest. So none of ETCD-241 to ETCD-250 changes.
+149. **The conditions of the `Etcd` object are not part of this revision, no record under `docs/adr`, and the
+     numbers.** `Ready` (ETCD-041) and `MembersHealthy` (ETCD-042) are computed by the prober of the `Etcd` object
+     with requests of its own, `/health` through the cluster Service and a status request of one second to every
+     member, and neither is tried a second time. A handshake between the two renames can make each `False` for five
+     seconds in the same way. Decided by the owner on 2026-12-30, as it was recommended: the two conditions stay
+     as they are, and the weakness is named among the [risks](#risks), until a run shows it. The alternatives were
+     the same second try for both in this revision, which adds two requirements and their tests, and an issue of
+     its own. No record under `docs/adr`: the second try can be revised or removed in this specification without a
+     change of the API. The requirements take ETCD-251 to ETCD-253 and the decisions 144 to 149, the next free
+     numbers after the revision for issue #838.
+
 Not fixed in M1, by decision of the owner: everything under "Known limitations" in the specification, and the
 network binding of the virtual machines, which stays the bridge binding.
 
@@ -2110,11 +2223,20 @@ rely on:
   `controllers/etcdnode/etcd.go`), through the cached client, so it presents the new client certificate from the first
   request after the cache sees the change.
 - **A handshake that falls between two renames fails once.** etcd reads the certificate and the key with two separate
-  reads, and the script renames them one after the other, so a handshake in the microseconds between the two sees a
-  certificate and a key that do not match, and fails. The etcd client library and `etcdctl` wait for a connection that
-  is ready by default (`defaultWaitForReady = grpc.WaitForReady(true)` in
-  `go.etcd.io/etcd/client/v3@v3.7.5/options.go`), and the peers dial again, so no request fails because of it, which
-  ETCD-195 tests.
+  reads, and the script renames them one after the other, so a handshake between the two sees a certificate and a
+  key that do not match, and etcd refuses it (`rejected connection on client endpoint`, `tls: private key does not
+  match public key` in its journal; the client sees `remote error: tls: internal error`). The time between the two
+  is not microseconds, as this plan said until 2026-12-30: after the rename of the key the script starts `mktemp`,
+  `base64`, `chmod`, and `chown`, each a process of its own in the virtual machine, before it renames the
+  certificate. Nothing has measured it; the rate of the failures fits some tens of milliseconds. The etcd client
+  library and `etcdctl` wait for a connection that is ready by default (`defaultWaitForReady =
+  grpc.WaitForReady(true)` in `go.etcd.io/etcd/client/v3@v3.7.5/options.go`), and the peers dial again. But the
+  client dials again only after the backoff of gRPC, whose first delay is one second (`backoff.DefaultConfig` of
+  `google.golang.org/grpc`), so only a request that waits clearly longer than one second is safe: `etcdctl` with
+  its five seconds, which ETCD-195 tests, is, and **a request with a time limit of one second fails**. The status
+  request of the health check of a member has that limit, and failed in this way in the end-to-end test on
+  2026-12-30 (issue #627). The second health check of ETCD-251 is the answer for the health check of a member
+  (decisions 144 to 146); the requests of the prober of the `Etcd` object are not covered (decision 149).
 
 #### The validity and the rule for "due" (ETCD-190, ETCD-191)
 
@@ -2825,6 +2947,36 @@ Not answered by a run on the machines at hand: an etcdadm member, which no suppo
 its unit is `etcd.service` was not verified for this draft. The implementation reads the source of etcdadm for it and
 reports what it finds, and the test of ETCD-249 arranges such a member as objects only.
 
+### A second health check for a ready member (ETCD-251 to ETCD-253)
+
+Decisions 144 to 149. Only the prober of `controllers/etcdnode` changes. No type, no field, no flag, no permission,
+and no generated file changes, and `etcdclient` keeps its time limits.
+
+- **`probeEtcdMember` is split in two** (`controllers/etcdnode/etcd.go`). What comes before the requests, the
+  address from the Service of the member and the TLS configuration from the Secrets, is one step, and its failure
+  makes the member not ready at once, as today. The two requests, `Health` and then `Learner`, are the health check
+  of the term, and return whether the member is ready, the message of ETCD-115, and the error.
+- **`Prober.doReconcile`** (`controllers/etcdnode/prober.go`) keeps its order: an object that is being deleted and
+  a member that is not provisioned or not set up in its current virtual machine return before any request. Then,
+  when the health check fails and `status.IsReady()` was true when the reconciliation began, the prober logs the
+  failure as information ("The health check of a ready etcd member failed, and is made a second time.", with the
+  cause), waits, builds the TLS configuration again, and makes the health check again. The result of the second one
+  is the result of the probe: the condition, its message, and the error that `Reconcile` logs. When the first one
+  succeeds, or the member was not ready, nothing is different from today.
+- **The wait** is a field of the `Prober`, `SecondTryDelay`, one second in `main.go`. The wait ends early when the
+  context of the reconciliation is cancelled, and the probe then returns without a result and without a write of
+  the status, so that a shutdown of the operator is not held up and does not make a member not ready. The tests set
+  the field to a few milliseconds.
+- **Nothing is written between the two health checks**, so no other part of the operator and no user sees the
+  first failure anywhere but in the log: the condition is written once, with the result of the probe, as today.
+  `lastTransitionTime` keeps its value because the status of the condition does not change (ETCD-115).
+- **The workers of the prober.** A probe holds a worker for up to seven seconds in place of three. The prober has
+  `MaxConcurrentReconciles` workers and asks a ready member every three minutes, so the members of other clusters
+  are not held up in a way that matters for ETCD-081; a cluster whose members are down has members that are not
+  ready, which get no second try.
+- **The interval** is not changed: three minutes after a probe that leaves the member ready, five seconds after
+  one that leaves it not ready.
+
 ### Seams for tests
 
 Two things the operator does cannot happen in envtest: it runs commands in a virtual machine over SSH, and it talks
@@ -2951,6 +3103,9 @@ writing the status of the objects the operator creates.
 | ETCD-192 | envtest | With a validity of one minute: within one minute after the client certificate becomes due, the Secret `api-client-<name>` holds another certificate and another key, of the same name and type, the references of the status are unchanged, and the `tls.Config` that the fake etcd client receives after that carries the new certificate. A second case restarts the manager with a validity of one hour over a certificate of 365 days: it is replaced at once (decision 60). A third case holds the Secret with a finalizer of the test and deletes the `Etcd` object: nothing is replaced (ETCD-198). |
 | ETCD-193, ETCD-197, ETCD-198 | envtest | With a validity of one minute and three members: within one minute after their certificates become due, each Secret `member-tls-<member>` holds new certificates for the address of the member, and the fake command runner receives `rotate-certificates.sh` for that member, as its user, with those files in the standard input; the script, run under a temporary root by the harness of `test/setupscript`, writes exactly the four files with their modes. The fake command runner fails the first installation of one member: the Secret keeps the new certificates, and the script is run again. An etcdadm member, made as in the test of ETCD-160, presents through the fake `ServingCertificate` a certificate that is due: the Secret is created, and the script runs as `fedora` for an earlier member. A member whose Secret is due before it is set up gets new certificates in its setup (ETCD-197). No script is recorded for a member that is not set up, that is removed, whose virtual machine was created again without a data disk, or of an `Etcd` object that is being deleted (ETCD-198). |
 | ETCD-193, ETCD-194, ETCD-195, ETCD-196 | end-to-end | The test of #505, with three members and `--etcd-certificate-validity=10m`: a Pod runs `etcdctl` once a second through the cluster Service with the client certificate it read at the start, writing a key and reading it back with a wait of at most five seconds, and the test fails on a failed request (ETCD-195) unless `test/e2e/election` excuses it as decision 76 says: in the time in which it waited, by the clock of the client, the journal of `etcd.service` of some member, read whole over SSH for the time of the test, shows a `slow fdatasync` or the time from a lost leader to the next elected one, within two seconds; neither the request nor the message or the error of a line of any journal names a certificate, TLS, x509, a handshake, a rejected connection, or a refused connection; it was not sent from the client's wait before the operator logged that it issued the certificates of a member again to three seconds after it logged that it installed them; and a request sent after it succeeded. An excused failure is logged with the lines of the journal that excuse it. `test/e2e/election` runs with `make test`, without a cluster: it accepts the failed requests of the runs of 2026-12-28 and 2026-12-29 with the lines that they logged (the journal of 2026-12-28 written from its timeline, because that run did not read the journal), and fails each of the cases above. Over SSH from a Pod, `systemctl show etcd.service -p MainPID -p NRestarts` of each member is read before and after; the member list with its identifiers and the UIDs of the virtual machines are compared; and `status.readyReplicas` is sampled every few seconds and never drops (ETCD-194). After the replacement, `openssl s_client` against port 2379 and port 2380 of each member shows the certificates of its Secret (ETCD-193). Once the replaced certificates have expired, the same check verifies against the authority at the current time and `MembersHealthy` is `True`; then etcd is restarted in one member, which is ready again within two minutes under the same identifier, which needs the peers to present their new peer certificates (ETCD-196, ETCD-193). Data written before is read after (ETCD-195). |
+| ETCD-251, ETCD-252, ETCD-253 | unit test | In `controllers/etcdnode`, against the prober with a fake etcd client that answers each health check as the test says, a client of the API with the objects of one member, and a second try after a few milliseconds. For ETCD-251: a ready member whose `/health` fails once, and one whose status request fails once, each with a refusal, no answer in time, and an answer that it has no leader: the fake records two health checks, each with both requests, the second with the client certificate that the test put into the Secret after the first, and not earlier than the wait; the condition stays `True` with the same `lastTransitionTime`, and the probe returns no error. For ETCD-252: two failures in a row make the condition `False` with the message of the second one, the fake records exactly two health checks, and the next probe is due after five seconds. For ETCD-253: a member that is not ready and fails, a member that is a learner, a member that was never set up, a member whose virtual machine is gone or is a new one, and a ready member whose Secret is missing each record one health check or none, and are not ready after it; a member that is not ready and answers is ready after one. A cancelled context during the wait writes no status. |
+| ETCD-251, ETCD-252 | envtest | With the fake etcd client of the harness, which gets a way to fail the next health checks of one address a given number of times, a cluster of three ready members, and the operator stopped and started again so that every member is asked once: with one failure for one member, `status.readyReplicas` and `status.phase` of the `Etcd` object, the ready endpoints of the EndpointSlice, the names and UIDs of the `EtcdNode` objects, and `lastTransitionTime` of the condition of the member are the same before and after, checked for as long as the test of ETCD-048 takes to see a change, and the fake records no addition and no removal of a member; with two failures, the member is not ready, `status.readyReplicas` is two and its address is not among the ready endpoints within the time of ETCD-048, and it is ready again after the next health check. |
+| ETCD-194 | end-to-end | The test of the row above (#505) is the evidence that the second health check closes issue #627, and it is not changed: with its validity of ten minutes, the third health check of a member falls within seconds of the replacement of its certificates, and in two of six members that were looked at inside the installation itself. When it logs the lines of the operator for the phase, the line of the first failed health check is among them, so a run in which the second try was needed shows it. |
 | ETCD-194 | envtest | During the replacements of the case of ETCD-193, the fake etcd client records no addition, removal, or promotion, the fake command runner records no setup, and the UIDs of the virtual machines and of the `EtcdNode` objects stay the same. |
 | ETCD-146 | envtest | The existing test also checks the commands of the replacement: no PEM block on a command line, and the keys only in the standard input. |
 | ETCD-014, ETCD-136 | envtest | The existing tests keep their cases with the default validity, under which nothing becomes due during a test. The cases of ETCD-192 and ETCD-193 cover the exceptions. |
@@ -3283,6 +3438,26 @@ in the moment in which the leadership moves (decisions 132 to 143). The revision
    the push, because a controller changes.
 5. The points of this revision leave "Differences from the current behavior".
 
+Issue #627 revised this specification so that a ready member that fails one health check is asked a second time
+(decisions 144 to 149). The owner answered its two questions on 2026-12-30 (decisions 145 and 149). It is
+implemented in a second pull request of that issue, once the revision is merged:
+
+1. **Read it against `main`.** The revisions for issues #835 and #838 are merged. The prober asks no member that
+   is being removed, so the stop of ETCD-244 meets no second try (decision 148); if the implementation of #838
+   changes that, the specification says so before the code is written.
+2. **Tests first.** The unit tests and the envtest of ETCD-251 to ETCD-253, with the fake that fails a given
+   number of health checks, committed before the code. They fail: the unit test of ETCD-251 sees `Ready` `False`
+   after one failure.
+3. **The code.** The split of `probeEtcdMember`, the second health check and its log line in `Prober.doReconcile`,
+   the field `SecondTryDelay` and its value in `main.go`, the line of the end-to-end test that selects the log
+   line, and a change file of the kind `Fixed`, which says that a member is no longer shown as not ready for some
+   seconds while its certificates are replaced. Nothing under `api/`, `config/crd/`, or `config/rbac/` changes.
+   The point of this revision leaves "Differences from the current behavior".
+4. **The end-to-end test** of ETCD-194 runs unchanged in the shard `controlplane-rotation` of the pull request.
+   One run that passes does not show the fix, since the test failed in 2 of 329 jobs: the pull request says so,
+   and issue #627 is closed when the jobs of the shard have passed for as long as the owner wants to see, with the
+   count of the runs in which the log line of the second try appears as the evidence that it was needed.
+
 ## Risks
 
 - **A claim that a VirtualMachineInstance uses directly, in kind.** The default storage class of kind binds a volume
@@ -3327,10 +3502,25 @@ in the moment in which the leadership moves (decisions 132 to 143). The revision
   [Rotating certificates](#rotating-certificates-etcd-190-to-etcd-198-cp-024)), not tried. The end-to-end test of #505
   shows it for the version of the tests. If a member keeps presenting the old certificate, the work stops and is
   reported, because ETCD-194 forbids the restart that would hide it.
-- **A handshake between two renames.** If ETCD-195 fails because a handshake sees a certificate and a key that do not
-  match, the fallback is one file per pair that holds both, which `tls.X509KeyPair` reads when `cert-file` and
-  `key-file` name the same file. That changes the files of ETCD-140 and the configuration of etcdadm members, so it
-  would be a revision of this specification.
+- **A handshake between two renames.** It happened: not to the client of ETCD-195, which waits five seconds and
+  dials again, but to the health check of the operator, whose status request waits one second, on 2026-12-30
+  (issue #627, ETCD-194). The time between the renames is not microseconds but several commands, and a request
+  with a time limit of one second fails in it (see
+  [the design](#what-a-running-etcd-the-api-server-and-the-operator-do-with-a-replaced-certificate)). The owner
+  decided on 2026-12-30 for the second health check of ETCD-251 and against the fallback that this risk named
+  until then, one file per pair that holds both, which `tls.X509KeyPair` reads when `cert-file` and `key-file` name
+  the same file (decision 144). That fallback stays the answer if another client with a short time limit proves to
+  fail in the same way; it changes the files of ETCD-140 and the configuration of etcdadm members, so it would be a
+  revision of this specification.
+- **The conditions of the `Etcd` object in the same moment (issue #627).** `Ready` and `MembersHealthy` are computed
+  from requests without a second try (decision 149), so a handshake between the two renames can make either
+  `False` for five seconds. It was not seen, and the end-to-end test of ETCD-194 does not look at the conditions
+  during the replacement; ETCD-196 asks for `MembersHealthy` only after the replaced certificates have expired.
+- **A second health check that meets the same renames (issue #627).** If the installation in a member takes longer
+  than the wait of one second and a health check fails at its start, the second one can still fall between two
+  renames of the same installation: the script replaces two pairs, of which the health check uses one. The six
+  installations that were measured took less than 0.8 seconds each. If the end-to-end test still fails in this way
+  after the implementation, the wait is made longer, which is a revision of ETCD-251.
 - **Versions of etcd before 3.2.** etcd reads its certificates for every connection only since 3.2.0. An `Etcd` object
   that an earlier version accepted with a version before 3.2, which ETCD-130 no longer accepts for a new object, would
   keep presenting the old certificate until etcd restarts. No such cluster is known, and the end-to-end tests never
