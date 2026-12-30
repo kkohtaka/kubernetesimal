@@ -25,11 +25,12 @@ SOFTWARE.
 */
 
 // The checks of this file verify, in TestNodePool, what Cilium does on real nodes when the operator installs it:
-// the network of the Pods (CP-205), NetworkPolicies (CP-206), and what Cilium writes, which the operator leaves
-// alone (CP-191, CP-209).
+// the network of the Pods (CP-205), NetworkPolicies (CP-206), host ports (CP-252, CP-253), and what Cilium writes,
+// which the operator leaves alone (CP-191, CP-209).
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -47,6 +48,11 @@ const (
 	// networkPolicyConnectTimeout is how long a client of the check of CP-206 waits for an answer, in seconds: "a
 	// few seconds" of the plan of CP-206.
 	networkPolicyConnectTimeout = 3
+	// hostPortConnectTimeout is how long a client of the check of CP-252 and CP-253 waits for an answer, in seconds.
+	hostPortConnectTimeout = 3
+	// hostPort and localHostPort are the host ports of the check of CP-252 and CP-253, outside the range of NodePorts.
+	hostPort      = 18080
+	localHostPort = 18081
 )
 
 // ciliumCRDs are CustomResourceDefinitions that the Cilium agents wait for, which the Cilium operator creates
@@ -325,6 +331,160 @@ func verifyNetworkPolicy(t *testing.T, s *nodePoolSuite) {
 			t.Errorf("the NetworkPolicy that allows only access=%s was enforced %v after it was %s, more than %v",
 				access, took.Round(time.Second), action, networkPolicyBound)
 		}
+	}
+}
+
+// createHostPortServer creates, in a namespace of the workload cluster, a Pod of agnhost netexec on a node, which
+// answers the request hostname with its name on TCP port 8080 and UDP port 8081, with a container port that has a
+// host port.
+func createHostPortServer(t *testing.T, admin clientPod, namespace, name, node string, port map[string]any) {
+	t.Helper()
+	applyWorkloadObject(t, admin, map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": name, "namespace": namespace},
+		"spec": map[string]any{
+			"nodeName": node, "terminationGracePeriodSeconds": 0,
+			"containers": []map[string]any{{
+				"name": "netexec", "image": tunnelServerImage,
+				"args":           []string{"netexec", "--http-port=8080", "--udp-port=8081"},
+				"ports":          []map[string]any{port},
+				"readinessProbe": map[string]any{"tcpSocket": map[string]any{"port": 8080}, "periodSeconds": 2},
+			}},
+		},
+	})
+}
+
+// createHostNetworkClient creates, in a namespace of the workload cluster, a Pod on the network of a node with a
+// container shell that runs curl.
+func createHostNetworkClient(t *testing.T, admin clientPod, namespace, name, node string) {
+	t.Helper()
+	applyWorkloadObject(t, admin, map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": name, "namespace": namespace},
+		"spec": map[string]any{
+			"nodeName": node, "hostNetwork": true, "terminationGracePeriodSeconds": 0,
+			"containers": []map[string]any{
+				{"name": "shell", "image": etcdClientImage, "command": []string{"sleep", "3600"}},
+			},
+		},
+	})
+}
+
+// hostPortAnswer returns the line of a shell script that prints a prefix and what a server answers to the request
+// hostname over HTTP at an address and a port, or "failed" when no server answers within hostPortConnectTimeout
+// seconds. With retry, curl tries five times, for a check that a server is reached.
+func hostPortAnswer(prefix, address string, port int, retry bool) string {
+	retries := ""
+	if retry {
+		retries = " --retry 5 --retry-all-errors"
+	}
+	return fmt.Sprintf("echo \"%s $(curl -sS --max-time %d%s http://%s:%d/hostname 2>/dev/null || echo failed)\"\n",
+		prefix, hostPortConnectTimeout, retries, address, port)
+}
+
+// udpAnswer returns the distinct answers of the servers to the dial of netexec over UDP in a line of a script with a
+// prefix. The dial makes several tries, and each that is answered adds an answer.
+func udpAnswer(out, prefix string) []string {
+	fields := fieldsAfterLine(out, prefix)
+	if len(fields) != 1 {
+		return fields
+	}
+	var dial struct {
+		Responses []string `json:"responses"`
+	}
+	if err := json.Unmarshal([]byte(fields[0]), &dial); err != nil {
+		return fields
+	}
+	sort.Strings(dial.Responses)
+	return slices.Compact(dial.Responses)
+}
+
+// verifyHostPorts verifies CP-252 and CP-253 on the two nodes of the node pool nodePoolName. On the first node, three
+// Pods of agnhost netexec: tcp with the host port hostPort over TCP and no hostIP, udp with the same host port over
+// UDP, and local with the host port localHostPort over TCP and the hostIP 127.0.0.1. Clients: a Pod on the second
+// node, a Pod on the network of the second node, and a Pod on the network of the first node. tcp answers with its
+// name at the address of its node from all three, and at 127.0.0.1 from its own node; udp answers with its name over
+// UDP at the address of its node; local answers at 127.0.0.1 from its node and not at the address of its node. Once
+// tcp is deleted, its host port is no longer reached, and a new Pod with the same host port on the same node answers
+// with its own name ten times out of ten.
+func verifyHostPorts(t *testing.T, s *nodePoolSuite) {
+	t.Helper()
+	const namespace = "e2e-cp252"
+	runWorkload(t, s.admin, "kubectl create namespace "+namespace)
+	t.Cleanup(func() {
+		_, _ = s.admin.run("kubectl delete namespace " + namespace + " --ignore-not-found --wait=false")
+	})
+	waitForWorkloadObject(t, s.admin, controlPlaneWithin+10*time.Second, "-n", namespace, "serviceaccount default")
+	nodes := poolMachines(t, nodePoolName)
+	if len(nodes) < 2 {
+		t.Fatalf("the node pool has the nodes %v, want two", workerNodeNamesOf(nodes))
+	}
+	server, other := nodes[0], nodes[1]
+	address := readNodeNetwork(t, s.admin, server.Name).internal
+
+	createHostPortServer(t, s.admin, namespace, "tcp", server.Name,
+		map[string]any{"containerPort": 8080, "protocol": "TCP", "hostPort": hostPort})
+	createHostPortServer(t, s.admin, namespace, "udp", server.Name,
+		map[string]any{"containerPort": 8081, "protocol": "UDP", "hostPort": hostPort})
+	createHostPortServer(t, s.admin, namespace, "local", server.Name,
+		map[string]any{"containerPort": 8080, "protocol": "TCP", "hostPort": localHostPort, "hostIP": "127.0.0.1"})
+	createHostNetworkClient(t, s.admin, namespace, "host-other", other.Name)
+	createHostNetworkClient(t, s.admin, namespace, "host-own", server.Name)
+	runWorkload(t, s.admin, "kubectl -n "+namespace+" wait pod tcp udp local host-other host-own "+
+		"--for=condition=Ready --timeout=5m")
+	client := createNetworkPods(t, s.admin, namespace, "client", map[string]string{"app": "client"},
+		[]machine{other})[0]
+	t.Logf("the servers on the node %s at %s, and the clients on the node %s", server.Name, address, other.Name)
+
+	expect := func(out, prefix, want, where string) {
+		t.Helper()
+		if got := fieldsAfterLine(out, prefix); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s, %v answered, want %s", where, got, want)
+		}
+	}
+
+	out := execInWorkloadPod(t, s.admin, namespace, client, "shell", hostPortAnswer("TCP", address, hostPort, true))
+	expect(out, "TCP", "tcp", fmt.Sprintf("at %s:%d from the Pod %s on the node %s", address, hostPort, client,
+		other.Name))
+	// netexec in the client Pod dials over UDP; curl in the same Pod asks it to.
+	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", fmt.Sprintf(
+		"echo \"UDP $(curl -sS --max-time 20 'http://127.0.0.1:8080/dial?request=hostname&protocol=udp&host=%s&port=%d&tries=3' "+
+			"2>/dev/null || echo failed)\"\n", address, hostPort))
+	if got := udpAnswer(out, "UDP"); !slices.Equal(got, []string{"udp"}) {
+		t.Errorf("at %s:%d over UDP from the Pod %s on the node %s, %v answered, want udp", address, hostPort, client,
+			other.Name, got)
+	}
+	out = execInWorkloadPod(t, s.admin, namespace, "host-other", "shell",
+		hostPortAnswer("TCP", address, hostPort, true))
+	expect(out, "TCP", "tcp", fmt.Sprintf("at %s:%d from the network of the node %s", address, hostPort, other.Name))
+	out = execInWorkloadPod(t, s.admin, namespace, "host-own", "shell",
+		hostPortAnswer("TCP", address, hostPort, true)+
+			hostPortAnswer("LOOPBACK", "127.0.0.1", hostPort, true)+
+			hostPortAnswer("LOCAL", "127.0.0.1", localHostPort, true)+
+			hostPortAnswer("LOCAL-NODE", address, localHostPort, false))
+	where := "from the network of the node " + server.Name
+	expect(out, "TCP", "tcp", fmt.Sprintf("at %s:%d %s", address, hostPort, where))
+	expect(out, "LOOPBACK", "tcp", fmt.Sprintf("at 127.0.0.1:%d %s", hostPort, where))
+	expect(out, "LOCAL", "local", fmt.Sprintf("at 127.0.0.1:%d %s", localHostPort, where))
+	expect(out, "LOCAL-NODE", "failed", fmt.Sprintf("at %s:%d, an address other than the hostIP 127.0.0.1, %s",
+		address, localHostPort, where))
+
+	// CP-253.
+	runWorkload(t, s.admin, "kubectl -n "+namespace+" delete pod tcp --wait --timeout=2m")
+	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", hostPortAnswer("GONE", address, hostPort, false))
+	expect(out, "GONE", "failed", fmt.Sprintf("at %s:%d from the Pod %s after the Pod tcp was deleted", address,
+		hostPort, client))
+	createHostPortServer(t, s.admin, namespace, "tcp-again", server.Name,
+		map[string]any{"containerPort": 8080, "protocol": "TCP", "hostPort": hostPort})
+	runWorkload(t, s.admin, "kubectl -n "+namespace+" wait pod tcp-again --for=condition=Ready --timeout=5m")
+	var script strings.Builder
+	for i := range 10 {
+		script.WriteString(hostPortAnswer(fmt.Sprintf("AGAIN%d", i), address, hostPort, false))
+	}
+	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", script.String())
+	for i := range 10 {
+		expect(out, fmt.Sprintf("AGAIN%d", i), "tcp-again", fmt.Sprintf("in the attempt %d of 10 at %s:%d from the "+
+			"Pod %s after the Pod tcp-again was created", i+1, address, hostPort, client))
 	}
 }
 

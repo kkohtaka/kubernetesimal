@@ -560,6 +560,7 @@ var _ = Describe("The network plugin of a control plane", func() {
 				HaveKeyWithValue("tunnel-protocol", "vxlan"),
 				HaveKeyWithValue("ipam", "kubernetes"),
 				HaveKeyWithValue("kube-proxy-replacement", "false"),
+				HaveKeyWithValue("cni-chaining-mode", "portmap"),
 				HaveKeyWithValue("enable-l7-proxy", "false"),
 				HaveKeyWithValue("enable-hubble", "false"),
 			))

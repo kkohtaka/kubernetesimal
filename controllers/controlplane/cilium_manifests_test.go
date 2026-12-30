@@ -173,6 +173,7 @@ func TestCiliumManifestsConfigureCiliumAsCP203Says(t *testing.T) {
 		"tunnel-protocol":        "vxlan",
 		"ipam":                   "kubernetes",
 		"kube-proxy-replacement": "false",
+		"cni-chaining-mode":      "portmap",
 		"enable-l7-proxy":        "false",
 		"enable-hubble":          "false",
 	} {
