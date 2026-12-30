@@ -1818,8 +1818,7 @@ or while the etcd cluster has no leader, and for no other reason. That replaces 
 #637, a period of the client's wait plus two seconds and a changed raft term.
 CP-250 and CP-251 were added on 2026-12-29 for issue #723, together with ETCD-216 to ETCD-223 of the etcd
 specification, so that a replacement of the etcd client certificate of the API server that keeps failing is seen on
-the `ControlPlane` object before the certificate expires. Until they are implemented, the code has neither the
-condition `EtcdClientCertificateUpToDate` nor the field, and such a failure is only in the log of the operator.
+the `ControlPlane` object before the certificate expires. They were implemented on 2026-12-30 (issue #723).
 The row of CP-162 was removed, and the specification became `implemented`, on 2026-12-28, when the end-to-end test of
 node pools came to claim it with real nodes (issue #529).
 CP-036 was added on 2026-12-28 for issue #640, after the first full conformance run (ADR 0012) found that the
