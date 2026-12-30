@@ -168,9 +168,9 @@ func (a versionAnswer) inClusterWords() versionAnswer {
 	return translated
 }
 
-// expectSameAnswer expects that a Cluster object and an Etcd object answer a change of their version from from to to,
-// while their status field is cluster, the same, with the same text in their own words, and returns the answer of
-// the Cluster object.
+// expectSameAnswer expects that a Cluster object and an Etcd object answer a change of their version, from the version
+// from to the version to while their status field is cluster, the same, with the same text in their own words, and
+// returns the answer of the Cluster object.
 func expectSameAnswer(from, to, cluster string, dryRun bool) versionAnswer {
 	etcd := etcdKind.change(etcdKind.at(from, cluster), to, dryRun)
 	got := clusterKind.change(clusterKind.at(from, cluster), to, dryRun)
