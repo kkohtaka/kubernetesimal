@@ -45,6 +45,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -581,11 +583,12 @@ func TestNodePool(t *testing.T) {
 // Node object of the same name in the workload cluster, and returns them.
 func waitForJoinedNodes(t *testing.T, admin clientPod, pool string, n int, timeout time.Duration) []workerNode {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	var report time.Time
-	for {
-		nodes := workerNodes(t, pool)
-		names := workerNodeNames(nodes)
+	var nodes []workerNode
+	var names []string
+	wait.Poll{What: fmt.Sprintf("%d nodes of the NodePool object %s to join", n, pool), Within: timeout,
+		Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		nodes = workerNodes(t, pool)
+		names = workerNodeNames(nodes)
 		joined := workloadNodes(t, admin)
 		var missing []string
 		for _, name := range names {
@@ -593,20 +596,11 @@ func waitForJoinedNodes(t *testing.T, admin clientPod, pool string, n int, timeo
 				missing = append(missing, name)
 			}
 		}
-		if len(names) == n && len(missing) == 0 {
-			t.Logf("the nodes %v of the NodePool object %s have joined", names, pool)
-			return nodes
-		}
-		state := fmt.Sprintf("WorkerNode objects:\n%s\nwithout a Node object: %v", describeWorkerNodes(nodes), missing)
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for %d nodes of the NodePool object %s to join: %s", n, pool, state)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d nodes of the NodePool object %s did not join within %v: %s", n, pool, timeout, state)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return len(names) == n && len(missing) == 0,
+			fmt.Sprintf("WorkerNode objects:\n%s\nwithout a Node object: %v", describeWorkerNodes(nodes), missing)
+	})
+	t.Logf("the nodes %v of the NodePool object %s have joined", names, pool)
+	return nodes
 }
 
 // waitForJoinedStatus waits until every WorkerNode object of a NodePool object that is not being deleted has the
@@ -615,24 +609,19 @@ func waitForJoinedNodes(t *testing.T, admin clientPod, pool string, n int, timeo
 // within the minute that NP-123 allows.
 func waitForJoinedStatus(t *testing.T, pool string, timeout time.Duration) []workerNode {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		nodes := workerNodes(t, pool)
+	var nodes []workerNode
+	wait.Poll{What: fmt.Sprintf("the WorkerNode objects of %s to all have the condition Joined True after their "+
+		"Node objects were created", pool), Within: timeout, Every: 2 * time.Second}.Until(t, func() (bool, string) {
+		nodes = workerNodes(t, pool)
 		joined := true
 		for _, n := range nodes {
 			if n.Metadata.DeletionTimestamp == "" && conditionOf(n.Status.Conditions, "Joined").Status != "True" {
 				joined = false
 			}
 		}
-		if joined {
-			return nodes
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("within %v after their Node objects were created, the WorkerNode objects of %s do not all have "+
-				"the condition Joined True:\n%s", timeout, pool, describeWorkerNodes(nodes))
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return joined, "\n" + describeWorkerNodes(nodes)
+	})
+	return nodes
 }
 
 // verifyNodesJoin verifies NP-010 and NP-081 on the nodes of the node pool nodePoolName. Each virtual machine boots
@@ -972,9 +961,8 @@ func verifyNodeLogin(t *testing.T, s *nodePoolSuite) {
 // its two ready nodes, and the ControlPlane object has the condition AddonsReady True with the reason AddonsReady.
 func verifyNodesReady(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
-	deadline := time.Now().Add(nodeReadyTimeout)
-	var report time.Time
-	for {
+	wait.Poll{What: "the nodes to become ready", Within: nodeReadyTimeout,
+		Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		names := workerNodeNames(workerNodes(t, nodePoolName))
 		joined := workloadNodes(t, s.admin)
 		pods := workloadPods(t, s.admin, "kube-system")
@@ -1034,17 +1022,9 @@ func verifyNodesReady(t *testing.T, s *nodePoolSuite) {
 				"and AddonsReady, %v after the control plane became available: %s", names,
 				time.Since(s.availableSince).Round(time.Second), pool)
 			logResourceUsage(t)
-			return
 		}
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for the nodes to become ready:\n%s", strings.Join(problems, "\n"))
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("within %v:\n%s", nodeReadyTimeout, strings.Join(problems, "\n"))
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return len(problems) == 0, "\n" + strings.Join(problems, "\n")
+	})
 }
 
 // createEchoServers creates, in a new namespace of the workload cluster, the StatefulSet echo of two Pods of agnhost
@@ -1462,24 +1442,17 @@ func verifyTunnelToNodes(t *testing.T, s *nodePoolSuite) {
 // afterwards, which frees its memory for the later checks.
 func verifyFailedImageCheck(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
-	deadline := time.Now().Add(nodeJoinTimeout)
 	var (
 		pool  nodePoolObject
 		nodes []workerNode
 	)
-	for {
+	wait.Poll{What: fmt.Sprintf("the NodePool object %s to report a failed check", stockPoolName),
+		Within: nodeJoinTimeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		pool, _ = readNodePool(t, stockPoolName)
 		nodes = workerNodes(t, stockPoolName)
-		if c := conditionOf(pool.Status.Conditions, "BootImageUpToDate"); c.Reason == "ImageCheckFailed" &&
-			len(nodes) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the NodePool object %s does not report a failed check within %v: %s\n%s", stockPoolName,
-				nodeJoinTimeout, pool, describeWorkerNodes(nodes))
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return conditionOf(pool.Status.Conditions, "BootImageUpToDate").Reason == "ImageCheckFailed" &&
+			len(nodes) == 1, fmt.Sprintf("%s\n%s", pool, describeWorkerNodes(nodes))
+	})
 	node := nodes[0]
 	name := node.Metadata.Name
 	condition := conditionOf(pool.Status.Conditions, "BootImageUpToDate")
@@ -1513,19 +1486,12 @@ func verifyFailedImageCheck(t *testing.T, s *nodePoolSuite) {
 
 	t.Log("spec.replicas becomes two")
 	generation := setNodePoolReplicas(t, stockPoolName, 2)
-	deadline = time.Now().Add(nodePoolWithin + 30*time.Second)
-	for {
+	wait.Poll{What: fmt.Sprintf("the status of the NodePool object %s to follow the generation %d", stockPoolName,
+		generation), Within: nodePoolWithin + 30*time.Second, Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		pool, _ = readNodePool(t, stockPoolName)
-		if conditionOf(pool.Status.Conditions, "Ready").ObservedGeneration >= generation &&
-			conditionOf(pool.Status.Conditions, "BootImageUpToDate").ObservedGeneration >= generation {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the status of the NodePool object %s did not follow the generation %d: %s", stockPoolName,
-				generation, pool)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return conditionOf(pool.Status.Conditions, "Ready").ObservedGeneration >= generation &&
+			conditionOf(pool.Status.Conditions, "BootImageUpToDate").ObservedGeneration >= generation, pool.String()
+	})
 	t.Logf("the status follows the generation %d: %s", generation, pool)
 	until := time.Now().Add(keptFor)
 	for time.Now().Before(until) {
@@ -1679,13 +1645,10 @@ func verifyScaling(t *testing.T, s *nodePoolSuite) {
 	if third == "" {
 		t.Fatalf("no new node joined: %v", workerNodeNames(nodes))
 	}
-	deadline := time.Now().Add(nodeReadyTimeout)
-	for !workloadNodes(t, s.admin)[third].ready() {
-		if time.Now().After(deadline) {
-			t.Fatalf("the new node %s did not become ready within %v", third, nodeReadyTimeout)
-		}
-		time.Sleep(5 * time.Second)
-	}
+	wait.Poll{What: fmt.Sprintf("the new node %s to become ready", third), Within: nodeReadyTimeout,
+		Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		return workloadNodes(t, s.admin)[third].ready(), "it is not ready"
+	})
 	t.Logf("the new node %s is ready", third)
 	logResourceUsage(t)
 	after := map[string]string{}
@@ -1715,21 +1678,15 @@ func verifyScaling(t *testing.T, s *nodePoolSuite) {
 	t.Log("spec.replicas becomes two again")
 	setNodePoolReplicas(t, nodePoolName, nodePoolReplicas)
 	var samples []scaleDownSample
-	deadline = time.Now().Add(nodeRemovalTimeout)
-	for {
+	wait.Poll{What: fmt.Sprintf("the node %s to be removed", third), Within: nodeRemovalTimeout,
+		Every: time.Second}.Until(t, func() (bool, string) {
 		sample, ok := sampleScaleDown(t, s.admin, third, namespace)
 		if ok {
 			samples = append(samples, sample)
-			if !sample.nodeExists && !sample.machineExists && sample.workerNodes == nodePoolReplicas {
-				break
-			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the node %s was not removed within %v; last seen: %v", third, nodeRemovalTimeout,
-				samples[len(samples)-1:])
-		}
-		time.Sleep(time.Second)
-	}
+		return ok && !sample.nodeExists && !sample.machineExists && sample.workerNodes == nodePoolReplicas,
+			fmt.Sprint(samples[len(samples)-1:])
+	})
 
 	checkScaleDown(t, samples)
 	final := map[string]string{}
@@ -1818,8 +1775,8 @@ func verifyPoolDeletion(t *testing.T, s *nodePoolSuite) {
 		poolGoneFirst []string
 		unavailable   []string
 	)
-	deadline := time.Now().Add(nodeRemovalTimeout)
-	for {
+	wait.Poll{What: "the NodePool object, its virtual machines, Node objects, and Secrets to be gone",
+		Within: nodeRemovalTimeout, Every: time.Second}.Until(t, func() (bool, string) {
 		_, poolExists := readNodePool(t, nodePoolName)
 		machinesLeft := poolMachines(t, nodePoolName)
 		available, reason, _ := readControlPlaneStatus(t).available()
@@ -1855,15 +1812,10 @@ echo "NODES ${nodes}"`)
 				secretsLeft = append(secretsLeft, secret)
 			}
 		}
-		if err == nil && !poolExists && len(machinesLeft) == 0 && len(left) == 0 && len(secretsLeft) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("within %v, the NodePool object exists (%v), and so do the virtual machines %v, the Node "+
-				"objects %v, and the Secrets %v", nodeRemovalTimeout, poolExists, machinesLeft, left, secretsLeft)
-		}
-		time.Sleep(time.Second)
-	}
+		return err == nil && !poolExists && len(machinesLeft) == 0 && len(left) == 0 && len(secretsLeft) == 0,
+			fmt.Sprintf("the NodePool object exists (%v), and so do the virtual machines %v, the Node objects %v, "+
+				"and the Secrets %v", poolExists, machinesLeft, left, secretsLeft)
+	})
 	if !together {
 		t.Errorf("the Node objects %v were never unschedulable at the same time, so they were not drained together",
 			nodes)
@@ -1874,7 +1826,7 @@ echo "NODES ${nodes}"`)
 	if len(unavailable) > 0 {
 		t.Errorf("the ControlPlane object was not available while the node pool was deleted: %v", unavailable)
 	}
-	s.tokens.waitForNoToken(t, time.Now().Add(30*time.Second))
+	s.tokens.waitForNoToken(t, 30*time.Second)
 	if s.claimDeleted {
 		// The claim that the nodes booted from was deleted while they used it, and goes once they are gone.
 		if out, err := output(kubectl("-n", etcdNamespace, "wait", "persistentvolumeclaim", nodeImageClaim,

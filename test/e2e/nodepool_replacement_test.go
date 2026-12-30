@@ -40,6 +40,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -270,14 +272,13 @@ func verifyReplacement(t *testing.T, s *nodePoolSuite) {
 	t.Logf("spec.bootImage becomes the PersistentVolumeClaim %s", nodeImageClaim)
 	began := time.Now()
 	generation := setNodePoolClaim(t, nodePoolName, nodeImageClaim)
-	deadline := began.Add(replacementTimeout)
 	var (
 		violations []string
-		report     time.Time
 		peak       int
 		samples    int
 	)
-	for {
+	wait.Poll{What: fmt.Sprintf("the nodes %v to be replaced", old), Within: replacementTimeout, Every: time.Second,
+		Since: began}.Until(t, func() (bool, string) {
 		nodes := workerNodes(t, nodePoolName)
 		current, ready := readyWorkerNodes(nodes)
 		vms := poolMachines(t, nodePoolName)
@@ -336,20 +337,11 @@ func verifyReplacement(t *testing.T, s *nodePoolSuite) {
 			if replaced {
 				t.Logf("the nodes %v replaced %v in %v, in %d samples: %s", current, old,
 					time.Since(began).Round(time.Second), samples, pool)
-				break
+				return true, ""
 			}
 		}
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for the replacement: %s\nWorkerNode objects:\n%s\nNodePool: %s", state,
-				describeWorkerNodes(nodes), pool)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the nodes %v were not replaced within %v: %s\nWorkerNode objects:\n%s\nNodePool: %s", old,
-				replacementTimeout, state, describeWorkerNodes(nodes), pool)
-		}
-		time.Sleep(time.Second)
-	}
+		return false, fmt.Sprintf("%s\nWorkerNode objects:\n%s\nNodePool: %s", state, describeWorkerNodes(nodes), pool)
+	})
 	for _, v := range violations {
 		t.Error(v)
 	}
@@ -462,14 +454,13 @@ func verifyMachineLoss(t *testing.T, s *nodePoolSuite) {
 	t.Logf("the virtual machine %s is deleted", victim.Name)
 	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "virtualmachineinstance", victim.Name, "--wait=false"))
 	began := time.Now()
-	deadline := began.Add(nodeJoinTimeout + nodeReadyTimeout)
 	var (
 		lost, removing time.Time
 		restarted      []string
 		replacement    string
-		report         time.Time
 	)
-	for {
+	wait.Poll{What: "a new node in place of " + victim.Name, Within: nodeJoinTimeout + nodeReadyTimeout,
+		Every: 2 * time.Second, Since: began}.Until(t, func() (bool, string) {
 		now := time.Now()
 		vms := poolMachines(t, nodePoolName)
 		victimThere := false
@@ -518,20 +509,11 @@ func verifyMachineLoss(t *testing.T, s *nodePoolSuite) {
 			if done {
 				t.Logf("the node %s replaced %s in %v: %s", replacement, victim.Name, time.Since(began).Round(
 					time.Second), pool)
-				break
+				return true, ""
 			}
 		}
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for a new node in place of %s: virtual machines %v\nWorkerNode objects:\n%s", victim.Name,
-				vms, describeWorkerNodes(nodes))
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the node %s was not replaced within %v: virtual machines %v\nWorkerNode objects:\n%s",
-				victim.Name, nodeJoinTimeout+nodeReadyTimeout, vms, describeWorkerNodes(nodes))
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return false, fmt.Sprintf("virtual machines %v\nWorkerNode objects:\n%s", vms, describeWorkerNodes(nodes))
+	})
 	// The sampling may see the removal up to one interval late.
 	if removing.After(lost.Add(nodePoolWithin + 2*time.Second)) {
 		t.Errorf("the removal of the node %s started at %v, more than %v after its virtual machine was gone at %v",
@@ -654,24 +636,19 @@ func agentNotReady(code string) bool {
 // test unless that happens within timeout.
 func waitForAgents(t *testing.T, nodes []machine, want func(code string) bool, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		codes := agentReadiness(t, nodes)
+	var codes map[string]string
+	wait.Poll{What: "the agents to answer /readyz as wanted", Within: timeout,
+		Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		codes = agentReadiness(t, nodes)
 		done := len(codes) == len(nodes)
 		for _, code := range codes {
 			if !want(code) {
 				done = false
 			}
 		}
-		if done {
-			t.Logf("the agents answer /readyz with %v", codes)
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("within %v, the agents answer /readyz with %v", timeout, codes)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return done, fmt.Sprintf("they answer with %v", codes)
+	})
+	t.Logf("the agents answer /readyz with %v", codes)
 }
 
 // verifyAgentsStayReady verifies that the agent on every node answers /readyz with 200 each time it is asked, for d.
@@ -693,17 +670,11 @@ func verifyAgentsStayReady(t *testing.T, nodes []machine, d time.Duration) {
 // happens within five minutes.
 func waitForPods(t *testing.T, namespace, name, selector string, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Minute)
-	for {
+	wait.Poll{What: fmt.Sprintf("the Deployment %s to have %d Pods", name, n), Within: 5 * time.Minute,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		pods := strings.Fields(mustOutput(t, kubectl("-n", namespace, "get", "pods", "-l", selector, "-o", "name")))
-		if len(pods) == n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Deployment %s has the Pods %v, want %d", name, pods, n)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return len(pods) == n, fmt.Sprintf("the Pods %v", pods)
+	})
 }
 
 // scaleDeployment sets spec.replicas of a Deployment of the management cluster, and waits until it has no Pods when

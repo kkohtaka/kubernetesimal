@@ -39,6 +39,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -122,9 +124,8 @@ func TestConformance(t *testing.T) {
 // kube-system, a Pod of konnectivity-agent, of kube-proxy, and of cilium on each node, and both replicas of coredns.
 func waitForConformanceCluster(t *testing.T, admin clientPod) {
 	t.Helper()
-	deadline := time.Now().Add(nodeReadyTimeout)
-	var report time.Time
-	for {
+	wait.Poll{What: "the cluster to become ready for the conformance tests", Within: nodeReadyTimeout,
+		Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		var problems []string
 		pool, _ := readNodePool(t, conformancePoolName)
 		if ready := conditionOf(pool.Status.Conditions, "Ready"); pool.Status.ReadyReplicas != conformancePoolReplicas ||
@@ -165,19 +166,10 @@ func waitForConformanceCluster(t *testing.T, admin clientPod) {
 		if len(nodes) == conformancePoolReplicas && len(problems) == 0 {
 			t.Logf("the nodes, the add-ons, and the NodePool object are ready: %s", pool)
 			logResourceUsage(t)
-			return
+			return true, ""
 		}
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for the cluster to become ready for the conformance tests:\n%s",
-				strings.Join(problems, "\n"))
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("within %v, the cluster did not become ready for the conformance tests:\n%s", nodeReadyTimeout,
-				strings.Join(problems, "\n"))
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return false, "\n" + strings.Join(problems, "\n")
+	})
 }
 
 // collectConformanceDiagnostics writes, into the directory diagnostics of the results, the nodes, the Pods, the

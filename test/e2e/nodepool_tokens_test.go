@@ -38,6 +38,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -282,35 +284,25 @@ func (s tokenState) ofNode(node string) []tokenRecord {
 // happens within timeout.
 func (w *tokenWatch) waitForList(t *testing.T, timeout time.Duration) time.Time {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		state := w.read(t)
-		if !state.firstList.IsZero() {
-			return state.firstList
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the watch of the tokens listed none within %v; the last list that failed: %s", timeout,
-				state.lastFailure)
-		}
-		time.Sleep(time.Second)
-	}
+	var state tokenState
+	wait.Poll{What: "the watch of the tokens to list them", Within: timeout,
+		Every: time.Second}.Until(t, func() (bool, string) {
+		state = w.read(t)
+		return !state.firstList.IsZero(), "the last list that failed: " + state.lastFailure
+	})
+	return state.firstList
 }
 
 // waitForNoToken waits until a list of the bootstrap tokens of kube-system finds none, and fails the test unless that
-// happens before deadline.
-func (w *tokenWatch) waitForNoToken(t *testing.T, deadline time.Time) {
+// happens within within.
+func (w *tokenWatch) waitForNoToken(t *testing.T, within time.Duration) {
 	t.Helper()
-	for {
+	wait.Poll{What: "no bootstrap token in the workload cluster", Within: within,
+		Every: tokenWatchInterval}.Until(t, func() (bool, string) {
 		out, err := w.admin.run("kubectl -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token " +
 			"-o jsonpath='{.items[*].metadata.name}'")
-		if err == nil && strings.TrimSpace(out) == "" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("by %v, the workload cluster still has the bootstrap tokens %q (%v)", deadline, out, err)
-		}
-		time.Sleep(tokenWatchInterval)
-	}
+		return err == nil && strings.TrimSpace(out) == "", fmt.Sprintf("the bootstrap tokens %q (%v)", out, err)
+	})
 }
 
 // verifyTokensDeleted verifies NP-083 with the watch of the bootstrap tokens, which listed them before the nodes were
@@ -389,5 +381,5 @@ func verifyTokensDeleted(t *testing.T, s *nodePoolSuite) {
 				name, requesters[name])
 		}
 	}
-	s.tokens.waitForNoToken(t, time.Now().Add(3*tokenWatchInterval))
+	s.tokens.waitForNoToken(t, 3*tokenWatchInterval)
 }
