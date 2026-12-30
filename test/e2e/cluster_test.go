@@ -711,10 +711,11 @@ func countKind(remnants []string, kind, prefix string) int {
 
 // verifyClusterDeletion verifies CLUSTER-090 to CLUSTER-093. A PodDisruptionBudget of maxUnavailable 0 covers both
 // Pods of echo, one on each node, so that a drain of either node could not finish. The Cluster object is deleted with
-// an ordinary delete. Within one minute every child is being deleted or gone; while the Cluster object is being
-// deleted, Ready is False with the reason Deleting once the operator has seen the deletion, and its message names
-// every child that still exists; and the Cluster object is gone only after its children, the virtual machines, the
-// Secrets, the Services, and the claims of the data disks.
+// an ordinary delete. Within one minute every child is being deleted or gone, and the deletion of the ControlPlane
+// object was requested no later than that of a node pool, to the second that the API server records. While the
+// Cluster object is being deleted, Ready is False with the reason Deleting once the operator has seen the deletion,
+// and its message names every child that still exists. The Cluster object is gone only after its children, the
+// virtual machines, the Secrets, the Services, and the claims of the data disks.
 func verifyClusterDeletion(t *testing.T, sample clusterSample, admin clientPod) {
 	t.Helper()
 	applyWorkloadObject(t, admin, map[string]any{
@@ -731,19 +732,15 @@ func verifyClusterDeletion(t *testing.T, sample clusterSample, admin clientPod) 
 		return out == "2 0", "currentHealthy and disruptionsAllowed are " + out
 	})
 
-	before := clusterRemnants(t, sample.name)
-	t.Logf("before the deletion: %v", before)
-	if got, want := countKind(before, "VirtualMachineInstance", sample.name), sample.etcdReplicas+sample.nodes(); got != want {
-		t.Errorf("%d virtual machines of the cluster exist before the deletion, want %d", got, want)
-	}
-	if got := countKind(before, "PersistentVolumeClaim", "data-"+sample.name); got != sample.etcdReplicas {
-		t.Errorf("%d claims of data disks exist before the deletion, want %d", got, sample.etcdReplicas)
-	}
+	checkBeforeDeletion(t, sample)
 
 	mustOutput(t, kubectl("-n", etcdNamespace, "delete", "cluster", sample.name, "--wait=false"))
 	deleted := time.Now()
 	children := sample.children()
 	deleting := map[string]time.Duration{}
+	// requested is the deletionTimestamp of each child that was seen being deleted, which the API server records
+	// in seconds, for the order of CLUSTER-091.
+	requested := map[string]time.Time{}
 	problems := map[string]bool{}
 	sawDeleting := false
 	wait.Poll{What: fmt.Sprintf("the Cluster object %s to be gone", sample.name), Within: clusterDeletionTimeout,
@@ -761,8 +758,11 @@ func verifyClusterDeletion(t *testing.T, sample clusterSample, admin clientPod) 
 			if _, ok := deleting[child]; ok {
 				continue
 			}
-			if _, marked := fieldAt(obj, "metadata", "deletionTimestamp"); obj == nil || marked {
+			if marked, ok := fieldAt(obj, "metadata", "deletionTimestamp"); obj == nil || ok {
 				deleting[child] = since
+				if at, err := time.Parse(time.RFC3339, fmt.Sprint(marked)); ok && err == nil {
+					requested[child] = at
+				}
 			} else if since > clusterWithin {
 				problems[fmt.Sprintf("the %s was not being deleted within %v after the Cluster object", child,
 					clusterWithin)] = true
@@ -796,7 +796,42 @@ func verifyClusterDeletion(t *testing.T, sample clusterSample, admin clientPod) 
 	if !sawDeleting {
 		t.Error("Ready never had the reason Deleting while the Cluster object was being deleted")
 	}
+	checkDeletionOrder(t, sample, requested)
 	for _, problem := range slices.Sorted(mapKeys(problems)) {
 		t.Error(problem)
+	}
+}
+
+// checkDeletionOrder checks the order of CLUSTER-091 in the deletionTimestamps of the children: the deletion of the
+// ControlPlane object was requested no later than that of each node pool.
+func checkDeletionOrder(t *testing.T, sample clusterSample, requested map[string]time.Time) {
+	t.Helper()
+	t.Logf("the deletions were requested at %v", requested)
+	controlPlane, ok := requested["ControlPlane "+sample.name]
+	for _, pool := range sample.poolOrder {
+		at, seen := requested["NodePool "+pool]
+		switch {
+		case !ok || !seen:
+			t.Errorf("the deletion of the ControlPlane object and of the NodePool object %s were not both seen, so "+
+				"their order is not known: %v", pool, requested)
+		case controlPlane.After(at):
+			t.Errorf("the deletion of the ControlPlane object was requested at %v, after that of the NodePool object "+
+				"%s at %v", controlPlane, pool, at)
+		}
+	}
+}
+
+// checkBeforeDeletion checks that the virtual machines of the etcd members and of the nodes, and the claims of the data
+// disks of the members, exist before the Cluster object is deleted, so that their deletion shows something.
+func checkBeforeDeletion(t *testing.T, sample clusterSample) {
+	t.Helper()
+	before := clusterRemnants(t, sample.name)
+	t.Logf("before the deletion: %v", before)
+	want := sample.etcdReplicas + sample.nodes()
+	if got := countKind(before, "VirtualMachineInstance", sample.name); got != want {
+		t.Errorf("%d virtual machines of the cluster exist before the deletion, want %d", got, want)
+	}
+	if got := countKind(before, "PersistentVolumeClaim", "data-"+sample.name); got != sample.etcdReplicas {
+		t.Errorf("%d claims of data disks exist before the deletion, want %d", got, sample.etcdReplicas)
 	}
 }
