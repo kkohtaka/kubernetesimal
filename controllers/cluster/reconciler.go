@@ -192,21 +192,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 // again unless something else started a round (CLUSTER-120, CLUSTER-136).
 const requeueDelay = time.Second
 
-// result turns the error of a round into its result: a RequeueError requeues the Cluster object after its delay, or
-// after requeueDelay when it has none, and is not returned.
+// result turns the error of a round into its result with the shared controllererrors.Result: a RequeueError requeues
+// the Cluster object after its delay, or after requeueDelay when it has none, and is not returned.
 func result(ctx context.Context, err error) (ctrl.Result, error) {
-	if err != nil {
-		if controllererrors.ShouldRequeue(err) {
-			log.FromContext(ctx).V(2).Info("Reconciliation will be requeued.", "reason", err)
-			delay := controllererrors.GetDelay(err)
-			if delay == 0 {
-				delay = requeueDelay
-			}
-			return ctrl.Result{RequeueAfter: delay}, nil
-		}
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{}, nil
+	return controllererrors.Result(ctx, err, requeueDelay)
 }
 
 // childState is what the controller found under the name of a child.
