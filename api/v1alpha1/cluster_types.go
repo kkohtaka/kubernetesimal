@@ -179,6 +179,13 @@ type ClusterStatus struct {
 	//+optional
 	Initialization *ClusterInitializationStatus `json:"initialization,omitempty"`
 
+	// CertificatesExpirationTime is the end of the validity of the certificate of the etcd layer that expires first,
+	// unless the operator replaces it: the earlier of status.certificatesExpirationTime of the Etcd object and
+	// status.etcdClientCertificateExpirationTime of the ControlPlane object. It is absent while neither child has its
+	// field. It does not change because time passes, and stays, in the past, after the certificate has expired.
+	//+optional
+	CertificatesExpirationTime *metav1.Time `json:"certificatesExpirationTime,omitempty"`
+
 	// Conditions are the conditions of the cluster. Look at Ready first: its reason names the part that is not ready.
 	// Available is True, with the reason ControlPlaneAvailable, while the API server of the cluster answers. Otherwise
 	// it is False with the reason Deleting, EtcdLost, ControlPlaneLost, or ControlPlaneNotAvailable. Ready is True,
@@ -195,6 +202,11 @@ type ClusterStatus struct {
 	// change. Otherwise it is False with the reason Deleting, EtcdLost, VersionNotApplied, NotReported,
 	// ClusterVersionHigher, MembersOfAnotherVersion, or ClusterVersionNotReported; the last three are the reason of
 	// the condition VersionUpToDate of the Etcd object. Available and Ready do not depend on it.
+	// CertificatesUpToDate is True, with the reason UpToDate, while no certificate that the operator replaces is
+	// overdue, as the conditions of the Etcd and the ControlPlane object say. It is False with the reason
+	// EtcdCertificatesOverdue or ControlPlaneCertificateOverdue, whose message names the child to read, while a
+	// replacement keeps failing, some four months before the certificate expires; Ready does not change because of it.
+	// It is also False with the reason Deleting, EtcdLost, ControlPlaneLost, or NotReported while it cannot say.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -271,6 +283,24 @@ const (
 	ClusterReasonNotReported = "NotReported"
 	// ClusterReasonUpToDate is the reason of EtcdVersionUpToDate when it is True (CLUSTER-157).
 	ClusterReasonUpToDate = "UpToDate"
+)
+
+// The condition CertificatesUpToDate of a cluster and its reasons (CLUSTER-142). It shares the reasons Deleting,
+// EtcdLost, and ControlPlaneLost with Available and Ready.
+const (
+	// ClusterConditionTypeCertificatesUpToDate is True while no certificate that the operator replaces is overdue.
+	ClusterConditionTypeCertificatesUpToDate = "CertificatesUpToDate"
+	// ClusterReasonEtcdCertificatesOverdue is the reason of CertificatesUpToDate while the condition
+	// CertificatesUpToDate of the Etcd object is False.
+	ClusterReasonEtcdCertificatesOverdue = "EtcdCertificatesOverdue"
+	// ClusterReasonControlPlaneCertificateOverdue is the reason of CertificatesUpToDate while the condition
+	// EtcdClientCertificateUpToDate of the ControlPlane object is False.
+	ClusterReasonControlPlaneCertificateOverdue = "ControlPlaneCertificateOverdue"
+	// ClusterReasonCertificatesNotReported is the reason of CertificatesUpToDate while the Etcd or the ControlPlane
+	// object does not exist yet, is not owned, or does not have its condition.
+	ClusterReasonCertificatesNotReported = "NotReported"
+	// ClusterReasonCertificatesUpToDate is the reason of CertificatesUpToDate when it is True.
+	ClusterReasonCertificatesUpToDate = "UpToDate"
 )
 
 // The reasons of the events of a cluster (CLUSTER-063, CLUSTER-102, CLUSTER-132).

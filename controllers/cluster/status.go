@@ -387,18 +387,143 @@ func removedPools(
 	return removed
 }
 
-// setStatus sets the conditions Available, Ready, and EtcdVersionUpToDate, status.controlPlaneEndpoint,
-// status.version, and status.etcdVersion of the status of a Cluster object from its children.
+// certificatesUpToDateMessage is the message of CertificatesUpToDate when it is True (CLUSTER-142).
+const certificatesUpToDateMessage = "No certificate that the operator replaces is overdue."
+
+// certificateConditionOf returns the type of the condition with which a child reports its certificates: the
+// condition CertificatesUpToDate of the Etcd object (ETCD-216), and EtcdClientCertificateUpToDate of the
+// ControlPlane object (CP-250).
+func certificateConditionOf(e *expected) string {
+	if e.kind == "Etcd" {
+		return kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate
+	}
+	return kubernetesimalv1alpha1.ControlPlaneConditionTypeEtcdClientCertificateUpToDate
+}
+
+// certificateReport is what a child says of its certificates: whether its condition is false, its reason then, and
+// otherwise, while the condition is not true, why it has not reported, in the words of CLUSTER-142.
+type certificateReport struct {
+	overdue     bool
+	reason      string
+	notReported string
+}
+
+// certificateReportOf reads the condition with which a child reports its certificates. It need not be current (CLUSTER-142).
+func certificateReportOf(e *expected) certificateReport {
+	conditionType := certificateConditionOf(e)
+	name := e.object.GetName()
+	switch {
+	case e.state == childMissing:
+		return certificateReport{notReported: fmt.Sprintf("The %s object %s does not exist yet.", e.kind, name)}
+	case e.state == childNotOwned:
+		return certificateReport{notReported: fmt.Sprintf(
+			"The %s object %s exists and is not owned by the Cluster object.", e.kind, name)}
+	case !e.existing.GetDeletionTimestamp().IsZero():
+		return certificateReport{notReported: fmt.Sprintf("The %s object %s is being deleted.", e.kind, name)}
+	}
+	conds, _ := conditionsOf(e)
+	condition := meta.FindStatusCondition(conds, conditionType)
+	switch {
+	case condition == nil || (condition.Status != metav1.ConditionTrue && condition.Status != metav1.ConditionFalse):
+		return certificateReport{notReported: fmt.Sprintf("The %s object %s does not have the condition %s yet.",
+			e.kind, name, conditionType)}
+	case condition.Status == metav1.ConditionFalse:
+		return certificateReport{overdue: true, reason: condition.Reason}
+	}
+	return certificateReport{}
+}
+
+// overdueClause names a child, after "the", and the type and the reason of its condition that is false (CLUSTER-143).
+func overdueClause(e *expected, reason string) string {
+	return fmt.Sprintf("condition %s of the %s object %s is False with the reason %s",
+		certificateConditionOf(e), e.kind, e.object.GetName(), reason)
+}
+
+// certificatesCondition returns the condition CertificatesUpToDate of a Cluster object, as the table of CLUSTER-142
+// says, without the observed generation. Its message holds only the kinds, the names, the types, and the reasons, so
+// that it stays the same while they do (CLUSTER-143).
+func certificatesCondition(c children) metav1.Condition {
+	notUpToDate := func(reason, message string) metav1.Condition {
+		return metav1.Condition{
+			Type:    kubernetesimalv1alpha1.ClusterConditionTypeCertificatesUpToDate,
+			Status:  metav1.ConditionFalse,
+			Reason:  reason,
+			Message: message,
+		}
+	}
+	if c.deleting {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonDeleting, "The Cluster object is being deleted.")
+	}
+	etcd, controlPlane := certificateReportOf(c.etcd), certificateReportOf(c.controlPlane)
+	switch {
+	case etcd.overdue && controlPlane.overdue:
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonEtcdCertificatesOverdue, "The "+
+			overdueClause(c.etcd, etcd.reason)+", and the "+overdueClause(c.controlPlane, controlPlane.reason)+
+			". Their messages name the certificates and the end of their validity.")
+	case etcd.overdue:
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonEtcdCertificatesOverdue, "The "+
+			overdueClause(c.etcd, etcd.reason)+
+			", and its message names the certificates and the end of their validity.")
+	case controlPlane.overdue:
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonControlPlaneCertificateOverdue, "The "+
+			overdueClause(c.controlPlane, controlPlane.reason)+
+			", and its message names the certificate and the end of its validity.")
+	}
+	if message := lostMessage(c.etcd, c.etcdCreated, false); message != "" {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonEtcdLost, message)
+	}
+	if message := lostMessage(c.controlPlane, c.controlPlaneCreated, false); message != "" {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonControlPlaneLost, message)
+	}
+	for _, report := range []certificateReport{etcd, controlPlane} {
+		if report.notReported != "" {
+			return notUpToDate(kubernetesimalv1alpha1.ClusterReasonCertificatesNotReported, report.notReported)
+		}
+	}
+	return metav1.Condition{
+		Type:    kubernetesimalv1alpha1.ClusterConditionTypeCertificatesUpToDate,
+		Status:  metav1.ConditionTrue,
+		Reason:  kubernetesimalv1alpha1.ClusterReasonCertificatesUpToDate,
+		Message: certificatesUpToDateMessage,
+	}
+}
+
+// certificatesExpirationTime returns status.certificatesExpirationTime of a Cluster object: the earlier of
+// status.certificatesExpirationTime of the Etcd object and status.etcdClientCertificateExpirationTime of the
+// ControlPlane object. A child that does not exist, is not owned, or does not have its field does not count, and it
+// is nil while neither counts (CLUSTER-144).
+func certificatesExpirationTime(etcd, controlPlane *expected) *metav1.Time {
+	var times []*metav1.Time
+	if etcd.state == childOwned {
+		times = append(times, etcd.existing.(*kubernetesimalv1alpha1.Etcd).Status.CertificatesExpirationTime)
+	}
+	if controlPlane.state == childOwned {
+		times = append(times, controlPlane.existing.(*kubernetesimalv1alpha1.ControlPlane).Status.
+			EtcdClientCertificateExpirationTime)
+	}
+	var earliest *metav1.Time
+	for _, t := range times {
+		if t != nil && (earliest == nil || t.Before(earliest)) {
+			earliest = t.DeepCopy()
+		}
+	}
+	return earliest
+}
+
+// setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, and CertificatesUpToDate,
+// status.controlPlaneEndpoint, status.version, status.etcdVersion, and status.certificatesExpirationTime of the status
+// of a Cluster object from its children.
 // meta.SetStatusCondition keeps lastTransitionTime while the status of a condition stays the same (CLUSTER-074).
 func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c children) {
 	for _, condition := range []metav1.Condition{
-		availableCondition(c), readyCondition(c), etcdVersionCondition(c),
+		availableCondition(c), readyCondition(c), etcdVersionCondition(c), certificatesCondition(c),
 	} {
 		condition.ObservedGeneration = generation
 		meta.SetStatusCondition(&status.Conditions, condition)
 	}
 	status.ControlPlaneEndpoint, status.Version = statusFields(c.controlPlane)
 	status.EtcdVersion = etcdVersionOf(c.etcd)
+	status.CertificatesExpirationTime = certificatesExpirationTime(c.etcd, c.controlPlane)
 }
 
 // initializationOf returns status.initialization of a Cluster object after a round (CLUSTER-062): a field is true

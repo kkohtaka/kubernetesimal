@@ -403,8 +403,9 @@ five minutes before, until ten years later.
   because time passes, also after the certificate has expired.
 
 CP-250 and CP-251 are the report of ETCD-216 to ETCD-221 of the etcd specification for the one certificate of the
-etcd layer that the `ControlPlane` object owns. The reasons for its shape are there, with what a `Cluster` object
-shows of it, which is nothing.
+etcd layer that the `ControlPlane` object owns. The reasons for its shape are there. A `Cluster` object shows it in
+its condition `CertificatesUpToDate` and in `status.certificatesExpirationTime`, together with the report of its
+`Etcd` object (CLUSTER-142 to CLUSTER-145 of the [specification of the `Cluster` kind](../cluster/spec.md)).
 
 ### The API server
 

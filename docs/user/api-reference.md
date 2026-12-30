@@ -696,6 +696,18 @@ ClusterStatus is the state of the cluster as the operator last saw it. The opera
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>certificatesExpirationTime</b></td>
+        <td>string</td>
+        <td>
+          CertificatesExpirationTime is the end of the validity of the certificate of the etcd layer that expires first,
+unless the operator replaces it: the earlier of status.certificatesExpirationTime of the Etcd object and
+status.etcdClientCertificateExpirationTime of the ControlPlane object. It is absent while neither child has its
+field. It does not change because time passes, and stays, in the past, after the certificate has expired.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b><a href="#clusterstatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
@@ -714,7 +726,12 @@ reason NoConflict. EtcdVersionUpToDate is True, with the reason UpToDate, when t
 spec.etcd.version; an update of the version of etcd is complete when it is True for the generation of the
 change. Otherwise it is False with the reason Deleting, EtcdLost, VersionNotApplied, NotReported,
 ClusterVersionHigher, MembersOfAnotherVersion, or ClusterVersionNotReported; the last three are the reason of
-the condition VersionUpToDate of the Etcd object. Available and Ready do not depend on it.<br/>
+the condition VersionUpToDate of the Etcd object. Available and Ready do not depend on it.
+CertificatesUpToDate is True, with the reason UpToDate, while no certificate that the operator replaces is
+overdue, as the conditions of the Etcd and the ControlPlane object say. It is False with the reason
+EtcdCertificatesOverdue or ControlPlaneCertificateOverdue, whose message names the child to read, while a
+replacement keeps failing, some four months before the certificate expires; Ready does not change because of it.
+It is also False with the reason Deleting, EtcdLost, ControlPlaneLost, or NotReported while it cannot say.<br/>
         </td>
         <td>false</td>
       </tr><tr>

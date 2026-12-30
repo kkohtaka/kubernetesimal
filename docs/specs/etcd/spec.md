@@ -1062,12 +1062,11 @@ The etcd client certificate of the API server of a control plane is not a certif
 [control plane specification](../controlplane/spec.md) reports it in the same way on the `ControlPlane` object
 (CP-250, CP-251).
 
-A `Cluster` object shows neither report: its conditions follow `Ready` of the `Etcd` object and `Available` of the
-`ControlPlane` object, which stay `True` until a certificate has expired. A user who looks only at the `Cluster`
-object does not find an overdue certificate before that, and has to look at the `Etcd` and the `ControlPlane` object
-of the cluster, which have its name (see [Known limitations](#known-limitations)). The owner decided on 2026-12-30
-that the `Cluster` object gets a condition of its own for this, in a revision of the specification of the `Cluster`
-kind of its own (see [Open questions](#open-questions)).
+A `Cluster` object shows both reports in a condition of its own, `CertificatesUpToDate`, and in
+`status.certificatesExpirationTime` (CLUSTER-142 to CLUSTER-145 of the
+[specification of the `Cluster` kind](../cluster/spec.md)), as the owner decided on 2026-12-30 (see
+[Open questions](#open-questions)). Its conditions `Available` and `Ready` do not change because of an overdue
+certificate.
 
 The report is made so that it does not fail together with the replacement. It is computed from the certificates and
 the clock, by the part of the operator that checks the health of etcd, not by the part that replaces certificates,
@@ -1423,6 +1422,8 @@ revision the row
 version, while etcd has a procedure for that and it is the operator that does not carry one out, as the known
 limitation that names #804 says (decision 115).
 The revision was implemented on 2026-12-30, with the message of `ClusterVersionHigher` corrected (issue #723).
+The note after ETCD-223 and the known limitations were revised on 2026-12-30, when the `Cluster` object came to
+show both reports (CLUSTER-142 to CLUSTER-145, issue #829).
 
 ETCD-195 was revised again on 2026-12-29 for issue #627, when the owner decided, by option B of the investigation
 there, that a request of its client may fail while a member cannot write to its disk or while the cluster has no
@@ -1575,10 +1576,6 @@ on them staying this way.
   or the API server of a control plane stop accepting the one that presents it.
 - The report of a certificate that is not replaced (ETCD-216 to ETCD-221) says which certificate and when it
   expires, not why. The cause of a replacement that fails is only in the log of the operator.
-- A `Cluster` object does not show that report, nor the one of its control plane (CP-250): its conditions stay as
-  they are until a certificate has expired. The `Etcd` and the `ControlPlane` object of the cluster show it. The
-  owner decided on 2026-12-30 that the `Cluster` object gets a condition of its own for it, which a revision of the
-  specification of the `Cluster` kind of its own specifies after pull request #797 is merged.
 - The condition `CertificatesUpToDate` is kept up to date only while the operator runs. While it does not, the
   condition keeps its last value, and only `status.certificatesExpirationTime` still says when a certificate
   expires. Nothing outside the Kubernetes cluster is told: a user or a monitoring system has to read the status.
