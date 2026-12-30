@@ -1,6 +1,6 @@
 # 0022. Stopping etcd before its member is removed
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-30
 
 ## Context
@@ -49,10 +49,10 @@ that are known, and they contradict different earlier decisions.
 
 ## Decision
 
-A command in the guest. ADR 0010 stands except for one sentence: something is run in the guest before a member
-leaves the cluster, namely the command that stops its etcd. The member still leaves the cluster only through the
-API, the operator still runs nothing in the guest when the whole cluster is deleted, and nothing of etcdadm comes
-back.
+A command in the guest, as the owner decided on 2026-12-30. ADR 0010 stands except for one sentence: something is run
+in the guest before a member leaves the cluster, namely the command that stops its etcd. The member still leaves the
+cluster only through the API, the operator still runs nothing in the guest when the whole cluster is deleted, and
+nothing of etcdadm comes back.
 
 The command is not needed for the cluster to stay correct. When it cannot be run, the member is removed as before
 (ETCD-245, ETCD-246), and what is lost is what ETCD-210 promises to the clients of the API server.

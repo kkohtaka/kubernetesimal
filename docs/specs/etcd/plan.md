@@ -1056,19 +1056,19 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      questions 1 and 2. The requirements take ETCD-224 to ETCD-238, the next free numbers, and the specification
      stays `approved`.
 132. **ETCD-210 covers every change that replaces or removes members, not only the update of the minor version
-     (open question 1 of the revision for issue #838).** The investigation saw failed writes in each of seven
-     changes that removed a member: the minor version, three patch versions, the boot image, `spec.dataDisk`, and a
-     decrease of `spec.replicas`. What fails them is in the removal of a member, and so is the fix. An increase
-     removes no member and failed nothing, and it is not named, because only the increase from one to three was
-     tried. The requirement keeps "three or more before and after": with fewer, decision 136 stops nothing.
+     (decided by the owner on 2026-12-30, question 1 of the revision for issue #838).** The investigation saw failed
+     writes in each of seven changes that removed a member: the minor version, three patch versions, the boot image,
+     `spec.dataDisk`, and a decrease of `spec.replicas`. What fails them is in the removal of a member, and so is the
+     fix. An increase removes no member and failed nothing, and it is not named, because only the increase from one to
+     three was tried. The requirement keeps "three or more before and after": with fewer, decision 136 stops nothing.
      - **What it costs.** The probe runs in one more end-to-end test, of a replacement that is not an update of the
        minor version. A decrease has no end-to-end test with three or more members after it, which needs a cluster
        of four: its promise rests on the envtests of the steps and on the removal that it shares.
      - **Not taken: the update of the minor version only.** The code would be the same, and a user would have no
        word on the changes that happen more often.
-133. **etcd is stopped by a command in the guest (A), not by shutting the virtual machine down (A2) (open
-     question 2).** [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md) records it. Worked out
-     against the three texts that the two ways touch:
+133. **etcd is stopped by a command in the guest (A), not by shutting the virtual machine down (A2) (decided by the
+     owner on 2026-12-30, question 2).** [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md)
+     records it. Worked out against the three texts that the two ways touch:
 
      | | A: `systemctl stop etcd.service` over SSH | A2: delete the VirtualMachineInstance, then remove the member |
      |---|---|---|
@@ -1094,7 +1094,8 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      it did in the experiment, but to the member that it picks, so the operator asks first and stops only a
      follower. Not taken: to move the leadership at the beginning of a change. It is one move as well, but it moves
      also when the leader stays, as in a decrease that removes followers only.
-135. **The exception of ETCD-239 has numbers that a test can fail (open question 3).** Less than one second between
+135. **The exception of ETCD-239 has numbers that a test can fail (decided by the owner on 2026-12-30,
+     question 3).** Less than one second between
      the failed requests of one change, an answer to each within the ten seconds of the client, and no failed list.
      etcd gives up a move of the leadership after its election timeout, one second, during which the leader accepts
      no proposal: its own are answered at once (`raft proposal dropped`), and those that a follower passed on are
@@ -1106,13 +1107,15 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      seconds, none applied. The requirement does not say that a failed write was not applied: the
      source does not rule it out, and 23 of 48 writes that failed with a broken connection on the unchanged
      operator had been applied.
-136. **Nothing is stopped unless the members that are left are a quorum (ETCD-244, ETCD-245, open question 5).**
+136. **Nothing is stopped unless the members that are left are a quorum (ETCD-244, ETCD-245; decided by the owner
+     on 2026-12-30, question 5).**
      etcd commits the removal of a member with the quorum of the member list that still has it. With two voting
      members a stopped one leaves one of two, and the removal can never be committed. So the operator stops a
      member only when the other voting members that answer are more than half of all, which three members are the
      fewest to allow. With one or two members the removal stays as it is, and ETCD-210 does not speak of them. The
      same rule keeps the operator from stopping a member while another one is down.
-137. **An etcd that was stopped comes back by itself (ETCD-247, open question 4).** The script arms a timer in the
+137. **An etcd that was stopped comes back by itself (ETCD-247; decided by the owner on 2026-12-30,
+     question 4).** The script arms a timer in the
      guest before it stops the unit. In the normal case the virtual machine is deleted long before the timer runs.
      - **What it costs.** A transient timer unit in the guest, `systemd-run` as one more thing that an image needs,
        which every image with systemd has, and an end-to-end test that waits three minutes.
@@ -3229,10 +3232,10 @@ set is already narrowed to the nodes by this revision.
 Issue #838 revises this specification so that no request of an API server fails while a member is removed, except
 in the moment in which the leadership moves (decisions 132 to 143). The revision is a pull request of its own, with
 [ADR 0022](../../adr/0022-stopping-etcd-before-its-member-is-removed.md), after the pull requests of M5 and after
-pull request #843. It is implemented in M6 (part M6b), once the owner has answered the open questions and merged
-it:
+pull request #843. The owner answered its questions on 2026-12-30. It is implemented in M6 (part M6b), once the
+revision is merged:
 
-1. **The run**, before the revision is approved: done on 2026-12-30, see
+1. **The run**: done on 2026-12-30, before the owner answered, see
    [What the run of 2026-12-30 found](#what-the-run-of-2026-12-30-found). Its numbers are in ETCD-239, ETCD-246,
    and ETCD-247.
 2. **Tests first.** The envtests of ETCD-241 to ETCD-246, ETCD-248, and ETCD-249, the unit tests of ETCD-242 and
