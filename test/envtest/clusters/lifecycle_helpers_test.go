@@ -101,16 +101,18 @@ func clusterGone(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) f
 }
 
 // emptyStatus empties the status of a Cluster object through the status subresource. The operator writes the status
-// too, so the object is read again and emptied again after a conflict.
-func emptyStatus(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) {
+// too, so the object is read again and emptied again after a conflict. It returns the object as the API server
+// answered the update that emptied it: the operator may have written the status again before any read after it.
+func emptyStatus(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) *kubernetesimalv1alpha1.Cluster {
+	var current kubernetesimalv1alpha1.Cluster
 	ExpectWithOffset(1, retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var current kubernetesimalv1alpha1.Cluster
 		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil {
 			return err
 		}
 		current.Status = kubernetesimalv1alpha1.ClusterStatus{}
 		return harness.K8sClient.Status().Update(ctx, &current)
 	})).To(Succeed())
+	return &current
 }
 
 // created matches a status whose status.initialization says that the Etcd and the ControlPlane object have existed.
