@@ -421,9 +421,10 @@ func udpAnswer(out, prefix string) []string {
 // tcp and udp are deleted, their host port is no longer reached over TCP or UDP, and new Pods with the same host port
 // on the same node answer with their own names ten times out of ten over each protocol. A rule that still led a
 // connection to the address of a Pod that is gone would leave that connection unanswered or answered by another, so
-// the ten answers are what shows that no connection to the host port reaches that address (CP-253). The address of
-// the Pod that is gone is not connected to directly: that would not be a connection to the host port, and a new Pod
-// may get the same address.
+// the ten answers are the main evidence that no connection to the host port reaches that address (CP-253). Besides,
+// the client connects directly to the address that tcp had, at its container port over TCP, and to the one that udp
+// had, at its container port over UDP, and neither new Pod may answer there. A direct check is skipped, and logged,
+// when a new Pod got the address of the Pod that is gone, because that Pod would then rightly answer.
 func verifyHostPorts(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	const namespace = "e2e-cp252"
@@ -504,9 +505,12 @@ func verifyHostPorts(t *testing.T, s *nodePoolSuite) {
 		map[string]any{"containerPort": 8081, "protocol": "UDP", "hostPort": hostPort})
 	runWorkload(t, s.admin, "kubectl -n "+namespace+" wait pod tcp-again udp-again --for=condition=Ready "+
 		"--timeout=5m")
+	again := map[string]string{
+		"tcp-again": workloadPodIP(t, s.admin, namespace, "tcp-again").String(),
+		"udp-again": workloadPodIP(t, s.admin, namespace, "udp-again").String(),
+	}
 	t.Logf("the Pods tcp and udp were at %s and %s; tcp-again and udp-again are at %s and %s", gone["tcp"],
-		gone["udp"], workloadPodIP(t, s.admin, namespace, "tcp-again"), workloadPodIP(t, s.admin, namespace,
-			"udp-again"))
+		gone["udp"], again["tcp-again"], again["udp-again"])
 	var script strings.Builder
 	for i := range 10 {
 		script.WriteString(hostPortAnswer(fmt.Sprintf("AGAIN%d", i), address, hostPort, false))
@@ -519,6 +523,43 @@ func verifyHostPorts(t *testing.T, s *nodePoolSuite) {
 		expect(out, fmt.Sprintf("AGAIN%d", i), "tcp-again", where)
 		if got := udpAnswer(out, fmt.Sprintf("AGAIN-UDP%d", i)); !slices.Equal(got, []string{"udp-again"}) {
 			t.Errorf("%s, over UDP, %v answered, want udp-again", where, got)
+		}
+	}
+
+	// The addresses of the Pods that are gone, directly.
+	reused := func(pod string) bool {
+		for name, address := range again {
+			if address == gone[pod] {
+				t.Logf("the Pod %s got the address %s of the Pod %s that is gone, so that address is not checked "+
+					"directly", name, address, pod)
+				return true
+			}
+		}
+		return false
+	}
+	tcpReused, udpReused := reused("tcp"), reused("udp")
+	script.Reset()
+	if !tcpReused {
+		script.WriteString(hostPortAnswer("OLD-TCP", gone["tcp"], 8080, false))
+	}
+	if !udpReused {
+		script.WriteString(udpDial("OLD-UDP", gone["udp"], 8081, 1))
+	}
+	if script.Len() == 0 {
+		return
+	}
+	out = execInWorkloadPod(t, s.admin, namespace, client, "shell", script.String())
+	if !tcpReused {
+		if got := fieldsAfterLine(out, "OLD-TCP"); slices.Contains(got, "tcp-again") || slices.Contains(got,
+			"udp-again") {
+			t.Errorf("at %s:8080, the address of the Pod tcp that is gone, over TCP from the Pod %s, %v answered",
+				gone["tcp"], client, got)
+		}
+	}
+	if !udpReused {
+		if got := udpAnswer(out, "OLD-UDP"); slices.Contains(got, "tcp-again") || slices.Contains(got, "udp-again") {
+			t.Errorf("at %s:8081, the address of the Pod udp that is gone, over UDP from the Pod %s, %v answered",
+				gone["udp"], client, got)
 		}
 	}
 }
