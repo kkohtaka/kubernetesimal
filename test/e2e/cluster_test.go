@@ -61,6 +61,12 @@ const (
 	clusterServiceTimeout = 3 * time.Minute
 	// clusterDeletionTimeout is how long deleting the Cluster object may take. E1 of #656 measured 35 to 64 seconds.
 	clusterDeletionTimeout = 10 * time.Minute
+	// clusterMembersTimeout is how long the etcd members may take to be all ready after the cluster became ready,
+	// which it does with a quorum of them.
+	clusterMembersTimeout = 10 * time.Minute
+	// clusterReleaseTimeout is how long the Pods of the virtual machines of a cluster may take to be gone after the
+	// Cluster object, so that their memory is free for the next cluster.
+	clusterReleaseTimeout = 5 * time.Minute
 	// clusterEchoNamespace is the namespace of the workload cluster with the Pods that reach each other.
 	clusterEchoNamespace = "e2e-cluster"
 	// clusterDirectAnnotation is the annotation that the direct change of a child sets, which CLUSTER-041 leaves.
@@ -313,11 +319,17 @@ func TestCluster(t *testing.T) {
 // startCluster applies a Cluster object of readClusterSample in etcdNamespace, and the namespace, and returns the
 // Cluster object as it was created and when it was applied. It does not wait for the cluster. When the test ends, it
 // deletes the Cluster object if it still exists, and before that, if the test failed, logs the objects of the
-// cluster. A cleanup that the test registers later runs before both.
+// cluster. A cleanup that the test registers later runs before both. Last, it waits until the Pods of the virtual
+// machines of the cluster are gone.
 func startCluster(t *testing.T, sample clusterSample) (clusterObject, time.Time) {
 	t.Helper()
 	applyManagementObject(t, map[string]any{
 		"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": etcdNamespace},
+	})
+	// Registered first, this runs last: after the Cluster object is gone, the Pods of its virtual machines are gone
+	// too, so that the next test does not start a cluster while their memory is still requested.
+	t.Cleanup(func() {
+		waitForVirtualMachinePodsGone(t, sample.name, clusterReleaseTimeout)
 	})
 	// When the test ends before it deleted the Cluster object, the Cluster object is deleted with its children.
 	t.Cleanup(func() {
@@ -851,6 +863,7 @@ func checkDeletionOrder(t *testing.T, sample clusterSample, requested map[string
 // disks of the members, exist before the Cluster object is deleted, so that their deletion shows something.
 func checkBeforeDeletion(t *testing.T, sample clusterSample) {
 	t.Helper()
+	waitForEtcdMembers(t, sample.name, sample.etcdReplicas, clusterMembersTimeout)
 	before := clusterRemnants(t, sample.name)
 	t.Logf("before the deletion: %v", before)
 	want := sample.etcdReplicas + sample.nodes()
@@ -860,4 +873,141 @@ func checkBeforeDeletion(t *testing.T, sample clusterSample) {
 	if got := countKind(before, "PersistentVolumeClaim", "data-"+sample.name); got != sample.etcdReplicas {
 		t.Errorf("%d claims of data disks exist before the deletion, want %d", got, sample.etcdReplicas)
 	}
+}
+
+// waitForEtcdMembers waits until the Etcd object of a cluster has as many ready members as it declares. The cluster is
+// ready with a quorum of them, so a member that cannot be scheduled, for want of memory for one, would otherwise show
+// only as a virtual machine too few. While a member is not ready, the wait says why: the phase and the condition Ready
+// of the EtcdNode object, and the phase of its VirtualMachineInstance and why it is not scheduled.
+func waitForEtcdMembers(t *testing.T, cluster string, replicas int, timeout time.Duration) {
+	t.Helper()
+	wait.Poll{What: fmt.Sprintf("the %d etcd members of the Etcd object %s to be ready", replicas, cluster),
+		Within: timeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		members := etcdMemberStates(t, cluster)
+		var waiting []string
+		for _, m := range members {
+			if !m.ready {
+				waiting = append(waiting, m.String())
+			}
+		}
+		if len(members) == replicas && len(waiting) == 0 {
+			return true, ""
+		}
+		return false, fmt.Sprintf("%d of %d members exist, these are not ready: %s", len(members), replicas,
+			strings.Join(waiting, "; "))
+	})
+}
+
+// etcdMemberState is an EtcdNode object of a cluster, and the VirtualMachineInstance that it names.
+type etcdMemberState struct {
+	name, phase string
+	ready       bool
+	condition   objectCondition
+	vmi         string
+	vmiPhase    string
+	scheduled   objectCondition
+}
+
+// String says why the member is not ready, as far as the objects show it.
+func (m etcdMemberState) String() string {
+	s := fmt.Sprintf("the EtcdNode object %s is %s, %s", m.name, m.phase, m.condition)
+	switch {
+	case m.vmi == "":
+		return s + ", and names no VirtualMachineInstance"
+	case m.vmiPhase == "":
+		return s + fmt.Sprintf(", and its VirtualMachineInstance %s does not exist", m.vmi)
+	case m.scheduled.Type != "" && m.scheduled.Status != "True":
+		return s + fmt.Sprintf(", and its VirtualMachineInstance %s is %s and not scheduled: %s", m.vmi, m.vmiPhase,
+			m.scheduled)
+	default:
+		return s + fmt.Sprintf(", and its VirtualMachineInstance %s is %s", m.vmi, m.vmiPhase)
+	}
+}
+
+// etcdMemberStates reads the EtcdNode objects of the Etcd object of a cluster that are not being deleted, and their
+// VirtualMachineInstances.
+func etcdMemberStates(t *testing.T, cluster string) []etcdMemberState {
+	t.Helper()
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name              string `json:"name"`
+				DeletionTimestamp string `json:"deletionTimestamp"`
+			} `json:"metadata"`
+			Status struct {
+				Phase                     string            `json:"phase"`
+				Conditions                []objectCondition `json:"conditions"`
+				VirtualMachineInstanceRef *struct {
+					Name string `json:"name"`
+				} `json:"virtualMachineInstanceRef"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "etcdnodes", "-l", partOfLabel+"="+cluster, "-o",
+		"json"))
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		t.Fatalf("the EtcdNode objects of %s cannot be read: %v", cluster, err)
+	}
+	var members []etcdMemberState
+	for _, item := range list.Items {
+		if item.Metadata.DeletionTimestamp != "" {
+			continue
+		}
+		m := etcdMemberState{name: item.Metadata.Name, phase: item.Status.Phase,
+			condition: conditionOf(item.Status.Conditions, "Ready")}
+		m.ready = m.condition.Status == "True"
+		if ref := item.Status.VirtualMachineInstanceRef; ref != nil && !m.ready {
+			m.vmi = ref.Name
+			m.vmiPhase, m.scheduled = virtualMachineInstanceState(t, ref.Name)
+		}
+		members = append(members, m)
+	}
+	return members
+}
+
+// virtualMachineInstanceState returns the phase of a VirtualMachineInstance in etcdNamespace and its condition
+// PodScheduled, which KubeVirt copies from the Pod of the virtual machine, or an empty phase if it does not exist.
+func virtualMachineInstanceState(t *testing.T, name string) (string, objectCondition) {
+	t.Helper()
+	var vmi struct {
+		Status struct {
+			Phase      string            `json:"phase"`
+			Conditions []objectCondition `json:"conditions"`
+		} `json:"status"`
+	}
+	raw := mustOutput(t, kubectl("-n", etcdNamespace, "get", "virtualmachineinstance", name, "--ignore-not-found",
+		"-o", "json"))
+	if strings.TrimSpace(raw) == "" {
+		return "", objectCondition{}
+	}
+	if err := json.Unmarshal([]byte(raw), &vmi); err != nil {
+		t.Fatalf("the VirtualMachineInstance %s cannot be read: %v", name, err)
+	}
+	return vmi.Status.Phase, conditionOf(vmi.Status.Conditions, "PodScheduled")
+}
+
+// waitForVirtualMachinePodsGone waits until no Pod of a virtual machine of a cluster is left in etcdNamespace. The
+// VirtualMachineInstances are gone before the Cluster object, but their Pods, which request the memory of the virtual
+// machines, can take longer.
+func waitForVirtualMachinePodsGone(t *testing.T, cluster string, timeout time.Duration) {
+	t.Helper()
+	prefix := "pod/virt-launcher-" + cluster + "-"
+	start := time.Now()
+	wait.Poll{What: fmt.Sprintf("the Pods of the virtual machines of the cluster %s to be gone", cluster),
+		Within: timeout, Every: 2 * time.Second}.Until(t, func() (bool, string) {
+		out, err := output(kubectl("-n", etcdNamespace, "get", "pods", "-l", "kubevirt.io=virt-launcher", "-o",
+			"name"))
+		if err != nil {
+			return false, fmt.Sprintf("the Pods cannot be listed: %v: %s", err, out)
+		}
+		var left []string
+		for _, pod := range strings.Fields(out) {
+			if strings.HasPrefix(pod, prefix) {
+				left = append(left, pod)
+			}
+		}
+		return len(left) == 0, fmt.Sprintf("left: %v", left)
+	})
+	t.Logf("the Pods of the virtual machines of the cluster %s were gone %v after the test ended", cluster,
+		time.Since(start).Round(time.Second))
 }
