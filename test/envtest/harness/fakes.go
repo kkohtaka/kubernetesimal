@@ -877,6 +877,15 @@ func (w *FakeWriteFailures) Fail(namespace, kind string) {
 	w.failing[writeKey(namespace, kind)] = true
 }
 
+// StopFailing lets the creations, updates, and server-side applies of objects of a kind in a namespace through again,
+// which Fail made fail, and leaves every other failure, hold, and answer as it is. A test uses it where Reset would
+// also stop the fakes that play the members of etcd from being told about deletions.
+func (w *FakeWriteFailures) StopFailing(namespace, kind string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.failing, writeKey(namespace, kind))
+}
+
 // FailNamed makes every creation, update, and patch of objects of a kind in a namespace whose names match fail, until
 // Reset is called. The kind is the name of the Go type, such as "Secret". A test uses it to hold the operator back
 // before an object whose name it does not know in advance.
@@ -899,6 +908,14 @@ func (w *FakeWriteFailures) FailStatus(namespace, kind string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failingStatus[writeKey(namespace, kind)] = true
+}
+
+// StopFailingStatus lets the writes of the status of objects of a kind in a namespace through again, which FailStatus
+// made fail, and leaves every other failure, hold, and answer as it is.
+func (w *FakeWriteFailures) StopFailingStatus(namespace, kind string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.failingStatus, writeKey(namespace, kind))
 }
 
 // StatusAttempts returns how many writes of the status of a kind in a namespace have failed.
