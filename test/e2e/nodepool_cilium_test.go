@@ -392,20 +392,24 @@ func udpDial(prefix, address string, port, tries int) string {
 }
 
 // udpAnswer returns the distinct answers of the servers to the dial of netexec over UDP in a line of a script with a
-// prefix. The dial makes several tries, and each that is answered adds an answer.
+// prefix. The dial makes several tries, and each that is answered adds an answer; one that is not adds an error,
+// which is not returned. A line that is not the JSON of the dial is returned as it is.
 func udpAnswer(out, prefix string) []string {
-	fields := fieldsAfterLine(out, prefix)
-	if len(fields) != 1 {
-		return fields
+	for _, line := range strings.Split(out, "\n") {
+		answer, ok := strings.CutPrefix(line, prefix+" ")
+		if !ok {
+			continue
+		}
+		var dial struct {
+			Responses []string `json:"responses"`
+		}
+		if err := json.Unmarshal([]byte(answer), &dial); err != nil {
+			return []string{answer}
+		}
+		sort.Strings(dial.Responses)
+		return slices.Compact(dial.Responses)
 	}
-	var dial struct {
-		Responses []string `json:"responses"`
-	}
-	if err := json.Unmarshal([]byte(fields[0]), &dial); err != nil {
-		return fields
-	}
-	sort.Strings(dial.Responses)
-	return slices.Compact(dial.Responses)
+	return []string{"no line " + prefix}
 }
 
 // verifyHostPorts verifies CP-252 and CP-253 on the two nodes of the node pool nodePoolName. On the first node, three
