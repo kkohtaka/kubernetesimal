@@ -40,6 +40,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // The checks of this file verify the requirements of the revision of issue #513 of docs/specs/controlplane about the
@@ -390,11 +392,12 @@ func restartsOf(t *testing.T, pod string) string {
 }
 
 // waitThroughEveryReplica waits until a request through every replica of pods for the logs of a Pod on the node of
-// the stand-in kubelet reaches the stand-in, and fails the test unless that happens before deadline.
+// the stand-in kubelet reaches the stand-in, and fails the test unless that happens within tunnelWithin after since.
 func waitThroughEveryReplica(t *testing.T, c controlPlaneClients, pods []componentPod, namespace, pod string,
-	deadline time.Time) {
+	since time.Time) {
 	t.Helper()
-	for {
+	wait.Poll{What: "every replica to reach the stand-in kubelet through the stand-in agent", Within: tunnelWithin,
+		Every: 2 * time.Second, Since: since}.Until(t, func() (bool, string) {
 		var script strings.Builder
 		script.WriteString("SERVER=$(cat /tmp/server)\n")
 		for i, p := range pods {
@@ -407,15 +410,8 @@ func waitThroughEveryReplica(t *testing.T, c controlPlaneClients, pods []compone
 				unreached = append(unreached, fmt.Sprintf("%s: %s %s", p.Name, code, body))
 			}
 		}
-		if len(unreached) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("by %v, these replicas did not reach the stand-in kubelet through the stand-in agent:\n%s",
-				deadline, strings.Join(unreached, "\n"))
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return len(unreached) == 0, "these replicas did not reach it:\n" + strings.Join(unreached, "\n")
+	})
 }
 
 // createKubeletNode creates a node of the workload cluster whose internal address and kubelet port are those of the
@@ -486,7 +482,7 @@ func verifyServerCount(t *testing.T, c controlPlaneClients) {
 
 	t.Log("the stand-in agent is connected to every ready replica within one minute after it became ready")
 	before := readyAPIServerPods(t)
-	waitThroughEveryReplica(t, c, before, namespace, pod, c.agent.readySince.Add(tunnelWithin))
+	waitThroughEveryReplica(t, c, before, namespace, pod, c.agent.readySince)
 	restarts := map[string]string{}
 	for _, p := range before {
 		restarts[p.Name] = restartsOf(t, p.Name)
@@ -501,7 +497,7 @@ func verifyServerCount(t *testing.T, c controlPlaneClients) {
 	})
 	after := waitForReadyAPIServers(t, controlPlaneReplicas+1, controlPlaneReplaceTimeout)
 	readySince := time.Now()
-	waitThroughEveryReplica(t, c, after, namespace, pod, readySince.Add(tunnelWithin))
+	waitThroughEveryReplica(t, c, after, namespace, pod, readySince)
 
 	t.Log("no replica that was ready was restarted")
 	names := map[string]bool{}
@@ -678,8 +674,11 @@ func tunnelEndpointSlice(name, address string, ready bool) map[string]any {
 func waitForTunnelRequests(t *testing.T, ask func() map[string]map[string][2]string, requests []tunnelRequest,
 	reached bool, within time.Duration, failure string) {
 	t.Helper()
-	deadline := time.Now().Add(within)
-	for {
+	what := "each request through each replica to reach its server"
+	if !reached {
+		what = "no request through any replica to reach its server"
+	}
+	wait.Poll{What: what, Within: within, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		var otherwise []string
 		for name, answers := range ask() {
 			for _, r := range requests {
@@ -688,14 +687,8 @@ func waitForTunnelRequests(t *testing.T, ask func() map[string]map[string][2]str
 				}
 			}
 		}
-		if len(otherwise) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s:\n%s", failure, strings.Join(otherwise, "\n"))
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return len(otherwise) == 0, failure + ":\n" + strings.Join(otherwise, "\n")
+	})
 }
 
 // verifyTunnel verifies CP-175, CP-176, and the part of CP-171 about the connections with the stand-in agent: through
@@ -893,14 +886,11 @@ func verifyTunnel(t *testing.T, c controlPlaneClients) {
 		return strings.TrimSpace(runWorkload(t, c.admin, "kubectl get apiservice v1."+tunnelAPIGroup+
 			` -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'`))
 	}
-	deadline := time.Now().Add(tunnelWithin)
-	for status := available(); status != "False"; status = available() {
-		if time.Now().After(deadline) {
-			t.Fatalf("the APIService has the condition Available %q while the endpoint of its Service is not ready",
-				status)
-		}
-		time.Sleep(time.Second)
-	}
+	wait.Poll{What: "the APIService to have the condition Available False while the endpoint of its Service is " +
+		"not ready", Within: tunnelWithin, Every: time.Second}.Until(t, func() (bool, string) {
+		status := available()
+		return status == "False", fmt.Sprintf("condition Available %q", status)
+	})
 	for name, address := range endpoints {
 		applyWorkloadObject(t, c.admin, tunnelEndpointSlice(name, address, true))
 	}

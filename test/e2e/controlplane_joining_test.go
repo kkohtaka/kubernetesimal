@@ -37,6 +37,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"sort"
@@ -45,6 +46,8 @@ import (
 	"time"
 
 	"k8s.io/cluster-bootstrap/token/jws"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // The checks of this file verify the requirements of the revision of M4 of docs/specs/controlplane that change how
@@ -158,8 +161,8 @@ func verifyBootstrapTokenAuthentication(t *testing.T, c controlPlaneClients) {
 	wantGroups := []string{"system:authenticated", "system:bootstrappers", extraGroup}
 	wantUser := "system:bootstrap:" + valid.id
 	// The API server reads bootstrap tokens from a cache of Secrets, so a new one may take a moment to be accepted.
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	wait.Poll{What: "every replica to take the bootstrap token", Within: 30 * time.Second,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		var script strings.Builder
 		script.WriteString("SERVER=$(cat /tmp/server)\n")
 		for i, p := range pods {
@@ -181,17 +184,8 @@ func verifyBootstrapTokenAuthentication(t *testing.T, c controlPlaneClients) {
 					"want %q in %v", p.Name, user, groups, wantUser, wantGroups))
 			}
 		}
-		if len(failures) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			for _, failure := range failures {
-				t.Error(failure)
-			}
-			return
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return len(failures) == 0, strings.Join(failures, "; ")
+	})
 
 	// The tokens were created together with the valid one, which every replica already accepts.
 	cases := []struct {
@@ -282,17 +276,10 @@ func verifyJWS(info clusterInfo, token bootstrapToken) error {
 // error of check when it does not.
 func waitForClusterInfo(t *testing.T, admin clientPod, what string, check func(clusterInfo) error) {
 	t.Helper()
-	start := time.Now()
-	for {
+	wait.Poll{What: what, Within: bootstrapTokenWithin, Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		err := check(readClusterInfo(t, admin))
-		if err == nil {
-			return
-		}
-		if time.Since(start) > bootstrapTokenWithin {
-			t.Fatalf("%s not within %v: %v", what, bootstrapTokenWithin, err)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return err == nil, fmt.Sprint(err)
+	})
 }
 
 // bootstrapTokenExists reports whether the Secret of a bootstrap token exists in the workload cluster.
@@ -383,13 +370,10 @@ func verifyBootstrapSigningAndCleaning(t *testing.T, c controlPlaneClients) {
 	waitForClusterInfo(t, c.admin, "the key of an expired bootstrap token disappeared",
 		onlyFrom(lasting))
 
-	for bootstrapTokenExists(t, c.admin, expiring) {
-		if time.Since(expiresAt) > bootstrapTokenCleanedWithin {
-			t.Fatalf("the bootstrap token that expired at %v still exists %v later", expiresAt,
-				bootstrapTokenCleanedWithin)
-		}
-		time.Sleep(2 * time.Second)
-	}
+	wait.Poll{What: fmt.Sprintf("the bootstrap token that expired at %v to be deleted", expiresAt),
+		Within: bootstrapTokenCleanedWithin, Every: 2 * time.Second, Since: expiresAt}.Until(t, func() (bool, string) {
+		return !bootstrapTokenExists(t, c.admin, expiring), "it still exists"
+	})
 	for _, token := range []bootstrapToken{lasting, unsigned, stopped} {
 		if !bootstrapTokenExists(t, c.admin, token) {
 			t.Errorf("the bootstrap token %s that has not expired was deleted", token.id)
@@ -509,22 +493,15 @@ func verifySigning(t *testing.T, c controlPlaneClients) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	wait.Poll{What: "a CertificateSigningRequest to be created with the bootstrap token", Within: 30 * time.Second,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		out := c.admin.mustRun(t, "SERVER=$(cat /tmp/server)\n"+httpCommand("CREATE",
 			fmt.Sprintf(`--cacert /tmp/ca.crt -X POST -H 'Content-Type: application/json' `+
 				`-H "Authorization: Bearer %s" --data '%s'`, token, body),
 			"${SERVER}/apis/certificates.k8s.io/v1/certificatesigningrequests"))
 		code, response := httpResponseOf(t, out, "CREATE")
-		if code == "201" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("creating a CertificateSigningRequest with the bootstrap token is answered with %s %s, "+
-				"want 201", code, response)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return code == "201", fmt.Sprintf("answered with %s %s, want 201", code, response)
+	})
 	requestor := strings.TrimSpace(runWorkload(t, c.admin,
 		"kubectl get csr "+kubeletClient.name+" -o jsonpath='{.spec.username}'"))
 	if requestor != "system:bootstrap:"+token.id {
@@ -546,13 +523,11 @@ func verifySigning(t *testing.T, c controlPlaneClients) {
 
 	for _, r := range approved {
 		var certificate *x509.Certificate
-		for certificate = issuedCertificate(t, c.admin, r.name); certificate == nil; certificate = issuedCertificate(
-			t, c.admin, r.name) {
-			if time.Since(start) > signedWithin {
-				t.Fatalf("the approved request %s holds no certificate %v after it was approved", r.name, signedWithin)
-			}
-			time.Sleep(2 * time.Second)
-		}
+		wait.Poll{What: fmt.Sprintf("the approved request %s to hold a certificate", r.name), Within: signedWithin,
+			Every: 2 * time.Second, Since: start}.Until(t, func() (bool, string) {
+			certificate = issuedCertificate(t, c.admin, r.name)
+			return certificate != nil, "it holds no certificate"
+		})
 		to := time.Now().Truncate(time.Second).Add(time.Second)
 		verifyIssued(t, c, r, certificate, from, to)
 	}
@@ -623,7 +598,8 @@ func verifyServiceAccountTokenSecrets(t *testing.T, c controlPlaneClients) {
 	})
 	created := time.Now()
 	var data map[string]string
-	for {
+	wait.Poll{What: "the Secret to hold token, ca.crt, and namespace", Within: signedWithin, Every: 2 * time.Second,
+		Since: created}.Until(t, func() (bool, string) {
 		raw := runWorkload(t, c.admin, "kubectl -n e2e-cp133 get secret checker-token -o jsonpath='{.data}'")
 		data = map[string]string{}
 		if strings.TrimSpace(raw) != "" {
@@ -631,21 +607,9 @@ func verifyServiceAccountTokenSecrets(t *testing.T, c controlPlaneClients) {
 				t.Fatalf("the data of the Secret cannot be read: %v\n%s", err, raw)
 			}
 		}
-		if data["token"] != "" && data["ca.crt"] != "" && data["namespace"] != "" {
-			break
-		}
-		if time.Since(created) > signedWithin {
-			t.Fatalf("the Secret holds %v %v after it was created, want token, ca.crt, and namespace",
-				slices.Sorted(func(yield func(string) bool) {
-					for key := range data {
-						if !yield(key) {
-							return
-						}
-					}
-				}), signedWithin)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return data["token"] != "" && data["ca.crt"] != "" && data["namespace"] != "",
+			fmt.Sprintf("it holds %v", slices.Sorted(maps.Keys(data)))
+	})
 	decode := func(key string) string {
 		raw, err := base64.StdEncoding.DecodeString(data[key])
 		if err != nil {

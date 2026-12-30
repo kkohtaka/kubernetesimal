@@ -35,6 +35,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // This file verifies UPG-021, UPG-022, and UPG-023 of docs/specs/upgrade/spec.md on the control plane of
@@ -211,20 +213,13 @@ echo $? >%[1]s.exit`, w.file, w.resourceVersion)
 // until timeout for the end.
 func (w *rollWatch) verifyEnded(t *testing.T, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
 	var exit string
-	for {
+	wait.Poll{What: "the end of the watch that was open while the Pods of the API server were replaced",
+		Within: timeout, Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		out, err := w.admin.run("cat " + w.file + ".exit")
-		if err == nil && strings.TrimSpace(out) != "" {
-			exit = strings.TrimSpace(out)
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the watch that was open while the Pods of the API server were replaced did not end within %v "+
-				"after they were replaced", timeout)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		exit = strings.TrimSpace(out)
+		return err == nil && exit != "", fmt.Sprintf("no exit code of curl yet (%v)", err)
+	})
 	errors := w.admin.mustRun(t, "cat "+w.file+".err")
 	if exit != "0" || strings.TrimSpace(errors) != "" {
 		t.Errorf("the watch ended with the exit code %s of curl and the error %q, want the end of the stream only",
@@ -442,10 +437,10 @@ func rollControlPlane(t *testing.T, admin clientPod, replicas int, clock func() 
 		mustOutput(t, kubectl("-n", etcdNamespace, "rollout", "restart", "deployment",
 			controlPlaneName+"-"+component))
 	}
-	deadline := time.Now().Add(controlPlaneReplaceTimeout)
 	var states []podState
 	var slow *slowRequest
-	for {
+	wait.Poll{What: "the Pods of the control plane to be replaced", Within: controlPlaneReplaceTimeout,
+		Every: time.Second}.Until(t, func() (bool, string) {
 		pods := componentPods(t, "")
 		states = append(states, podState{at: clock(), pods: pods})
 		ready := map[string]int{}
@@ -472,20 +467,13 @@ func rollControlPlane(t *testing.T, admin clientPod, replicas int, clock func() 
 				done = false
 			}
 		}
-		if done {
-			t.Logf("the Pods of the control plane, %d of each component, were replaced in %ds", replicas,
-				clock()-began)
-			if slow == nil {
-				t.Errorf("no Pod of the API server was seen being deleted, so no slow request was sent")
-			}
-			return states, slow
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Pods of the control plane were not replaced within %v: %v", controlPlaneReplaceTimeout,
-				states[len(states)-1])
-		}
-		time.Sleep(time.Second)
+		return done, fmt.Sprint(states[len(states)-1])
+	})
+	t.Logf("the Pods of the control plane, %d of each component, were replaced in %ds", replicas, clock()-began)
+	if slow == nil {
+		t.Errorf("no Pod of the API server was seen being deleted, so no slow request was sent")
 	}
+	return states, slow
 }
 
 // verifyRollProbe checks UPG-022 for the requests of the probe that were sent from began to ended by the clock of the
@@ -569,18 +557,11 @@ func verifyRoll(t *testing.T, c controlPlaneClients) {
 // status.readyReplicas equals replicas, as waitUntilAvailable does for controlPlaneReplicas.
 func waitUntilAvailableWith(t *testing.T, replicas int, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
+	wait.Poll{What: fmt.Sprintf("the ControlPlane object %s to become available with %d ready replicas",
+		controlPlaneName, replicas), Within: timeout, Every: time.Second}.Until(t, func() (bool, string) {
 		status := readControlPlaneStatus(t)
 		available, reason, _ := status.available()
-		if available == "True" && status.ReadyReplicas == replicas {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the ControlPlane object %s did not become available with %d ready replicas within %v: "+
-				"condition Available %q (%s), %d ready replicas", controlPlaneName, replicas, timeout, available,
-				reason, status.ReadyReplicas)
-		}
-		time.Sleep(time.Second)
-	}
+		return available == "True" && status.ReadyReplicas == replicas, fmt.Sprintf(
+			"condition Available %q (%s), %d ready replicas", available, reason, status.ReadyReplicas)
+	})
 }

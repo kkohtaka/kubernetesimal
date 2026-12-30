@@ -48,6 +48,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -199,27 +201,18 @@ func readControlPlaneStatus(t *testing.T) controlPlaneStatus {
 // replicas are ready, and returns its status.
 func waitUntilAvailable(t *testing.T, timeout time.Duration) controlPlaneStatus {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	var report time.Time
-	for {
-		status := readControlPlaneStatus(t)
+	var status controlPlaneStatus
+	var state string
+	wait.Poll{What: fmt.Sprintf("the ControlPlane object %s to become available", controlPlaneName),
+		Within: timeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		status = readControlPlaneStatus(t)
 		available, reason, _ := status.available()
-		state := fmt.Sprintf("condition Available %q (%s), %d ready replicas, version %q",
+		state = fmt.Sprintf("condition Available %q (%s), %d ready replicas, version %q",
 			available, reason, status.ReadyReplicas, status.Version)
-		if available == "True" && status.ReadyReplicas == controlPlaneReplicas {
-			t.Logf("the ControlPlane object %s is available: %s", controlPlaneName, state)
-			return status
-		}
-		if time.Since(report) >= time.Minute {
-			report = time.Now()
-			t.Logf("waiting for the ControlPlane object %s to become available: %s", controlPlaneName, state)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the ControlPlane object %s did not become available within %v: %s",
-				controlPlaneName, timeout, state)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return available == "True" && status.ReadyReplicas == controlPlaneReplicas, state
+	})
+	t.Logf("the ControlPlane object %s is available: %s", controlPlaneName, state)
+	return status
 }
 
 // componentPod is a Pod of the management cluster that runs a replica of a component of the control plane.
@@ -1428,8 +1421,8 @@ func verifyScheduler(t *testing.T, c controlPlaneClients) {
 			} `json:"conditions"`
 		} `json:"status"`
 	}
-	deadline := time.Now().Add(controlPlaneWithin + 10*time.Second)
-	for {
+	wait.Poll{What: "the Pod to get the condition PodScheduled", Within: controlPlaneWithin + 10*time.Second,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		raw := runWorkload(t, c.admin, "kubectl -n e2e-cp041 get pod pending -o json")
 		if err := json.Unmarshal([]byte(raw), &pod); err != nil {
 			t.Fatalf("the Pod cannot be read: %v\n%s", err, raw)
@@ -1446,14 +1439,10 @@ func verifyScheduler(t *testing.T, c controlPlaneClients) {
 				t.Errorf("the Pod became Unschedulable %v after it was created, more than %v",
 					after, controlPlaneWithin)
 			}
-			return
+			return true, raw
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Pod has no condition PodScheduled %v after it was created: %s",
-				controlPlaneWithin, raw)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return false, raw
+	})
 }
 
 // verifyLeases verifies CP-042.
@@ -1516,8 +1505,8 @@ kubectl -n e2e-cp022 create configmap kept --from-literal=key=before-the-loss
 		"-l", controlPlaneInstanceLabel+"="+controlPlaneName))
 	t.Logf("deleted every Pod of the control plane: %v", old)
 
-	deadline := time.Now().Add(controlPlaneReplaceTimeout)
-	for {
+	wait.Poll{What: "the Pods of the control plane to be replaced", Within: controlPlaneReplaceTimeout,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		pods := componentPods(t, "")
 		counts := map[string]int{}
 		replaced := true
@@ -1535,14 +1524,9 @@ kubectl -n e2e-cp022 create configmap kept --from-literal=key=before-the-loss
 		}
 		if replaced {
 			t.Logf("every Pod of the control plane was replaced: %v", pods)
-			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Pods of the control plane were not replaced within %v: %v",
-				controlPlaneReplaceTimeout, pods)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return replaced, fmt.Sprint(pods)
+	})
 
 	// The Service may take a moment to send connections to the new replicas only.
 	var out string

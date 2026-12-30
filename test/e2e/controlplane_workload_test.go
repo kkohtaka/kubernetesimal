@@ -43,6 +43,8 @@ import (
 
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // The checks of this file verify the requirements of the revision of M4 of docs/specs/controlplane about the objects
@@ -367,18 +369,11 @@ func tryCreateRequestWith(t *testing.T, admin clientPod, r *certificateRequest, 
 // created. The API server may take a moment to accept a new token.
 func createRequestWith(t *testing.T, admin clientPod, r *certificateRequest, auth string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	wait.Poll{What: fmt.Sprintf("the CertificateSigningRequest %s to be created", r.name), Within: 30 * time.Second,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		code, response := tryCreateRequestWith(t, admin, r, auth)
-		if code == "201" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("creating the CertificateSigningRequest %s is answered with %s %s, want 201", r.name, code,
-				response)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return code == "201", fmt.Sprintf("answered with %s %s, want 201", code, response)
+	})
 }
 
 // writeFileInPod writes a file into the client with the administrator's kubeconfig.
@@ -395,33 +390,29 @@ func waitForAutomaticApproval(
 ) *x509.Certificate {
 	t.Helper()
 	from := start.Truncate(time.Second)
-	for {
+	wait.Poll{What: fmt.Sprintf("the request %s to be approved", r.name), Within: approvedWithin,
+		Every: 2 * time.Second, Since: start}.Until(t, func() (bool, string) {
 		conditionType, reason := csrCondition(t, c.admin, r.name)
 		if conditionType == "Approved" {
 			if reason != "AutoApproved" {
 				t.Errorf("the request %s was approved with the reason %q, want AutoApproved", r.name, reason)
 			}
-			break
+			return true, ""
 		}
 		if conditionType != "" {
 			t.Fatalf("the request %s has the condition %s %s, want Approved", r.name, conditionType, reason)
 		}
-		if time.Since(start) > approvedWithin {
-			t.Fatalf("the request %s was not approved within %v", r.name, approvedWithin)
-		}
-		time.Sleep(2 * time.Second)
-	}
-	for {
-		if certificate := issuedCertificate(t, c.admin, r.name); certificate != nil {
-			to := time.Now().Truncate(time.Second).Add(time.Second)
-			verifyIssued(t, c, r, certificate, from, to)
-			return certificate
-		}
-		if time.Since(start) > approvedWithin+signedWithin {
-			t.Fatalf("the approved request %s holds no certificate", r.name)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return false, "it has no condition"
+	})
+	var certificate *x509.Certificate
+	wait.Poll{What: fmt.Sprintf("the approved request %s to hold a certificate", r.name),
+		Within: approvedWithin + signedWithin, Every: 2 * time.Second, Since: start}.Until(t, func() (bool, string) {
+		certificate = issuedCertificate(t, c.admin, r.name)
+		return certificate != nil, "it holds no certificate"
+	})
+	to := time.Now().Truncate(time.Second).Add(time.Second)
+	verifyIssued(t, c, r, certificate, from, to)
+	return certificate
 }
 
 // verifyAutomaticApproval verifies CP-131: the client certificate of a kubelet that a bootstrap token of the joining

@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/kkohtaka/kubernetesimal/test/e2e/election"
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 // The end-to-end test of CP-024 of docs/specs/controlplane/spec.md: the etcd client certificate of the API server is
@@ -134,19 +135,13 @@ func setOperatorValidity(t *testing.T, value string) {
 	// that come later look at every Pod of the operator, so the old one has to be gone.
 	want := strings.TrimSpace(mustOutput(t, kubectl("-n", operatorNamespace, "get", "deployment", operatorDeployment,
 		"-o", "jsonpath={.spec.replicas}")))
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
+	wait.Poll{What: fmt.Sprintf("the operator to have %s Pods after it rolled out", want), Within: 2 * time.Minute,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
 		pods := strings.Fields(mustOutput(t, kubectl("-n", operatorNamespace, "get", "pods", "-l", operatorSelector,
 			"-o", "jsonpath={.items[*].metadata.name}")))
-		if fmt.Sprint(len(pods)) == want {
-			rolledOut = true
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the operator has the Pods %v two minutes after it rolled out, want %s", pods, want)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return fmt.Sprint(len(pods)) == want, fmt.Sprintf("the Pods %v", pods)
+	})
+	rolledOut = true
 }
 
 // useShortValidity runs the operator with rotationValidity until the test ends.
@@ -253,19 +248,17 @@ func expectProbeSucceeded(t *testing.T, p namespaceProbe, atLeast int, evidence 
 }
 
 // waitForCertificateReplaced waits until the certificate of a Secret has another serial number than a certificate,
-// until a deadline, and returns the new one and when the test saw it.
-func waitForCertificateReplaced(t *testing.T, secret, what string, old []byte, deadline time.Time) ([]byte, time.Time) {
+// until within after since, and returns the new one and when the test saw it.
+func waitForCertificateReplaced(t *testing.T, secret, what string, old []byte, since time.Time,
+	within time.Duration) ([]byte, time.Time) {
 	t.Helper()
-	for {
-		current := readSecretData(t, secret, "tls.crt")
-		if !bytes.Equal(current, old) {
-			return current, time.Now()
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s in the Secret %s was not replaced by %v", what, secret, deadline)
-		}
-		time.Sleep(5 * time.Second)
-	}
+	var current []byte
+	wait.Poll{What: fmt.Sprintf("%s in the Secret %s to be replaced", what, secret), Within: within,
+		Every: 5 * time.Second, Since: since}.Until(t, func() (bool, string) {
+		current = readSecretData(t, secret, "tls.crt")
+		return !bytes.Equal(current, old), fmt.Sprintf("not replaced since %v", since)
+	})
+	return current, time.Now()
 }
 
 // restartEtcdIn restarts etcd in the virtual machine of a member over SSH, and waits until every member of the cluster
@@ -280,18 +273,12 @@ func restartEtcdIn(t *testing.T, m machine) {
 	}
 	// The status follows the members with the probes of the operator, every few seconds.
 	time.Sleep(15 * time.Second)
-	deadline := time.Now().Add(etcdRestartReadyTimeout)
-	for {
+	wait.Poll{What: fmt.Sprintf("the members to be all ready after etcd was restarted in %s", m.Name),
+		Within: etcdRestartReadyTimeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		status := readEtcdStatus(t, controlPlaneEtcd)
-		if status.ReadyReplicas == controlPlaneEtcdReplicas && status.condition("MembersHealthy") == "True" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the members are not all ready %v after etcd was restarted in %s: %+v", etcdRestartReadyTimeout,
-				m.Name, status)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return status.ReadyReplicas == controlPlaneEtcdReplicas && status.condition("MembersHealthy") == "True",
+			fmt.Sprintf("%+v", status)
+	})
 }
 
 // TestControlPlaneCertificateRotation creates an etcd cluster of three members and a control plane of two replicas on
@@ -349,7 +336,7 @@ func verifyEtcdClientRotation(t *testing.T, c controlPlaneClients) {
 	dueAt := old.NotAfter.Add(-rotationValidity / 3)
 	t.Logf("the certificate of CP-015 becomes due at %v and expires at %v", dueAt, old.NotAfter)
 	newPEM, seen := waitForCertificateReplaced(t, secret, "the certificate of CP-015", oldPEM,
-		dueAt.Add(rotationWithin+rotationPollSlack))
+		dueAt, rotationWithin+rotationPollSlack)
 	t.Logf("the certificate was replaced by %v", seen)
 	replaced := parseCertificatePEM(t, "the Secret "+secret, newPEM)
 	if replaced.Subject.CommonName != "kube-apiserver-etcd-client" {
@@ -398,21 +385,14 @@ func verifyEtcdClientRotation(t *testing.T, c controlPlaneClients) {
 	}
 	members.verifyIdentifiers(t)
 	name := fmt.Sprintf("after-rotation-%d", time.Now().Unix())
-	deadline := time.Now().Add(etcdRestartReadyTimeout)
-	for {
+	wait.Poll{What: "the API server to create and read a Namespace after etcd was restarted in every member",
+		Within: etcdRestartReadyTimeout, Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		// A creation that was answered too late for the client may have created it.
 		out, err := c.admin.run(fmt.Sprintf(
 			"{ kubectl create namespace %[1]s || kubectl get namespace %[1]s; } >/dev/null && "+
 				"kubectl get namespace %[1]s -o name", name))
-		if err == nil && strings.Contains(out, "namespace/"+name) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the API server did not create and read a Namespace after etcd was restarted in every member: "+
-				"%v\n%s", err, out)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return err == nil && strings.Contains(out, "namespace/"+name), fmt.Sprintf("%v\n%s", err, out)
+	})
 	if after := apiServerPods(t); fmt.Sprint(after) != fmt.Sprint(pods) {
 		t.Errorf("the Pods of the API server changed after etcd was restarted: before %v, after %v", pods, after)
 	}
