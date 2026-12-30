@@ -873,7 +873,8 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      current behavior".
 
 116. **The size is an object `spec.virtualMachine` with `cpus` and `memory`, not the resources of Kubernetes
-     (ETCD-224, issue #840).** Open question 1 of the specification, for the owner: the names cannot be changed
+     (ETCD-224, issue #840).** Decided by the owner on 2026-12-30, as it was recommended. It was open question 1 of
+     the specification, because the names cannot be changed
      once a release contains them, and `v1beta1` copies the schema. The owner decided on 2026-12-30 that a user
      chooses "the memory and the CPU of a member". What KubeVirt offers for that, and what each form would mean:
      - *`spec.domain.resources`, in the form of Kubernetes.* KubeVirt takes `requests` and `limits` for `cpu` and
@@ -900,7 +901,8 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      as optional fields. `cpus` is the number that the guest sees, whatever KubeVirt calls the field it goes into.
      Not taken either: two fields directly under `spec`, which is one level shorter and has no room to grow.
 117. **The smallest size is the size of today, one virtual CPU and `2Gi`, and there is no maximum (ETCD-224).**
-     Open question 2, for the owner. Every member that the operator has ever created had this size: the envtests
+     Open question 2. Shown to the owner as it is written, and approved with the revision on 2026-12-30.
+     Every member that the operator has ever created had this size: the envtests
      cannot tell, but every end-to-end run and both experiments (#778, #795) ran it, and nothing smaller. The
      set-up of a member downloads and unpacks etcd in the guest, and etcd alone took 190 to 320 MB with a small
      database in #795. Whether `1Gi` carries that on the reference image was not tried. A rule that is loosened
@@ -932,7 +934,8 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      that is replaced gets its whole database from the others again, which took about 80 seconds for each member
      at 489 MB in #795.
 121. **A new member that cannot be scheduled removes nothing, and the operator says so (ETCD-229, ETCD-230).**
-     Open question 6, for the owner. This is what ETCD-061 already gives: the old member goes after the new one is
+     Open question 6. Shown to the owner as it is written, and approved with the revision on 2026-12-30.
+     This is what ETCD-061 already gives: the old member goes after the new one is
      ready, and a virtual machine that does not start is never ready. A member is added to the member list of etcd
      only when it is set up over SSH (ETCD-151), which needs a running virtual machine, so the cluster does not
      even have a learner that it waits for, and its quorum is what it was. ETCD-229 states it, for every change
@@ -948,7 +951,8 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      limitation). Not taken: to remove an old member first, which a cluster of one member without a data disk
      does not survive, and to give up after a time. What the `Cluster` object shows of it is left to #835.
 122. **The quota follows the memory upwards only: half of the memory, at least etcd's 2 GiB and at most 8 GiB
-     (ETCD-231).** Open question 3, for the owner. What etcd does, from its documentation and source:
+     (ETCD-231).** Decided by the owner on 2026-12-30, as it was recommended (open question 3). What etcd does,
+     from its documentation and source:
      - The default quota is 2 GiB and "8 GiB is a suggested maximum size for normal environments"
        ([System limits](https://etcd.io/docs/v3.7/dev-guide/limit/), `DefaultQuotaBytes` and `MaxQuotaBytes` in
        [quota.go](https://github.com/etcd-io/etcd/blob/v3.7.5/server/storage/quota.go)).
@@ -993,8 +997,9 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      of up to `4Gi` is what keeps the configuration of a member of the default size byte for byte, so the test of
      the upgrade can compare files. The operator computes the quota from the memory in the template of the member
      when it sets the member up, and stores it nowhere.
-124. **The warning is a condition and an event, without a field (ETCD-233 to ETCD-237).** Open question 4, for the
-     owner. For certificates the owner chose a condition, an event, and a field (decision 103). The condition is
+124. **The warning is a condition and an event, without a field (ETCD-233 to ETCD-237).** Decided by the
+     owner on 2026-12-30, as it was recommended (open question 4).
+     For certificates the owner chose a condition, an event, and a field (decision 103). The condition is
      the report, which `kubectl get`, `kubectl wait`, and a monitoring system read, and which the `Cluster` object
      can copy. The event is the notice when it changes. The field was there because a time stays true while the
      operator does not run. A size does not: it would be written with every check, every three minutes for every
@@ -1002,7 +1007,8 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      does not change, and the current size is one `etcdctl endpoint status` away. A field `status.databaseSize` can
      be added later, compatibly, when someone needs it in the API.
 125. **The warning is computed from the size in use, at a fifth of the memory of the member (the term "warning
-     size", ETCD-233).** Also open question 4. The operator already sends a status request to every member for
+     size", ETCD-233).** Decided by the owner on 2026-12-30, as it was recommended (also open question 4).
+     The operator already sends a status request to every member for
      `MembersHealthy` (`MemberStatus` in `etcdclient`), and throws the answer away. The answer has both sizes,
      `dbSize` and `dbSizeInUse`
      ([rpc.proto](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto), `StatusResponse`), so
@@ -1042,10 +1048,11 @@ on 2026-12-29, and decision 98 was confirmed by the owner; the others are the ow
      own schedule, its own field manager, and since issue #723 a recorder for events. The five minutes of ETCD-234
      are its interval of three minutes while the cluster is healthy.
 130. **The `Cluster` object gets a condition of its own, and not one shared with a missing member (CLUSTER-161).**
-     Open question 5, for the owner; decision 77 of the [plan of clusters](../cluster/plan.md) has the reasons.
+     Open question 5. Shown to the owner as it is written, and approved with the revision on 2026-12-30;
+     decision 77 of the [plan of clusters](../cluster/plan.md) has the reasons.
      #835 is not specified here.
 131. **No record under `docs/adr`, and the numbers.** The field, the condition, and the shares can each be revised
-     in this specification, and what cannot be undone, the names and the minimum, is before the owner as open
+     in this specification, and what cannot be undone, the names and the minimum, was before the owner as open
      questions 1 and 2. The requirements take ETCD-224 to ETCD-238, the next free numbers, and the specification
      stays `approved`.
 
@@ -2538,8 +2545,9 @@ What the implementation changes in the directories that the owner reviews:
   removed and nothing becomes required, so `make api-check` reports additions only, and
   `docs/api-breaking-changes.md` gets no entry.
 - **`config/rbac/`**: nothing. No marker `+kubebuilder:rbac` is added or changed.
-- **`docs/user/`**: `api-reference.md` is generated. `concepts.md` says today that the size cannot be set, and the
-  page that the work on #795 adds gives the limit of the default member: both come to say how to choose a size,
+- **`docs/user/`**: `api-reference.md` is generated. `concepts.md` says today that the size cannot be set, and
+  gives the limit of the default member since pull request #842, as `installation.md` and `troubleshooting.md`
+  do: they come to say how to choose a size,
   what it does to the limit and to the quota, that a change replaces the members and needs room for one more, and
   what to do when the condition is `False`. `troubleshooting.md` gets the condition, the event of a virtual machine
   that cannot be scheduled, and the way out of a space alarm.
@@ -2939,8 +2947,8 @@ The condition of its own on the `Cluster` object (decision 111) is a revision of
 kind and an implementation of its own, after pull request #797 is merged.
 
 Issue #840 revised this specification so that a user can choose the size of a member, and is warned when the
-database comes near what the members can serve (decisions 116 to 131). After the owner has answered the open
-questions by merging the revision, it is implemented in these steps, each one pull request with its tests committed
+database comes near what the members can serve (decisions 116 to 131). The owner answered the open
+questions on 2026-12-30 (decisions 116, 117, 121, 122, 124, 125, and 130). It is implemented in these steps, each one pull request with its tests committed
 first, each leaving the tests passing, and each with an issue of its own, which are created once the revision is
 approved and not before:
 

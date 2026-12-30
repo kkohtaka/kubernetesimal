@@ -853,7 +853,7 @@ that is copied in the same revision (ETCD-224); no other kind changes.
 - **The conditions `Available` and `Ready` keep their reasons,** and no row of their tables changes.
 - No field of the status, no rule on the object, no event, and no printer column.
 
-The names of the field and of the condition are the owner's to decide with the same questions of the
+The owner decided the names of the field and of the condition on 2026-12-30, with the same questions of the
 [specification of etcd clusters](../etcd/spec.md#open-questions).
 
 ```yaml
@@ -1085,20 +1085,20 @@ and the condition of the `Etcd` kind that they copy do not exist either.
 
 ## Open questions
 
-The revision for issue #840 has one question for the owner about the `Cluster` kind, and shares the names with the
-[questions of the specification of etcd clusters](../etcd/spec.md#open-questions). The requirements are written as
-the recommendations say, so that merging the revision as it is decides them that way. The
-[plan](plan.md#the-revision-of-issue-840) has the reasons (decisions 76 to 79).
+The revision for issue #840 had one question for the owner about the `Cluster` kind, and shared the names with the
+[questions of the specification of etcd clusters](../etcd/spec.md#open-questions). **The owner decided on
+2026-12-30,** and the [plan](plan.md#the-revision-of-issue-840) records it with the reasons, the cost, and the
+alternative (decisions 76 to 79).
 
 1. **What the `Cluster` object shows of a database near its limit, and whether that belongs with the missing
-   member of [#835](https://github.com/kkohtaka/kubernetesimal/issues/835)** (CLUSTER-161, CLUSTER-162).
-   Recommended: a condition of its own, `EtcdDatabaseSizeWithinLimit`, copied from the `Etcd` object, with `Ready`
-   left as it is; and #835 adds a condition of its own in the same form, in its own revision. The cost is a seventh
-   condition type on this kind, and an eighth with #835. Not taken: one condition for the state of the etcd
-   cluster with a reason for each cause, which is one type, shows only the first of two causes, and cannot be
-   specified without #835.
-2. **The name of the field,** `spec.etcd.virtualMachine` with `cpus` and `memory`, follows question 1 of the
-   specification of etcd clusters, and changes with it.
+   member of [#835](https://github.com/kkohtaka/kubernetesimal/issues/835)** (CLUSTER-161, CLUSTER-162). It was
+   shown to the owner as it was recommended, and the owner approved the revision with it: a condition of its own,
+   `EtcdDatabaseSizeWithinLimit`, copied from the `Etcd` object, with `Ready` left as it is; and #835 adds a
+   condition of its own in the same form, in its own revision. The cost is a seventh condition type on this kind,
+   and an eighth with #835. Not taken: one condition for the state of the etcd cluster with a reason for each
+   cause, which is one type, shows only the first of two causes, and cannot be specified without #835.
+2. **The name of the field.** Decided, as it was recommended: `spec.etcd.virtualMachine` with `cpus` and `memory`,
+   by the answer to question 1 of the specification of etcd clusters.
 
 The owner answered the five questions of the revision for issue #790 on 2026-12-30, each as it was recommended, and
 the [plan](plan.md#decided-by-the-owner-for-issue-790) records the answers with their reasons (decisions 46 to 49

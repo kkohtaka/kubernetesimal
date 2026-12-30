@@ -1515,8 +1515,8 @@ spec:
       name: ubuntu-26-04     # for an object of v0.1.0: the claim that spec.imagePersistentVolumeClaimRef named
 ```
 
-ETCD-224 to ETCD-238 change the `Etcd` kind as follows, for issue #840. The names are among the
-[open questions](#open-questions): the same schema goes into `v1beta1`, so they have to last.
+ETCD-224 to ETCD-238 change the `Etcd` kind as follows, for issue #840. The owner decided the names on
+2026-12-30 (see [Open questions](#open-questions)): the same schema goes into `v1beta1`, so they have to last.
 
 - `spec.virtualMachine` is added (ETCD-224 to ETCD-228), an optional object, of a type that the `Cluster` kind
   shares for `spec.etcd.virtualMachine` (CLUSTER-160):
@@ -1677,9 +1677,9 @@ use", "database file size", "quota", "space alarm", "warning size", and "counted
 ETCD-060, ETCD-111, ETCD-115, the table of ETCD-113, the preconditions, and the known limitations on the quota
 revised, on 2026-12-30 for issue #840, after the experiment of #795 and the owner's decision of the same day that a
 user can choose the memory and the CPU of a member, that the operator warns near the limit, and that the default
-stays one virtual CPU and `2Gi`. The questions that this revision puts to the owner are under
-[Open questions](#open-questions), and the decisions that were taken while drafting are decisions 116 to 131 of the
-[plan](plan.md#decisions).
+stays one virtual CPU and `2Gi`. The owner answered the questions of this revision on 2026-12-30, each as it was
+recommended (see [Open questions](#open-questions)); these and the decisions that were taken while drafting are
+decisions 116 to 131 of the [plan](plan.md#decisions).
 
 ETCD-216 to ETCD-223 and the terms "certificates that a member uses", "grace period", "overdue", and "reported
 certificates" were added, ETCD-111 and the table of ETCD-113 revised, and the known limitation on a replacement that
@@ -2013,83 +2013,73 @@ on them staying this way.
 
 ## Open questions
 
-The revision for issue #840 puts six questions to the owner. Each has a recommendation, and the requirements above
-are written as the recommendations say, so that merging the revision as it is decides each of them that way. The
-[plan](plan.md#decisions) has the reasons at length (decisions 116, 117, 121, 122, 124, 125, and 130). The first
-two fix names and bounds of the API, which the first release that contains them makes permanent.
+For the revision for issue #840, the owner decided on 2026-12-30. Questions 1, 3, and 4 were answered, each as it
+was recommended. Questions 2, 5, and 6 were shown to the owner as they were recommended, and the owner approved the
+revision with them. The [plan](plan.md#decisions) says what each option costs (decisions 116, 117, 121, 122, 124,
+125, and 130). The first two fix names and bounds of the API, which the first release that contains them makes
+permanent.
 
-1. **The form and the names of the fields** (ETCD-224, decision 116).
-   - **Recommended: an object `spec.virtualMachine` with two fields of its own, `cpus` (an integer) and `memory`
-     (a quantity).** It says what a member is given, in the two numbers that the experiment was about, and each
-     has one meaning: the guest has that many virtual CPUs and that much memory. The object leaves room for other
-     settings of the virtual machine later, and a `NodePool` can get the same type.
-   - **What it costs.** It is not the form that users know from Pods. What the management cluster reserves for the
-     CPU cannot be set (a known limitation), and neither can a limit. If that is wanted later, it is added as
-     further optional fields of the same object.
-   - **Not taken: `spec.resources` as Kubernetes has it,** with `requests` and `limits` for `cpu` and `memory`.
-     KubeVirt accepts that form, and gives it meanings that a user does not expect from a Pod: the memory of the
-     guest is the request, not the limit; the number of virtual CPUs is the CPU limit, or the request when there
-     is no limit, rounded to a whole number; and a memory limit is a limit on the Pod around the virtual machine,
-     which the kernel enforces by killing it. The quota and the warning would have to pick one of the two numbers.
-     It also accepts resources that mean nothing here.
-   - **Not taken: `spec.cpus` and `spec.memory` next to `spec.replicas`,** which is shorter and leaves no place for
-     what comes next.
-   - **The names** `virtualMachine`, `cpus`, and `memory` are the owner's to change. Alternatives: `machine`;
-     `cpuCores`, the word of KubeVirt for the field that the number goes into; `memoryRequest`.
-2. **The smallest size** (ETCD-224, decision 117).
-   - **Recommended: one virtual CPU and `2Gi`, the size of today. A smaller size is not allowed.** It is the only
-     lower size that was ever run, in every test and in the experiment, and what the default member can serve is
-     already little.
-   - **What it costs.** A management cluster that is short of memory, as the one of #835 was, cannot make the
-     members smaller.
-   - **Not taken: `1Gi`.** It was not tried: neither the set-up on the reference image nor etcd under any load.
-     A minimum can be lowered in a later release without breaking anything, and can never be raised.
-   - There is no maximum: a size that does not fit is handled as question 6 says.
-3. **The quota of etcd** (ETCD-231, decision 122).
-   - **Recommended: the quota follows the memory upwards only.** Half of the memory, never less than etcd's default
-     of 2 GiB and never more than 8 GiB, which etcd gives as the largest sensible value. A member of up to `4Gi`
-     keeps the default, and its configuration does not change at all. So no cluster that exists gets a lower quota,
-     now or when its members are replaced later, and a user who gives the members `8Gi` gets a quota of 4 GiB and
-     is not stopped at 2 GiB.
-   - **What it costs.** A member of the default size keeps a quota of 2 GiB that it cannot serve: it fails at about
-     half of it, without the alarm. Only the warning tells the user.
-   - **Not taken: half of the memory for every size, which is 1 GiB for the default size.** It would turn the
-     failure at 1 GB into etcd's documented alarm. It cannot reach members that exist without a command in their
-     virtual machines and a restart of etcd, which an upgrade must not do, so it would come with the next member:
-     a cluster of the default size whose database file is above 1 GiB would have its alarm raised, and accept no
-     writes, when a member is added or the version of etcd is updated. The alarm has to be disarmed by hand, also
-     after the members were made larger. The operator would have to hold such a change back and to disarm alarms,
-     which this revision does not specify.
-   - **Not taken: a field of its own for the quota,** which leaves the number to the user. It can be added later.
-   - **Not taken: no change,** which stops a member of any size at 2 GiB.
-4. **The warning** (ETCD-233 to ETCD-237, decisions 124 and 125).
-   - **Recommended: a condition, `DatabaseSizeWithinLimit`, and a Warning event when it becomes `False`, computed
-     from the size in use, at a fifth of the memory of a member**, which is about 430 MB for the default size,
-     four fifths of the 500 MB that the user documentation gives. The condition also reports that the quota was
-     exceeded. It is the form of `CertificatesUpToDate`, without a field in the status.
-   - **What it costs.** A condition type and three reasons, for good. The number is measured for the default size
-     and inferred for every other. A file that is large while little is in use is not warned about.
-   - **Not taken: a quarter of the memory,** the documented limit itself, which warns where the first failures
-     were seen; **the file size,** which a user cannot lower without a defragmentation; **a share of the quota,**
-     which for the default size is far above what the member serves; **an event alone,** which is gone after an
-     hour; and **a field with the sizes,** which would be written with every check. The field can be added later.
-5. **What the `Cluster` object shows, and whether it belongs with the missing member of
-   [#835](https://github.com/kkohtaka/kubernetesimal/issues/835)** (CLUSTER-161, decision 130).
-   - **Recommended: a condition of its own, `EtcdDatabaseSizeWithinLimit`, copied from the `Etcd` object, and not
-     one condition for both.** A database near its limit and a missing member ask for different things from the
-     user, at different speeds, and one of them must not hide the other. #835 then adds its own condition in the
-     same form, in its own revision.
-   - **What it costs.** A seventh condition type on the `Cluster` kind, and an eighth with #835.
-   - **Not taken: one condition for the state of the etcd cluster,** with a reason for each cause, which keeps the
-     list short, shows only the first cause, and ties this revision to #835.
-6. **A size that does not fit into the management cluster** (ETCD-229, ETCD-230, decision 121).
-   - **Recommended: the change waits, removes nothing, and says so** with an event and in the condition of the
-     member. The cluster keeps all its members and its data.
-   - **What it costs.** A change needs room for one more virtual machine than the cluster has, and it waits without
-     a time limit.
-   - **Not taken: to remove an old member first when the new one does not fit,** which breaks ETCD-061 and, in a
-     cluster of one member without a data disk, loses the data; and **to give up after a time,** which needs a
-     state to go back to.
+1. **The form and the names of the fields: an object `spec.virtualMachine` with two fields of its own, `cpus` (an
+   integer) and `memory` (a quantity)** (ETCD-224, decision 116), and `spec.etcd.virtualMachine` on the `Cluster`
+   kind. It says what a member is given, in the two numbers that the experiment was about, and each has one
+   meaning: the guest has that many virtual CPUs and that much memory. The object leaves room for other settings
+   of the virtual machine later, and a `NodePool` can get the same type. The cost is that it is not the form that
+   users know from Pods, and that what the management cluster reserves for the CPU cannot be set (a known
+   limitation), and neither can a limit; if that is wanted later, it is added as further optional fields of the
+   same object. The alternatives were `spec.resources` as Kubernetes has it, with `requests` and `limits` for
+   `cpu` and `memory`, to which KubeVirt gives meanings that a user does not expect from a Pod (the memory of the
+   guest is the request, not the limit; the number of virtual CPUs is the CPU limit, or the request when there is
+   no limit, rounded to a whole number; and a memory limit is a limit on the Pod around the virtual machine, which
+   the kernel enforces by killing it), so that the quota and the warning would have to pick one of the two
+   numbers, and which accepts resources that mean nothing here; `spec.cpus` and `spec.memory` next to
+   `spec.replicas`, which is shorter and leaves no place for what comes next; and the names `machine`, `cpuCores`,
+   the word of KubeVirt for the field that the number goes into, and `memoryRequest`.
+2. **The smallest size: one virtual CPU and `2Gi`, the size of today, and no maximum** (ETCD-224, decision 117),
+   as it was written. A smaller size is not allowed. It is the only lower size that was ever run, in every test
+   and in the experiment, and what the default member can serve is already little. The cost is that a management
+   cluster that is short of memory, as the one of #835 was, cannot make the members smaller. The alternative was
+   `1Gi`, which was not tried: neither the set-up on the reference image nor etcd under any load. A minimum can be
+   lowered in a later release without breaking anything, and can never be raised. A size that does not fit is
+   handled as point 6 says.
+3. **The quota of etcd follows the memory upwards only** (ETCD-231, decision 122): half of the memory for a member
+   of more than `4Gi`, never less than etcd's default of 2 GiB and never more than 8 GiB, which etcd gives as the
+   largest sensible value. A member of up to `4Gi` keeps the default, and its configuration does not change at
+   all. So no cluster that exists gets a lower quota than today, now or when its members are replaced later, and a
+   user who gives the members `8Gi` gets a quota of 4 GiB and is not stopped at 2 GiB. The cost is that a member
+   of the default size keeps a quota of 2 GiB that it cannot serve: it fails at about half of it, without the
+   alarm, and only the warning tells the user. The alternatives were half of the memory for every size, which is
+   1 GiB for the default size and would turn the failure at 1 GB into etcd's documented alarm, but cannot reach
+   members that exist without a command in their virtual machines and a restart of etcd, which an upgrade must not
+   do, so it would come with the next member: a cluster of the default size whose database file is above 1 GiB
+   would have its alarm raised, and accept no writes, when a member is added or the version of etcd is updated,
+   and the alarm has to be disarmed by hand, also after the members were made larger, so the operator would have
+   to hold such a change back and to disarm alarms, which this revision does not specify; a field of its own for
+   the quota, which leaves the number to the user and can be added later; and no change, which stops a member of
+   any size at 2 GiB.
+4. **The warning: a condition, `DatabaseSizeWithinLimit`, and a Warning event when it becomes `False`, computed
+   from the size in use, at a fifth of the memory of a member** (ETCD-233 to ETCD-237, decisions 124 and 125),
+   which is about 430 MB for the default size, four fifths of the 500 MB that the user documentation gives. The
+   condition also reports that the quota was exceeded. It is the form of `CertificatesUpToDate`, without a field
+   in the status. The cost is a condition type and three reasons, for good, a number that is measured for the
+   default size and inferred for every other, and that a file that is large while little is in use is not warned
+   about. The alternatives were a quarter of the memory, the documented limit itself, which warns where the first
+   failures were seen; the file size, which a user cannot lower without a defragmentation; a share of the quota,
+   which for the default size is far above what the member serves; an event alone, which is gone after an hour;
+   and a field with the sizes, which would be written with every check and can be added later.
+5. **The `Cluster` object gets a condition of its own, `EtcdDatabaseSizeWithinLimit`, copied from the `Etcd`
+   object, and not one condition together with the missing member of
+   [#835](https://github.com/kkohtaka/kubernetesimal/issues/835)** (CLUSTER-161, decision 130), as it was written.
+   `Ready` is not changed. A database near its limit and a missing member ask for different things from the user,
+   at different speeds, and one of them must not hide the other. #835 then adds its own condition in the same
+   form, in its own revision. The cost is a seventh condition type on the `Cluster` kind, and an eighth with #835.
+   The alternative was one condition for the state of the etcd cluster, with a reason for each cause, which keeps
+   the list short, shows only the first cause, and ties this revision to #835.
+6. **A size that does not fit into the management cluster waits, removes nothing, and says so** (ETCD-229,
+   ETCD-230, decision 121), with an event and in the condition of the member, as it was written. The cluster keeps
+   all its members and its data. The cost is that a change needs room for one more virtual machine than the
+   cluster has, and that it waits without a time limit. The alternatives were to remove an old member first when
+   the new one does not fit, which breaks ETCD-061 and, in a cluster of one member without a data disk, loses the
+   data; and to give up after a time, which needs a state to go back to.
 
 For the revision for issue #723, the owner decided on 2026-12-30, each as it was recommended. The
 [plan](plan.md#decisions) says what each option costs (decisions 103, 105, and 110 to 112).
