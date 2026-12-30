@@ -266,8 +266,9 @@ var _ = Describe("A Cluster object, while the operator is not running, with a ch
 			{"3.6.18", "3.7.5", "", "changes the minor version before the operator has reported the version of the " +
 				"etcd cluster in status.etcdVersion"},
 		} {
+			// The API server puts "Invalid value: " before the message of a rule in the cause.
 			got := clusterKind.change(clusterKind.at(c.from, c.cluster), c.to, false)
-			Expect(got).To(Equal(versionAnswer{messages: []string{c.message}}),
+			Expect(got).To(Equal(versionAnswer{messages: []string{"Invalid value: " + c.message}}),
 				"a change from %s to %s with the status %q", c.from, c.to, c.cluster)
 		}
 	})
