@@ -523,7 +523,11 @@ func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c
 	}
 	status.ControlPlaneEndpoint, status.Version = statusFields(c.controlPlane)
 	status.EtcdVersion = etcdVersionOf(c.etcd)
-	status.CertificatesExpirationTime = certificatesExpirationTime(c.etcd, c.controlPlane)
+	// The field is not kept up to date while the Cluster object is being deleted (CLUSTER-144): it keeps its value
+	// while the children go.
+	if !c.deleting {
+		status.CertificatesExpirationTime = certificatesExpirationTime(c.etcd, c.controlPlane)
+	}
 }
 
 // initializationOf returns status.initialization of a Cluster object after a round (CLUSTER-062): a field is true
