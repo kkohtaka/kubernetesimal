@@ -678,7 +678,7 @@ var _ = Describe("Removing a member of an etcd cluster that is in use", func() {
 		It("[ETCD-246] removes the member without the stop when the script does not return", func() {
 			e, m := settled(ctx, namespace, 3)
 			removed := byCreation(ctx, namespace, m.Members())[2]
-			harness.Machines.Hang(func(call harness.CommandCall) bool { return harness.IsStopScript(call.Stdin) })
+			m.HangStops()
 
 			harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
 			began := deletionOf(ctx, namespace, removed)
