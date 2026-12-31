@@ -28,6 +28,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -100,6 +102,11 @@ type componentReplicas struct {
 	// soleTemplate is whether the Deployment has had only one Pod template, so that every replica of it runs version
 	// whatever its status reports.
 	soleTemplate bool
+	// earlier is the versions that replicas of earlier Pod templates may run, as the operator recorded them when it
+	// changed the version of the Pod template (earlierVersionsAnnotation), and noEarlier whether it recorded none
+	// other than version, so that every replica runs version whatever its status reports.
+	earlier   []string
+	noEarlier bool
 	// replicas is the number of replicas that count, updated the number of them that are of the Pod template, and
 	// ready the number of them that are ready.
 	replicas, updated, ready int32
@@ -111,7 +118,53 @@ type componentReplicas struct {
 
 // known reports whether every replica of the component that counts is known to run the version of its Pod template.
 func (c componentReplicas) known() bool {
-	return c.uniform || c.soleTemplate
+	return c.uniform || c.soleTemplate || c.noEarlier
+}
+
+// earlierVersionsAnnotation is the annotation of the Deployment of a component in which the operator records the
+// versions that replicas of earlier Pod templates may run, separated by commas, when it changes the version of the Pod
+// template. The Deployment does not report what its replicas run, and the operator has no permission on Pods or
+// ReplicaSets. A Deployment without it has had no Pod template of another version since its status last showed every
+// replica of its Pod template: before this annotation, spec.version could not change.
+const earlierVersionsAnnotation = "kubernetesimal.kkohtaka.org/earlier-versions"
+
+// earlierVersions returns the versions to record in earlierVersionsAnnotation when the Pod template of a component is
+// written with a version: those that replicas of earlier Pod templates may still run, and the version of the Pod
+// template that it replaces. It returns nil while every replica runs the version.
+func earlierVersions(c componentReplicas, version string) []string {
+	if !c.exists {
+		return nil
+	}
+	versions := map[string]bool{}
+	if !c.uniform && !c.soleTemplate {
+		for _, v := range c.earlier {
+			versions[v] = true
+		}
+	}
+	if c.version != version {
+		versions[c.version] = true
+	}
+	delete(versions, version)
+	if len(versions) == 0 {
+		return nil
+	}
+	earlier := make([]string, 0, len(versions))
+	for v := range versions {
+		earlier = append(earlier, v)
+	}
+	sort.Strings(earlier)
+	return earlier
+}
+
+// withEarlierVersions records in a Deployment the versions that replicas of its earlier Pod templates may run.
+func withEarlierVersions(
+	deployment *appsv1ac.DeploymentApplyConfiguration,
+	earlier []string,
+) *appsv1ac.DeploymentApplyConfiguration {
+	if len(earlier) == 0 {
+		return deployment
+	}
+	return deployment.WithAnnotations(map[string]string{earlierVersionsAnnotation: strings.Join(earlier, ",")})
 }
 
 // runsOnly reports whether every replica of the component that counts runs a version.
@@ -343,27 +396,27 @@ func withVersion(
 }
 
 // planVersions observes the versions of a control plane before its parts are written, and returns the version that
-// each part is to be written with (CP-264), and the version in the workload cluster, or "" when it is not known. The
-// workload cluster is read only while the condition Available is True.
+// each part is to be written with (CP-264), and the observation, whose version in the workload cluster is "" when it
+// is not known. The workload cluster is read only while the condition Available is True.
 func (r *Reconciler) planVersions(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
-) (versionPlan, string, error) {
+) (versionPlan, *versionObservation, error) {
 	var workload string
 	if meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
 		workload = r.readWorkloadVersion(ctx, obj)
 	}
 	o, err := r.observeVersions(ctx, obj, workload)
 	if err != nil {
-		return versionPlan{}, "", err
+		return versionPlan{}, nil, err
 	}
 	var reported string
 	if status.Version != nil {
 		reported = *status.Version
 	}
-	return planVersions(spec.Version, reported, o), workload, nil
+	return planVersions(spec.Version, reported, o), o, nil
 }
 
 // replicasOf returns the number of replicas of each component of a control plane.
@@ -426,6 +479,15 @@ func replicasOfDeployment(deployment *appsv1.Deployment, container string) compo
 		replicas:     deployment.Status.Replicas,
 		updated:      deployment.Status.UpdatedReplicas,
 		ready:        deployment.Status.ReadyReplicas,
+	}
+	if recorded := deployment.Annotations[earlierVersionsAnnotation]; recorded != "" {
+		c.earlier = strings.Split(recorded, ",")
+	}
+	c.noEarlier = true
+	for _, v := range c.earlier {
+		if v != c.version {
+			c.noEarlier = false
+		}
 	}
 	for _, condition := range deployment.Status.Conditions {
 		if condition.Type != appsv1.DeploymentProgressing {
