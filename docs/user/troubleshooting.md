@@ -120,7 +120,9 @@ The API reference describes the conditions of [`EtcdNode`](api-reference.md#etcd
 The operator itself records events of the type `Warning` for your object: `NameConflict`, and for a `Cluster` object
 also `ChildWriteRejected` (see [A change is not applied](#a-change-is-not-applied-childwriterejected)), `EtcdLost`, and
 `ControlPlaneLost` (see [The etcd cluster or the control plane is
-lost](#the-etcd-cluster-or-the-control-plane-is-lost-etcdlost-controlplanelost)). Most other events that help come from
+lost](#the-etcd-cluster-or-the-control-plane-is-lost-etcdlost-controlplanelost)), and for an `Etcd` object also
+`MemberUnschedulable` (see [The virtual machine of an etcd member cannot be
+scheduled](#the-virtual-machine-of-an-etcd-member-cannot-be-scheduled-memberunschedulable)). Most other events that help come from
 Kubernetes and KubeVirt: the kubelet records that an image cannot be pulled, and KubeVirt records what happens to a
 virtual machine. They are recorded for the Pods of KubeVirt, named `virt-launcher-<virtual machine>-...`, and for the
 VirtualMachineInstances. List the warnings of the namespace, the newest last:
@@ -683,11 +685,45 @@ takes to join, and `lastTransitionTime` says how long it has been `False`.
 - Read `MembersHealthy` of the `Etcd` object, whose message names the member, and then `Ready` of the `EtcdNode`
   object of that member, which says why it is not ready. See also
   [An etcd member is not set up](#an-etcd-member-is-not-set-up-provisioningfailed).
-- A virtual machine that stays in the phase `Scheduling` does not fit in the management cluster, usually for lack of
-  memory: its Pod `virt-launcher-<name>-...` stays `Pending`, and `kubectl describe pod` of that Pod says why. Make
-  room in the management cluster.
+- A virtual machine that does not fit in the management cluster is reported: see
+  [The virtual machine of an etcd member cannot be
+  scheduled](#the-virtual-machine-of-an-etcd-member-cannot-be-scheduled-memberunschedulable).
 - `True` means that every member that was asked for is there and answers, not that the cluster survives the loss of a
   member: a cluster of one member does not.
+
+### The virtual machine of an etcd member cannot be scheduled: `MemberUnschedulable`
+
+**What you see.** The `Etcd` object has an event of the type `Warning` with the reason `MemberUnschedulable`, which
+names the member, for example:
+
+```text
+The virtual machine of the etcd member etcd-sample-7c9f4-abcde cannot be scheduled, as when the management cluster has no room for a virtual machine of the size of the members. No member is removed meanwhile. The change goes on once the virtual machine can be scheduled or the specification is changed.
+```
+
+The condition `Ready` of the `EtcdNode` object of that member is `False`, with the reason `HealthCheckFailed` and the
+message `the virtual machine of the etcd member cannot be scheduled`. `MembersHealthy` of the `Etcd` object, and
+`EtcdMembersHealthy` of a `Cluster` object, are `False` with `MemberMissing`. The operator records the event within a
+minute after the virtual machine is found not to fit, and again every 30 minutes for as long as it does not fit, so
+the event is there whenever you look, although events are kept for one hour.
+
+**Why.** The scheduler of the management cluster cannot place the Pod of the virtual machine,
+`virt-launcher-<member>-...`, usually for lack of memory or CPU on its nodes. KubeVirt copies the condition
+`PodScheduled` `False` with the reason `Unschedulable` from that Pod onto the VirtualMachineInstance, and the operator
+reads it there. A virtual machine that merely has not started yet is not reported.
+
+This happens to a new member: in a new cluster, after `spec.replicas` was raised, or in a change that replaces the
+members, such as a new `spec.version` or `spec.bootImage` (for a `Cluster` object, the same fields under
+`spec.etcd`). The operator removes no member while it waits, and adds no
+further one, so the cluster keeps the members that are ready, and its quorum.
+
+**What to do.**
+
+- Find out why the Pod does not fit: `kubectl -n "$NS" describe pod virt-launcher-<member>-...` gives the text of the
+  scheduler, such as `Insufficient memory`.
+- Make room in the management cluster, by adding a node or removing other workloads. The virtual machine starts, and
+  the change goes on by itself; nothing needs to change in the `Etcd` object.
+- Or change the specification back. The operator deletes the virtual machine that does not fit, and keeps every
+  member that was ready.
 
 ### An object is in the way: `NameConflict`
 

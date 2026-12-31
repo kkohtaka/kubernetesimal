@@ -1,0 +1,3 @@
+kind: Added
+body: 'An etcd member whose virtual machine does not fit into the management cluster is reported: the Etcd object gets a Warning event with the reason MemberUnschedulable, which names the member and is recorded again every 30 minutes for as long as the virtual machine cannot be scheduled, and the condition Ready of the EtcdNode object of the member says that its virtual machine cannot be scheduled. No member is removed meanwhile, and the change goes on once there is room or the specification is changed back.'
+time: 2026-12-31T17:56:26.982167009Z
