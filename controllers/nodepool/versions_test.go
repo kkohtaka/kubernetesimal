@@ -62,10 +62,8 @@ func ready(s *kubernetesimalv1alpha1.WorkerNodeStatus) {
 	s.WithImageChecked(1, true, "").WithJoined(1).WithReady(1, true, "").DeepCopyInto(s)
 }
 
-func waiting(versions string) func(*kubernetesimalv1alpha1.WorkerNodeStatus) {
-	return func(s *kubernetesimalv1alpha1.WorkerNodeStatus) {
-		s.WithImageCheckWaiting(1, versions).WithReady(1, false, "the node waits for the control plane").DeepCopyInto(s)
-	}
+func waiting(s *kubernetesimalv1alpha1.WorkerNodeStatus) {
+	s.WithImageCheckWaiting(1, versionsOfA).WithReady(1, false, "the node waits for the control plane").DeepCopyInto(s)
 }
 
 func failed(s *kubernetesimalv1alpha1.WorkerNodeStatus) {
@@ -120,7 +118,7 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 
 	t.Run("[NP-050] [NP-121] a node that waits makes both conditions False with the reason, its name, and its "+
 		"versions", func(t *testing.T) {
-		readyCondition, upToDate := conditionsOf(t, 1, testNode("a", waitingImage, waiting(versionsOfA)))
+		readyCondition, upToDate := conditionsOf(t, 1, testNode("a", waitingImage, waiting))
 		for _, c := range []*metav1.Condition{readyCondition, upToDate} {
 			if c == nil || c.Status != metav1.ConditionFalse || c.Reason != reason {
 				t.Fatalf("got the condition %+v, want False with the reason %s", c, reason)
@@ -136,7 +134,7 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 	t.Run("[NP-121] the message of Ready names up to ten nodes that wait", func(t *testing.T) {
 		var nodes []kubernetesimalv1alpha1.WorkerNode
 		for i := range 12 {
-			nodes = append(nodes, testNode(fmt.Sprintf("node-%02d", i), waitingImage, waiting(versionsOfA)))
+			nodes = append(nodes, testNode(fmt.Sprintf("node-%02d", i), waitingImage, waiting))
 		}
 		readyCondition, _ := conditionsOf(t, 12, nodes...)
 		if readyCondition.Reason != reason {
@@ -156,7 +154,7 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 				testNode("a", waitingImage, joinFailed),
 				testNode("b", waitingImage, nil),
 				testNode("removed", waitingImage, blocked),
-				testNode("z", waitingImage, waiting(versionsOfA)))
+				testNode("z", waitingImage, waiting))
 			if readyCondition.Reason != reason || !strings.Contains(readyCondition.Message, "z") {
 				t.Errorf("got %s %q, want %s for the node z", readyCondition.Reason, readyCondition.Message, reason)
 			}
@@ -167,7 +165,7 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "pool"},
 			Spec:       kubernetesimalv1alpha1.NodePoolSpec{Replicas: ptr.To(int32(1))},
 		}
-		counts := countOf(pool, []kubernetesimalv1alpha1.WorkerNode{testNode("a", waitingImage, waiting(versionsOfA))})
+		counts := countOf(pool, []kubernetesimalv1alpha1.WorkerNode{testNode("a", waitingImage, waiting)})
 		status := &kubernetesimalv1alpha1.NodePoolStatus{}
 		setReady(status, pool, &kubernetesimalv1alpha1.ControlPlane{}, ControlPlaneNotAvailable, counts)
 		got := meta.FindStatusCondition(status.Conditions, kubernetesimalv1alpha1.NodePoolConditionTypeReady)
@@ -176,10 +174,15 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 		}
 	})
 
+}
+
+func TestWaitingForControlPlaneVersionInBootImageUpToDate(t *testing.T) {
+	const reason = kubernetesimalv1alpha1.NodePoolReasonWaitingForControlPlaneVersion
+
 	t.Run("[NP-050] a failed check comes before a node that waits, and a node that waits before a blocked drain "+
 		"and a new node that is not ready", func(t *testing.T) {
 		_, upToDate := conditionsOf(t, 2,
-			testNode("a", waitingImage, waiting(versionsOfA)),
+			testNode("a", waitingImage, waiting),
 			testNode("b", waitingImage, failed))
 		if upToDate.Reason != kubernetesimalv1alpha1.NodePoolReasonImageCheckFailed {
 			t.Errorf("got the reason %s, want ImageCheckFailed", upToDate.Reason)
@@ -187,7 +190,7 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 		_, upToDate = conditionsOf(t, 2,
 			testNode("a", waitingImage, nil),
 			testNode("removed", oldImage, blocked),
-			testNode("z", waitingImage, waiting(versionsOfA)))
+			testNode("z", waitingImage, waiting))
 		if upToDate.Reason != reason || !strings.Contains(upToDate.Message, "z") {
 			t.Errorf("got %s %q, want %s for the node z", upToDate.Reason, upToDate.Message, reason)
 		}
@@ -195,7 +198,7 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 
 	t.Run("[NP-050] a node from an old image that waits is not reported by BootImageUpToDate", func(t *testing.T) {
 		_, upToDate := conditionsOf(t, 1,
-			testNode("a", oldImage, waiting(versionsOfA)),
+			testNode("a", oldImage, waiting),
 			testNode("b", waitingImage, ready))
 		if upToDate.Reason == reason {
 			t.Errorf("got the reason %s for a node of an old image", upToDate.Reason)
@@ -203,7 +206,7 @@ func TestWaitingForControlPlaneVersion(t *testing.T) {
 	})
 
 	t.Run("[NP-022] [NP-140] a node that waits has not failed its check", func(t *testing.T) {
-		node := testNode("a", waitingImage, waiting(versionsOfA))
+		node := testNode("a", waitingImage, waiting)
 		if node.Status.HasFailedImageCheck() {
 			t.Error("a node that waits counts as one that failed its check")
 		}

@@ -36,10 +36,7 @@ const testVersion = "v1.37.0"
 
 // checkResult is the result of the check of an image as a test sees it: whether the node passed, waits, or failed, and
 // the message.
-type checkResult struct {
-	result  imageCheckResult
-	message string
-}
+type checkResult = imageCheckVerdict
 
 // runImageCheck runs the script of the check of NP-020 on an image, and judges what it reported against a control
 // plane at a version, or at none when the version is empty.
@@ -58,8 +55,7 @@ func runImageCheck(t *testing.T, image fakeimage.Image, controlPlaneVersion stri
 		t.Fatalf("the script exited with %d and reported the failed checks %q; stderr:\n%s", result.ExitCode, failed,
 			result.Stderr)
 	}
-	verdict := judgeImageCheck(controlPlaneVersion, result.Stdout, result.Stderr)
-	return checkResult{result: verdict.result, message: verdict.message}
+	return judgeImageCheck(controlPlaneVersion, result.Stdout, result.Stderr)
 }
 
 // versioned returns an image that meets the contract except that its kubelet and its kubeadm report versions.
@@ -150,6 +146,9 @@ func TestImageCheck(t *testing.T) {
 		}
 	})
 
+}
+
+func TestImageCheckOfANodeThatWaits(t *testing.T) {
 	t.Run("[NP-020] [NP-140] a node ahead of its control plane does not fail, it waits", func(t *testing.T) {
 		for _, image := range []fakeimage.Image{
 			versioned("v1.38.0", "v1.38.0"),
