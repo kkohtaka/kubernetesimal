@@ -1471,6 +1471,13 @@ func TestEtcdThreeMembers(t *testing.T) {
 
 	// The replacement and the decrease follow, on the same cluster, so that its three members are brought up once.
 	watcher := startClientPod(t, caSecretOf(name), clientSecret)
+
+	t.Run("[ETCD-247] an etcd that the script of ETCD-244 stopped, while the operator does not run, starts again by "+
+		"itself between 100 seconds and three minutes later, and the other members stay ready", func(t *testing.T) {
+		verifyStoppedEtcdStartsAgain(t, name, members, watcher, clientSecret)
+	})
+	members = waitUntilSettledFor(t, name, 3, changeSettleTime)
+
 	const key, value = "e2e", "written before the replacement"
 	putKey(t, watcher, name, key, value)
 	var old []string
@@ -1497,6 +1504,10 @@ func TestEtcdThreeMembers(t *testing.T) {
 		// be visible.
 		t.Logf("%d observations were the election of a new leader after the removal of the old one, which "+
 			"ETCD-061 allows", replacement.leaderChanges)
+	})
+
+	t.Run("[ETCD-243] during the replacement, the leadership moves at most once", func(t *testing.T) {
+		checkOneMove(t, replacement)
 	})
 
 	t.Run("[ETCD-021] after the replacement, every member runs the changed version", func(t *testing.T) {
