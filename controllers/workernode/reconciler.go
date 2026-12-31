@@ -83,7 +83,8 @@ const (
 // that it logs in as, privateKey the key that it logs in with, and hostKey the public host key, as a line of an
 // authorized_keys file, that the SSH server of the machine has to prove that it holds before anything is sent to it.
 // It returns an ssh.HostKeyError when the server does not, an ssh.ConnectError when it cannot connect otherwise, and
-// an ssh.CommandError when the command ran and failed. ssh.Runner is the implementation that main.go uses.
+// an ssh.CommandError when the command ran and failed. Output does what Run does, and returns what the command printed
+// on its standard output, also when it failed. ssh.Runner is the implementation that main.go uses.
 type CommandRunner interface {
 	Run(
 		ctx context.Context,
@@ -94,6 +95,15 @@ type CommandRunner interface {
 		command string,
 		stdin io.Reader,
 	) error
+	Output(
+		ctx context.Context,
+		user string,
+		privateKey, hostKey []byte,
+		address string,
+		port int,
+		command string,
+		stdin io.Reader,
+	) (string, error)
 }
 
 // Reconciler reconciles a WorkerNode object.
@@ -215,6 +225,13 @@ func (r *Reconciler) doReconcile(
 		// The node is kept as it is (NP-021), and nothing changes it any more.
 		status.WithReady(node.Generation, false, "the node failed the check of its image").DeepCopyInto(status)
 		return status, nil
+	}
+	if status.WaitingForControlPlane() != "" {
+		// The node keeps running and is checked again, until the control plane is at a version that accepts it
+		// (NP-140). The watch of the NodePool object does not reach the node, so it looks again after a while.
+		status.WithReady(node.Generation, false, "the node waits for its control plane").DeepCopyInto(status)
+		return status, errors.NewRequeueError("waiting for the control plane to be at a version that accepts the node").
+			WithDelay(pollInterval)
 	}
 	if state != nodepool.ControlPlaneAvailable {
 		return status, errors.NewRequeueError("waiting for the control plane to be available").WithDelay(pollInterval)

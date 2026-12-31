@@ -117,9 +117,24 @@ func (r *Runner) Run(
 	command string,
 	stdin io.Reader,
 ) error {
+	_, err := r.Output(ctx, user, privateKey, hostKey, address, port, command, stdin)
+	return err
+}
+
+// Output runs a command as Run does, and returns what the command printed on its standard output, also when it
+// failed.
+func (r *Runner) Output(
+	ctx context.Context,
+	user string,
+	privateKey, hostKey []byte,
+	address string,
+	port int,
+	command string,
+	stdin io.Reader,
+) (string, error) {
 	expected, _, _, _, err := ssh.ParseAuthorizedKey(hostKey)
 	if err != nil {
-		return fmt.Errorf("unable to parse the host key that the machine is expected to have: %w", err)
+		return "", fmt.Errorf("unable to parse the host key that the machine is expected to have: %w", err)
 	}
 
 	connectCtx, cancelConnect := context.WithTimeout(ctx, orDefault(r.ConnectTimeout, DefaultConnectTimeout))
@@ -128,15 +143,15 @@ func (r *Runner) Run(
 	if err != nil {
 		var hostKeyErr *HostKeyError
 		if errors.As(err, &hostKeyErr) {
-			return hostKeyErr
+			return "", hostKeyErr
 		}
-		return &ConnectError{Err: err}
+		return "", &ConnectError{Err: err}
 	}
 	defer closer()
 
 	commandCtx, cancelCommand := context.WithTimeout(ctx, orDefault(r.CommandTimeout, DefaultCommandTimeout))
 	defer cancelCommand()
-	return RunCommandOverSSHSession(commandCtx, client, command, stdin)
+	return outputOverSSHSession(commandCtx, client, command, stdin)
 }
 
 func orDefault(timeout, fallback time.Duration) time.Duration {

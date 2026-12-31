@@ -135,11 +135,18 @@ func (c *hostKeyChecker) mismatch() error {
 //
 // The standard input is not logged: it can hold private keys.
 func RunCommandOverSSHSession(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) error {
+	_, err := outputOverSSHSession(ctx, client, cmd, stdin)
+	return err
+}
+
+// outputOverSSHSession runs a command as RunCommandOverSSHSession does, and returns what it printed on its standard
+// output, also when it failed.
+func outputOverSSHSession(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) (string, error) {
 	logger := log.FromContext(ctx)
 
 	session, err := client.NewSession()
 	if err != nil {
-		return fmt.Errorf("could not create SSH session: %w", err)
+		return "", fmt.Errorf("could not create SSH session: %w", err)
 	}
 	defer func() { _ = session.Close() }()
 
@@ -168,16 +175,19 @@ func RunCommandOverSSHSession(ctx context.Context, client *ssh.Client, cmd strin
 			// mean a state of the machine rather than a failure. What it printed on its standard error is in the error.
 			logger.V(1).Info("A command exited with a status other than zero.", "cmd", cmd,
 				"status", exitErr.ExitStatus(), "errOut", errOut.String())
-			return &CommandError{
+			return out.String(), &CommandError{
 				Err:    fmt.Errorf("unable to complete a command: %w: %s", err, lastLines(errOut.String())),
 				Stderr: errOut.String(),
 			}
 		}
 		logger.Error(err, "Could not complete a command", "cmd", cmd, "errOut", errOut.String())
-		return &CommandError{Err: fmt.Errorf("unable to complete a command: %w", err), Stderr: errOut.String()}
+		return out.String(), &CommandError{
+			Err:    fmt.Errorf("unable to complete a command: %w", err),
+			Stderr: errOut.String(),
+		}
 	}
 	logger.V(4).Info("Succeeded in completing a command", "cmd", cmd, "out", out.String())
-	return nil
+	return out.String(), nil
 }
 
 // maxErrOut is how much of the end of what a command printed on its standard error goes into its error.

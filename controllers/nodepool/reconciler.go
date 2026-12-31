@@ -113,6 +113,9 @@ type nodeCounts struct {
 	notReady []string
 	// conflict is the conflict that the first WorkerNode object with one reports, or "".
 	conflict string
+	// waiting names the active WorkerNode objects that wait for the control plane (NP-140), in the order of their
+	// names, each with the message of its condition ImageChecked, which has its versions.
+	waiting []string
 	// joinFailed names the first active WorkerNode object, in the order of their names, that has not joined and whose
 	// last attempt to join failed, and joinFailure is the message of that failure.
 	joinFailed, joinFailure string
@@ -290,10 +293,15 @@ func (r *Reconciler) countNodes(ctx context.Context, pool *kubernetesimalv1alpha
 	if err := r.List(ctx, &nodes, client.InNamespace(pool.Namespace), client.MatchingLabels{PoolLabel: pool.Name}); err != nil {
 		return nil, fmt.Errorf("unable to list WorkerNodes: %w", err)
 	}
-	sort.Slice(nodes.Items, func(i, j int) bool { return nodes.Items[i].Name < nodes.Items[j].Name })
+	return countOf(pool, nodes.Items), nil
+}
+
+// countOf counts the WorkerNode objects of a node pool.
+func countOf(pool *kubernetesimalv1alpha1.NodePool, nodes []kubernetesimalv1alpha1.WorkerNode) *nodeCounts {
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 	counts := &nodeCounts{}
-	for i := range nodes.Items {
-		node := &nodes.Items[i]
+	for i := range nodes {
+		node := &nodes[i]
 		if counts.conflict == "" {
 			counts.conflict = node.Status.NameConflict()
 		}
@@ -313,9 +321,12 @@ func (r *Reconciler) countNodes(ctx context.Context, pool *kubernetesimalv1alpha
 			if failure := node.Status.JoinFailure(); failure != "" && counts.joinFailed == "" {
 				counts.joinFailed, counts.joinFailure = node.Name, failure
 			}
+			if versions := node.Status.WaitingForControlPlane(); versions != "" {
+				counts.waiting = append(counts.waiting, fmt.Sprintf("%s (%s)", node.Name, versions))
+			}
 		}
 	}
-	return counts, nil
+	return counts
 }
 
 // reconcileDeployment writes the WorkerNodeDeployment of a node pool, which has the name of the pool. While hold is
@@ -388,6 +399,14 @@ func setReady(
 	case cpState == ControlPlaneNotAvailable:
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonControlPlaneNotAvailable
 		condition.Message = fmt.Sprintf("the ControlPlane %s is not available", cpName)
+	case len(counts.waiting) > 0:
+		waiting := counts.waiting
+		if len(waiting) > maxNamedNodes {
+			waiting = waiting[:maxNamedNodes]
+		}
+		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonWaitingForControlPlaneVersion
+		condition.Message = fmt.Sprintf("%d nodes wait for the control plane: %s", len(counts.waiting),
+			strings.Join(waiting, "; "))
 	case counts.joinFailed != "":
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonJoinFailed
 		condition.Message = fmt.Sprintf("the last attempt to join the node %s failed: %s",

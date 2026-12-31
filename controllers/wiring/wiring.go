@@ -50,6 +50,13 @@ import (
 	"github.com/kkohtaka/kubernetesimal/workloadclient"
 )
 
+// CommandRunner runs commands in the virtual machines of etcd members and of worker nodes, as the controllers of both
+// need it.
+type CommandRunner interface {
+	etcdnode.CommandRunner
+	workernode.CommandRunner
+}
+
 // Dependencies are what the controllers reach outside the API server of the management cluster, and the settings
 // that they are given.
 type Dependencies struct {
@@ -57,7 +64,7 @@ type Dependencies struct {
 	TracerProvider trace.TracerProvider
 
 	// CommandRunner runs commands in the virtual machines of etcd members and of worker nodes.
-	CommandRunner etcdnode.CommandRunner
+	CommandRunner CommandRunner
 	// EtcdClient talks to etcd, for the controller and the prober of EtcdNode objects and the prober of Etcd objects.
 	EtcdClient etcdclient.Interface
 	// APIServerClient talks to the API servers of control planes.

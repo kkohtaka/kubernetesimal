@@ -89,8 +89,11 @@ const (
 	// the node in the workload cluster is ready.
 	WorkerNodeConditionTypeReady = "Ready"
 	// WorkerNodeConditionTypeImageChecked says whether the virtual machine of the node has passed the check of its
-	// image (NP-020). It is absent until the check has had a result, True once the node has passed it, and False once
-	// the node has failed it, with the checks that failed in its message. It does not change afterwards.
+	// image (NP-020). It is absent until the check has had a result, True once the node has passed it, and False with
+	// the reason ImageCheckFailed once the node has failed it, with the checks that failed in its message. It does not
+	// change after either. It is False with the reason WaitingForControlPlaneVersion while the node waits for its
+	// control plane (NP-140), with the versions of the node and of the control plane in its message, and the node is
+	// then checked again.
 	WorkerNodeConditionTypeImageChecked = "ImageChecked"
 	// WorkerNodeConditionTypeJoined says whether the node has joined the workload cluster: True once its Node object
 	// exists; False with the reason JoinFailed while the last attempt to join it failed, with the last line of what
@@ -120,8 +123,12 @@ const (
 	WorkerNodeReasonVMLost = "VMLost"
 	// WorkerNodeReasonImageCheckPassed is the reason of ImageChecked when it is True.
 	WorkerNodeReasonImageCheckPassed = "ImageCheckPassed"
-	// WorkerNodeReasonImageCheckFailed is the reason of ImageChecked when it is False.
+	// WorkerNodeReasonImageCheckFailed is the reason of ImageChecked when the node has failed the check.
 	WorkerNodeReasonImageCheckFailed = "ImageCheckFailed"
+	// WorkerNodeReasonWaitingForControlPlaneVersion is the reason of ImageChecked while the node waits for its control
+	// plane: its versions are ahead of the version that the control plane is at, or the control plane has reported no
+	// version yet (NP-140).
+	WorkerNodeReasonWaitingForControlPlaneVersion = "WaitingForControlPlaneVersion"
 	// WorkerNodeReasonNodeJoined is the reason of Joined when it is True.
 	WorkerNodeReasonNodeJoined = "NodeJoined"
 	// WorkerNodeReasonJoinFailed is the reason of Joined when it is False.
@@ -241,10 +248,39 @@ func (status *WorkerNodeStatus) ImageCheck() *metav1.Condition {
 	return meta.FindStatusCondition(status.Conditions, WorkerNodeConditionTypeImageChecked)
 }
 
-// HasFailedImageCheck reports whether the node has failed the check of its image.
+// HasFailedImageCheck reports whether the node has failed the check of its image. A node that waits for its control
+// plane has not.
 func (status *WorkerNodeStatus) HasFailedImageCheck() bool {
 	condition := status.ImageCheck()
-	return condition != nil && condition.Status == metav1.ConditionFalse
+	return condition != nil && condition.Status == metav1.ConditionFalse &&
+		condition.Reason == WorkerNodeReasonImageCheckFailed
+}
+
+// HasImageCheckResult reports whether the check of the image of the node has had a result that does not change: the
+// node has passed it or failed it.
+func (status *WorkerNodeStatus) HasImageCheckResult() bool {
+	condition := status.ImageCheck()
+	return condition != nil && condition.Reason != WorkerNodeReasonWaitingForControlPlaneVersion
+}
+
+// WaitingForControlPlane returns the message of the condition ImageChecked while the node waits for its control
+// plane, and an empty string otherwise.
+func (status *WorkerNodeStatus) WaitingForControlPlane() string {
+	condition := status.ImageCheck()
+	if condition != nil && condition.Status == metav1.ConditionFalse &&
+		condition.Reason == WorkerNodeReasonWaitingForControlPlaneVersion {
+		return condition.Message
+	}
+	return ""
+}
+
+// WithImageCheckWaiting returns the status with the condition ImageChecked set to False with the reason
+// WaitingForControlPlaneVersion and a message, by a writer that read the given generation of the object.
+func (status *WorkerNodeStatus) WithImageCheckWaiting(generation int64, message string) *WorkerNodeStatus {
+	return status.withCondition(
+		generation, WorkerNodeConditionTypeImageChecked, false,
+		WorkerNodeReasonImageCheckPassed, WorkerNodeReasonWaitingForControlPlaneVersion, message,
+	)
 }
 
 // WithImageChecked returns the status with the condition ImageChecked set, by a writer that read the given generation

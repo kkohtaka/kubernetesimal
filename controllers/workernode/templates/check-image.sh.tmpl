@@ -1,11 +1,13 @@
 {{ define "check-image.sh.tmpl" -}}
 #!/usr/bin/env bash
-# The check of a node image of NP-020, docs/specs/nodepool/spec.md. Each check that fails is one line on the standard
-# error that starts with "image-check-failed: " and the name of the check, and the script then exits with 1. It writes
-# to nothing, so it can run again.
+# The check of a node image of NP-020, docs/specs/nodepool/spec.md. The script checks the cgroup file system and
+# containerd: each check that fails is one line on the standard error that starts with "image-check-failed: " and the
+# name of the check, and the script then exits with 1. It prints what the kubelet and kubeadm report on its standard
+# output, one line each, "kubelet-version: " and "kubeadm-version: " followed by what they printed, which is empty when
+# they printed nothing: the operator compares them with the version of the control plane. It writes to nothing, so it
+# can run again.
 set -u
 
-expected={{ squote .Version }}
 failed=0
 
 fail() {
@@ -44,14 +46,10 @@ if [ "${containerd_answers}" != true ]; then
 fi
 
 kubelet_version="$(kubelet --version 2>/dev/null)" || kubelet_version=""
-if [ "$kubelet_version" != "Kubernetes $expected" ]; then
-  fail "kubelet: kubelet --version reports $(printable "${kubelet_version:-nothing}"), not Kubernetes $expected"
-fi
+echo "kubelet-version: $(printable "$kubelet_version")"
 
 kubeadm_version="$(kubeadm version -o short 2>/dev/null)" || kubeadm_version=""
-if [ "$kubeadm_version" != "$expected" ]; then
-  fail "kubeadm: kubeadm version reports $(printable "${kubeadm_version:-nothing}"), not $expected"
-fi
+echo "kubeadm-version: $(printable "$kubeadm_version")"
 
 exit "$failed"
 {{ end }}

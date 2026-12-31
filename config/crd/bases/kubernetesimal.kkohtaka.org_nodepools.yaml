@@ -138,10 +138,12 @@ spec:
                 description: |-
                   Conditions are the conditions of the node pool. Ready is True, with the reason NodesReady, when the control plane
                   is available, no node is being removed, and the pool has spec.replicas nodes, all ready. Otherwise it is False
-                  with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, JoinFailed, DrainBlocked, NodeNotReady,
-                  ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate, when the pool has
-                  spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is False with the reason
-                  PersistentVolumeClaimNotFound, ImageCheckFailed, DrainBlocked, NewNodeNotReady, or Replacing. The message of a
+                  with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, WaitingForControlPlaneVersion, JoinFailed,
+                  DrainBlocked, NodeNotReady, ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate,
+                  when the pool has spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is
+                  False with the reason PersistentVolumeClaimNotFound, ImageCheckFailed, WaitingForControlPlaneVersion,
+                  DrainBlocked, NewNodeNotReady, or Replacing. WaitingForControlPlaneVersion says that a node waits until the
+                  control plane is at a version that accepts the kubelet and kubeadm of its image. The message of a
                   condition that is False names the node or the object. NameConflict exists once an object that the operator would
                   create under its name was found and not owned by the operator: True with the reason ObjectNotOwned and the object
                   in its message while it is there, then False with the reason NoConflict.
