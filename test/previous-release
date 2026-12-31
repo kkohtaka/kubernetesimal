@@ -1,0 +1,10 @@
+# The previous release: the release that the tests upgrade the operator from (docs/specs/upgrade, UPG-001). It moves
+# by this one line with every release, to the release just made (S5 of issue #716).
+#
+# The line names the version, then the SHA-256 checksums of what the tests take from that release:
+#   install.yaml    the asset install.yaml of its GitHub release
+#   image           the digest of ghcr.io/kkohtaka/kubernetesimal/kubernetesimal:<version>, which install.yaml names
+#   cluster-sample  config/samples/kubernetesimal_v1alpha1_cluster.yaml at its tag
+#
+# TestOperatorUpgrade in test/e2e downloads install.yaml and the sample, and fails when a checksum differs.
+v0.2.0 install.yaml=sha256:e16499e13a5c3a8c805f2dd2b1a3f98199b62332e590e017807cd97b8b8f5cab image=sha256:9240f37b24e3b950d539508c155bccbe6ff0de9cf057280205bbf558816fd276 cluster-sample=sha256:cf05381b8c4aaa22541821d8a7f9759e6a5e83e37b126889b489d4452dc4942f

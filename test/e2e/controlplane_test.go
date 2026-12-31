@@ -229,7 +229,14 @@ type componentPod struct {
 // component is empty.
 func componentPods(t *testing.T, component string) []componentPod {
 	t.Helper()
-	selector := controlPlaneInstanceLabel + "=" + controlPlaneName
+	return componentPodsOf(t, controlPlaneName, component)
+}
+
+// componentPodsOf lists the Pods of the component of the control plane of the ControlPlane object controlPlane of
+// etcdNamespace, or of all its components when component is empty.
+func componentPodsOf(t *testing.T, controlPlane, component string) []componentPod {
+	t.Helper()
+	selector := controlPlaneInstanceLabel + "=" + controlPlane
 	if component != "" {
 		selector += "," + controlPlaneComponentLabel + "=" + component
 	}
