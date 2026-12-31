@@ -30,7 +30,8 @@ SOFTWARE.
 // long each package takes, which it reads from the package itself (see estimate).
 //
 // The end-to-end tests are split into the groups of hack/e2e/shards. Every shard runs the group "first", then its
-// own tests, then the group "last", each in a cluster of its own. A test function that no group names fails the
+// own tests, then the group "last", each in a cluster of its own. An extra group is not a shard: CI does not run it
+// on a pull request, and 'make e2e-local' runs it after the shards. A test function that no group names fails the
 // check, so a new one cannot be forgotten.
 //
 // Usage:
@@ -42,7 +43,8 @@ SOFTWARE.
 //	                                         packages to N shards and check that
 //	testshard merge-cover -o OUT FILE...     merge the coverage profiles of the shards into one
 //	testshard e2e-groups                     print the groups of end-to-end tests in the order that they run
-//	testshard e2e-shards                     print the names of the shards of end-to-end tests
+//	testshard e2e-shards                     print the names of the shards of end-to-end tests, without the
+//	                                         extra groups
 //	testshard e2e-run GROUP                  print the pattern for "go test -run" that selects the tests of GROUP
 //	testshard check-e2e [-ran DIR]           check that every test function of test/e2e is in exactly one group;
 //	                                         with -ran, also that the log DIR/<shard>.log of each shard shows that
@@ -84,6 +86,8 @@ const (
 	// The groups of end-to-end tests that frame every shard.
 	firstGroup = "first"
 	lastGroup  = "last"
+	// extraKeyword begins the line of a group that is not a shard.
+	extraKeyword = "extra"
 )
 
 // pkg is a package of the module, with what the estimate of its duration needs.
@@ -533,8 +537,11 @@ func mergeProfiles(files []string) ([]byte, error) {
 
 // groups are the groups of end-to-end tests of hack/e2e/shards.
 type groups struct {
-	// Shards are the names of the groups that are not first or last, in the order of the file.
+	// Shards are the names of the groups that are not first, last, or extra, in the order of the file.
 	Shards []string
+	// Extras are the names of the extra groups, in the order of the file. CI runs none of them as a shard, so the
+	// check of the logs of the shards does not ask for them.
+	Extras []string
 	// Tests are the test functions of each group, in the order of the file.
 	Tests map[string][]string
 }
@@ -542,7 +549,7 @@ type groups struct {
 var groupName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // readGroups reads a definition of groups: one group a line, its name followed by its test functions. A line that
-// begins with # is a comment.
+// begins with "extra" defines an extra group, whose name follows. A line that begins with # is a comment.
 func readGroups(file string) (groups, error) {
 	f, err := os.OpenInRoot(filepath.Dir(file), filepath.Base(file))
 	if err != nil {
@@ -561,20 +568,8 @@ func parseGroups(r io.Reader, file string) (groups, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		fields := strings.Fields(line)
-		name, tests := fields[0], fields[1:]
-		switch _, seen := g.Tests[name]; {
-		case !groupName.MatchString(name):
-			problems = append(problems, fmt.Sprintf("line %d: %q is not a name of a group", n, name))
-		case seen:
-			problems = append(problems, fmt.Sprintf("line %d: the group %s is defined twice", n, name))
-		case len(tests) == 0:
-			problems = append(problems, fmt.Sprintf("line %d: the group %s has no tests", n, name))
-		default:
-			g.Tests[name] = tests
-			if name != firstGroup && name != lastGroup {
-				g.Shards = append(g.Shards, name)
-			}
+		if problem := g.add(n, strings.Fields(line)); problem != "" {
+			problems = append(problems, problem)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -586,7 +581,7 @@ func parseGroups(r io.Reader, file string) (groups, error) {
 		}
 	}
 	if len(g.Shards) == 0 {
-		problems = append(problems, "there is no shard: every group is first or last")
+		problems = append(problems, "there is no shard: every group is first, last, or extra")
 	}
 	if len(problems) > 0 {
 		return groups{}, fmt.Errorf("%s:\n  %s", file, strings.Join(problems, "\n  "))
@@ -594,9 +589,40 @@ func parseGroups(r io.Reader, file string) (groups, error) {
 	return g, nil
 }
 
-// order returns the names of the groups in the order that they run on one cluster: first, the shards, and last.
+// add adds the group of the fields of line n of a definition, and returns what is wrong with it, or "".
+func (g *groups) add(n int, fields []string) string {
+	extra := fields[0] == extraKeyword
+	if extra {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return fmt.Sprintf("line %d: the extra group has no name", n)
+	}
+	name, tests := fields[0], fields[1:]
+	switch _, seen := g.Tests[name]; {
+	case !groupName.MatchString(name) || name == extraKeyword:
+		return fmt.Sprintf("line %d: %q is not a name of a group", n, name)
+	case seen:
+		return fmt.Sprintf("line %d: the group %s is defined twice", n, name)
+	case len(tests) == 0:
+		return fmt.Sprintf("line %d: the group %s has no tests", n, name)
+	}
+	g.Tests[name] = tests
+	switch {
+	case extra && (name == firstGroup || name == lastGroup):
+		return fmt.Sprintf("line %d: the group %s cannot be extra", n, name)
+	case extra:
+		g.Extras = append(g.Extras, name)
+	case name != firstGroup && name != lastGroup:
+		g.Shards = append(g.Shards, name)
+	}
+	return ""
+}
+
+// order returns the names of the groups in the order that they run on one cluster: first, the shards, the extra
+// groups, and last.
 func (g groups) order() []string {
-	return slices.Concat([]string{firstGroup}, g.Shards, []string{lastGroup})
+	return slices.Concat([]string{firstGroup}, g.Shards, g.Extras, []string{lastGroup})
 }
 
 // check returns a problem for every test function that no group or more than one group names, and for every name of
