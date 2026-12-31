@@ -3,7 +3,8 @@
 #
 # CI runs each group that is not "first", "last", or extra as a shard: a job of its own, with a cluster of its own,
 # which runs the group "first", then the shard's own group, then the group "last". A line that begins with "extra"
-# defines an extra group, whose name follows: CI does not run it on a pull request.
+# defines an extra group, whose name follows: CI does not run it on a pull request, and a scheduled workflow may run
+# it instead.
 # 'make e2e-local' runs every group on one cluster: first, the shards in the order of this file, the extra groups, and
 # last.
 #
@@ -40,9 +41,10 @@ upgrade TestOperatorUpgrade
 # TestEtcdMinorUpgrade creates a Cluster object of three etcd members at the latest 3.6, one replica of the control
 # plane, and no node, updates its etcd to the latest 3.7 with a change back in the middle, while a client sends
 # requests to its API server, then scales its node pool to two nodes and runs the smoke subset of the conformance tests
-# against it (#736). Five virtual machines are the most that fit in 16 GB at once. Where it runs is not decided (D5 of #716), so it is an extra
-# group, which CI does not run, until the owner decides. Run it alone with
-# 'E2E_GROUPS="first etcd-upgrade last" make e2e-local'.
+# against it (#736). Five virtual machines are the most that fit in 16 GB at once. It takes about half an hour, so it
+# is an extra group, which pull requests do not run: the scheduled workflow e2e-etcd-minor-upgrade runs it every week
+# (D5 of #716). Run it alone with 'E2E_GROUPS="first etcd-upgrade last" make e2e-local', or on a branch with
+# 'gh workflow run e2e-etcd-minor-upgrade.yaml --ref <branch>'.
 extra etcd-upgrade TestEtcdMinorUpgrade
 
 # These read what the operator did during the whole run, so they come after everything else.

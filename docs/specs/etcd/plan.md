@@ -3346,8 +3346,9 @@ implemented in issue #735 and tested end to end in issue #736:
    and the known limitation stays until then.
 3. **Issue #736, the end-to-end test.** `TestEtcdMinorUpgrade` claims ETCD-207, ETCD-208, and ETCD-210. It needs a
    `Cluster` and the helpers of #654 and #655. The experiment measured 8 to 15 minutes for such a test without the
-   change back and without the smoke subset; where it runs is D5 of #716. The pull request sets the specification
-   back to `implemented`.
+   change back and without the smoke subset. Where it runs was D5 of #716: the owner decided on 2027-01-01 that the
+   scheduled workflow `e2e-etcd-minor-upgrade` runs it every week, and pull requests do not. The pull request sets
+   the specification back to `implemented`, unless another revision is still open by then.
 
 Issue #769 removes `spec.imagePersistentVolumeClaimRef` (decisions 100 to 102), in one pull request with the revision
 of the specification, which the owner confirms:
