@@ -62,6 +62,8 @@ type FakeKubeVirt struct {
 	addresses int
 	// reused holds the addresses that the next machine of a name gets instead of a new one, by namespace and name.
 	reused map[types.NamespacedName]string
+	// avoided holds the addresses that no new machine gets, because machines that were loaded have them.
+	avoided map[string]bool
 }
 
 // podNetwork is the range that the fake KubeVirt takes the addresses of the machines from. The API server of envtest
@@ -75,8 +77,13 @@ const serviceNetwork = "10.0.0.0/16"
 func (k *FakeKubeVirt) nextAddress() string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.addresses++
-	return fmt.Sprintf("%s.%d.%d", podNetwork, k.addresses/250, k.addresses%250+1)
+	for {
+		k.addresses++
+		address := fmt.Sprintf("%s.%d.%d", podNetwork, k.addresses/250, k.addresses%250+1)
+		if !k.avoided[address] {
+			return address
+		}
+	}
 }
 
 // AddressOf returns the address that the fake KubeVirt reported for a machine, or nothing before it did.
