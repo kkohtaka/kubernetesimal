@@ -333,19 +333,26 @@ func createEtcd(t *testing.T, name string, replicas int) {
 // createEtcdOfVersion is createEtcd with the given etcd version instead of etcdVersion.
 func createEtcdOfVersion(t *testing.T, name, version string, replicas int) {
 	t.Helper()
-	applyEtcd(t, name, version, replicas, true)
+	applyEtcd(t, name, version, replicas, true, "")
+}
+
+// createEtcdOfSize is createEtcd with spec.virtualMachine of the given number of virtual CPUs and memory.
+func createEtcdOfSize(t *testing.T, name string, replicas, cpus int, memory string) {
+	t.Helper()
+	applyEtcd(t, name, etcdVersion, replicas, true, sizeSpec(cpus, memory))
 }
 
 // createEtcdWithoutPassword is createEtcd without spec.loginPasswordSecretKeySelector.
 func createEtcdWithoutPassword(t *testing.T, name string, replicas int) {
 	t.Helper()
-	applyEtcd(t, name, etcdVersion, replicas, false)
+	applyEtcd(t, name, etcdVersion, replicas, false, "")
 }
 
 // applyEtcd creates an Etcd object in etcdNamespace, and the namespace if it does not exist yet. The object names the
 // containerDisk of bootImage in spec.bootImage, and asks for a data disk of dataDiskSize. When withPassword is set, it also creates a Secret <name>-password with
-// loginPassword that spec.loginPasswordSecretKeySelector names.
-func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bool) {
+// loginPassword that spec.loginPasswordSecretKeySelector names. extra is a fragment of JSON with more fields of the
+// spec, each after a comma, or empty.
+func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bool, extra string) {
 	t.Helper()
 	objects := []string{fmt.Sprintf(`{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": %q}}`,
 		etcdNamespace)}
@@ -361,8 +368,8 @@ func applyEtcd(t *testing.T, name, version string, replicas int, withPassword bo
 		"metadata": {"name": %q, "namespace": %q},
 		"spec": {"version": %q, "replicas": %d,
 			"bootImage": {"containerDisk": {"image": %q}},
-			"dataDisk": {"size": %q}%s}}`,
-		name, etcdNamespace, version, replicas, bootImage(t), dataDiskSize, selector))
+			"dataDisk": {"size": %q}%s%s}}`,
+		name, etcdNamespace, version, replicas, bootImage(t), dataDiskSize, selector, extra))
 	for _, object := range objects {
 		apply := kubectl("apply", "-f", "-")
 		apply.Stdin = strings.NewReader(object)
@@ -1202,12 +1209,17 @@ func TestEtcdOneMember(t *testing.T) {
 	const name = "one"
 	clientSecret := "api-client-" + name
 
-	createEtcd(t, name, 1)
+	createEtcdOfSize(t, name, 1, sizedCPUs, sizedMemory)
 	members, created := waitUntilSettledRecording(t, name, 1)
 
 	t.Run("[ETCD-028] creating a cluster of one member creates one virtual machine, which stays", func(t *testing.T) {
 		verifyOnlyMembers(t, created, members)
 	})
+
+	t.Run("[ETCD-226] the guest of the member has the virtual CPUs and the memory of spec.virtualMachine",
+		func(t *testing.T) {
+			verifyGuestSize(t, name, members, sizedCPUs, sizedMemory)
+		})
 
 	t.Run("[ETCD-015] a member accepts the client certificate, and refuses a connection without a certificate or "+
 		"with one of another authority", func(t *testing.T) {
@@ -1485,13 +1497,21 @@ func TestEtcdThreeMembers(t *testing.T) {
 		old = append(old, n.Name)
 	}
 
-	patchEtcd(t, name, fmt.Sprintf(`{"version": %q}`, etcdNewVersion))
+	// The size of the members changes with the version, from the default size to more memory, so that one
+	// replacement shows both (ETCD-228).
+	patchEtcd(t, name, fmt.Sprintf(`{"version": %q, "virtualMachine": {"memory": %q}}`, etcdNewVersion,
+		replacedMemory))
 	replacement := followChange(t, name, watcher, change{replicas: 3, replaced: old, checkReplacement: true})
 	members = waitUntilSettledFor(t, name, 3, changeSettleTime)
 	logResourceUsage(t)
 
-	t.Run("[ETCD-060] changing spec.version replaces every member with a new one", func(t *testing.T) {
+	t.Run("[ETCD-060] [ETCD-228] changing spec.version and the size of the members replaces every member with a "+
+		"new one", func(t *testing.T) {
 		verifyReplaced(t, name, old, replacement, members)
+	})
+
+	t.Run("[ETCD-228] after the replacement, the guest of every member has the changed memory", func(t *testing.T) {
+		verifyGuestSize(t, name, members, 1, replacedMemory)
 	})
 
 	t.Run("[ETCD-061] during the replacement, the cluster never has fewer than spec.replicas ready members, and "+
@@ -1518,7 +1538,7 @@ func TestEtcdThreeMembers(t *testing.T) {
 		verifySingleCluster(t, name, members, clientSecret)
 	})
 
-	t.Run("[ETCD-062] data written before the replacement can be read afterwards", func(t *testing.T) {
+	t.Run("[ETCD-062] [ETCD-228] data written before the replacement can be read afterwards", func(t *testing.T) {
 		if got, ok := getKey(t, watcher, name, key); !ok || got != value {
 			t.Errorf("the key %s has the value %q (exists: %v) after the replacement, want %q", key, got, ok, value)
 		}

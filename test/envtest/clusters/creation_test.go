@@ -96,6 +96,9 @@ func expectSpecsOfTheTable(ctx context.Context, cluster *kubernetesimalv1alpha1.
 	if s.Etcd.DataDisk != nil {
 		etcd["dataDisk"] = jsonValue(s.Etcd.DataDisk)
 	}
+	if s.Etcd.VirtualMachine != nil {
+		etcd["virtualMachine"] = jsonValue(s.Etcd.VirtualMachine)
+	}
 	if s.Etcd.LoginPasswordSecretKeySelector != nil {
 		etcd["loginPasswordSecretKeySelector"] = jsonValue(s.Etcd.LoginPasswordSecretKeySelector)
 	}
@@ -166,6 +169,9 @@ var _ = Describe("The children of a Cluster object", func() {
 			c.Spec.Network.Plugin = kubernetesimalv1alpha1.NetworkPluginCilium
 			c.Spec.Etcd.Replicas = ptr.To[int32](3)
 			c.Spec.Etcd.DataDisk = &kubernetesimalv1alpha1.DataDisk{Size: resourceQuantity("4Gi")}
+			c.Spec.Etcd.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{
+				CPUs: ptr.To[int32](2), Memory: ptr.To(resourceQuantity("3Gi")),
+			}
 			c.Spec.Etcd.LoginPasswordSecretKeySelector = &corev1.SecretKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: "login"},
 				Key:                  "password",
@@ -207,6 +213,7 @@ var _ = Describe("The children of a Cluster object", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(etcd).To(HaveKeyWithValue("replicas", BeEquivalentTo(1)))
 		Expect(etcd).NotTo(HaveKey("dataDisk"))
+		Expect(etcd).NotTo(HaveKey("virtualMachine"))
 		Expect(etcd).NotTo(HaveKey("loginPasswordSecretKeySelector"))
 
 		controlPlane, err := specOf(ctx, namespace, child{"ControlPlane", cluster.Name})()

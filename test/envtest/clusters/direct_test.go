@@ -60,6 +60,11 @@ var _ = Describe("A child of a Cluster object that is changed directly", func() 
 	withDataDisk := func(c *kubernetesimalv1alpha1.Cluster) {
 		c.Spec.Etcd.DataDisk = &kubernetesimalv1alpha1.DataDisk{Size: resourceQuantity("4Gi")}
 	}
+	withSize := func(c *kubernetesimalv1alpha1.Cluster) {
+		c.Spec.Etcd.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{
+			CPUs: ptr.To[int32](2), Memory: ptr.To(resourceQuantity("3Gi")),
+		}
+	}
 	withLogin := func(c *kubernetesimalv1alpha1.Cluster) {
 		c.Spec.Etcd.LoginPasswordSecretKeySelector = loginPassword("login", "password")
 	}
@@ -98,6 +103,20 @@ var _ = Describe("A child of a Cluster object that is changed directly", func() 
 		}},
 		{"spec.dataDisk of the Etcd object, removed", "Etcd", withDataDisk, func(o client.Object) {
 			etcdOf(o).Spec.DataDisk = nil
+		}},
+		{"spec.virtualMachine of the Etcd object, set while the Cluster object has none", "Etcd", nil,
+			func(o client.Object) {
+				etcdOf(o).Spec.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{
+					Memory: ptr.To(resourceQuantity("4Gi")),
+				}
+			}},
+		{"spec.virtualMachine of the Etcd object, changed", "Etcd", withSize, func(o client.Object) {
+			etcdOf(o).Spec.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{
+				CPUs: ptr.To[int32](1), Memory: ptr.To(resourceQuantity("3Gi")),
+			}
+		}},
+		{"spec.virtualMachine of the Etcd object, removed", "Etcd", withSize, func(o client.Object) {
+			etcdOf(o).Spec.VirtualMachine = nil
 		}},
 		{"spec.loginPasswordSecretKeySelector of the Etcd object, set while the Cluster object has none", "Etcd", nil,
 			func(o client.Object) { etcdOf(o).Spec.LoginPasswordSecretKeySelector = loginPassword("mine", "key") }},

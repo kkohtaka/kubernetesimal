@@ -168,3 +168,66 @@ func TestComputeHashWithDataDisk(t *testing.T) {
 		}
 	})
 }
+
+// TestComputeHashWithVirtualMachine checks that the size of the members is part of the hash, so that a change of the
+// size makes a new EtcdNodeSet (ETCD-060, ETCD-228), while a template without one keeps the hash that
+// TestComputeHashIsStable pins, which is the hash of the templates that a version before spec.virtualMachine stored
+// (ETCD-232). The Etcd controller leaves the default size out of the template (ETCD-227).
+func TestComputeHashWithVirtualMachine(t *testing.T) {
+	without := &kubernetesimalv1alpha1.EtcdNodeTemplateSpec{}
+	without.Labels = map[string]string{"app": "etcd"}
+	without.Spec.Version = "3.5.1"
+
+	withSize := func(cpus int32, memory string) *kubernetesimalv1alpha1.EtcdNodeTemplateSpec {
+		template := without.DeepCopy()
+		template.Spec.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{
+			CPUs:   ptr.To(cpus),
+			Memory: ptr.To(resource.MustParse(memory)),
+		}
+		return template
+	}
+
+	t.Run("[ETCD-232] a template without a size keeps the pinned hash", func(t *testing.T) {
+		if got := computeHash(without, nil); got != "6d676565cb" {
+			t.Errorf("computeHash() without a size = %q, want %q", got, "6d676565cb")
+		}
+	})
+
+	t.Run("[ETCD-060] [ETCD-228] every other size has a hash of its own", func(t *testing.T) {
+		hashes := map[string]string{"no size": computeHash(without, nil)}
+		for name, template := range map[string]*kubernetesimalv1alpha1.EtcdNodeTemplateSpec{
+			"1 CPU and 3Gi":  withSize(1, "3Gi"),
+			"2 CPUs and 2Gi": withSize(2, "2Gi"),
+			"2 CPUs and 3Gi": withSize(2, "3Gi"),
+			"1 CPU and 4Gi":  withSize(1, "4Gi"),
+			"1 CPU and 3Gi with a data disk": func() *kubernetesimalv1alpha1.EtcdNodeTemplateSpec {
+				template := withSize(1, "3Gi")
+				template.Spec.DataDisk = &kubernetesimalv1alpha1.DataDisk{Size: resource.MustParse("4Gi")}
+				return template
+			}(),
+		} {
+			hash := computeHash(template, nil)
+			for other, otherHash := range hashes {
+				if hash == otherHash {
+					t.Errorf("computeHash() of %s = %q, the same as of %s", name, hash, other)
+				}
+			}
+			hashes[name] = hash
+		}
+	})
+
+	t.Run("[ETCD-227] the same size written another way has the same hash", func(t *testing.T) {
+		if a, b := computeHash(withSize(2, "3Gi"), nil), computeHash(withSize(2, "3072Mi"), nil); a != b {
+			t.Errorf("computeHash() of 3Gi = %q and of 3072Mi = %q", a, b)
+		}
+	})
+
+	t.Run("[ETCD-228] the hash does not change the template", func(t *testing.T) {
+		template := withSize(2, "3Gi")
+		before := template.DeepCopy()
+		_ = computeHash(template, ptr.To[int32](1))
+		if !equality.Semantic.DeepEqual(before, template) {
+			t.Errorf("computeHash() changed the template from %v to %v", before, template)
+		}
+	})
+}

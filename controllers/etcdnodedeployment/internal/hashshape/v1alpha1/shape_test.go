@@ -32,10 +32,10 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
 
-// TestShapeHasEveryOtherField checks that the shape has every field of the API types but ContainerDiskImage and
-// DataDisk, in the same order and of the same type, so that a field that is added to EtcdNodeSpec later is not left
-// out of the hash without notice. Such a field has to be added after the shape, as ContainerDiskImage and DataDisk are,
-// to keep ETCD-068 and ETCD-181.
+// TestShapeHasEveryOtherField checks that the shape has every field of the API types but ContainerDiskImage,
+// DataDisk, and VirtualMachine, in the same order and of the same type, so that a field that is added to EtcdNodeSpec
+// later is not left out of the hash without notice. Such a field has to be added after the shape, as
+// ContainerDiskImage, DataDisk, and VirtualMachine are, to keep ETCD-068, ETCD-181, and ETCD-232.
 func TestShapeHasEveryOtherField(t *testing.T) {
 	for _, tc := range []struct {
 		api, shape reflect.Type
@@ -48,7 +48,7 @@ func TestShapeHasEveryOtherField(t *testing.T) {
 		{
 			api:   reflect.TypeFor[kubernetesimalv1alpha1.EtcdNodeSpec](),
 			shape: reflect.TypeFor[EtcdNodeSpec](),
-			skip:  []string{"ContainerDiskImage", "DataDisk"},
+			skip:  []string{"ContainerDiskImage", "DataDisk", "VirtualMachine"},
 		},
 	} {
 		t.Run(tc.api.Name(), func(t *testing.T) {

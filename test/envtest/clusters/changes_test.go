@@ -101,6 +101,19 @@ var _ = Describe("A change of a Cluster object", func() {
 		{"spec.etcd.dataDisk, removed", func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.Etcd.DataDisk = &kubernetesimalv1alpha1.DataDisk{Size: resourceQuantity("4Gi")}
 		}, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.DataDisk = nil }},
+		{"spec.etcd.virtualMachine, set", nil, func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.Etcd.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{Memory: ptr.To(resourceQuantity("3Gi"))}
+		}},
+		{"spec.etcd.virtualMachine, changed", func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.Etcd.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{Memory: ptr.To(resourceQuantity("3Gi"))}
+		}, func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.Etcd.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{
+				CPUs: ptr.To[int32](2), Memory: ptr.To(resourceQuantity("4Gi")),
+			}
+		}},
+		{"spec.etcd.virtualMachine, removed", func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.Etcd.VirtualMachine = &kubernetesimalv1alpha1.VirtualMachine{CPUs: ptr.To[int32](2)}
+		}, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.VirtualMachine = nil }},
 		{"spec.etcd.loginPasswordSecretKeySelector, set", nil, func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.Etcd.LoginPasswordSecretKeySelector = loginPassword("login", "password")
 		}},
