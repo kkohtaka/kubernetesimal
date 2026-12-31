@@ -27,6 +27,7 @@ package status
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -113,7 +114,14 @@ var _ = Describe("The version of a control plane", func() {
 		harness.APIServers.AnswerVersion(func(string) (string, error) { return "v1.37.1", nil })
 		noVersion()
 
-		By("answering with spec.version again: within one minute status.version shows it")
+		By("answering with spec.version from a server whose certificate another authority signed")
+		other, err := harness.NewCertificateAuthority("other")
+		Expect(err).NotTo(HaveOccurred())
+		harness.APIServers.Present(server, other.Issue(fmt.Sprintf("first-apiserver.%s.svc", namespace)))
+		harness.APIServers.AnswerVersion(func(string) (string, error) { return harness.ControlPlaneVersion, nil })
+		noVersion()
+
+		By("answering with spec.version again from the server of CP-031: within one minute status.version shows it")
 		cptest.Answer(ctx, namespace)
 		Eventually(cptest.StatusOf(ctx, namespace, "first"), time.Minute, harness.Interval).
 			Should(HaveField("Version", HaveValue(Equal(harness.ControlPlaneVersion))))
