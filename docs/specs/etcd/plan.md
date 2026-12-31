@@ -2662,7 +2662,7 @@ source of etcd, KubeVirt, and Kubernetes that the decisions link.
 
 ```go
 // VirtualMachine is the size of the virtual machine of each etcd member.
-// +kubebuilder:validation:XValidation:rule="!has(self.memory) || quantity(string(self.memory)).isInteger()",message="memory must be a whole number of bytes",fieldPath=".memory"
+// +kubebuilder:validation:XValidation:rule="!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity('0')) == 0",message="memory must be a whole number of bytes",fieldPath=".memory"
 // +kubebuilder:validation:XValidation:rule="!has(self.memory) || quantity(string(self.memory)).compareTo(quantity('2Gi')) >= 0",message="memory must be at least 2Gi",fieldPath=".memory"
 type VirtualMachine struct {
     // CPUs is the number of virtual CPUs.
@@ -2682,9 +2682,20 @@ default on the field itself (decision 118). The rules are those of `DataDisk` fo
 library of the API server
 ([CEL in Kubernetes](https://kubernetes.io/docs/reference/using-api/cel/#kubernetes-quantity-library)). The schema
 test comes first and shows what the plan assumes: that a default inside an absent object is not applied, on create
-and when a stored object is read; that `isInteger()` rejects `2147483648500m` and accepts `2.5Gi`; that the rules
-run after the defaults; and that the errors name the fields. If one does not hold, the work stops and reports it,
-because ETCD-224 and ETCD-232 rest on it.
+and when a stored object is read; that the rule of a whole number of bytes rejects `2147483648500m` and accepts
+`2.5Gi`; that the rules run after the defaults; and that the errors name the fields. If one does not hold, the work
+stops and reports it, because ETCD-224 and ETCD-232 rest on it.
+
+The rule of a whole number of bytes was `quantity(string(self.memory)).isInteger()` in the approved plan. The schema
+test of the implementation (#853) showed that it rejects `2.5Gi` and `1.5Ti`, which are whole numbers of bytes:
+`isInteger()` is false for every quantity that the API server holds in a decimal form, which a binary suffix after a
+fraction gives (`AsInt64` of `resource.Quantity`). The rule above subtracts the whole number nearest below the
+quantity, as a double, and compares the rest with zero in the exact arithmetic of the quantity. Measured in envtest:
+it accepts `2.5Gi`, `1.5Ti`, and `2147483648000m`, and rejects `2147483648500m` and `2147483648.000000001`, which a
+rule that compares doubles accepts. A double holds every whole number of bytes up to 2^53 exactly, so the rule
+rejects a whole size above 2^53 bytes (8 PiB) whose double is not that size, which no member has. A rule that parses
+`string(int(...))` with `quantity()` again was refused by the API server, because its estimated cost is above the
+budget. The owner confirmed the rule above, with its limit, on 2027-01-01.
 
 A helper in `api/v1alpha1` returns the size with the defaults applied and tells whether it is the default size, by
 comparing numbers, so that `2048Mi` is `2Gi`. Everything below goes through it.
