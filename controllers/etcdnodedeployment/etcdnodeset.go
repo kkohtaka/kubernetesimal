@@ -35,7 +35,6 @@ import (
 	"strings"
 	"time"
 
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -48,6 +47,7 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	hashshape "github.com/kkohtaka/kubernetesimal/controllers/etcdnodedeployment/internal/hashshape/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/controllers/membership"
 	"github.com/kkohtaka/kubernetesimal/hash"
 	"github.com/kkohtaka/kubernetesimal/intconv"
 	k8s_etcdnodeset "github.com/kkohtaka/kubernetesimal/k8s/etcdnodeset"
@@ -361,7 +361,7 @@ const (
 
 	// defaultDeploymentUniqueLabelKey is the key of the label that is added to each EtcdNodeSet and to the template of
 	// its EtcdNodes. Its value is the hash of the template, which also makes the name of the EtcdNodeSet unique.
-	defaultDeploymentUniqueLabelKey = "etcd-node-template-hash"
+	defaultDeploymentUniqueLabelKey = membership.TemplateHashLabel
 )
 
 // Returns an EtcdNodeSet that matches the intent of the given deployment. Returns nil if the new EtcdNodeSet doesn't
@@ -520,12 +520,7 @@ func computeHash(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec, collisio
 // equalIgnoreHash returns true if two given EtcdNodeTemplateSpec are equal, ignoring the diff in value of
 // Labels[etcd-node-template-hash]
 func equalIgnoreHash(template1, template2 *kubernetesimalv1alpha1.EtcdNodeTemplateSpec) bool {
-	t1Copy := template1.DeepCopy()
-	t2Copy := template2.DeepCopy()
-	// Remove hash labels from template.Labels before comparing
-	delete(t1Copy.Labels, defaultDeploymentUniqueLabelKey)
-	delete(t2Copy.Labels, defaultDeploymentUniqueLabelKey)
-	return apiequality.Semantic.DeepEqual(t1Copy, t2Copy)
+	return membership.EqualIgnoreHash(template1, template2)
 }
 
 func cloneAndAddLabel(
