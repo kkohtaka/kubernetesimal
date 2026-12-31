@@ -20,16 +20,21 @@ pins, the same pin that `TestOperatorUpgrade` in `test/e2e` uses.
   | `layers-none` | An `Etcd`, a `ControlPlane`, and a `NodePool` object without a `Cluster` object, with the fields that the schema requires. |
   | `layers-all` | The same with every optional field that a user sets: a boot image from a PersistentVolumeClaim, a login password, and a data disk for etcd, two replicas, and two nodes from a PersistentVolumeClaim. |
 
-  Each directory has `management.yaml`, every object of the namespace in the management cluster but events, and
-  `workload.yaml`, the `Node` objects and the Pods of `kube-system` of the workload cluster. The objects are what the
-  operator of the release wrote, with the fakes of `test/envtest/harness` standing in for KubeVirt, etcd, the API
-  server of the control plane, and the kubelets, once every layer was ready. The add-on objects that the operator
-  writes into the workload cluster are not kept: the operator writes them again when it starts.
+  Each directory has `management.yaml`, every object of the namespace in the management cluster but events;
+  `workload.yaml`, the `Node` objects and the Pods of `kube-system` of the workload cluster; and `written.yaml`, every
+  object of the workload cluster that a field manager of the operator wrote, such as the add-ons and the objects for
+  joining nodes (CP-191). The objects are what the operator of the release wrote, with the fakes of
+  `test/envtest/harness` standing in for KubeVirt, etcd, the API server of the control plane, and the kubelets, once
+  every layer was ready.
 
 A spec loads a scenario with the definitions of the release, replaces the definitions with those of this checkout,
 and starts the operator. The API server gives every loaded object a new UID, a new `creationTimestamp`, and a
 `metadata.generation` of 1; the loader replaces every UID that an object names, in an owner reference, in its status,
 or in its managed fields, with the new one. Everything else is as the release stored it.
+
+The specs of `record_test.go` check the record of UPG-050, [`docs/upgrade-effects.md`](../../../docs/upgrade-effects.md).
+For each scenario they first build it with the operator of this checkout, with `generate.Build`, to see which objects
+that operator writes, and then load the stored objects and compare what the operator does to them with the record.
 
 ## Moving the test data to the next release
 
