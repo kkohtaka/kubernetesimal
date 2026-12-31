@@ -880,11 +880,12 @@ func TestControlPlane(t *testing.T) {
 		verifyReplicaLoss(t, c)
 	})
 
-	t.Run("[UPG-021] [UPG-022] [UPG-023] replacing the Pods of the control plane by a change of their Deployments, "+
-		"with two replicas and with one, keeps spec.replicas of each component ready, fails no request of a client "+
-		"that opens a new connection ten times a second until the control plane is available again, completes a "+
-		"request that a stopping Pod of the API server accepted, and ends an open watch without an error, from "+
-		"where a new one starts",
+	t.Run("[UPG-021] [UPG-022] [UPG-023] [UPG-024] replacing the Pods of the control plane by a change of their "+
+		"Deployments, with two replicas and with one, keeps spec.replicas of each component ready, fails no request "+
+		"of a client that opens a new connection ten times a second until the control plane is available again, "+
+		"completes a request that a stopping Pod of the API server accepted, ends an open watch without an error, "+
+		"from where a new one starts, and moves the Leases of the controller manager and the scheduler to another "+
+		"Pod within a minute after the Pod that held them stops",
 		func(t *testing.T) {
 			verifyRoll(t, c)
 		})
