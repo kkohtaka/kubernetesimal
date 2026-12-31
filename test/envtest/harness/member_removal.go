@@ -148,3 +148,19 @@ func (m *MemberModel) RemoveMember(address string, id uint64) error {
 func (m *MemberModel) MoveLeader(clientURL string, transfereeID uint64) error {
 	return m.moveLeader(clientURL, transfereeID)
 }
+
+// HangStops makes every run of the script of ETCD-244 never finish, from now on, and records it among the commands of
+// the member, as StopsOf reads them. A command that hangs does not reach Run, which records the others.
+func (m *MemberModel) HangStops() {
+	Machines.Hang(func(call CommandCall) bool {
+		if call.Command != SetupCommand || !IsStopScript(call.Stdin) {
+			return false
+		}
+		if name := m.NameAt(call.Address); name != "" {
+			m.mu.Lock()
+			m.calls[name] = append(m.calls[name], call)
+			m.mu.Unlock()
+		}
+		return true
+	})
+}
