@@ -59,6 +59,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/upgrade/generate"
 )
 
 const (
@@ -73,6 +74,10 @@ const (
 	// operatorFieldManagerPrefix begins the names of the field managers of the operator.
 	operatorFieldManagerPrefix = "kubernetesimal-"
 )
+
+// loaderFieldManager is the field manager of the client with which the loader creates objects: the name of the binary
+// of the test, as client-go makes it up.
+var loaderFieldManager = filepath.Base(os.Args[0])
 
 // repositoryRoot returns the root of the repository.
 func repositoryRoot() string {
@@ -210,7 +215,11 @@ func upgradeFrom(ctx context.Context, scenario string, changes ...func(*storedOb
 
 	By("loading the objects that the previous release stored for " + scenario)
 	installDefinitions(envtest.CRDInstallOptions{CRDs: previousDefinitions()})
-	emptyNamespace(ctx, scenario)
+	// The namespaces of every scenario are emptied, not only that of this one: a Service of another scenario that a
+	// spec left could have been given the node port that a stored Service of this one has.
+	for _, namespace := range generate.Scenarios() {
+		emptyNamespace(ctx, namespace)
+	}
 	loadWorkload(ctx, stored.workload, stored.written)
 	loadObjects(ctx, harness.K8sClient, stored.management)
 
@@ -293,11 +302,29 @@ func loadWorkload(ctx context.Context, objects, written []unstructured.Unstructu
 	emptyWorkload(ctx)
 	workload := harness.WorkloadClusters.Admin()
 	loadObjects(ctx, workload, objects)
-	loadObjects(ctx, workload, written)
+	// A Node object that the operator wrote to, as when it cordons a node, is in both files.
+	loaded := map[string]bool{}
+	for i := range objects {
+		loaded[objectKey(&objects[i])] = true
+	}
+	var rest []unstructured.Unstructured
+	for i := range written {
+		if !loaded[objectKey(&written[i])] {
+			rest = append(rest, written[i])
+		}
+	}
+	loadObjects(ctx, workload, rest)
+}
+
+// objectKey names an object by its kind, namespace, and name.
+func objectKey(obj *unstructured.Unstructured) string {
+	return obj.GetKind() + " " + obj.GetNamespace() + "/" + obj.GetName()
 }
 
 // emptyWorkload deletes the Node objects, the Pods of kube-system, and every object that a field manager of the
-// operator wrote from the workload cluster, which every scenario shares.
+// operator or the loader wrote, but namespaces, from the workload cluster, which every scenario shares. The loader
+// writes as the binary of the test, the default field manager of its client: an object that it created before a
+// spec failed may lack the managed fields of the operator that it was to get.
 func emptyWorkload(ctx context.Context) {
 	workload := harness.WorkloadClusters.Admin()
 	config := harness.WorkloadClusters.Config()
@@ -324,7 +351,7 @@ func emptyWorkload(ctx context.Context) {
 				items, err := objects.List(ctx, metav1.ListOptions{})
 				g.Expect(err).NotTo(HaveOccurred())
 				for _, item := range items.Items {
-					if !writtenByOperator(&item) {
+					if item.GetKind() == "Namespace" || !writtenByOperator(&item) && !writtenBy(&item, loaderFieldManager) {
 						continue
 					}
 					left++
@@ -348,7 +375,7 @@ func writtenByOperator(obj client.Object) bool {
 }
 
 // loadObjects creates stored objects through a client, each with its status, its finalizers, and its
-// metadata.managedFields as they were stored. The API server gives each object a new UID, a new creationTimestamp, and
+// metadata.managedFields as they were stored, and deletes those that were being deleted. The API server gives each object a new UID, a new creationTimestamp, and
 // a metadata.generation of 1, so every UID of a stored object that an object names, in an owner reference, in its
 // status such as status.provisionedVirtualMachineInstanceUID of an EtcdNode, or in its managed fields, is replaced
 // with the UID of the object that was created for it.
@@ -389,6 +416,15 @@ func loadObjects(ctx context.Context, c client.Client, objects []unstructured.Un
 			obj.SetManagedFields(managedFields)
 			Expect(c.Update(ctx, obj)).To(Succeed(), "the managed fields of %s %s", obj.GetKind(), obj.GetName())
 		}
+	}
+	// The API server ignores metadata.deletionTimestamp when an object is created, so an object that was being
+	// deleted is deleted again. Its finalizers, which were stored with it, keep it until the operator removes them, and a
+	// Pod stays until it is removed, as no kubelet runs.
+	for i := range stored {
+		if stored[i].GetDeletionTimestamp() == nil {
+			continue
+		}
+		Expect(c.Delete(ctx, created[i])).To(Succeed(), "%s %s", created[i].GetKind(), created[i].GetName())
 	}
 }
 

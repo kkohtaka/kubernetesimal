@@ -50,6 +50,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -65,6 +66,17 @@ const (
 	ClusterAll  = "cluster-all"
 	LayersNone  = "layers-none"
 	LayersAll   = "layers-all"
+
+	// The scenarios of a cluster in the middle of a change (UPG-045), each built as LayersNone and then changed:
+	// ScaleUp while a member of etcd and a node are being added, RollingUpdate while the members and the nodes are
+	// being replaced by a change of their boot images, and Deletion while the NodePool object is being deleted and the
+	// drain of its node is blocked.
+	ScaleUp       = "scale-up"
+	RollingUpdate = "rolling-update"
+	Deletion      = "deletion"
+	// LongCertificates is a cluster whose leaf certificates of the etcd layer are valid for longer than the validity
+	// of a release (UPG-043): three members of etcd and a control plane, built with longCertificateValidity.
+	LongCertificates = "long-certificates"
 )
 
 const (
@@ -77,6 +89,19 @@ const (
 		"9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a"
 	nodeImage = "registry.example:5000/kubernetesimal/node-image:v1.37.0@sha256:" +
 		"d16d4ab825ef604cb42b0d7e7a1af926ce7ac779ff7715958169eaa6284d1a69"
+
+	// NewEtcdImage and NewNodeImage are the containerDisks that RollingUpdate changes the boot images to.
+	NewEtcdImage = "quay.io/containerdisks/ubuntu:26.04@sha256:" +
+		"5d1e0f1c2e7a3a44c8c7c4b8f0f6a9d2b3c4d5e6f708192a3b4c5d6e7f809112"
+	NewNodeImage = "registry.example:5000/kubernetesimal/node-image:v1.37.0@sha256:" +
+		"7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a61"
+
+	// BlockedPod is the Pod of kube-system on the node of Deletion whose eviction a PodDisruptionBudget refuses, so
+	// that the drain of the node is blocked (NP-042).
+	BlockedPod = "blocked"
+
+	// longCertificateValidity is the validity of the leaf certificates of the etcd layer in LongCertificates.
+	longCertificateValidity = 2 * 365 * 24 * time.Hour
 
 	// etcdImageClaim and nodeImageClaim are the PersistentVolumeClaims that the scenarios with every field name as
 	// boot images.
@@ -96,11 +121,16 @@ var builds = map[string]func(context.Context, string){
 	ClusterAll:  buildClusterAll,
 	LayersNone:  buildLayersNone,
 	LayersAll:   buildLayersAll,
+
+	ScaleUp:          buildScaleUp,
+	RollingUpdate:    buildRollingUpdate,
+	Deletion:         buildDeletion,
+	LongCertificates: buildLongCertificates,
 }
 
 // Scenarios returns the names of the scenarios.
 func Scenarios() []string {
-	return []string{ClusterNone, ClusterAll, LayersNone, LayersAll}
+	return []string{ClusterNone, ClusterAll, LayersNone, LayersAll, ScaleUp, RollingUpdate, Deletion, LongCertificates}
 }
 
 // Build builds a scenario with the controllers that the operator of the harness runs, in the namespace of the name of
@@ -260,6 +290,88 @@ func buildLayersAll(ctx context.Context, namespace string) {
 		},
 	})).To(gomega.Succeed())
 	settle(ctx, m, namespace, "etcd", "cp", []string{"workers"})
+}
+
+// buildScaleUp builds LayersNone, and then scales etcd from one member to three and the node pool from one node to two
+// while the virtual machines of the namespace do not start, so that a member and a node are being added.
+func buildScaleUp(ctx context.Context, namespace string) {
+	buildLayersNone(ctx, namespace)
+	harness.KubeVirt.Hold(namespace)
+	var e kubernetesimalv1alpha1.Etcd
+	gomega.Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "etcd"}, &e)).
+		To(gomega.Succeed())
+	harness.ChangeEtcd(ctx, &e, func(e *kubernetesimalv1alpha1.Etcd) { e.Spec.Replicas = ptr.To[int32](3) })
+	pool := &kubernetesimalv1alpha1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workers"}}
+	harness.Change(ctx, harness.K8sClient, pool, func() { pool.Spec.Replicas = ptr.To[int32](2) })
+	waitForVirtualMachines(ctx, namespace, 4)
+}
+
+// buildRollingUpdate builds LayersNone, and then changes the boot images of etcd and of the node pool while the
+// virtual machines of the namespace do not start, so that the first new member and the first new node are being
+// added.
+func buildRollingUpdate(ctx context.Context, namespace string) {
+	buildLayersNone(ctx, namespace)
+	harness.KubeVirt.Hold(namespace)
+	var e kubernetesimalv1alpha1.Etcd
+	gomega.Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "etcd"}, &e)).
+		To(gomega.Succeed())
+	harness.ChangeEtcd(ctx, &e, func(e *kubernetesimalv1alpha1.Etcd) {
+		e.Spec.BootImage = ptr.To(containerDisk(NewEtcdImage))
+	})
+	pool := &kubernetesimalv1alpha1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workers"}}
+	harness.Change(ctx, harness.K8sClient, pool, func() { pool.Spec.BootImage = containerDisk(NewNodeImage) })
+	waitForVirtualMachines(ctx, namespace, 4)
+}
+
+// buildDeletion builds LayersNone, puts a Pod on its node whose eviction a PodDisruptionBudget refuses, and deletes
+// the NodePool object, so that the node pool is being deleted and the drain of its node waits (NP-042, NP-113).
+func buildDeletion(ctx context.Context, namespace string) {
+	buildLayersNone(ctx, namespace)
+	pool := &kubernetesimalv1alpha1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workers"}}
+	gomega.Expect(harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(pool), pool)).To(gomega.Succeed())
+	nodes, err := nptest.MachineNames(ctx, pool)()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(nodes).To(gomega.HaveLen(1))
+	nptest.PodOn(ctx, "kube-system", BlockedPod, nodes[0], nptest.Labeled(BlockedPod))
+	nptest.BlockEvictions(ctx, "kube-system", BlockedPod, BlockedPod)
+
+	gomega.Expect(harness.K8sClient.Delete(ctx, pool)).To(gomega.Succeed())
+	ginkgo.By("waiting until the eviction of the Pod on the node is refused")
+	gomega.Eventually(func() (bool, error) {
+		var node corev1.Node
+		if err := harness.WorkloadClusters.Admin().Get(ctx, types.NamespacedName{Name: nodes[0]}, &node); err != nil {
+			return false, err
+		}
+		return node.Spec.Unschedulable, nil
+	}, settleWithin, harness.Interval).Should(gomega.BeTrue(), "the node is not cordoned")
+}
+
+// buildLongCertificates builds three members of etcd and a control plane without a node pool, with an operator that
+// gives the leaf certificates of the etcd layer a validity of longCertificateValidity.
+func buildLongCertificates(ctx context.Context, namespace string) {
+	harness.RestartManagerWithValidity(longCertificateValidity)
+	m := harness.NewMemberModel(ctx, namespace)
+	gomega.Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.Etcd{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd"},
+		Spec: kubernetesimalv1alpha1.EtcdSpec{
+			Version:   ptr.To(etcdVersion),
+			Replicas:  ptr.To[int32](3),
+			BootImage: ptr.To(containerDisk(etcdImage)),
+		},
+	})).To(gomega.Succeed())
+	gomega.Expect(harness.K8sClient.Create(ctx, controlPlane(namespace, nil))).To(gomega.Succeed())
+	harness.WorkloadClusters.Serve(namespace, "cp")
+	settle(ctx, m, namespace, "etcd", "cp", nil)
+}
+
+// waitForVirtualMachines waits until a namespace has a number of VirtualMachineInstance objects.
+func waitForVirtualMachines(ctx context.Context, namespace string, count int) {
+	ginkgo.By(fmt.Sprintf("waiting for %d virtual machines", count))
+	gomega.Eventually(func() (int, error) {
+		var vmis kubevirtv1.VirtualMachineInstanceList
+		err := harness.K8sClient.List(ctx, &vmis, client.InNamespace(namespace))
+		return len(vmis.Items), err
+	}, settleWithin, harness.Interval).Should(gomega.Equal(count))
 }
 
 // controlPlane returns the ControlPlane object "cp" of the scenarios without a Cluster object.
