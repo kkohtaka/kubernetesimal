@@ -1,7 +1,7 @@
 # Installing the operator
 
 This page says what the operator needs from the Kubernetes cluster it runs in, and how to install it, configure it,
-move it to a newer release, and uninstall it. The cluster the operator runs in is called the **management cluster**
+upgrade it to a newer release, and uninstall it. The cluster the operator runs in is called the **management cluster**
 here. The clusters that the operator builds run in virtual machines and Pods of that cluster. When something does not
 work, see [Troubleshooting](troubleshooting.md).
 
@@ -221,7 +221,7 @@ kubectl -n kubernetesimal rollout status deployment kubernetesimal-controller-ma
 
 Replace `otel-collector.monitoring.svc:4317` with the address of your collector. From then on, use
 `kubectl apply -k kubernetesimal` instead of applying `install.yaml` directly, and change the version in
-`kustomization.yaml` to move to a newer release.
+`kustomization.yaml` to [upgrade](#upgrade-the-operator) to a newer release.
 
 ### Resources of the operator
 
@@ -241,45 +241,164 @@ of them. Add a patch like this one to the list `patches` of the kustomization ab
 
 Run one replica of the operator only. More than one is not supported.
 
-## Move to a newer release
+## Upgrade the operator
 
-1. Read the release notes of every release between yours and the new one, on the
+An upgrade replaces the operator by a newer release and keeps the clusters that it built running: no virtual machine
+is created again, your workloads keep running, and the API servers keep answering. This section says which upgrades
+are guaranteed, what an upgrade restarts, how to upgrade, and how to see that the upgrade is over. The
+[specification of upgrades](../specs/upgrade/spec.md) states all of it as requirements. Every change of the project
+is tested with an upgrade: the test installs the previous release, creates a `Cluster` from its sample, applies the
+manifests of the change, and checks that the cluster is kept as this section says.
+
+### Which upgrades are guaranteed
+
+Upgrades are guaranteed from [v0.2.0](https://github.com/kkohtaka/kubernetesimal/releases/tag/v0.2.0) on, one minor
+release at a time:
+
+- from the latest patch release of a minor release to any release of the next minor release, such as from the latest
+  `v0.2.x` to `v0.3.0`, or
+- from a patch release to a later patch release of the same minor release, such as from `v0.2.0` to `v0.2.1`.
+
+On an older patch release, upgrade to the latest patch release of its minor release first. To go further than the
+next minor release, upgrade one minor release at a time, and wait until each upgrade
+[is over](#see-that-the-upgrade-is-over) before you start the next.
+
+Do not skip a minor release, and do not go back to an older release. Neither is supported, and the operator does not
+detect either: what then happens is not specified, and it can replace machines.
+
+The guarantee holds for `Cluster` objects, and for `Etcd`, `ControlPlane`, and `NodePool` objects that you created
+without a `Cluster`, in a management cluster that works. It does not cover:
+
+- **An upgrade from v0.1.0.** The [specification of etcd clusters](../specs/etcd/spec.md#the-login-user) still
+  requires that the members that v0.1.0 created are kept: none is replaced, removed, or created again because of the
+  upgrade (ETCD-123 and ETCD-160). They keep relying on the user `fedora` of their image until they are replaced, for
+  example by a change of `spec.version`. [v0.1.0 and boot images](#v010-and-boot-images) says what you have to do.
+- **Upgrading the management cluster or KubeVirt** at the same time as the operator.
+- **More than one replica of the operator.**
+
+### What an upgrade restarts
+
+For a cluster that was [settled](#before-you-upgrade) when the upgrade began:
+
+- **Kept:** every virtual machine (none is deleted, created, restarted, or migrated), every member of etcd, every node
+  and its `Node` object, and every Pod of your workloads, which keeps its UID and counts no restart. No node is
+  cordoned or drained. The `spec` of your objects and the Kubernetes version of your clusters stay as they are. The
+  endpoint of a control plane and its Secrets stay too, apart from certificates that become due: a kubeconfig that
+  you read before the upgrade works after it, and a service account token that was issued before is still accepted.
+- **Replaced only when the new release changes them:**
+  - The Pods of the control plane: the API server, the controller manager, and the scheduler. They are replaced once,
+    one at a time, and an old Pod stops only after the new Pod that takes its place is ready. The API server answers
+    every request on a new connection while this happens, and `Available` of the `ControlPlane` and the `Cluster`
+    objects stays `True`.
+  - The add-ons in the workload cluster: kube-proxy, CoreDNS, the agents of the tunnel, and Cilium where the operator
+    installs it. They are replaced one node at a time, also when only their configuration changed. An add-on with
+    more than one replica keeps a ready Pod throughout.
+  - Certificates whose validity the new release changes. They are replaced at once, on all members of an etcd cluster
+    together, without a restart of etcd or of the API server.
+  - Objects that the new release no longer writes. The operator deletes them, except Secrets and
+    PersistentVolumeClaims, which it leaves behind for you to delete by hand.
+
+  The release notes of the new release say which of these it does. A release that replaces the Cilium agents also
+  says there what that means for NetworkPolicies, and what you have to do before the upgrade.
+- **Reached only by a later change of yours:** what a release changes in the way a virtual machine is set up reaches
+  a machine only when a change of yours replaces it: the members of etcd by a change that replaces every member, such
+  as one of `spec.version` or `spec.bootImage` of the `Etcd` object or of `spec.etcd` of the `Cluster` object, and
+  the nodes by a change of the image of their pool. Until then the operator scales, repairs, and deletes the
+  machines as the previous release set them up.
+
+What you can notice all the same:
+
+- **Open connections to an API server are closed** when its Pods are replaced. A watch, `kubectl exec`,
+  `kubectl logs -f`, and `kubectl port-forward` end, and you start them again. kubelets, controllers, and `kubectl`
+  connect again by themselves where they can.
+- **Calls through the tunnel can fail for a short time** while the Pods of the API server are replaced: logs, `exec`,
+  webhooks, and aggregated APIs of the workload cluster, because the agents of the tunnel connect to the new Pods
+  first.
+- **For up to a minute no operator acts**, between the stop of the old Pod and the time at which the new Pod takes over
+  (16 to 21 seconds in the experiments of the project). The clusters keep working in that time, and nothing of them
+  is changed or repaired. A change that you make in that time is carried out by the new operator.
+
+### Before you upgrade
+
+1. Read the release notes of the new release, on the
    [releases page](https://github.com/kkohtaka/kubernetesimal/releases), and the
-   [backward-incompatible API changes](../api-breaking-changes.md). They say what you have to do before or after
-   the move.
-2. Apply the manifests of the new release, and wait until the operator is available:
+   [backward-incompatible API changes](../api-breaking-changes.md). Do what they ask you to do before the upgrade.
+2. Check that every cluster is settled: `Ready` of its `Cluster` object is `True`, or, without a `Cluster` object,
+   `Ready` of its `Etcd` and `NodePool` objects and `Available` of its `ControlPlane` object are `True`, and the column
+   `READY` of the `ControlPlane` object equals `REPLICAS`:
 
    ```sh
-   VERSION=v0.2.0   # the new release
-   kubectl apply -f "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml"
-   kubectl -n kubernetesimal rollout status deployment kubernetesimal-controller-manager --timeout=5m
+   kubectl get clusters,etcds,controlplanes,nodepools --all-namespaces
    ```
 
-   With a kustomization, change the version in its `resources` and run `kubectl apply -k kubernetesimal` instead.
+   That the API servers keep answering, and the times below, are guaranteed for a settled cluster. A cluster that is
+   being changed when the upgrade begins, for example while it scales or replaces members or nodes, is carried on to
+   the end of its change by the new operator, without a virtual machine that the change does not create or delete,
+   and nothing more is guaranteed for it.
+3. Write down the conditions of your objects, one line for each, to compare them after the upgrade:
 
-`kubectl apply` does not delete what a newer release no longer contains. The release notes say when something is
-left behind and can be deleted by hand.
+   ```sh
+   kubectl get clusters,etcds,controlplanes,nodepools --all-namespaces -o go-template='{{range .items}}{{$o := .}}{{range .status.conditions}}{{$o.kind}} {{$o.metadata.namespace}}/{{$o.metadata.name}} {{.type}}={{.status}}{{"\n"}}{{end}}{{end}}' | sort > conditions-before.txt
+   ```
 
-### What is not guaranteed yet
+Do not change the Kubernetes version of a cluster until the upgrade is over.
 
-The project is before version 1.0, and the API is `v1alpha1`. Keep this in mind before you move a cluster whose
-etcd clusters, control planes, or node pools you need:
+### Upgrade
 
-- **Moving the operator with existing objects is not guaranteed in general.** That the clusters keep running,
-  without being created again and without a pause of their API servers, while the operator moves to a newer release,
-  is planned for a later milestone ([#543](https://github.com/kkohtaka/kubernetesimal/issues/543)). No end-to-end
-  test of the project installs one release and then moves to the next yet.
-- **From v0.1.0 to v0.2.0**, the [specification of etcd clusters](../specs/etcd/spec.md#the-login-user)
-  requires that the members of an etcd cluster that v0.1.0 created are kept: none is replaced, removed, or created
-  again because of the move (ETCD-123 and ETCD-160). They keep relying on the user `fedora` of their image until they
-  are replaced, for example by a change of `spec.version`.
-- **A release can change the API incompatibly.** While the version is below 1.0.0, a new minor version may require
-  that you change or create objects again. Its release notes and the
+Apply the manifests of the new release, and wait until the operator is available. This takes at most five minutes.
+
+```sh
+VERSION=v0.3.0   # the new release
+kubectl apply -f "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml"
+kubectl -n kubernetesimal rollout status deployment kubernetesimal-controller-manager --timeout=5m
+```
+
+With a kustomization, change the version in its `resources` and run `kubectl apply -k kubernetesimal` instead.
+
+`kubectl apply` does not delete what a newer release no longer contains in its manifests. The release notes say when
+something is left behind and can be deleted by hand.
+
+### See that the upgrade is over
+
+The upgrade is over when both of these hold:
+
+1. The only Pod of the operator is ready and runs the image of the new release, and no Pod of the previous release is
+   left, not even one that is being deleted:
+
+   ```sh
+   kubectl -n kubernetesimal get pods -o 'custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[0].image,READY:.status.conditions[?(@.type=="Ready")].status,DELETING:.metadata.deletionTimestamp'
+   ```
+
+2. Every object has the conditions again that it had before the upgrade, with the same statuses. Write them down
+   again as in step 3 [before you upgrade](#before-you-upgrade), and list the lines of before that are not there
+   now. The upgrade is over when the list is empty:
+
+   ```sh
+   kubectl get clusters,etcds,controlplanes,nodepools --all-namespaces -o go-template='{{range .items}}{{$o := .}}{{range .status.conditions}}{{$o.kind}} {{$o.metadata.namespace}}/{{$o.metadata.name}} {{.type}}={{.status}}{{"\n"}}{{end}}{{end}}' | sort > conditions-after.txt
+   comm -23 conditions-before.txt conditions-after.txt
+   ```
+
+   A condition that the new release adds to an object does not count, whatever its status. With `Cluster` objects
+   you can also wait for them:
+
+   ```sh
+   kubectl wait clusters --all --all-namespaces --for=condition=Ready --timeout=15m
+   ```
+
+This takes at most ten minutes after you applied the manifests, or 15 minutes for a cluster of up to ten nodes when the
+release replaces add-ons. A cluster of more nodes takes longer in proportion, because the add-ons are replaced one
+node at a time. If the upgrade is not over by then, see [Troubleshooting](troubleshooting.md), and do not go back to
+the previous release: going back is not supported.
+
+### What is not guaranteed
+
+The project is before version 1.0, and the API is `v1alpha1`:
+
+- **A release can change the API.** The objects that exist are read and kept by the new release, but while the
+  version is below 1.0.0, a new minor release may require that you change your manifests. Its release notes and the
   [backward-incompatible API changes](../api-breaking-changes.md) say so.
-- **Going back to an older release is not tested.** An older operator does not know the fields and the objects that a
-  newer one wrote.
-
-Try the move in a cluster that you can lose first.
+- **Going back to an older release is not supported.** An older operator does not know the fields and the objects that
+  a newer one wrote.
 
 ## Uninstall the operator
 
