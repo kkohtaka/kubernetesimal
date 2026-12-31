@@ -438,7 +438,10 @@ done`, upgradeWorkloadNamespace)
 		"kubectl -n "+upgradeWorkloadNamespace+" wait pod client --for=condition=Ready --timeout=5m")
 	wait.Poll{What: "the client of the workload to reach the Service echo", Within: time.Minute,
 		Every: 2 * time.Second}.Until(t, func() (bool, string) {
-		lines := readWorkloadClient(t, admin)
+		lines, err := readWorkloadClient(admin)
+		if err != nil {
+			return false, err.Error()
+		}
 		for _, l := range lines {
 			if l.ok {
 				return true, ""
@@ -448,10 +451,13 @@ done`, upgradeWorkloadNamespace)
 	})
 }
 
-// readWorkloadClient reads what the client of startUpgradeWorkload printed so far.
-func readWorkloadClient(t *testing.T, admin clientPod) []probeResult {
-	t.Helper()
-	out := runWorkload(t, admin, "kubectl -n "+upgradeWorkloadNamespace+" logs client --tail=-1")
+// readWorkloadClient reads what the client of startUpgradeWorkload printed so far, or returns an error, such as when
+// the client is gone.
+func readWorkloadClient(admin clientPod) ([]probeResult, error) {
+	out, err := admin.run("kubectl -n " + upgradeWorkloadNamespace + " logs client --tail=-1")
+	if err != nil {
+		return nil, err
+	}
 	var results []probeResult
 	for line := range strings.Lines(out) {
 		fields := strings.SplitN(strings.TrimSpace(line), " ", 3)
@@ -468,7 +474,7 @@ func readWorkloadClient(t *testing.T, admin clientPod) []probeResult {
 		}
 		results = append(results, r)
 	}
-	return results
+	return results, nil
 }
 
 // upgradeObject is what the test compares of an object before and after the upgrade.
@@ -1024,8 +1030,9 @@ type upgradeCase struct {
 	// offset is the clock of the client with the administrator's kubeconfig less that of the test, and
 	// workloadOffset that clock less the clock of the client of the workload, in seconds.
 	offset, workloadOffset int64
-	// workloadResults are the requests of the client of the workload.
+	// workloadResults are the requests of the client of the workload, and workloadErr why they could not be read.
 	workloadResults []probeResult
+	workloadErr     error
 	// settleWithin is the time of UPG-026 for the upgrade of the test.
 	settleWithin time.Duration
 }
@@ -1074,7 +1081,7 @@ func TestOperatorUpgrade(t *testing.T) {
 	run := upgradeOperator(t, sample, admin, etcdClient, before, clock)
 	after := takeUpgradeSnapshot(t, sample, admin, etcdClient)
 	probe.stop()
-	workloadResults := readWorkloadClient(t, admin)
+	workloadResults, workloadErr := readWorkloadClient(admin)
 	logResourceUsage(t)
 	replacedAddons := map[string]bool{}
 	for name, o := range before.addons {
@@ -1089,7 +1096,8 @@ func TestOperatorUpgrade(t *testing.T) {
 	t.Logf("the add-ons whose Pod template the new release changed: %v", slices.Sorted(mapKeys(replacedAddons)))
 	c := &upgradeCase{previous: previous, install: install, sample: sample, admin: admin, etcdClient: etcdClient,
 		token: token, run: run, before: before, after: after, probe: probe, offset: offset,
-		workloadOffset: workloadOffset, workloadResults: workloadResults, settleWithin: settleWithin}
+		workloadOffset: workloadOffset, workloadResults: workloadResults, workloadErr: workloadErr,
+		settleWithin: settleWithin}
 
 	t.Run("[UPG-001] applying the manifests of this checkout over those of the previous release succeeds, and within "+
 		"five minutes the Deployment of the operator is available with a Pod of this checkout only, under the "+
@@ -1482,6 +1490,16 @@ func verifyUpgradeRequests(t *testing.T, c *upgradeCase) {
 	}
 
 	var inWindow, workloadInWindow int
+	if c.workloadErr != nil {
+		t.Errorf("what the client of the workload printed cannot be read: %v", c.workloadErr)
+	}
+	// The client asks once a second, so it has asked from before the manifests were applied until the end, unless
+	// it was stopped.
+	if n := len(c.workloadResults); n == 0 || c.workloadResults[0].sent+c.workloadOffset > c.run.began ||
+		c.workloadResults[n-1].sent+c.workloadOffset < ended-10 {
+		t.Errorf("the client of the workload did not ask from before the manifests were applied until the end of "+
+			"the upgrade: %d requests", n)
+	}
 	for _, r := range c.workloadResults {
 		at := r.sent + c.workloadOffset
 		if at < c.run.began || at > ended {
