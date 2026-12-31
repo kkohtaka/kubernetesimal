@@ -498,17 +498,14 @@ seen, and inferred, and the decisions that cross the layers. Nothing was run for
 
 ### Decisions of the revision of issue #739
 
-Open until the owner merges the revision, with the options in the
-[plan of upgrades](../upgrade/plan.md#open-until-the-owner-merges-the-revision-of-739):
+Decided by the owner on 2026-12-31, each as recommended, with the options that were not taken in the
+[plan of upgrades](../upgrade/plan.md#decided-by-the-owner-on-2026-12-31):
 
-35. **Whether the patch version of a node has to be that of the control plane** (NP-020) is the owner's question,
-    decision 28 there. It replaces D16 of #495 (decisions 8 and 18). The draft compares the minor version only. With
-    the exact patch version, NP-020 would compare the whole version for a node of the minor version of the control
-    plane, and a node of a higher patch version would have to wait as NP-140 says, for the reason that a node of a
-    higher minor version waits.
-36. **Whether a pool may add nodes of the minor version before that of the control plane** (NP-143) is the owner's
-    question, decision 29 there. The draft says yes. With "no", NP-143 would say that such a pool creates no node,
-    NP-090 and NP-100 would get that exception, and the conditions a reason for it.
+35. **The patch version of a node does not have to be that of the control plane** (NP-020): only the minor version
+    counts. It is decision 28 there, and it replaces D16 of #495 (decisions 8 and 18).
+36. **A pool whose image is of the minor version before that of the control plane can still add and replace nodes,
+    while the control plane is exactly one minor version ahead** (NP-143). It is decision 29 there. A test has to
+    join such a node for every pair of versions.
 
 Decided while drafting, for the owner to overrule:
 
@@ -562,7 +559,7 @@ versions that the test chooses, and a `ControlPlane` object whose status the tes
 | NP-140 | envtest | A node of the next minor version does not join and is not failed; a second node is created from the same image; after the test raises `status.version`, the fake records `kubeadm join` within two minutes. The same for a control plane without `status.version`. |
 | NP-141 | envtest, end-to-end | envtest: the image is changed before the version, at the same time, and after it; no old node is removed while the new one waits, and the pool ends with new nodes only. End to end, `TestClusterUpgrade` (#743). |
 | NP-142 | envtest | The status of the control plane is raised by a minor version: the fake records no check and no drain, and the nodes stay. |
-| NP-143 | envtest, end-to-end | envtest: with the control plane one minor version ahead, a scale-up and a lost virtual machine. End to end, a node of the `v1.36.8` image on a control plane at `v1.37.0`, as the plan of upgrades says for UPG-066. Only if decision 36 stays. |
+| NP-143 | envtest, end-to-end | envtest: with the control plane one minor version ahead, a scale-up and a lost virtual machine. End to end, a node of the `v1.36.8` image on a control plane at `v1.37.0`, as the plan of upgrades says for UPG-066. |
 | NP-145 | envtest | `WorkerNode` objects with the conditions that the release before wrote, passed and failed; a restart of the manager; the fake records no check. |
 | NP-050, NP-121 | unit, envtest | A unit test of each new row and its place in the order; the envtest of NP-140 reads both conditions. |
 

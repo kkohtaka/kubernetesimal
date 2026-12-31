@@ -456,18 +456,17 @@ Numbered after those of the upgrade of the operator above.
     specified in this specification, and the specifications of the layers are revised only for the requirements that
     change (S3).
 
-#### Open until the owner merges the revision of #739
+#### Decided by the owner on 2026-12-31
 
-Three questions are the owner's. The first two were known before the draft, from the experiment of #738; the third
-came up while drafting. None has been answered yet. The draft has the recommended answer to each, so that the
-specifications are whole, and **merging the revision decides them as drafted**. An answer the other way changes the
-requirements that each question names, and nothing else.
+Three questions were the owner's: the first two were known before the draft, from the experiment of #738, and the
+third came up while drafting. The owner answered them on 2026-12-31, each with the option that the draft
+recommended, which is marked in its table. The other options are kept, as what was not taken.
 
 28. **Does the patch version of a node have to be that of the control plane?** (NP-020, replacing D16 of #495.)
 
     | Option | What it means for a user |
     |---|---|
-    | **(a) No: only the minor version is compared. Drafted.** | The control plane goes from `v1.37.0` to `v1.37.4` without a change of the pools, and a pool takes a newer node image of the same minor version at any time. The two never have to be changed together. |
+    | **(a) No: only the minor version is compared. Decided.** | The control plane goes from `v1.37.0` to `v1.37.4` without a change of the pools, and a pool takes a newer node image of the same minor version at any time. The two never have to be changed together. |
     | (b) Yes, within the minor version of the control plane; any patch for a node of the minor version before | Every change of the patch version of the control plane leaves each pool unable to add or to replace a node until its image has the same patch, and the two changes get an order. The control plane can only move to patch versions for which a node image exists. |
     | (c) The patch version of a node is not higher than that of the control plane | A newer node image cannot be rolled out before the control plane is moved, although Kubernetes has no such rule. |
 
@@ -477,7 +476,7 @@ requirements that each question names, and nothing else.
 
     | Option | What it means for a user |
     |---|---|
-    | **(a) Yes, for as long as the control plane is one minor version ahead. Drafted.** | A pool keeps replacing lost virtual machines and can grow between the two steps of an upgrade, however far apart they are. |
+    | **(a) Yes, for as long as the control plane is exactly one minor version ahead. Decided.** | A pool keeps replacing lost virtual machines and can grow between the two steps of an upgrade, however far apart they are. |
     | (b) No: the nodes that exist keep running, and the pool creates none from an image of the minor version before | For a user of a `Cluster` who changes the version and the images in one update nothing is lost: new nodes come from the new image anyway. A user who upgrades the control plane first and the pools later runs without repair and cannot grow in between, and a condition says so. |
 
     Why (a): the kubelet side is inside the documented policy, and the loss of repair in (b) comes exactly while a
@@ -491,14 +490,16 @@ requirements that each question names, and nothing else.
 
     | Option | What it means for a user |
     |---|---|
-    | **(a) As for etcd: the rules compare with the version that the control plane is at. Drafted.** | Until the upgrade is complete, a change back to the old minor version, or to another patch version of the new one, is accepted and carried out. Once it is complete, a lower minor version is rejected. A lower patch version of the same minor version is always accepted. A mistyped version such as `v1.37.99` is corrected in either direction, and a patch release that turns out bad can be left again. |
+    | **(a) As for etcd: the rules compare with the version that the control plane is at. Decided.** | Until the upgrade is complete, a change back to the old minor version, or to another patch version of the new one, is accepted and carried out. Once it is complete, a lower minor version is rejected. A lower patch version of the same minor version is always accepted. A mistyped version such as `v1.37.99` is corrected in either direction, and a patch release that turns out bad can be left again. |
     | (b) Forward only: every lower version is rejected, compared with the `spec.version` before | A control plane whose new API server never starts is repaired only by a higher version that works. Nobody returns to `v1.36` after asking for `v1.37`. |
     | (c) Back only while no API server of the new version has become ready | The safest for the data. It needs one more field of the status that the rule can read, and a user whose new API server served for a minute before the scheduler failed cannot go back. |
 
     Why (a): the case that matters is a version that does not start, and (a) lets the user leave it both ways. What
     it costs: going back after an API server of the new version has served is a downgrade, about which Kubernetes
     documents nothing (inferred above). It is a known limitation of the specification of control planes, and it was
-    not tried.
+    not tried. The owner decided (a) knowing this, and asked for two things: the known limitation, and a test
+    that goes back before the first new API server is ready, which is in `TestControlPlaneVersionChange` of the
+    [plan of control planes](../controlplane/plan.md#how-each-requirement-of-the-revision-of-issue-739-is-tested).
 
 #### Decided while drafting, for the owner to look at
 
@@ -552,7 +553,7 @@ Each of these is a choice that the owner may overrule.
     for it; it is a permission change and nothing else.
 41. **No new decision record.** ADR 0009 decided the mechanism, ADR 0017 that Cilium is a step of its own, and
     ADR 0019 what an upgrade of the operator does. What this revision adds can be changed by a revision: the rules
-    can be loosened, and the three open questions are about rules.
+    can be loosened, and the three questions of the owner were about rules.
 
 ### Who keeps the order
 
@@ -607,7 +608,7 @@ Deployment of four Pods with a PodDisruptionBudget of three, one update to `v1.3
 | UPG-063 | Layers, Upgrade | The `Node` objects: none is unschedulable before the control plane is at the new version, and the ready nodes of the pool never fall below two. |
 | UPG-064 | Upgrade | The available Pods of the Deployment, sampled once a second: never fewer than three. The UIDs and restart counts of its Pods from the update until the control plane is at the new version. |
 | UPG-065 | Upgrade | The probe of UPG-022, and the conditions watched. |
-| UPG-066 | Layers, and an end-to-end test of a node of the minor version before | Layers: with the control plane at the new version and the image unchanged, the pool is scaled up and a virtual machine is lost. End to end, a node of the `v1.36.8` image joins a control plane at `v1.37.0` and becomes `Ready`, in the test of node pools or in `TestClusterUpgrade` with an update of the version alone before the images; which of the two is decided with D5, by the memory and the time of the shard. Only if decision 29 stays (a). |
+| UPG-066 | Layers, and an end-to-end test of a node of the minor version before | Layers: with the control plane at the new version and the image unchanged, the pool is scaled up and a virtual machine is lost. End to end, a node of the `v1.36.8` image joins a control plane at `v1.37.0` and becomes `Ready`, in the test of node pools or in `TestClusterUpgrade` with an update of the version alone before the images; which of the two is decided with D5, by the memory and the time of the shard. The owner asked for this test with decision 29: a node of the minor version before is joined for every pair of versions. |
 | UPG-067 | Layers | A replica of the new API server that never becomes ready; a new node that fails its check. In both, the nodes and the fake workload are as before. Not run end to end. |
 | UPG-068 | Layers, Upgrade | Layers: `metadata.generation` of the `Etcd` object and of the add-on objects other than kube-proxy. Upgrade: the UIDs of the `EtcdNode` objects, and of the Pods of CoreDNS, the agents, and Cilium. The second half is UPG-003 and `TestOperatorUpgrade`. |
 | UPG-069 | Layers | The manager is restarted at each part of an upgrade. An upgrade of the operator during a Kubernetes upgrade is not run: the test with the stored objects of a release (#729) gets a cluster in the middle of a Kubernetes upgrade once a release has the revision. |
@@ -663,7 +664,6 @@ plane as before.
 
 | Risk | What is done about it |
 |---|---|
-| The owner answers one of the three questions the other way after the implementation has begun | The questions are at the top of the description of the pull request, and each names the requirements that it changes |
 | A kubeadm of version N-1 stops joining a control plane of version N with some later version | The end-to-end test of UPG-066 fails when the project moves to that version, before a release has it; the answer is then option (b) of decision 29 |
 | The release that moves to a new Kubernetes version gives the components an argument that the version before does not accept | Decision 36, and `TestClusterUpgrade`, which starts at the version before |
 | `status.version` appears later on a new control plane than before, and something waits for it | CP-061 bounds it with one minute; node pools wait for it and say so (NP-140) |

@@ -1354,10 +1354,11 @@ CLUSTER-002 verify it as it was.
 
 ## Open questions
 
-The revision for issue #739 has no question of its own for the owner. CLUSTER-170 to CLUSTER-173 follow the answer to
-the one question of the [specification of control planes](../controlplane/spec.md#open-questions): if the owner
-decides there that `spec.version` moves forward only, these rules change with those of CP-260 to CP-263. The
-decisions that were taken while drafting are 91 to 96 of the [plan](plan.md#the-revision-of-issue-739).
+The revision for issue #739 has no question of its own for the owner. CLUSTER-170 to CLUSTER-173 follow the answer
+that the owner gave on 2026-12-31 to the one question of the
+[specification of control planes](../controlplane/spec.md#open-questions): `spec.version` can be changed back until
+an upgrade is complete. The decisions that were taken while drafting are 91 to 96 of the
+[plan](plan.md#the-revision-of-issue-739).
 
 The revision for issue #835 had five questions for the owner. **The owner answered the first three on 2026-12-30,
 each as it was recommended.** Questions 4 and 5 were shown to the owner as they are written here, and approved

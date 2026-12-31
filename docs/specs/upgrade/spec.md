@@ -435,19 +435,19 @@ Of an upgrade of the operator:
 
 ## Open questions
 
-The requirements of a Kubernetes upgrade (UPG-060 to UPG-069, added on 2026-12-31 for
-[#739](https://github.com/kkohtaka/kubernetesimal/issues/739)) rest on three questions that are the owner's. Each
-is listed in the specification of the layer that it changes, with the answer that the draft has, and the
-[plan](plan.md#open-until-the-owner-merges-the-revision-of-739) has the options and what each means for a user.
-Merging the revision answers them as drafted.
+None. The requirements of a Kubernetes upgrade (UPG-060 to UPG-069, added on 2026-12-31 for
+[#739](https://github.com/kkohtaka/kubernetesimal/issues/739)) rested on three questions, which the owner answered
+on 2026-12-31, each as the draft recommended. The [plan](plan.md#decided-by-the-owner-on-2026-12-31) records the
+answers with the options that were not taken and what each means for a user.
 
-1. Whether the patch version of a node has to be that of the control plane (NP-020). Drafted: no.
-2. Whether a pool may add nodes of the minor version before that of the control plane (NP-143, UPG-066). Drafted:
-   yes.
-3. Whether `spec.version` may be changed back while an upgrade is in progress, and a patch version lowered (CP-263,
-   CP-271). Drafted: yes.
+1. The patch version of a node does not have to be that of the control plane: only the minor version counts
+   (NP-020).
+2. A pool whose image is of the minor version before that of the control plane can still add and replace nodes,
+   while the control plane is exactly one minor version ahead (NP-143, UPG-066).
+3. Until an upgrade is complete, `spec.version` can be changed back; after that a lower minor version is rejected;
+   a lower patch version of the same minor version is always accepted (CP-260, CP-263, CP-271).
 
-For an upgrade of the operator there is none: the owner answered the four questions of the draft on 2026-12-29, and
+For an upgrade of the operator, the owner answered the four questions of the draft on 2026-12-29, and
 the [plan](plan.md#decisions) records the answers with the options that were not taken, and the decisions that were
 taken while drafting. UPG-026 and UPG-033, the paragraph about a release that replaces the Cilium agents, and two
 known limitations were revised on 2026-12-30 for [#728](https://github.com/kkohtaka/kubernetesimal/issues/728)
