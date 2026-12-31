@@ -128,7 +128,8 @@ func VersionedControlPlane(ctx context.Context, namespace string, replicas int32
 }
 
 // NewControlPlaneAt creates the ControlPlane object "first" with a version, which names an Etcd object, as
-// harness.NewControlPlane does.
+// harness.NewControlPlane does. Its service network is that of the fake workload cluster, so that the operator can
+// write every add-on object there.
 func NewControlPlaneAt(ctx context.Context, namespace, etcdName, version string) *kubernetesimalv1alpha1.ControlPlane {
 	cp := kubernetesimalv1alpha1.ControlPlane{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "first"},
@@ -136,7 +137,7 @@ func NewControlPlaneAt(ctx context.Context, namespace, etcdName, version string)
 			Version: version,
 			EtcdRef: kubernetesimalv1alpha1.LocalEtcdReference{Name: etcdName},
 			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
-				ServiceCIDR: StatusServiceCIDR,
+				ServiceCIDR: harness.WorkloadServiceCIDR,
 				PodCIDR:     harness.ControlPlanePodCIDR,
 				Plugin:      kubernetesimalv1alpha1.NetworkPluginNone,
 			},
