@@ -83,6 +83,9 @@ const (
 	upgradeLeaseWithin = time.Minute
 	// upgradeScaleTimeout is how long the node that is added after the upgrade may take to join and be ready.
 	upgradeScaleTimeout = nodeJoinTimeout + nodeReadyTimeout
+	// upgradeQuietFor is how long the test goes on watching the cluster after the new operator holds the Lease, in
+	// which it is settled: the operator writes what a release changes within one minute after it starts (CP-190).
+	upgradeQuietFor = 2 * time.Minute
 	// upgradeSampleEvery is the least time between two observations of the cluster during the upgrade.
 	upgradeSampleEvery = time.Second
 )
@@ -706,7 +709,7 @@ func takeUpgradeSnapshot(t *testing.T, sample clusterSample, admin, etcdClient c
 	}
 
 	workloadPods := workloadJSON(t, admin, "pods -A")
-	for _, item := range workloadJSON(t, admin, "-n kube-system daemonsets,deployments") {
+	for _, item := range workloadJSON(t, admin, "-n kube-system daemonsets,deployments --show-managed-fields") {
 		if !writtenBy(item, controlPlaneFieldManager) {
 			continue
 		}
@@ -840,8 +843,8 @@ func observeUpgrade(sample clusterSample, admin, etcdClient clientPod, clock fun
 
 // upgradeRun is what the test saw of the upgrade.
 type upgradeRun struct {
-	// began is when the manifests were applied, and settled when the upgrade had settled, or zero if it did not, by
-	// the clock of the client; ended is when the test stopped watching.
+	// began is when the manifests were applied, and settled when the upgrade had settled and stayed so, or zero if
+	// it did not, by the clock of the client; ended is when the test stopped watching.
 	began, settled, ended int64
 	// rolledOut is when the Deployment of the operator was first seen available with the new Pod only, or zero.
 	rolledOut int64
@@ -851,6 +854,8 @@ type upgradeRun struct {
 	// oldPods are the names of the Pods of the operator of the previous release, and newPod the Pod of the new one.
 	oldPods []string
 	newPod  operatorPod
+	// held is when the new Pod was first seen holding the Lease, or zero.
+	held int64
 	// oldGone is when no Pod of the previous release was seen any more, or zero.
 	oldGone int64
 	samples []upgradeSample
@@ -879,7 +884,9 @@ func (r *upgradeRun) settledAfter(s upgradeSample, before upgradeSnapshot) bool 
 }
 
 // upgradeOperator applies the manifests of this checkout over those of the previous release, and observes the cluster
-// until the upgrade has settled, for at most upgradeAddonSettleWithin. It fails nothing: the checks read the run.
+// until the new Pod has held the Lease for upgradeQuietFor, all the while the upgrade has settled, for at most
+// upgradeAddonSettleWithin and upgradeQuietFor. The upgrade settled at the first observation from which on every
+// observation showed it settled. It fails nothing: the checks read the run.
 func upgradeOperator(t *testing.T, sample clusterSample, admin, etcdClient clientPod, before upgradeSnapshot,
 	clock func() int64) *upgradeRun {
 	t.Helper()
@@ -899,7 +906,8 @@ func upgradeOperator(t *testing.T, sample clusterSample, admin, etcdClient clien
 	t.Logf("the manifests of this checkout are applied over those of the previous release")
 	r.began = clock()
 	r.applied, r.applyErr = output(kubectl("apply", "-k", manifests))
-	for clock()-r.began < int64(upgradeAddonSettleWithin.Seconds()) {
+	settledSince := int64(0)
+	for clock()-r.began < int64((upgradeAddonSettleWithin + upgradeQuietFor).Seconds()) {
 		next := time.Now().Add(upgradeSampleEvery)
 		s := observeUpgrade(sample, admin, etcdClient, clock)
 		r.samples = append(r.samples, s)
@@ -917,8 +925,18 @@ func upgradeOperator(t *testing.T, sample clusterSample, admin, etcdClient clien
 		if s.rolledOut && !old && r.rolledOut == 0 && r.newPod.ready {
 			r.rolledOut = s.at
 		}
-		if r.settledAfter(s, before) {
-			r.settled = s.at
+		switch {
+		case !r.settledAfter(s, before):
+			settledSince = 0
+		case settledSince == 0:
+			settledSince = s.at
+		}
+		if r.newPod.name != "" && heldByPod(s.lease.holder, r.newPod.name) && r.held == 0 {
+			r.held = s.at
+		}
+		// The new operator acts once it holds the Lease, so the cluster is watched for a while after that.
+		if settledSince != 0 && r.held != 0 && s.at-r.held >= int64(upgradeQuietFor.Seconds()) {
+			r.settled = settledSince
 			break
 		}
 		time.Sleep(time.Until(next))
@@ -1439,10 +1457,8 @@ func verifyUpgradeControlPlane(t *testing.T, c *upgradeCase) {
 // operator held the Lease, etcd answered and the nodes were ready.
 func verifyUpgradeRequests(t *testing.T, c *upgradeCase) {
 	t.Helper()
-	ended := c.run.settled
-	if ended == 0 {
-		ended = c.run.ended
-	}
+	// The whole time that the test watched, which goes on for upgradeQuietFor after the upgrade has settled.
+	ended := c.run.ended
 	verifyRollProbe(t, c.probe, c.run.began, ended, nil)
 
 	// The window without a holder: from when the Pod of the previous release was no longer seen ready, or gone,
