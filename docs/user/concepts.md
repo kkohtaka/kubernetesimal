@@ -276,13 +276,23 @@ too. Any other image works if it meets the
 
 An image of a node is a complete Kubernetes node that has not joined a cluster yet. On top of the list above, it
 needs cgroup v2, swap off, the kernel modules and settings that Kubernetes networking needs, containerd, `crictl`, and
-a kubelet and kubeadm of exactly the Kubernetes version of the control plane, the same patch version included. A node
-downloads nothing to start and join.
+a kubelet and kubeadm of the minor version that the control plane is at, or of the minor version before it. The patch
+version does not have to be that of the control plane: a control plane at `v1.37.0` accepts nodes of `v1.37.4` and of
+`v1.36.8`. A node downloads nothing to start and join.
 
 Before a node joins, the operator checks a part of this in the virtual machine: cgroup v2, that containerd answers,
-and the versions of the kubelet and kubeadm. A node that fails the check does not join and is kept so that you can
-look into it, and the condition `BootImageUpToDate` of the `NodePool` object names what failed. The check does not
-cover everything, so an image that passes it can still fail later.
+and the versions of the kubelet and kubeadm, which it compares with `status.version` of the `ControlPlane` object, the
+version that the control plane is at. A node that fails the check does not join and is kept so that you can look into
+it, and the condition `BootImageUpToDate` of the `NodePool` object names what failed. The check does not cover
+everything, so an image that passes it can still fail later.
+
+A node whose kubelet or kubeadm is of a later minor version than the control plane does not fail: it waits, without
+joining, until the control plane is at that version, and then joins within two minutes. While a node waits, `Ready` and
+`BootImageUpToDate` of the `NodePool` object are `False` with the reason `WaitingForControlPlaneVersion`, and during a
+replacement the old nodes keep running. So you can change `spec.bootImage` to an image of the next minor version before
+you change the version of the control plane, at the same time, or after it. Nodes that have joined are not checked
+again: when the control plane moves to the next minor version, they stay, and a pool whose image is of the minor
+version before still adds and replaces nodes from it.
 
 This repository builds a node image every week, signs it, and publishes it as a containerDisk to
 `ghcr.io/kkohtaka/kubernetesimal/node-image`, with a tag of the form `<Kubernetes version>-<build date>`. The

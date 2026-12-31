@@ -203,7 +203,7 @@ table:
 | `ControlPlaneNotAvailable` | `Available` of the `ControlPlane` object `<cluster>` is not `True`, or is about an older `spec`. `Available` of the `Cluster` object has the same reason. | The conditions of the `ControlPlane` object and its Pods. While the etcd cluster is not ready, the reason is `EtcdNotReady` instead. |
 | `AddonsNotReady` | `AddonsReady` of the `ControlPlane` object is not `True`, or is about an older `spec`, and its reason is not `NoNodes`. | The message of `AddonsReady` of the `ControlPlane` object. With `spec.network.plugin: None`, see [Nodes do not become ready](#nodes-do-not-become-ready-the-network-plugin). |
 | `TunnelNotReady` | `TunnelReady` of the `ControlPlane` object is not `True`, or is about an older `spec`, and its reason is not `NoNodes`. | [`kubectl logs` and `exec` fail](#kubectl-logs-and-exec-fail-tunnelready). |
-| `NodePoolNotReady` | A node pool of `spec.nodePools` does not exist yet, is not owned by the `Cluster` object, or its `Ready` is not `True` or is about an older `spec`. The message is about the first such pool in the order of `spec.nodePools`. | The conditions of the `NodePool` object that the message names: [an image](#an-image-cannot-be-pulled), [`ImageCheckFailed`](#the-node-image-fails-its-check-imagecheckfailed), [`JoinFailed`](#a-node-does-not-join-joinfailed), or [the network plugin](#nodes-do-not-become-ready-the-network-plugin). |
+| `NodePoolNotReady` | A node pool of `spec.nodePools` does not exist yet, is not owned by the `Cluster` object, or its `Ready` is not `True` or is about an older `spec`. The message is about the first such pool in the order of `spec.nodePools`. | The conditions of the `NodePool` object that the message names: [an image](#an-image-cannot-be-pulled), [`ImageCheckFailed`](#the-node-image-fails-its-check-imagecheckfailed), [`WaitingForControlPlaneVersion`](#a-node-waits-for-its-control-plane-waitingforcontrolplaneversion), [`JoinFailed`](#a-node-does-not-join-joinfailed), or [the network plugin](#nodes-do-not-become-ready-the-network-plugin). |
 | `NodePoolBeingRemoved` | A pool that you removed from `spec.nodePools` is still there, while its nodes are drained and removed. The message gives the reason of its `Ready`. | With the reason `DrainBlocked`, [A drain does not finish](#a-drain-does-not-finish-drainblocked). |
 | `NoNodes` | Everything else is ready, and `AddonsReady` or `TunnelReady` of the `ControlPlane` object has the reason `NoNodes`: the workload cluster has no node. | Add an entry to `spec.nodePools`, or give a pool more than zero `replicas`. |
 
@@ -442,7 +442,7 @@ succeeded; `Provisioned` is the condition that says why.
 message names the node and each check that failed, for example:
 
 ```text
-the node nodepool-sample-6b7c9d8f5-x2k4q failed the check of its image: the image failed the check: kubelet: kubelet --version reports Kubernetes v1.36.2, not Kubernetes v1.37.0; kubeadm: kubeadm version reports v1.36.2, not v1.37.0
+the node nodepool-sample-6b7c9d8f5-x2k4q failed the check of its image: the image failed the check: kubelet: kubelet --version reports Kubernetes v1.35.2, and the control plane at v1.37.0 accepts v1.37 and v1.36; kubeadm: kubeadm version reports v1.35.2, and the control plane at v1.37.0 accepts v1.37 and v1.36
 ```
 
 `Ready` of the `NodePool` object is `False` with the reason `NodeNotReady`. The `WorkerNode` has `ImageChecked`
@@ -450,19 +450,45 @@ the node nodepool-sample-6b7c9d8f5-x2k4q failed the check of its image: the imag
 `the node failed the check of its image`.
 
 **Why.** Before a node joins, the operator checks in its virtual machine that `/sys/fs/cgroup` is cgroup v2, that
-containerd answers on `/run/containerd/containerd.sock`, and that `kubelet --version` and `kubeadm version` report
-exactly the `spec.version` of the control plane, the patch version included. The checks are named `cgroup`,
-`containerd`, `kubelet`, and `kubeadm` in the message. The most common cause is an image for another Kubernetes
-version.
+containerd answers on `/run/containerd/containerd.sock`, and that `kubelet --version` and `kubeadm version` each
+report a version of the form `vMAJOR.MINOR.PATCH` of the minor version that the control plane is at
+(`status.version` of the `ControlPlane` object) or of the minor version before it. The patch version is not compared.
+The checks are named `cgroup`, `containerd`, `kubelet`, and `kubeadm` in the message. The most common cause is an image
+for a Kubernetes version that is two or more minor versions behind the control plane. An image of a later minor
+version does not fail: see [A node waits for its control plane](#a-node-waits-for-its-control-plane-waitingforcontrolplaneversion).
 
 A node that fails the check does not join, and is kept so that you can look into its virtual machine. The operator
-creates no other node from the same image, and during a replacement it removes no old node.
+creates no other node from the same image, and during a replacement it removes no old node. A node that has failed
+stays failed when the version of the control plane changes afterwards.
 
 **What to do.** Set [`spec.bootImage`](api-reference.md#nodepoolspecbootimage) of the `NodePool` object to an image
 that meets [the contract of a node image](../specs/nodepool/spec.md#the-contract-of-a-node-image) for the version of
 the control plane, such as an image of `ghcr.io/kkohtaka/kubernetesimal/node-image` whose tag begins with that version.
 The operator then removes the node that failed and creates new ones. The check is not run again on a node that has
 failed it, so changing something inside its virtual machine does not help.
+
+### A node waits for its control plane: `WaitingForControlPlaneVersion`
+
+**What you see.** `Ready` and `BootImageUpToDate` of the `NodePool` object are `False` with the reason
+`WaitingForControlPlaneVersion`. The message names the node, the versions that its kubelet and kubeadm report, and
+the version that the control plane is at, for example:
+
+```text
+the node nodepool-sample-6b7c9d8f5-x2k4q waits for the control plane: the kubelet reports v1.38.0 and kubeadm reports v1.38.0, and the control plane is at v1.37.0
+```
+
+The `WorkerNode` has `ImageChecked` `False` with the reason `WaitingForControlPlaneVersion`.
+
+**Why.** The kubelet or kubeadm of the image is of a later minor version than `status.version` of the `ControlPlane`
+object, which Kubernetes does not allow, or the control plane has not reported a version yet. This is expected while
+you upgrade a cluster and have changed `spec.bootImage` before the control plane has reached the new version. During
+a replacement, the old nodes keep running and stay ready while the new node waits.
+
+**What to do.** Nothing, if the control plane is moving to the version of the image: within two minutes after
+`status.version` of the `ControlPlane` object shows a version that accepts the node, the operator checks the node
+again and joins it. Otherwise, change the version of the control plane, or set `spec.bootImage` back to an image of
+the version that the control plane is at. A node that waits keeps its virtual machine, which uses memory of the
+management cluster, until one of the two happens.
 
 ### A node does not join: `JoinFailed`
 
