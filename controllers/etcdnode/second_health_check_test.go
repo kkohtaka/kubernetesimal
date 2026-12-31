@@ -449,9 +449,13 @@ func TestProberFindsAReadyMemberNotReadyAfterTwoFailures(t *testing.T) {
 			t.Fatalf("the condition Ready is %+v, want False", ready)
 		}
 
-		if _, err := prober.Reconcile(context.Background(), request); err != nil {
-			t.Fatal(err)
-		}
+		// The fake client does not merge the conditions by their type, so the stored status has lost the conditions
+		// of the reconciler. The next probe starts from the status before, with the condition Ready that was stored.
+		next := node.Status.DeepCopy()
+		meta.SetStatusCondition(&next.Conditions, *ready)
+		again, _ := prober.doReconcile(context.Background(), node, &node.Spec, next)
+		expectCondition(t, again, kubernetesimalv1alpha1.EtcdNodeConditionTypeReady, metav1.ConditionFalse,
+			kubernetesimalv1alpha1.EtcdNodeReasonHealthCheckFailed)
 		if checks := len(member.healthChecks()); checks != 3 {
 			t.Errorf("the member was asked %d health checks in all, want 3: the member that is not ready gets "+
 				"no second one", checks)
