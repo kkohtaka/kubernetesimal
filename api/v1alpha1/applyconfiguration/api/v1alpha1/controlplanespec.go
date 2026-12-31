@@ -48,6 +48,10 @@ type ControlPlaneSpecApplyConfiguration struct {
 	// NAME is the name of the ControlPlane object, as NAME-apiserver.NAMESPACE.svc on port 6443. The operator writes
 	// it once it has created the Service. Do not set it: the operator writes its own value back within one minute.
 	ControlPlaneEndpoint *APIEndpointApplyConfiguration `json:"controlPlaneEndpoint,omitempty"`
+	// Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
+	// encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
+	// data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
+	Encryption *ControlPlaneEncryptionApplyConfiguration `json:"encryption,omitempty"`
 }
 
 // ControlPlaneSpecApplyConfiguration constructs a declarative configuration of the ControlPlaneSpec type for use with
@@ -93,5 +97,13 @@ func (b *ControlPlaneSpecApplyConfiguration) WithNetwork(value *ControlPlaneNetw
 // If called multiple times, the ControlPlaneEndpoint field is set to the value of the last call.
 func (b *ControlPlaneSpecApplyConfiguration) WithControlPlaneEndpoint(value *APIEndpointApplyConfiguration) *ControlPlaneSpecApplyConfiguration {
 	b.ControlPlaneEndpoint = value
+	return b
+}
+
+// WithEncryption sets the Encryption field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Encryption field is set to the value of the last call.
+func (b *ControlPlaneSpecApplyConfiguration) WithEncryption(value *ControlPlaneEncryptionApplyConfiguration) *ControlPlaneSpecApplyConfiguration {
+	b.Encryption = value
 	return b
 }

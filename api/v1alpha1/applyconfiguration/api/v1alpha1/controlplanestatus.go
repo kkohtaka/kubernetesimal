@@ -58,7 +58,15 @@ type ControlPlaneStatusApplyConfiguration struct {
 	// False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
 	// API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
 	// certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.
+	// DataEncrypted says whether the data in etcd is encrypted: True with the reason Encrypted once no replica serves
+	// plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
+	// WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
+	// KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
+	// RewritingPlainData.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
+	// due, and what the last check of the values found.
+	Encryption *ControlPlaneEncryptionStatusApplyConfiguration `json:"encryption,omitempty"`
 }
 
 // ControlPlaneStatusApplyConfiguration constructs a declarative configuration of the ControlPlaneStatus type for use with
@@ -109,5 +117,13 @@ func (b *ControlPlaneStatusApplyConfiguration) WithConditions(values ...*metav1.
 		}
 		b.Conditions = append(b.Conditions, *values[i])
 	}
+	return b
+}
+
+// WithEncryption sets the Encryption field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Encryption field is set to the value of the last call.
+func (b *ControlPlaneStatusApplyConfiguration) WithEncryption(value *ControlPlaneEncryptionStatusApplyConfiguration) *ControlPlaneStatusApplyConfiguration {
+	b.Encryption = value
 	return b
 }

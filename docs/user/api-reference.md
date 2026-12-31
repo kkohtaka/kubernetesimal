@@ -512,6 +512,15 @@ the cluster.
         </tr>
     </thead>
     <tbody><tr>
+        <td><b><a href="#clusterspeccontrolplaneencryption">encryption</a></b></td>
+        <td>object</td>
+        <td>
+          Encryption holds the settings of the encryption of the data of the cluster in etcd, which become
+spec.encryption of the ControlPlane object: how often the encryption key is rotated, and a time before which
+every key is rotated at once. The data is encrypted with or without this field.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
@@ -521,6 +530,52 @@ manager, and the scheduler.<br/>
             <i>Format</i>: int32<br/>
             <i>Default</i>: 1<br/>
             <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.controlPlane.encryption
+<sup><sup>[↩ Parent](#clusterspeccontrolplane)</sup></sup>
+
+
+
+Encryption holds the settings of the encryption of the data of the cluster in etcd, which become
+spec.encryption of the ControlPlane object: how often the encryption key is rotated, and a time before which
+every key is rotated at once. The data is encrypted with or without this field.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>rotateKeysOlderThan</b></td>
+        <td>string</td>
+        <td>
+          RotateKeysOlderThan asks for a rotation of the encryption key: a key that was created before this time, in the
+form of RFC 3339, is rotated once the time has come. Set it to the present time to rotate the key at once.
+Applying the same value again asks for nothing, because the new key is created after it.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>rotationInterval</b></td>
+        <td>string</td>
+        <td>
+          RotationInterval is how long the operator writes with an encryption key before it rotates it: a duration in
+hours, minutes, and seconds, such as 2160h, from 168h (7 days) to 8760h (365 days). The operator rotates a key
+at a time between the interval and eleven tenths of the interval after the key was created. Default 2160h (90
+days).<br/>
+          <br/>
+            <i>Validations</i>:<li>self.matches('^([0-9]+h)?([0-9]+m)?([0-9]+s)?$') && self != '' && duration(self) >= duration('168h') && duration(self) <= duration('8760h'): must be a duration in hours, minutes, and seconds, such as 2160h, from 168h to 8760h</li>
+            <i>Default</i>: "2160h"<br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -1055,6 +1110,15 @@ it once it has created the Service. Do not set it: the operator writes its own v
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b><a href="#controlplanespecencryption">encryption</a></b></td>
+        <td>object</td>
+        <td>
+          Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
+encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
+data of every control plane, with or without this field, and no field turns the encryption or the rotation off.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>replicas</b></td>
         <td>integer</td>
         <td>
@@ -1199,6 +1263,52 @@ it once it has created the Service. Do not set it: the operator writes its own v
 </table>
 
 
+### ControlPlane.spec.encryption
+<sup><sup>[↩ Parent](#controlplanespec)</sup></sup>
+
+
+
+Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
+encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
+data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>rotateKeysOlderThan</b></td>
+        <td>string</td>
+        <td>
+          RotateKeysOlderThan asks for a rotation of the encryption key: a key that was created before this time, in the
+form of RFC 3339, is rotated once the time has come. Set it to the present time to rotate the key at once.
+Applying the same value again asks for nothing, because the new key is created after it.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>rotationInterval</b></td>
+        <td>string</td>
+        <td>
+          RotationInterval is how long the operator writes with an encryption key before it rotates it: a duration in
+hours, minutes, and seconds, such as 2160h, from 168h (7 days) to 8760h (365 days). The operator rotates a key
+at a time between the interval and eleven tenths of the interval after the key was created. Default 2160h (90
+days).<br/>
+          <br/>
+            <i>Validations</i>:<li>self.matches('^([0-9]+h)?([0-9]+m)?([0-9]+s)?$') && self != '' && duration(self) >= duration('168h') && duration(self) <= duration('8760h'): must be a duration in hours, minutes, and seconds, such as 2160h, from 168h to 8760h</li>
+            <i>Default</i>: "2160h"<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
 ### ControlPlane.status
 <sup><sup>[↩ Parent](#controlplane)</sup></sup>
 
@@ -1228,7 +1338,20 @@ missing. NameConflict exists once an object that the operator would create under
 owned by the operator: True with the reason ObjectNotOwned and the object in its message while it is there, then
 False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
 API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
-certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.<br/>
+certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.
+DataEncrypted says whether the data in etcd is encrypted: True with the reason Encrypted once no replica serves
+plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
+WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
+KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
+RewritingPlainData.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#controlplanestatusencryption">encryption</a></b></td>
+        <td>object</td>
+        <td>
+          Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
+due, and what the last check of the values found.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1352,6 +1475,85 @@ with respect to the current state of the instance.<br/>
           <br/>
             <i>Format</i>: int64<br/>
             <i>Minimum</i>: 0<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### ControlPlane.status.encryption
+<sup><sup>[↩ Parent](#controlplanestatus)</sup></sup>
+
+
+
+Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
+due, and what the last check of the values found.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>keysInUse</b></td>
+        <td>[]string</td>
+        <td>
+          KeysInUse are the names of the keys that values in etcd or backups may still need: the write key, and every
+read key that is not retired.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>lastCheckTime</b></td>
+        <td>string</td>
+        <td>
+          LastCheckTime is when the last check of the values in etcd ended. It is absent until the first check has ended.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>nextRotationTime</b></td>
+        <td>string</td>
+        <td>
+          NextRotationTime is when the next rotation of the write key is due. It is absent while there is no write key.<br/>
+          <br/>
+            <i>Format</i>: date-time<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>plainDataServed</b></td>
+        <td>boolean</td>
+        <td>
+          PlainDataServed is true while a replica of the API server serves plain data, and false otherwise.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>readKeys</b></td>
+        <td>[]string</td>
+        <td>
+          ReadKeys are the names of the other keys that every replica has loaded, in the order of the configuration.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>staleValues</b></td>
+        <td>integer</td>
+        <td>
+          StaleValues is the number of values that the last check found that were not written with the write key. It is
+absent until the first check has ended.<br/>
+          <br/>
+            <i>Format</i>: int64<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>writeKey</b></td>
+        <td>string</td>
+        <td>
+          WriteKey is the name of the key that every replica of the API server writes with. It is absent while a replica
+writes plain data.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
