@@ -313,6 +313,21 @@ func verifyStoppedEtcdStartsAgain(t *testing.T, name string, members []machine, 
 		t.Fatalf("the cluster has the members %v, want three", members)
 	}
 	target := members[len(members)-1]
+	// The member list is read before the stop: afterwards a request through the cluster Service can reach the
+	// stopped member, which the EndpointSlice still lists while the operator does not run.
+	listed, err := readMemberList(p, name, clientSecret)
+	if err != nil {
+		t.Fatalf("the member list of %s cannot be read: %v", name, err)
+	}
+	index := -1
+	for i, m := range listed {
+		if m.Name == target.Name {
+			index = i
+		}
+	}
+	if index < 0 {
+		t.Fatalf("%s is not in the member list %v", target.Name, memberNames(listed))
+	}
 	replicas := operatorReplicas(t)
 	stopOperator(t)
 	defer scaleOperator(t, replicas)
@@ -328,19 +343,6 @@ func verifyStoppedEtcdStartsAgain(t *testing.T, name string, members []machine, 
 	t.Logf("the script stopped etcd on %s in %s:\n%s", target.Name, stopped.Sub(began).Round(time.Millisecond),
 		s.output)
 
-	listed, err := readMemberList(p, name, clientSecret)
-	if err != nil {
-		t.Fatalf("the member list of %s cannot be read: %v", name, err)
-	}
-	index := -1
-	for i, m := range listed {
-		if m.Name == target.Name {
-			index = i
-		}
-	}
-	if index < 0 {
-		t.Fatalf("%s is not in the member list %v", target.Name, memberNames(listed))
-	}
 	silent := false
 	var back time.Time
 	wait.Poll{What: fmt.Sprintf("the etcd of %s to answer again", target.Name), Within: comebackLatest + time.Minute,
