@@ -866,8 +866,11 @@ you change the object again while its members are being replaced, it can be twic
 were sent within less than a second, so a client that writes once a second has at most one failed request. A request
 that reads, such as `kubectl get`, does not fail.
 
-In a cluster of one or two members, before or after the change, and when a member is removed while another member
-does not answer, writes can fail at every removal of a member, with the messages of the next paragraph.
+When the cluster has fewer than three voting members at the removal of a member, the member that is removed
+counted, as at a decrease from two members to one or at the replacement of a cluster of one member, and when a member
+is removed while another member does not answer, writes can fail at every removal of a member, with the messages of
+the next paragraph. A decrease from three members to two is not such a case: the cluster has three voting members
+when the member is removed.
 
 **In v0.2.0 and earlier**, writes fail at the removal of any member, not only in the moment of the move, and with more
 messages:
@@ -888,10 +891,10 @@ removes no member, and no request failed during one.
 **Why.** etcd drops the writes that are in flight while its leadership moves, and the API server does not try a write
 again by itself. The operator moves the leadership once in a change, to a member that the change keeps, and waits for
 such a member to be ready when it is not. Before it takes a member out of the cluster, it stops etcd in its virtual
-machine, so that the API server connects to another member first. It stops etcd only when the members that are left
-are three or more voting members of which more than half answer, since otherwise the cluster could not remove the
-member any more. An etcd that was stopped and not removed, because the operator stopped running in between, starts
-again by itself after about two minutes.
+machine, so that the API server connects to another member first. It stops etcd only when the cluster has three or
+more voting members, the member that is removed counted, and the other voting members that answer are more than half
+of all of them, since otherwise the cluster could not remove the member any more. An etcd that was stopped and not
+removed, because the operator stopped running in between, starts again by itself after about two minutes.
 
 The operator of v0.2.0 and earlier does neither: it removes the member while the API server still has connections
 to it, and it can move the leadership once for each member that it removes.

@@ -49,7 +49,8 @@ says so. The owner exempts such a pull request by putting the `skip-changelog` l
    collects the change files into `.changes/<version>.md`, updates `CHANGELOG.md`, and pushes the result to the
    branch `release/<version>`.
 2. **Review.** Open the pull request with the link from the workflow summary. It shows exactly what the release
-   notes are going to say. Fix the wording on the branch if needed.
+   notes are going to say. Fix the wording on the branch if needed, and add what the notes say about
+   [the upgrade](#what-the-notes-say-about-the-upgrade).
 3. **Publish.** Merge the pull request. The `release` workflow notices the new version on the main branch, publishes
    the image as `ghcr.io/kkohtaka/kubernetesimal/kubernetesimal:<version>` and as `latest`, and creates the tag and
    the GitHub release with `install.yaml` attached.
@@ -58,6 +59,8 @@ says so. The owner exempts such a pull request by putting the `skip-changelog` l
    the owner and deploy keys create a `v*` tag, so an agent cannot create one by mistake. The private key is the
    secret `RELEASE_DEPLOY_KEY` of the environment `release`, which only the main branch can use. Tags cannot be moved,
    and releases are immutable once published.
+4. **Move the previous release.** Once the release is published, a pull request makes it the release that the tests
+   upgrade from, as [Moving the previous release](#moving-the-previous-release) says.
 
 The same preparation works from a checkout, which is how an agent does it:
 
@@ -69,6 +72,57 @@ Commit the result on a branch and open a pull request.
 
 The pull request is opened by a person or an agent rather than by the workflow, because pull requests that a
 workflow opens with the repository's own token do not trigger CI.
+
+### What the notes say about the upgrade
+
+Users upgrade the operator under running clusters, and the
+[specification of upgrades](specs/upgrade/spec.md#what-a-release-records) asks the notes of every release to say, in
+the words of a user, what the upgrade from the previous release does to such a cluster:
+
+- which Pods of the control plane (the API server, the controller manager, the scheduler) and which add-ons
+  (kube-proxy, CoreDNS, the agents of the tunnel, Cilium) the upgrade replaces, or that it replaces none;
+- what is left behind and can be deleted by hand, such as a Secret that the release no longer writes;
+- which changes reach a cluster only when its machines are replaced, by a change of the user that replaces the members
+  of etcd or the nodes of a pool;
+- whether certificates are replaced at once, because the release changes a validity;
+- what a user has to do before or after the upgrade.
+
+A release that replaces the Cilium agents also says what the specification lists below UPG-050: that a
+NetworkPolicy that is created or changed during the upgrade is enforced late on the node whose agent is being
+replaced, and, when the version of Cilium changes, what that means for the CustomResourceDefinitions of `cilium.io`,
+the permissions of Cilium, and the CiliumNetworkPolicies of users.
+
+The authors of the changes have written these points into their change files. Collect them into a section
+`### Upgrading` at the end of `.changes/<version>.md` on the branch of the release, say there that upgrades are
+guaranteed from the latest patch release of the previous minor release, one minor release at a time, and link the
+section [Upgrade the operator](user/installation.md#upgrade-the-operator) of the installation page. Then build
+`CHANGELOG.md` again from the version files, with `bin/changie-<changie version>/changie merge` (`make changie`
+downloads it). Do not edit `CHANGELOG.md` by hand.
+
+### Moving the previous release
+
+The previous release is the release that the tests of upgrades start from: `TestOperatorUpgrade` in `test/e2e`, and
+the stored objects of `test/envtest/upgrade`. `test/previous-release` pins it in one line, and it moves to every
+release once that release is published, in one pull request after the release:
+
+1. Replace the line of `test/previous-release` with the new version and the SHA-256 checksums that its comment names:
+
+   ```bash
+   VERSION=v0.3.0   # the release just published
+   curl -sL "https://github.com/kkohtaka/kubernetesimal/releases/download/${VERSION}/install.yaml" | sha256sum
+   docker buildx imagetools inspect "ghcr.io/kkohtaka/kubernetesimal/kubernetesimal:${VERSION}" --format '{{.Manifest.Digest}}'
+   git fetch --tags && git show "${VERSION}:config/samples/kubernetesimal_v1alpha1_cluster.yaml" | sha256sum
+   ```
+
+   The first is `install.yaml=sha256:<sum>`, the second `image=<digest>`, and the third `cluster-sample=sha256:<sum>`.
+2. Move the stored objects to the new release, as
+   [the README of `test/envtest/upgrade`](../test/envtest/upgrade/README.md#moving-the-test-data-to-the-next-release)
+   says: run `test/envtest/upgrade/generate.sh`, delete `testdata/<earlier version>/`, and commit
+   `testdata/<version>/` with the change of `test/previous-release`.
+3. Run the tests of the package `test/envtest/upgrade`, and let the pull request run `TestOperatorUpgrade`. Until both
+   steps are done, they fail and say what is missing.
+
+The pull request changes tests only and needs no change file.
 
 ### If publishing fails
 
