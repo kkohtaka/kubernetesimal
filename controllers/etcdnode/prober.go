@@ -62,6 +62,10 @@ type Prober struct {
 
 	// MaxConcurrentReconciles is how many etcd members are probed at the same time. Zero means the default.
 	MaxConcurrentReconciles int
+
+	// SecondTryDelay is how long the prober waits after a health check of a ready member failed before it makes the
+	// second one (ETCD-251). Zero means the default of one second.
+	SecondTryDelay time.Duration
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=etcdnodes,verbs=get;list;watch

@@ -344,12 +344,14 @@ type FakeEtcdClient struct {
 	learner        func(clientURL string) (bool, error)
 	memberUpdate   func(address string, id uint64, peerURLs []string) error
 	clusterVersion func(address string) (string, error)
+	// failHealth holds, by address, how many of the next health checks of that address fail.
+	failHealth map[string]int
 }
 
 var _ etcdclient.Interface = (*FakeEtcdClient)(nil)
 
 func newFakeEtcdClient() *FakeEtcdClient {
-	return &FakeEtcdClient{presented: map[string]tls.Certificate{}}
+	return &FakeEtcdClient{presented: map[string]tls.Certificate{}, failHealth: map[string]int{}}
 }
 
 // record records a request, after making the TLS handshake with the server at its target when the server presents a
@@ -430,7 +432,14 @@ func (c *FakeEtcdClient) Health(ctx context.Context, address string, tlsConfig *
 
 	c.Mu.Lock()
 	health := c.health
+	failing := c.failHealth[address] > 0
+	if failing {
+		c.failHealth[address]--
+	}
 	c.Mu.Unlock()
+	if failing {
+		return false, fakeRefused, nil
+	}
 	if health == nil {
 		return false, fakeNotHealthy, nil
 	}
@@ -443,6 +452,24 @@ func (c *FakeEtcdClient) Health(ctx context.Context, address string, tlsConfig *
 
 // fakeNotHealthy is why the fake says that a member or a cluster is not healthy.
 const fakeNotHealthy = "the fake etcd answers that it is not healthy"
+
+// fakeRefused is why the fake says that a health check failed that FailHealth makes fail.
+const fakeRefused = "the connection to the member was refused"
+
+// FailHealth makes the next health checks of an address fail a number of times, as a refused connection does,
+// whatever AnswerHealth decides, and the ones after them be answered as AnswerHealth decides.
+func (c *FakeEtcdClient) FailHealth(address string, times int) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.failHealth[address] = times
+}
+
+// HealthFailuresLeft returns how many of the next health checks of an address FailHealth still makes fail.
+func (c *FakeEtcdClient) HealthFailuresLeft(address string) int {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	return c.failHealth[address]
+}
 
 func (c *FakeEtcdClient) MemberList(
 	ctx context.Context,
@@ -771,11 +798,19 @@ func ResetFakes() {
 	EtcdCluster.AnswerMemberUpdate(nil)
 	EtcdCluster.AnswerClusterVersion(nil)
 	EtcdCluster.StopPresenting()
+	EtcdCluster.stopFailingHealth()
 	APIServers.reset()
 	GarbageCollector.reset()
 	Clock.reset()
 	WorkloadClusters.reset()
 	ManagementAddresses.Set()
+}
+
+// stopFailingHealth makes no health check fail that FailHealth made fail.
+func (c *FakeEtcdClient) stopFailingHealth() {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.failHealth = map[string]int{}
 }
 
 // StopPresenting makes no server present a certificate from now on.
