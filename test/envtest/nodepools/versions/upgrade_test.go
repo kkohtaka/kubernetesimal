@@ -27,6 +27,7 @@ package versions
 import (
 	"context"
 	"sort"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -114,21 +115,68 @@ var _ = Describe("An upgrade of the operator from a release that checked for the
 		"failed also when the new check would let it pass or wait, and no node is removed, replaced, or created",
 		func() {
 			nptest.AvailableControlPlane(ctx, namespace)
-			pool := nptest.NewPool(ctx, namespace, 3, nptest.ContainerDisk(nptest.NodeImage))
-			names := nptest.WaitForMachines(ctx, pool, 3)
-			passed, behind, ahead := names[0], names[1], names[2]
-			// The first node passes the check and joins. The machines of the other two do not prove that they hold
-			// their host keys, so that they have no result yet, until the release before writes theirs.
+			// The machine that runs a command first passes the check and joins. The machines of the other two
+			// nodes do not prove that they hold their host keys, so that they have no result yet, until the release
+			// before writes theirs.
+			var mu sync.Mutex
+			first := ""
+			var pool *kubernetesimalv1alpha1.NodePool
 			harness.Machines.AnswerOutput(func(call harness.CommandCall) (string, error) {
-				addresses, err := nptest.NodeAddresses(ctx, pool)
+				mu.Lock()
+				defined := pool
+				mu.Unlock()
+				if defined == nil {
+					return "", nil
+				}
+				// Only the machines of the nodes count; the other commands succeed.
+				addresses, err := nptest.NodeAddresses(ctx, defined)
 				if err != nil {
 					return "", err
 				}
-				if name := addresses[call.Address]; name == behind || name == ahead {
+				if _, ok := addresses[call.Address]; !ok {
+					return "", nil
+				}
+				mu.Lock()
+				if first == "" {
+					first = call.Address
+				}
+				passing := first == call.Address
+				mu.Unlock()
+				if !passing {
 					return "", harness.HostKeyMismatch(call)
 				}
 				return fakeimage.Good(currentVersion).Output(ctx, call.Stdin)
 			})
+			created := nptest.NewPool(ctx, namespace, 3, nptest.ContainerDisk(nptest.NodeImage))
+			mu.Lock()
+			pool = created
+			mu.Unlock()
+			names := nptest.WaitForMachines(ctx, pool, 3)
+			addresses := map[string]string{}
+			Eventually(func(g Gomega) {
+				found, err := nptest.NodeAddresses(ctx, pool)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(found).To(HaveLen(3))
+				for address, name := range found {
+					addresses[name] = address
+				}
+			}, nptest.Within, harness.Interval).Should(Succeed())
+			Eventually(func() string {
+				mu.Lock()
+				defer mu.Unlock()
+				return first
+			}, nptest.Within, harness.Interval).ShouldNot(BeEmpty())
+			var passed, behind, ahead string
+			for _, name := range names {
+				switch {
+				case addresses[name] == first:
+					passed = name
+				case behind == "":
+					behind = name
+				default:
+					ahead = name
+				}
+			}
 			nptest.MarkReady(ctx, names...)
 			Eventually(imageCheck(ctx, namespace, passed), nptest.Within, harness.Interval).Should(passedCheck())
 			Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(nptest.HaveCounts(3, 1))

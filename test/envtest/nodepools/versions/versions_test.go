@@ -127,13 +127,22 @@ func expectJoinedBetween(
 	}
 }
 
-// markAllReady makes the Node objects of all the nodes of a pool ready, as their kubelets would once they have joined.
-func markAllReady(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) error {
-	names, err := nptest.MachineNames(ctx, pool)()
+// markJoinedReady makes the Node objects of the nodes of a pool on whose machines kubeadm join ran ready, as their
+// kubelets would. A Node object of a node that has not run kubeadm join would count as a node that has joined.
+func markJoinedReady(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool) error {
+	// The machines are read once: a node that is being removed may lose its machine meanwhile.
+	addresses, err := nptest.NodeAddresses(ctx, pool)
 	if err != nil {
 		return err
 	}
-	nptest.MarkReady(ctx, names...)
+	for address, name := range addresses {
+		for _, call := range harness.Machines.CallsTo(address) {
+			if nptest.IsJoin(call) {
+				nptest.MarkReady(ctx, name)
+				break
+			}
+		}
+	}
 	return nil
 }
 
@@ -159,6 +168,10 @@ var _ = Describe("The versions that a node pool accepts", func() {
 			return imageOf("v1.36.8")
 		})
 		names := nptest.WaitForMachines(ctx, pool, 2)
+		for _, name := range names {
+			Eventually(nptest.CountCalls(ctx, pool, name, nptest.IsJoin), nptest.Within, harness.Interval).
+				Should(BeNumerically(">=", 1), "the node %s was not joined", name)
+		}
 		nptest.MarkReady(ctx, names...)
 
 		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
@@ -220,8 +233,6 @@ var _ = Describe("A node that waits for its control plane", func() {
 		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(NextImage))
 		nptest.RunImages(ctx, pool, func(string, int) *fakeimage.Image { return imageOf(nextVersion) })
 		first := nptest.WaitForMachines(ctx, pool, 1)[0]
-		// The Node object is ready, which does not make a node ready that has not passed its check.
-		nptest.MarkReady(ctx, first)
 
 		Eventually(imageCheck(ctx, namespace, first), nptest.Within, harness.Interval).Should(waitingCheck())
 		names := SatisfyAll(ContainSubstring(first), ContainSubstring(nextVersion), ContainSubstring(currentVersion))
@@ -239,12 +250,12 @@ var _ = Describe("A node that waits for its control plane", func() {
 		// Unlike after a failed check, the pool creates another node from the image.
 		nptest.Scale(ctx, pool, 2)
 		second := nptest.WaitForNewMachine(ctx, pool, 2, first)
-		nptest.MarkReady(ctx, second)
 		Eventually(imageCheck(ctx, namespace, second), nptest.Within, harness.Interval).Should(waitingCheck())
 
 		answered := time.Now()
 		arrived := nptest.ControlPlaneAt(ctx, namespace, nextVersion)
 		expectJoinedBetween(ctx, pool, answered, arrived, first, second)
+		nptest.MarkReady(ctx, first, second)
 		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
 			nptest.HaveCounts(2, 2),
 			nptest.HaveReady(kubernetesimalv1alpha1.NodePoolReasonNodesReady, Not(BeNil())),
@@ -255,13 +266,14 @@ var _ = Describe("A node that waits for its control plane", func() {
 
 	It("[NP-140] [NP-050] [NP-121] makes a node wait that is checked before the control plane has reported a "+
 		"version, and joins it once the control plane has one", func() {
-		nptest.ServedControlPlane(ctx, namespace)
+		// The fake API server answers /version before the control plane is available, so it answers none from the
+		// start.
 		nptest.AnswerVersion(namespace, "")
+		nptest.ServedControlPlane(ctx, namespace)
 		nptest.MakeAvailable(ctx, namespace)
 		Expect(nptest.ControlPlaneVersion(ctx, namespace)()).To(BeEmpty())
 		pool := nptest.NewPool(ctx, namespace, 1, nptest.ContainerDisk(nptest.NodeImage))
 		name := nptest.WaitForMachines(ctx, pool, 1)[0]
-		nptest.MarkReady(ctx, name)
 
 		Eventually(imageCheck(ctx, namespace, name), nptest.Within, harness.Interval).Should(waitingCheck())
 		noVersion := SatisfyAll(ContainSubstring(name), ContainSubstring("no version"))
@@ -275,6 +287,7 @@ var _ = Describe("A node that waits for its control plane", func() {
 		answered := time.Now()
 		arrived := nptest.ControlPlaneAt(ctx, namespace, currentVersion)
 		expectJoinedBetween(ctx, pool, answered, arrived, name)
+		nptest.MarkReady(ctx, name)
 		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(nptest.HaveCounts(1, 1))
 	})
 
@@ -302,7 +315,6 @@ var _ = Describe("A node that waits for its control plane", func() {
 			case "before":
 				changeImage()
 				added := nptest.WaitForNodesFrom(ctx, pool, NextImage, 1)[0]
-				nptest.MarkReady(ctx, added)
 				Eventually(imageCheck(ctx, namespace, added), nptest.Within, harness.Interval).Should(waitingCheck())
 				// The old nodes keep running and stay ready while the new node waits.
 				Consistently(nptest.NodesFrom(ctx, pool, nptest.NodeImage), 2*nptest.NoProgressFor, harness.Interval).
@@ -326,7 +338,7 @@ var _ = Describe("A node that waits for its control plane", func() {
 			}
 
 			Eventually(func(g Gomega) {
-				g.Expect(markAllReady(ctx, pool)).To(Succeed())
+				g.Expect(markJoinedReady(ctx, pool)).To(Succeed())
 				g.Expect(nptest.NodesFrom(ctx, pool, nptest.NodeImage)()).To(BeEmpty())
 				g.Expect(nptest.PoolStatus(ctx, pool)()).To(SatisfyAll(
 					nptest.HaveCounts(2, 2),
@@ -394,6 +406,8 @@ var _ = Describe("A change of the version of the control plane", func() {
 
 		nptest.Scale(ctx, pool, 2)
 		added := nptest.WaitForNewMachine(ctx, pool, 2, names[0])
+		Eventually(nptest.CountCalls(ctx, pool, added, nptest.IsJoin), nptest.Within, harness.Interval).
+			Should(BeNumerically(">=", 1), "the node %s was not joined", added)
 		nptest.MarkReady(ctx, added)
 		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
 			nptest.HaveCounts(2, 2),
@@ -408,6 +422,8 @@ var _ = Describe("A change of the version of the control plane", func() {
 			To(Succeed())
 		Expect(harness.K8sClient.Delete(ctx, &vmi)).To(Succeed())
 		replacement := nptest.WaitForNewMachine(ctx, pool, 2, names[0], added)
+		Eventually(nptest.CountCalls(ctx, pool, replacement, nptest.IsJoin), nptest.Within, harness.Interval).
+			Should(BeNumerically(">=", 1), "the node %s was not joined", replacement)
 		nptest.MarkReady(ctx, replacement)
 		Eventually(nptest.PoolStatus(ctx, pool), nptest.Within, harness.Interval).Should(SatisfyAll(
 			nptest.HaveCounts(2, 2),
