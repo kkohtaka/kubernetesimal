@@ -73,10 +73,12 @@ type NodePoolStatus struct {
 
 	// Conditions are the conditions of the node pool. Ready is True, with the reason NodesReady, when the control plane
 	// is available, no node is being removed, and the pool has spec.replicas nodes, all ready. Otherwise it is False
-	// with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, JoinFailed, DrainBlocked, NodeNotReady,
-	// ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate, when the pool has
-	// spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is False with the reason
-	// PersistentVolumeClaimNotFound, ImageCheckFailed, DrainBlocked, NewNodeNotReady, or Replacing. The message of a
+	// with the reason ControlPlaneNotFound, ControlPlaneNotAvailable, WaitingForControlPlaneVersion, JoinFailed,
+	// DrainBlocked, NodeNotReady, ScalingUp, or ScalingDown. BootImageUpToDate is True, with the reason NodesUpToDate,
+	// when the pool has spec.replicas nodes and all of them boot from spec.bootImage and are ready. Otherwise it is
+	// False with the reason PersistentVolumeClaimNotFound, ImageCheckFailed, WaitingForControlPlaneVersion,
+	// DrainBlocked, NewNodeNotReady, or Replacing. WaitingForControlPlaneVersion says that a node waits until the
+	// control plane is at a version that accepts the kubelet and kubeadm of its image. The message of a
 	// condition that is False names the node or the object. NameConflict exists once an object that the operator would
 	// create under its name was found and not owned by the operator: True with the reason ObjectNotOwned and the object
 	// in its message while it is there, then False with the reason NoConflict.
@@ -107,6 +109,11 @@ const (
 	// NodePoolReasonControlPlaneNotAvailable is the reason of Ready while the condition Available of the ControlPlane
 	// object is not True.
 	NodePoolReasonControlPlaneNotAvailable = "ControlPlaneNotAvailable"
+	// NodePoolReasonWaitingForControlPlaneVersion is the reason of Ready and of BootImageUpToDate while a node waits
+	// for the control plane: the kubelet or kubeadm of its image is of a later minor version than the version that the
+	// control plane is at, or the control plane has reported no version yet. Its message names the node, its versions,
+	// and the version of the control plane.
+	NodePoolReasonWaitingForControlPlaneVersion = "WaitingForControlPlaneVersion"
 	// NodePoolReasonJoinFailed is the reason of Ready while the last attempt to join a node that has not joined yet
 	// failed.
 	NodePoolReasonJoinFailed = "JoinFailed"

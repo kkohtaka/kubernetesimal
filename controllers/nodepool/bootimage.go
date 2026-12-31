@@ -44,6 +44,9 @@ type bootImageCounts struct {
 	// checkFailed names the first WorkerNode object, in the order of their names, that boots from spec.bootImage and
 	// has failed the check of its image, and checkFailure is the message of that check.
 	checkFailed, checkFailure string
+	// waiting names the first WorkerNode object, in the order of their names, that boots from spec.bootImage and
+	// waits for the control plane, and waitingVersions is the message of its condition ImageChecked.
+	waiting, waitingVersions string
 	// newNotReady names the first WorkerNode object, in the order of their names, that boots from spec.bootImage and is
 	// not ready.
 	newNotReady string
@@ -63,6 +66,8 @@ func (counts *bootImageCounts) add(pool *kubernetesimalv1alpha1.NodePool, node *
 		counts.upToDate++
 	case node.Status.HasFailedImageCheck() && counts.checkFailed == "":
 		counts.checkFailed, counts.checkFailure = node.Name, node.Status.ImageCheck().Message
+	case node.Status.WaitingForControlPlane() != "" && counts.waiting == "":
+		counts.waiting, counts.waitingVersions = node.Name, node.Status.WaitingForControlPlane()
 	}
 	if !ready && counts.newNotReady == "" {
 		counts.newNotReady = node.Name
@@ -98,6 +103,10 @@ func setBootImageUpToDate(
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonImageCheckFailed
 		condition.Message = fmt.Sprintf("the node %s failed the check of its image: %s",
 			images.checkFailed, images.checkFailure)
+	case images.waiting != "":
+		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonWaitingForControlPlaneVersion
+		condition.Message = fmt.Sprintf("the node %s waits for the control plane: %s",
+			images.waiting, images.waitingVersions)
 	case counts.drainBlocked != "":
 		condition.Reason = kubernetesimalv1alpha1.NodePoolReasonDrainBlocked
 		condition.Message = fmt.Sprintf("the drain of the node %s is blocked: %s",
