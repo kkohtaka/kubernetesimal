@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # Node pools
@@ -697,17 +697,7 @@ on them staying this way.
 
 ## Differences from the current behavior
 
-The code meets every requirement above except the ones in this table, and each requirement that the code meets is
-claimed by a test that passes.
-
-| Requirement | Current behavior |
-|---|---|
-| NP-020, as revised, and NP-144 | The check compares the versions of a node with `spec.version` of the `ControlPlane` object, and passes only the exact version, patch included. The tests that claim NP-020 verify that. |
-| NP-140, NP-141 | A node whose version is ahead fails the check for good, is kept, and is not checked again. A pool whose image was changed before the control plane stays stuck after the control plane has arrived (run 2 of the experiment of issue #738). |
-| NP-143 | A node of the minor version before that of the control plane fails the check: with the control plane at the new version, a pool of the old image cannot add a node (run 1 of that experiment). |
-| NP-050, NP-121 | There is no reason `WaitingForControlPlaneVersion`. |
-
-NP-142 holds today: a node is checked once. NP-145 is about the release that brings the revision.
+None. The code meets every requirement above, and each of them is claimed by a test that passes.
 
 Issues #523 to #529 implemented the specification in the order of the [plan](plan.md#order-of-work). It became
 `implemented` on 2026-12-28, when the end-to-end test of node pools came to claim NP-012 and NP-014, the last
@@ -730,7 +720,8 @@ each of the three layers alone in the foreground in the environment of the end-t
 
 NP-020, NP-032, NP-050, NP-121, and the contract of a node image were revised, and NP-140 to NP-145 added, on
 2026-12-31 for issue #739, from the experiment of issue #738. The specification went back to `approved` with it,
-and issue #741 implements it.
+and became `implemented` again on 2026-12-31 with issue #741. The end-to-end test that joins a node of the minor
+version before that of the control plane for real (NP-143, UPG-066) is part of issue #743.
 
 ## Open questions
 
