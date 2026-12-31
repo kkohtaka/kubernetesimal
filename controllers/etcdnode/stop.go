@@ -64,7 +64,7 @@ const (
 	// again for a member of the present specification to move it to (ETCD-241, ETCD-250).
 	leaderRetryDelay = 5 * time.Second
 
-	// answerTimeout is how long the operator waits for a member to answer a request for its status before a removal
+	// answerTimeout is how long the operator waits for a member to answer a request before a removal
 	// (ETCD-244, ETCD-245).
 	answerTimeout = 2 * time.Second
 
@@ -112,12 +112,9 @@ func handOverLeadership(
 		return false, nil
 	}
 	clientURL := leaving.ClientURLs[0]
-	if err := memberAnswers(ctx, etcd, clientURL, tlsConfig); err != nil {
-		logger.Info("Skip handing over the leadership since the etcd member does not answer.",
-			"member", leaving.Name, "reason", err.Error())
-		return false, nil
-	}
-	leader, err := etcd.Leader(ctx, clientURL, tlsConfig)
+	// The first question tells also whether the member answers at all: one that does not is neither asked to move
+	// the leadership nor stopped (ETCD-245).
+	leader, err := leaderAt(ctx, etcd, clientURL, tlsConfig)
 	if err != nil {
 		logger.Info("Skip handing over the leadership since the etcd member does not answer.",
 			"member", leaving.Name, "reason", err.Error())
@@ -163,6 +160,13 @@ func handOverLeadership(
 	return true, errors.NewRequeueError("waiting for the etcd member to hand over the leadership").
 		Wrap(stderrors.Join(errs...)).
 		WithDelay(leaderRetryDelay)
+}
+
+// leaderAt asks the member at a client URL which member leads, and returns an error when it does not answer in time.
+func leaderAt(ctx context.Context, etcd etcdclient.Interface, clientURL string, tlsConfig *tls.Config) (uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
+	defer cancel()
+	return etcd.Leader(ctx, clientURL, tlsConfig)
 }
 
 // memberAnswers returns an error when the member at a client URL does not answer a request for its status in time.
