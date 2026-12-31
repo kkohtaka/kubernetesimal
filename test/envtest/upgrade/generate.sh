@@ -5,7 +5,10 @@
 #
 # Run it from the root of the repository, after make envtest-assets:
 #
-#   test/envtest/upgrade/generate.sh
+#   test/envtest/upgrade/generate.sh [scenario...]
+#
+# Without arguments it writes the test data of every scenario anew. With the names of scenarios it writes only theirs,
+# and keeps those of the other scenarios, as when a scenario is added.
 #
 # It needs git, curl, sha256sum, and go, and the tag of the release in the repository (git fetch --tags).
 set -euo pipefail
@@ -43,16 +46,22 @@ rm -rf "$work/release/test/envtest/upgrade/generate"
 mkdir -p "$work/release/test/envtest/upgrade"
 cp -R "$root/test/envtest/upgrade/generate" "$work/release/test/envtest/upgrade/generate"
 
-rm -rf "$out"
+scenarios=(cluster-none cluster-all layers-none layers-all scale-up rolling-update deletion long-certificates)
+if [[ $# -gt 0 ]]; then
+	scenarios=("$@")
+else
+	rm -rf "$out"
+fi
 mkdir -p "$out"
 cp "$work/install.yaml" "$out/install.yaml"
-for scenario in cluster-none cluster-all layers-none layers-all; do
+for scenario in "${scenarios[@]}"; do
 	echo "Building the scenario $scenario with the operator of $version"
 	(
 		cd "$work/release"
 		KUBEBUILDER_ASSETS="$assets" UPGRADE_TESTDATA_SCENARIO="$scenario" \
 			go test ./test/envtest/upgrade/generate/ -count=1 -timeout 20m
 	)
+	rm -rf "${out:?}/$scenario"
 	cp -R "$work/release/test/envtest/upgrade/generate/out/$scenario" "$out/$scenario"
 done
 echo "Wrote $out"
