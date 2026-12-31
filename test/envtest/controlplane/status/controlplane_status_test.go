@@ -204,44 +204,6 @@ var _ = Describe("The status of a control plane", func() {
 		}
 	})
 
-	It("[CP-061] reports the version that the API server last answered with, and none before it answered", func() {
-		e := cptest.ReadyEtcd(ctx, namespace)
-		harness.NewControlPlane(ctx, namespace, "first", e.Name, cptest.StatusServiceCIDR)
-
-		By("asking an API server that does not answer")
-		harness.APIServers.Present(server, cptest.ServingCertificateOf(ctx, namespace))
-		harness.APIServers.AnswerReady(func(string) bool { return true })
-		cptest.WaitForCalls(harness.APIServerMethodVersion, server, 0)
-		Expect(cptest.StatusOf(ctx, namespace, "first")()).To(HaveField("Version", BeNil()))
-
-		By("answering with a version")
-		harness.APIServers.AnswerVersion(func(string) (string, error) { return cptest.AnsweredVersion, nil })
-		Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-			Should(HaveField("Version", HaveValue(Equal(cptest.AnsweredVersion))))
-
-		By("answering with another version")
-		harness.APIServers.AnswerVersion(func(string) (string, error) { return "v1.37.0-answered.2", nil })
-		Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
-			Should(HaveField("Version", HaveValue(Equal("v1.37.0-answered.2"))))
-
-		By("not answering any more")
-		harness.APIServers.AnswerVersion(harness.NoVersion)
-		cptest.WaitForCalls(harness.APIServerMethodVersion, server,
-			len(harness.APIServers.CallsTo(harness.APIServerMethodVersion, server)))
-		Consistently(cptest.StatusOf(ctx, namespace, "first"), "2s", harness.Interval).
-			Should(HaveField("Version", HaveValue(Equal("v1.37.0-answered.2"))))
-
-		By("answering from a server whose certificate another authority signed")
-		other, err := harness.NewCertificateAuthority("other")
-		Expect(err).NotTo(HaveOccurred())
-		harness.APIServers.Present(server, other.Issue(fmt.Sprintf("first-apiserver.%s.svc", namespace)))
-		harness.APIServers.AnswerVersion(func(string) (string, error) { return "v1.37.0-answered.3", nil })
-		cptest.WaitForCalls(harness.APIServerMethodVersion, server,
-			len(harness.APIServers.CallsTo(harness.APIServerMethodVersion, server)))
-		Consistently(cptest.StatusOf(ctx, namespace, "first"), "2s", harness.Interval).
-			Should(HaveField("Version", HaveValue(Equal("v1.37.0-answered.2"))))
-	})
-
 	It("[CP-062] is Available while /readyz at the endpoint answers 200 to the administrator's credentials from the "+
 		"server of CP-031, whatever the controller manager and the scheduler do", func() {
 		e := cptest.ReadyEtcd(ctx, namespace)
@@ -469,7 +431,6 @@ var _ = Describe("The status of a control plane", func() {
 		cptest.Answer(ctx, namespace)
 		Eventually(cptest.StatusOf(ctx, namespace, "first"), 30*time.Second, harness.Interval).Should(SatisfyAll(
 			cptest.HaveAvailable(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady),
-			HaveField("Version", HaveValue(Equal(cptest.AnsweredVersion))),
 			beInitialized(),
 		))
 
@@ -494,6 +455,12 @@ var _ = Describe("The status of a control plane", func() {
 	It("[CP-066] is written again until the write succeeds, without any other change", func() {
 		e := cptest.ReadyEtcd(ctx, namespace)
 		harness.NewControlPlane(ctx, namespace, "first", e.Name, cptest.StatusServiceCIDR)
+		// The workload cluster is served and every replica is there, so that the status that is written in the end
+		// has the version too (CP-061).
+		harness.WorkloadClusters.Serve(namespace, "first")
+		for _, c := range cptest.Components {
+			cptest.SetReadyReplicas(ctx, namespace, "first"+c.Suffix, 1)
+		}
 		Eventually(cptest.StatusOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
 			Should(cptest.HaveAvailable(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady))
 		cptest.WaitForCalls(harness.APIServerMethodReady, server, 0)

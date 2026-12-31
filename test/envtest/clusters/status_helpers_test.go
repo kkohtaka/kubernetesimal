@@ -94,6 +94,43 @@ func answerAPIServer(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluste
 	})
 }
 
+// rollOutControlPlane plays the management cluster for the Deployments of the three components of the control plane
+// of a cluster: every replica of each is of its Pod template, which runs spec.version, and ready. The control plane
+// shows a version in status.version only then (CP-061).
+func rollOutControlPlane(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) {
+	for _, component := range []string{"apiserver", "controller-manager", "scheduler"} {
+		EventuallyWithOffset(1, func() error {
+			var deployment appsv1.Deployment
+			if err := harness.K8sClient.Get(ctx, types.NamespacedName{
+				Namespace: cluster.Namespace, Name: cluster.Name + "-" + component,
+			}, &deployment); err != nil {
+				return err
+			}
+			replicas := *deployment.Spec.Replicas
+			deployment.Status = appsv1.DeploymentStatus{
+				ObservedGeneration: deployment.Generation,
+				Replicas:           replicas,
+				UpdatedReplicas:    replicas,
+				ReadyReplicas:      replicas,
+				AvailableReplicas:  replicas,
+			}
+			return harness.K8sClient.Status().Update(ctx, &deployment)
+		}, within, harness.Interval).Should(Succeed())
+	}
+}
+
+// reportControlPlaneVersion makes the ControlPlane object of a cluster report another version in status.version, as
+// it does once its replicas run that version: the API server answers with it, and the test writes the field, which
+// the operator keeps while its replicas do not run the version that the API server answers with (CP-061).
+func reportControlPlaneVersion(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, version string) {
+	answerAPIServer(ctx, cluster, version)
+	EventuallyWithOffset(1, func() error {
+		cp := controlPlaneOf(ctx, cluster)
+		cp.Status.Version = &version
+		return harness.K8sClient.Status().Update(ctx, cp)
+	}, within, harness.Interval).Should(Succeed())
+}
+
 // readyEtcdOf waits for the Etcd object of a cluster, makes the fakes play its members, and waits until it is
 // ready. The model has to be made before the Cluster object is created.
 func readyEtcdOf(ctx context.Context, m *harness.MemberModel, cluster *kubernetesimalv1alpha1.Cluster) {
