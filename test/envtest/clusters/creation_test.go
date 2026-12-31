@@ -27,6 +27,7 @@ package clusters
 import (
 	"context"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -111,6 +112,9 @@ func expectSpecsOfTheTable(ctx context.Context, cluster *kubernetesimalv1alpha1.
 			"plugin":      string(s.Network.Plugin),
 		},
 	}
+	if s.ControlPlane.Encryption != nil {
+		controlPlane["encryption"] = jsonValue(s.ControlPlane.Encryption)
+	}
 	EventuallyWithOffset(1, func() (map[string]any, error) {
 		spec, err := specOf(ctx, cluster.Namespace, child{"ControlPlane", cluster.Name})()
 		return withoutKey(spec, "controlPlaneEndpoint"), err
@@ -167,6 +171,10 @@ var _ = Describe("The children of a Cluster object", func() {
 				Key:                  "password",
 			}
 			c.Spec.ControlPlane.Replicas = ptr.To[int32](2)
+			c.Spec.ControlPlane.Encryption = &kubernetesimalv1alpha1.ControlPlaneEncryption{
+				RotationInterval:    &metav1.Duration{Duration: 720 * time.Hour},
+				RotateKeysOlderThan: ptr.To(metav1.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)),
+			}
 			c.Spec.NodePools = []kubernetesimalv1alpha1.ClusterNodePoolSpec{
 				pool("workers", 2),
 				{
@@ -200,6 +208,10 @@ var _ = Describe("The children of a Cluster object", func() {
 		Expect(etcd).To(HaveKeyWithValue("replicas", BeEquivalentTo(1)))
 		Expect(etcd).NotTo(HaveKey("dataDisk"))
 		Expect(etcd).NotTo(HaveKey("loginPasswordSecretKeySelector"))
+
+		controlPlane, err := specOf(ctx, namespace, child{"ControlPlane", cluster.Name})()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(controlPlane).NotTo(HaveKey("encryption"))
 	})
 
 	It("[CLUSTER-020] [CLUSTER-021] exist for a Cluster object with no node pool", func() {

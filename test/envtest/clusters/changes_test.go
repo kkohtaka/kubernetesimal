@@ -34,6 +34,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -67,6 +68,13 @@ var _ = Describe("A change of a Cluster object", func() {
 		ctx = context.Background()
 		namespace = setUp(ctx)
 	})
+
+	withEncryption := func(c *kubernetesimalv1alpha1.Cluster) {
+		c.Spec.ControlPlane.Encryption = &kubernetesimalv1alpha1.ControlPlaneEncryption{
+			RotationInterval:    &metav1.Duration{Duration: 720 * time.Hour},
+			RotateKeysOlderThan: ptr.To(metav1.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)),
+		}
+	}
 
 	// Each entry starts from the Cluster object of clusterObject, with an optional field set by start, and changes
 	// one field of the table of CLUSTER-021.
@@ -106,6 +114,20 @@ var _ = Describe("A change of a Cluster object", func() {
 		}, func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.Etcd.LoginPasswordSecretKeySelector = nil }},
 		{"spec.controlPlane.replicas", nil, func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.ControlPlane.Replicas = ptr.To[int32](3)
+		}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.controlPlane.encryption, set", nil, func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.ControlPlane.Encryption = &kubernetesimalv1alpha1.ControlPlaneEncryption{}
+		}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.controlPlane.encryption, changed", withEncryption, func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.ControlPlane.Encryption = &kubernetesimalv1alpha1.ControlPlaneEncryption{
+				RotationInterval:    &metav1.Duration{Duration: 168 * time.Hour},
+				RotateKeysOlderThan: ptr.To(metav1.Date(2027, time.January, 1, 12, 0, 0, 0, time.UTC)),
+			}
+		}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.controlPlane.encryption.rotateKeysOlderThan, removed", withEncryption,
+			func(c *kubernetesimalv1alpha1.Cluster) { c.Spec.ControlPlane.Encryption.RotateKeysOlderThan = nil }},
+		{"[CLUSTER-140] [CLUSTER-021] spec.controlPlane.encryption, removed", withEncryption, func(c *kubernetesimalv1alpha1.Cluster) {
+			c.Spec.ControlPlane.Encryption = nil
 		}},
 		{"replicas of an entry of spec.nodePools", nil, func(c *kubernetesimalv1alpha1.Cluster) {
 			c.Spec.NodePools[0].Replicas = ptr.To[int32](0)
@@ -193,6 +215,31 @@ var _ = Describe("A Cluster object that does not change", Serial, func() {
 			c.Spec = clusterObject(namespace, "same", withPools(pool("a", 1), pool("b", 0))).Spec
 		})
 		// A restart makes the controller look at every Cluster object again.
+		harness.RestartManager()
+
+		Consistently(identities(ctx, cluster), noProgressFor, harness.Interval).Should(Equal(before))
+		Expect(clusterWrites(ctx, cluster)()).To(Equal(writes))
+	})
+
+	It("[CLUSTER-031] [CLUSTER-140] changes no child when the encryption settings are in another form than the "+
+		"one that the operator writes, also across a restart", func() {
+		cluster := newCluster(ctx, namespace, "forms", withPools(pool("a", 1)))
+		// A duration without minutes and seconds, and a time with a fraction of a second and an offset. The operator
+		// writes them as 2160h0m0s and in UTC, to the second, as every client of Go does.
+		patch := []byte(`{"spec":{"controlPlane":{"encryption":{"rotationInterval":"2160h",` +
+			`"rotateKeysOlderThan":"2026-12-31T09:00:00.5+09:00"}}}}`)
+		Expect(harness.K8sClient.Patch(ctx, cluster, client.RawPatch(types.MergePatchType, patch))).To(Succeed())
+		Eventually(specOf(ctx, namespace, child{"ControlPlane", cluster.Name}), within, harness.Interval).
+			Should(HaveKeyWithValue("encryption", map[string]any{
+				"rotationInterval":    "2160h0m0s",
+				"rotateKeysOlderThan": "2026-12-31T00:00:00Z",
+			}))
+		waitForChildren(ctx, cluster)
+		waitForEndpoint(ctx, cluster)
+		before := settledIdentities(ctx, cluster)
+		writes, err := clusterWrites(ctx, cluster)()
+		Expect(err).NotTo(HaveOccurred())
+
 		harness.RestartManager()
 
 		Consistently(identities(ctx, cluster), noProgressFor, harness.Interval).Should(Equal(before))
