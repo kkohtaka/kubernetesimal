@@ -214,19 +214,21 @@ func schedulerDeployment(
 }
 
 // reconcileControllerManagerAndScheduler creates or updates the Deployments of the controller manager and of the
-// scheduler of a control plane, each with the version of its own specification.
+// scheduler of a control plane, each with the version of its own specification, and each recording the versions
+// that replicas of its earlier Pod templates may run.
 func (r *Reconciler) reconcileControllerManagerAndScheduler(
 	ctx context.Context,
 	obj client.Object,
 	controllerManagerSpec, schedulerSpec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	controllerManagerEarlier, schedulerEarlier []string,
 ) error {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileControllerManagerAndScheduler")
 	defer span.End()
 
 	for _, deployment := range []*appsv1ac.DeploymentApplyConfiguration{
-		controllerManagerDeployment(obj, controllerManagerSpec),
-		schedulerDeployment(obj, schedulerSpec),
+		withEarlierVersions(controllerManagerDeployment(obj, controllerManagerSpec), controllerManagerEarlier),
+		withEarlierVersions(schedulerDeployment(obj, schedulerSpec), schedulerEarlier),
 	} {
 		if err := k8s_deployment.Apply(ctx, r.Client, obj, deployment, ReconcilerFieldManager); err != nil {
 			return err

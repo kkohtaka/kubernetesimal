@@ -399,3 +399,53 @@ func TestVersionChangeNotProgressing(t *testing.T) {
 		})
 	}
 }
+
+func TestEarlierVersions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		c       componentReplicas
+		version string
+		want    []string
+	}{
+		{name: "nothing for a Deployment that does not exist", c: componentReplicas{}, version: "v1.38.0"},
+		{name: "nothing while the version stays and every replica runs it", c: at("v1.37.0", testReplicas),
+			version: "v1.37.0"},
+		{name: "the version of the Pod template that a change replaces", c: at("v1.37.0", testReplicas),
+			version: "v1.38.0", want: []string{"v1.37.0"}},
+		{name: "what was recorded, while not every replica is of the Pod template",
+			c: func() componentReplicas {
+				c := rolling("v1.38.0", 1)
+				c.earlier = []string{"v1.37.0"}
+				return c
+			}(),
+			version: "v1.38.1", want: []string{"v1.37.0", "v1.38.0"}},
+		{name: "what was recorded, while the version stays and not every replica is of the Pod template",
+			c: func() componentReplicas {
+				c := rolling("v1.38.0", 1)
+				c.earlier = []string{"v1.37.0"}
+				return c
+			}(),
+			version: "v1.38.0", want: []string{"v1.37.0"}},
+		{name: "nothing of what was recorded once every replica is of the Pod template",
+			c: func() componentReplicas {
+				c := at("v1.38.0", testReplicas)
+				c.earlier = []string{"v1.37.0"}
+				return c
+			}(),
+			version: "v1.38.0"},
+		{name: "not the version that the Pod template goes back to",
+			c: func() componentReplicas {
+				c := rolling("v1.38.0", 1)
+				c.earlier = []string{"v1.37.0"}
+				return c
+			}(),
+			version: "v1.37.0", want: []string{"v1.38.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := earlierVersions(tc.c, tc.version)
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("earlierVersions() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -246,11 +246,11 @@ func (r *Reconciler) doReconcile(
 	}
 
 	// Each part gets the version that CP-264 allows it now (CP-265).
-	plan, workloadBefore, err := r.planVersions(ctx, obj, spec, status)
+	plan, before, err := r.planVersions(ctx, obj, spec, status)
 	if err != nil {
 		return status, err
 	}
-	waiting, err := r.reconcileParts(ctx, obj, spec, status, conflict, plan)
+	waiting, err := r.reconcileParts(ctx, obj, spec, status, conflict, plan, before)
 	if replicasErr := r.observeReplicas(ctx, obj, status); err == nil {
 		err = replicasErr
 	}
@@ -264,7 +264,7 @@ func (r *Reconciler) doReconcile(
 	if workloadVersion == "" {
 		// The version in the workload cluster stays as it is, also when an object that carries it is written again
 		// (CP-266).
-		workloadVersion = workloadBefore
+		workloadVersion = before.workload
 		if workloadVersion == "" && status.Version != nil {
 			workloadVersion = *status.Version
 		}
@@ -358,6 +358,7 @@ func (r *Reconciler) reconcileParts(
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
 	conflict *k8s_object.NotOwnedError,
 	plan versionPlan,
+	before *versionObservation,
 ) (bool, error) {
 	if err := r.reconcileSecrets(ctx, obj, spec); err != nil {
 		return false, notOwnedAsRequeue(err)
@@ -419,11 +420,13 @@ func (r *Reconciler) reconcileParts(
 		return false, notOwnedAsRequeue(err)
 	}
 
-	if err := r.reconcileAPIServer(ctx, obj, withVersion(spec, plan.apiServer), etcdAuthority); err != nil {
+	if err := r.reconcileAPIServer(ctx, obj, withVersion(spec, plan.apiServer), etcdAuthority,
+		earlierVersions(before.apiServer, plan.apiServer)); err != nil {
 		return false, notOwnedAsRequeue(err)
 	}
 	if err := r.reconcileControllerManagerAndScheduler(ctx, obj, withVersion(spec, plan.controllerManager),
-		withVersion(spec, plan.scheduler)); err != nil {
+		withVersion(spec, plan.scheduler), earlierVersions(before.controllerManager, plan.controllerManager),
+		earlierVersions(before.scheduler, plan.scheduler)); err != nil {
 		return false, notOwnedAsRequeue(err)
 	}
 	return false, nil

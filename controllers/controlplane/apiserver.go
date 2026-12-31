@@ -312,12 +312,14 @@ func apiServerDeployment(
 	return deployment
 }
 
-// reconcileAPIServer creates or updates the Deployment of the API server of a control plane.
+// reconcileAPIServer creates or updates the Deployment of the API server of a control plane, which records the
+// versions that replicas of its earlier Pod templates may run.
 func (r *Reconciler) reconcileAPIServer(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	etcdAuthority *corev1.SecretKeySelector,
+	earlier []string,
 ) error {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileAPIServer")
@@ -326,6 +328,6 @@ func (r *Reconciler) reconcileAPIServer(
 	if err := r.reconcileEgressSelector(ctx, obj); err != nil {
 		return err
 	}
-	return k8s_deployment.Apply(ctx, r.Client, obj, apiServerDeployment(obj, spec, etcdAuthority),
-		ReconcilerFieldManager)
+	return k8s_deployment.Apply(ctx, r.Client, obj,
+		withEarlierVersions(apiServerDeployment(obj, spec, etcdAuthority), earlier), ReconcilerFieldManager)
 }
