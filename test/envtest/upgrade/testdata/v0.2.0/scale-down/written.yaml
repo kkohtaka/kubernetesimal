@@ -1,0 +1,1376 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:rules: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:get-nodes
+  uid: 14c4b8a0-6c1f-477e-a92f-22d6f8828231
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:rules: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: system:coredns
+  uid: 83e5e918-0856-49e3-a8b5-958bbf134fc1
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - services
+  - pods
+  - namespaces
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:get-nodes
+  uid: b9ecb2a4-96e8-46a4-a1ef-ecefa7b5d0bb
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubeadm:get-nodes
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:bootstrappers:kubeadm:default-node-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:kubelet-bootstrap
+  uid: a523f1bf-9e83-4007-af3f-63b3a28d937d
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:node-bootstrapper
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:bootstrappers:kubeadm:default-node-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:node-autoapprove-bootstrap
+  uid: 01dc4d6f-e13e-4f2b-a878-19c731a1e4f1
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:certificates.k8s.io:certificatesigningrequests:nodeclient
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:bootstrappers:kubeadm:default-node-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:node-autoapprove-certificate-rotation
+  uid: 68610b1c-ca93-46d1-97a5-7e9e63699177
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:certificates.k8s.io:certificatesigningrequests:selfnodeclient
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:nodes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:node-proxier
+  uid: 3b27c9cd-1654-44ce-ab69-100e5cc3b019
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:node-proxier
+subjects:
+- kind: ServiceAccount
+  name: kube-proxy
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubernetesimal:apiserver-kubelet-client
+  uid: dcf8b1e1-8ac3-4042-ba5a-db3dfb77d1da
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kubelet-api-admin
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: kube-apiserver-kubelet-client
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubernetesimal:konnectivity-server
+  uid: 89c74dbe-46dc-4c49-ab08-bd1ec64fd25c
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: system:konnectivity-server
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: system:coredns
+  uid: b4f16e05-8e95-4603-a0d8-d49b96f54479
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:coredns
+subjects:
+- kind: ServiceAccount
+  name: coredns
+  namespace: kube-system
+---
+apiVersion: v1
+data:
+  kubeconfig: |
+    apiVersion: v1
+    clusters:
+    - cluster:
+        certificate-authority-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUM5ekNDQWQrZ0F3SUJBZ0lSQU9zRkpjSEJHaVIzVFdOcVJTZ21SZ2N3RFFZSktvWklodmNOQVFFTEJRQXcKRlRFVE1CRUdBMVVFQXhNS2EzVmlaWEp1WlhSbGN6QWVGdzB5TmpFeU16RXlNREl6TkRKYUZ3MHpOakV5TXpFeQpNREl6TkRKYU1CVXhFekFSQmdOVkJBTVRDbXQxWW1WeWJtVjBaWE13Z2dFaU1BMEdDU3FHU0liM0RRRUJBUVVBCkE0SUJEd0F3Z2dFS0FvSUJBUURab05SRGtLVnBiUWczWEYxbndLWmZpWFRLZDlORVNCQXFkbm42T3V1ZnBjdHEKWHFMZU00cHZxQ2kwZVA3dkZaeE96NjZyZCttUE10TnlyUFBwYjNpRUZpNUZreXo1c2tFUUhzUUl1QzFsUkNLeApWNkVPcExBancvMmg5RjdJY1hyWkdNcWpzNjRIc1JhK1lRcGRwM0JCMXR0SDlDSjNOT1VCODl4M2p0UVZDa1hMCkFhb0NreVFSZjI3VU9QdEl2QlFPZ1d1dk91citYdVpxa0RkSE5VeXVSVWE1TTBFMjRrRVRFWTNadXdPT3dOKzYKK0t3Si9NQldTM242N3k0TXl2U1MyMWpBU2NKTmFYV1JQV1VHQXZBYTJ1VEs2UTZUOHVyc252TStWQ2R2VmJETgpDb1A1K3Z3UjRFSjlRWVoweUVNb3pyQnlhNFVPYUxVS2xkZk42OWVSQWdNQkFBR2pRakJBTUE0R0ExVWREd0VCCi93UUVBd0lDcERBUEJnTlZIUk1CQWY4RUJUQURBUUgvTUIwR0ExVWREZ1FXQkJUaXF3UDJhWTdsVUp3K1ViWTIKd1d6Umx6YmFjVEFOQmdrcWhraUc5dzBCQVFzRkFBT0NBUUVBZjd6dmNrb1VyR1VoSWFLZ0pDcHZuOVY1Q2dUaApUeUhXbFUzN1grSHhpZGR2citSc3BsaGM2VWU5OVVKUDdEUCtIeG9uUUxCRGJyTWtWV1pKUnc2aHlJSUZqL3NHCkprUFNMYkFkNzdwZEtTLzduTDRjbE93czl2bkxqZUVtYVdKM1JRMThpUHo0WXl5UjlKN3l5NUtiK0t0NUcwLzQKR215Szl5MEljNGk4ekdrSXp2NHdSckdjTzJaNC9yN2lsR01zNVNsQ0dEZVhMbHZSNmx5WGYwUC9GcHhKRkRRYQpvYlRFOE1GSWVBMmhTNGZ1NjB4QW11Y241QmtMSjhLdUdib1hmZE9EemR5U2o5YldaMzZTOHVQNk1NZ2RkRlZoCldjaXdmV1lwelgrT1BHQ0xzSkMzeWhNSmNyL1poQm1mOXQ0WVl0R1FreVBDak9PMWYxSDdDOXBWQXc9PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+        server: https://cp-apiserver.scale-down.svc:6443
+      name: ""
+    contexts: null
+    current-context: ""
+    kind: Config
+    users: null
+kind: ConfigMap
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        f:kubeconfig: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: cluster-info
+  namespace: kube-public
+  uid: 2386b524-8b9a-422f-ac38-1e2975927792
+---
+apiVersion: v1
+data:
+  Corefile: |
+    .:53 {
+        errors
+        health {
+           lameduck 5s
+        }
+        ready
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+           pods insecure
+           fallthrough in-addr.arpa ip6.arpa
+           ttl 30
+        }
+        prometheus :9153
+        forward . /etc/resolv.conf {
+           max_concurrent 1000
+        }
+        cache 30 {
+           disable success cluster.local
+           disable denial cluster.local
+        }
+        loop
+        reload
+        loadbalance
+    }
+kind: ConfigMap
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        f:Corefile: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: coredns
+  namespace: kube-system
+  uid: 8a3d2f84-cb92-49f5-b1fa-7ef3b9555931
+---
+apiVersion: v1
+data:
+  kubeconfig: |
+    apiVersion: v1
+    clusters:
+    - cluster:
+        certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        server: https://cp-apiserver.scale-down.svc:6443
+      name: default
+    contexts:
+    - context:
+        cluster: default
+        user: default
+      name: default
+    current-context: default
+    kind: Config
+    users:
+    - name: default
+      user:
+        tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+kind: ConfigMap
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        f:kubeconfig: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: konnectivity-agent
+  namespace: kube-system
+  uid: ba141d56-e898-4686-87ed-f034aa4e28c5
+---
+apiVersion: v1
+data:
+  config.conf: |
+    apiVersion: kubeproxy.config.k8s.io/v1alpha1
+    clientConnection:
+      kubeconfig: /var/lib/kube-proxy/kubeconfig.conf
+    clusterCIDR: 10.244.0.0/16
+    kind: KubeProxyConfiguration
+    mode: iptables
+  kubeconfig.conf: |
+    apiVersion: v1
+    clusters:
+    - cluster:
+        certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        server: https://cp-apiserver.scale-down.svc:6443
+      name: default
+    contexts:
+    - context:
+        cluster: default
+        user: default
+      name: default
+    current-context: default
+    kind: Config
+    users:
+    - name: default
+      user:
+        tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+kind: ConfigMap
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  labels:
+    k8s-app: kube-proxy
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        f:config.conf: {}
+        f:kubeconfig.conf: {}
+      f:metadata:
+        f:labels:
+          f:k8s-app: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kube-proxy
+  namespace: kube-system
+  uid: 1b0ebbc9-ff09-4fc2-bbc1-c5ec5ce3baa7
+---
+apiVersion: v1
+data:
+  ClusterConfiguration: |
+    apiVersion: kubeadm.k8s.io/v1beta4
+    clusterName: cp
+    controlPlaneEndpoint: cp-apiserver.scale-down.svc:6443
+    kind: ClusterConfiguration
+    kubernetesVersion: v1.37.0
+    networking:
+      dnsDomain: cluster.local
+      podSubnet: 10.244.0.0/16
+      serviceSubnet: 10.112.16.0/20
+kind: ConfigMap
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        f:ClusterConfiguration: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm-config
+  namespace: kube-system
+  uid: 76a4bfc8-2371-4b03-b854-22b18b95de95
+---
+apiVersion: v1
+data:
+  kubelet: |
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    authentication:
+      anonymous:
+        enabled: false
+      webhook:
+        enabled: true
+      x509:
+        clientCAFile: /etc/kubernetes/pki/ca.crt
+    authorization:
+      mode: Webhook
+    cgroupDriver: systemd
+    clusterDNS:
+    - 10.112.16.10
+    clusterDomain: cluster.local
+    kind: KubeletConfiguration
+    rotateCertificates: true
+kind: ConfigMap
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        f:kubelet: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubelet-config
+  namespace: kube-system
+  uid: 51d181c3-d75a-45da-ae72-7c9175ea6fcb
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  annotations:
+    deprecated.daemonset.template.generation: "1"
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  generation: 1
+  labels:
+    k8s-app: konnectivity-agent
+  managedFields:
+  - apiVersion: apps/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          f:k8s-app: {}
+      f:spec:
+        f:selector: {}
+        f:template:
+          f:metadata:
+            f:annotations:
+              f:kubernetesimal.kkohtaka.org/config-checksum: {}
+            f:labels:
+              f:k8s-app: {}
+          f:spec:
+            f:containers:
+              k:{"name":"konnectivity-agent"}:
+                .: {}
+                f:command: {}
+                f:env:
+                  k:{"name":"HOST_IP"}:
+                    .: {}
+                    f:name: {}
+                    f:valueFrom:
+                      f:fieldRef: {}
+                f:image: {}
+                f:livenessProbe:
+                  f:failureThreshold: {}
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                  f:initialDelaySeconds: {}
+                  f:periodSeconds: {}
+                  f:timeoutSeconds: {}
+                f:name: {}
+                f:readinessProbe:
+                  f:failureThreshold: {}
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                  f:periodSeconds: {}
+                  f:timeoutSeconds: {}
+                f:securityContext:
+                  f:allowPrivilegeEscalation: {}
+                  f:capabilities:
+                    f:drop: {}
+                  f:readOnlyRootFilesystem: {}
+                f:volumeMounts:
+                  k:{"mountPath":"/etc/konnectivity-agent"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/var/run/secrets/tokens"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+            f:dnsPolicy: {}
+            f:hostNetwork: {}
+            f:priorityClassName: {}
+            f:serviceAccountName: {}
+            f:tolerations: {}
+            f:volumes:
+              k:{"name":"konnectivity-agent-kubeconfig"}:
+                .: {}
+                f:configMap:
+                  f:name: {}
+                f:name: {}
+              k:{"name":"konnectivity-agent-token"}:
+                .: {}
+                f:name: {}
+                f:projected:
+                  f:sources: {}
+        f:updateStrategy:
+          f:rollingUpdate:
+            f:maxSurge: {}
+            f:maxUnavailable: {}
+          f:type: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: konnectivity-agent
+  namespace: kube-system
+  uid: c6f75514-41ef-4f51-b702-00ce7745e5b7
+spec:
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      k8s-app: konnectivity-agent
+  template:
+    metadata:
+      annotations:
+        kubernetesimal.kkohtaka.org/config-checksum: 73845e1c555aacf4f692b1e1f912c8c2d3d69f29db2ea6793e0c04543c969b7a
+      labels:
+        k8s-app: konnectivity-agent
+    spec:
+      containers:
+      - command:
+        - /proxy-agent
+        - --logtostderr=true
+        - --proxy-server-host=cp-apiserver.scale-down.svc
+        - --proxy-server-port=8132
+        - --ca-cert=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        - --service-account-token-path=/var/run/secrets/tokens/konnectivity-agent-token
+        - --agent-identifiers=ipv4=$(HOST_IP)
+        - --count-server-leases
+        - --lease-namespace=kube-system
+        - --lease-label-selector=k8s-app=konnectivity-server
+        - --kubeconfig=/etc/konnectivity-agent/kubeconfig
+        - --health-server-port=8093
+        - --admin-bind-address=127.0.0.1
+        - --admin-server-port=8094
+        env:
+        - name: HOST_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.hostIP
+        image: registry.k8s.io/kas-network-proxy/proxy-agent:v0.37.3
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: 8093
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
+        name: konnectivity-agent
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /readyz
+            port: 8093
+            scheme: HTTP
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources: {}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /var/run/secrets/tokens
+          name: konnectivity-agent-token
+          readOnly: true
+        - mountPath: /etc/konnectivity-agent
+          name: konnectivity-agent-kubeconfig
+          readOnly: true
+      dnsPolicy: Default
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      serviceAccount: konnectivity-agent
+      serviceAccountName: konnectivity-agent
+      terminationGracePeriodSeconds: 30
+      tolerations:
+      - operator: Exists
+      volumes:
+      - name: konnectivity-agent-token
+        projected:
+          defaultMode: 420
+          sources:
+          - serviceAccountToken:
+              audience: system:konnectivity-server
+              expirationSeconds: 3600
+              path: konnectivity-agent-token
+      - configMap:
+          defaultMode: 420
+          name: konnectivity-agent
+        name: konnectivity-agent-kubeconfig
+  updateStrategy:
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    type: RollingUpdate
+status:
+  currentNumberScheduled: 0
+  desiredNumberScheduled: 0
+  numberMisscheduled: 0
+  numberReady: 0
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  annotations:
+    deprecated.daemonset.template.generation: "1"
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  generation: 1
+  labels:
+    k8s-app: kube-proxy
+  managedFields:
+  - apiVersion: apps/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          f:k8s-app: {}
+      f:spec:
+        f:selector: {}
+        f:template:
+          f:metadata:
+            f:annotations:
+              f:kubernetesimal.kkohtaka.org/config-checksum: {}
+            f:labels:
+              f:k8s-app: {}
+          f:spec:
+            f:containers:
+              k:{"name":"kube-proxy"}:
+                .: {}
+                f:command: {}
+                f:env:
+                  k:{"name":"NODE_NAME"}:
+                    .: {}
+                    f:name: {}
+                    f:valueFrom:
+                      f:fieldRef: {}
+                f:image: {}
+                f:imagePullPolicy: {}
+                f:name: {}
+                f:securityContext:
+                  f:privileged: {}
+                f:volumeMounts:
+                  k:{"mountPath":"/lib/modules"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/run/xtables.lock"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                  k:{"mountPath":"/var/lib/kube-proxy"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+            f:hostNetwork: {}
+            f:priorityClassName: {}
+            f:serviceAccountName: {}
+            f:tolerations: {}
+            f:volumes:
+              k:{"name":"kube-proxy"}:
+                .: {}
+                f:configMap:
+                  f:name: {}
+                f:name: {}
+              k:{"name":"lib-modules"}:
+                .: {}
+                f:hostPath:
+                  f:path: {}
+                f:name: {}
+              k:{"name":"xtables-lock"}:
+                .: {}
+                f:hostPath:
+                  f:path: {}
+                  f:type: {}
+                f:name: {}
+        f:updateStrategy:
+          f:rollingUpdate:
+            f:maxSurge: {}
+            f:maxUnavailable: {}
+          f:type: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kube-proxy
+  namespace: kube-system
+  uid: c01eeea9-7619-4c7b-b2aa-800c3be90105
+spec:
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      k8s-app: kube-proxy
+  template:
+    metadata:
+      annotations:
+        kubernetesimal.kkohtaka.org/config-checksum: ba4489a74b648a73ce5b071a07e2cf4719248097b4f610019b8bfb9e232ee001
+      labels:
+        k8s-app: kube-proxy
+    spec:
+      containers:
+      - command:
+        - /usr/local/bin/kube-proxy
+        - --config=/var/lib/kube-proxy/config.conf
+        - --hostname-override=$(NODE_NAME)
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: spec.nodeName
+        image: registry.k8s.io/kube-proxy:v1.37.0
+        imagePullPolicy: IfNotPresent
+        name: kube-proxy
+        resources: {}
+        securityContext:
+          privileged: true
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /var/lib/kube-proxy
+          name: kube-proxy
+        - mountPath: /run/xtables.lock
+          name: xtables-lock
+        - mountPath: /lib/modules
+          name: lib-modules
+          readOnly: true
+      dnsPolicy: ClusterFirst
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      serviceAccount: kube-proxy
+      serviceAccountName: kube-proxy
+      terminationGracePeriodSeconds: 30
+      tolerations:
+      - operator: Exists
+      volumes:
+      - configMap:
+          defaultMode: 420
+          name: kube-proxy
+        name: kube-proxy
+      - hostPath:
+          path: /run/xtables.lock
+          type: FileOrCreate
+        name: xtables-lock
+      - hostPath:
+          path: /lib/modules
+          type: ""
+        name: lib-modules
+  updateStrategy:
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    type: RollingUpdate
+status:
+  currentNumberScheduled: 0
+  desiredNumberScheduled: 0
+  numberMisscheduled: 0
+  numberReady: 0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  generation: 1
+  labels:
+    k8s-app: kube-dns
+  managedFields:
+  - apiVersion: apps/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          f:k8s-app: {}
+      f:spec:
+        f:replicas: {}
+        f:selector: {}
+        f:strategy:
+          f:rollingUpdate:
+            f:maxUnavailable: {}
+          f:type: {}
+        f:template:
+          f:metadata:
+            f:annotations:
+              f:kubernetesimal.kkohtaka.org/config-checksum: {}
+            f:labels:
+              f:k8s-app: {}
+          f:spec:
+            f:affinity:
+              f:podAntiAffinity:
+                f:preferredDuringSchedulingIgnoredDuringExecution: {}
+            f:containers:
+              k:{"name":"coredns"}:
+                .: {}
+                f:args: {}
+                f:image: {}
+                f:imagePullPolicy: {}
+                f:livenessProbe:
+                  f:failureThreshold: {}
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                    f:scheme: {}
+                  f:initialDelaySeconds: {}
+                  f:successThreshold: {}
+                  f:timeoutSeconds: {}
+                f:name: {}
+                f:ports:
+                  k:{"containerPort":53,"protocol":"TCP"}:
+                    .: {}
+                    f:containerPort: {}
+                    f:name: {}
+                    f:protocol: {}
+                  k:{"containerPort":53,"protocol":"UDP"}:
+                    .: {}
+                    f:containerPort: {}
+                    f:name: {}
+                    f:protocol: {}
+                  k:{"containerPort":9153,"protocol":"TCP"}:
+                    .: {}
+                    f:containerPort: {}
+                    f:name: {}
+                    f:protocol: {}
+                f:readinessProbe:
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                    f:scheme: {}
+                f:resources:
+                  f:limits:
+                    f:memory: {}
+                  f:requests:
+                    f:cpu: {}
+                    f:memory: {}
+                f:securityContext:
+                  f:allowPrivilegeEscalation: {}
+                  f:capabilities:
+                    f:add: {}
+                    f:drop: {}
+                  f:readOnlyRootFilesystem: {}
+                f:volumeMounts:
+                  k:{"mountPath":"/etc/coredns"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+            f:dnsPolicy: {}
+            f:priorityClassName: {}
+            f:serviceAccountName: {}
+            f:tolerations: {}
+            f:volumes:
+              k:{"name":"config-volume"}:
+                .: {}
+                f:configMap:
+                  f:items: {}
+                  f:name: {}
+                f:name: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: coredns
+  namespace: kube-system
+  uid: d18cab8f-dd48-4454-9d41-05787a4c6abf
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 2
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
+  strategy:
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 1
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        kubernetesimal.kkohtaka.org/config-checksum: a1c023bb1dbfbd96a32c0b5e932f1db8fa6caeb29060f37a2cebcc505bb39035
+      labels:
+        k8s-app: kube-dns
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+              topologyKey: kubernetes.io/hostname
+            weight: 100
+      containers:
+      - args:
+        - -conf
+        - /etc/coredns/Corefile
+        image: registry.k8s.io/coredns/coredns:v1.14.6
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 5
+          httpGet:
+            path: /health
+            port: 8080
+            scheme: HTTP
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
+        name: coredns
+        ports:
+        - containerPort: 53
+          name: dns
+          protocol: UDP
+        - containerPort: 53
+          name: dns-tcp
+          protocol: TCP
+        - containerPort: 9153
+          name: metrics
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /ready
+            port: 8181
+            scheme: HTTP
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 1
+        resources:
+          limits:
+            memory: 170Mi
+          requests:
+            cpu: 100m
+            memory: 70Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            add:
+            - NET_BIND_SERVICE
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /etc/coredns
+          name: config-volume
+          readOnly: true
+      dnsPolicy: Default
+      priorityClassName: system-cluster-critical
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      serviceAccount: coredns
+      serviceAccountName: coredns
+      terminationGracePeriodSeconds: 30
+      tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+      volumes:
+      - configMap:
+          defaultMode: 420
+          items:
+          - key: Corefile
+            path: Corefile
+          name: coredns
+        name: config-volume
+status: {}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:rules: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:bootstrap-signer-clusterinfo
+  namespace: kube-public
+  uid: cfcf0518-3ed1-4fb0-aea1-0a644d058097
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - cluster-info
+  resources:
+  - configmaps
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:rules: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:kubelet-config
+  namespace: kube-system
+  uid: f5a3fecb-c3ba-427a-afe4-2e70ba23bc7d
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - kubelet-config
+  resources:
+  - configmaps
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:rules: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:nodes-kubeadm-config
+  namespace: kube-system
+  uid: 8e6dcd08-6c0e-4342-a8a7-b352b956b2b3
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - kubeadm-config
+  resources:
+  - configmaps
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:rules: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubernetesimal:konnectivity-agent
+  namespace: kube-system
+  uid: 1e428951-3510-4428-8964-c5a0f6de666c
+rules:
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:rules: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubernetesimal:konnectivity-server
+  namespace: kube-system
+  uid: 9274acd7-58df-4931-9822-1c6e76f40961
+rules:
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:bootstrap-signer-clusterinfo
+  namespace: kube-public
+  uid: ad5662ea-4e2a-40ae-8814-76e6ef8ec646
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubeadm:bootstrap-signer-clusterinfo
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: system:anonymous
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:kubelet-config
+  namespace: kube-system
+  uid: 7109cc43-cedc-414f-ab85-dc43a8ba4e23
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubeadm:kubelet-config
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:bootstrappers:kubeadm:default-node-token
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:nodes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubeadm:nodes-kubeadm-config
+  namespace: kube-system
+  uid: 2d3e2dd8-e447-4b68-b3ab-2342f03ad7bf
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubeadm:nodes-kubeadm-config
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:bootstrappers:kubeadm:default-node-token
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: system:nodes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubernetesimal:konnectivity-agent
+  namespace: kube-system
+  uid: 748e9277-95e7-4c4e-80d3-a3b7b7aea708
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubernetesimal:konnectivity-agent
+subjects:
+- kind: ServiceAccount
+  name: konnectivity-agent
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  managedFields:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:roleRef: {}
+      f:subjects: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kubernetesimal:konnectivity-server
+  namespace: kube-system
+  uid: 9584794e-3a68-4af2-af8b-964c433ee58a
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubernetesimal:konnectivity-server
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: system:konnectivity-server
+---
+apiVersion: v1
+kind: Service
+metadata:
+  annotations:
+    prometheus.io/port: "9153"
+    prometheus.io/scrape: "true"
+  creationTimestamp: "2026-12-31T20:23:59Z"
+  labels:
+    k8s-app: kube-dns
+    kubernetes.io/cluster-service: "true"
+    kubernetes.io/name: CoreDNS
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:annotations:
+          f:prometheus.io/port: {}
+          f:prometheus.io/scrape: {}
+        f:labels:
+          f:k8s-app: {}
+          f:kubernetes.io/cluster-service: {}
+          f:kubernetes.io/name: {}
+      f:spec:
+        f:clusterIP: {}
+        f:ports:
+          k:{"port":53,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+          k:{"port":53,"protocol":"UDP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+          k:{"port":9153,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+        f:selector: {}
+        f:type: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T20:23:59Z"
+  name: kube-dns
+  namespace: kube-system
+  uid: c5e5ac21-c1a5-4d56-aa6e-e09ba4e8312d
+spec:
+  clusterIP: 10.112.16.10
+  clusterIPs:
+  - 10.112.16.10
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: dns
+    port: 53
+    protocol: UDP
+    targetPort: 53
+  - name: dns-tcp
+    port: 53
+    protocol: TCP
+    targetPort: 53
+  - name: metrics
+    port: 9153
+    protocol: TCP
+    targetPort: 9153
+  selector:
+    k8s-app: kube-dns
+  sessionAffinity: None
+  type: ClusterIP
+status:
+  loadBalancer: {}

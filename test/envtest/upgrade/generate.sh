@@ -46,7 +46,8 @@ rm -rf "$work/release/test/envtest/upgrade/generate"
 mkdir -p "$work/release/test/envtest/upgrade"
 cp -R "$root/test/envtest/upgrade/generate" "$work/release/test/envtest/upgrade/generate"
 
-scenarios=(cluster-none cluster-all layers-none layers-all scale-up rolling-update deletion long-certificates)
+scenarios=(cluster-none cluster-all layers-none layers-all scale-up rolling-update deletion scale-down long-certificates
+	short-certificates)
 if [[ $# -gt 0 ]]; then
 	scenarios=("$@")
 else
