@@ -1769,14 +1769,6 @@ sizes and the alarms come from etcd with the client certificate, and the operato
 
 ## Differences from the current behavior
 
-Until the end-to-end test of the revision of 2026-12-29 for issue #734 is written (issue #736), the code differs from
-this specification in these points:
-
-- ETCD-207 and ETCD-208 are what the experiment of #719 saw the code do, in five updates and one change back. No test
-  claims them: the end-to-end tests change the version by a patch version only.
-- ETCD-210, ETCD-239, and ETCD-240 are claimed by the end-to-end test of a replacement by a patch version under the
-  API server of a `ControlPlane` object, and not by one of an update to the next minor version.
-
 The revision of 2026-12-30 for issue #838 (ETCD-239 to ETCD-250, and ETCD-154, ETCD-163, and ETCD-210 as it
 revised them) is implemented. The releases up to and including v0.2.0 do not have it, and their operator differs from
 this specification in these points:
