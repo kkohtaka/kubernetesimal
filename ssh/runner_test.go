@@ -56,6 +56,8 @@ type server struct {
 	hang chan struct{}
 	// stderr is what every command writes to its standard error. It is set under mu.
 	stderr string
+	// stdout is what every command writes to its standard output. It is set under mu.
+	stdout string
 
 	mu       sync.Mutex
 	auths    int
@@ -172,8 +174,11 @@ func (s *server) serve(conn net.Conn, config *ssh.ServerConfig, exitStatus uint3
 				<-s.hang
 			}
 			s.mu.Lock()
-			stderr := s.stderr
+			stderr, stdout := s.stderr, s.stdout
 			s.mu.Unlock()
+			if stdout != "" {
+				_, _ = channel.Write([]byte(stdout))
+			}
 			if stderr != "" {
 				_, _ = channel.Stderr().Write([]byte(stderr))
 			}
@@ -290,6 +295,47 @@ func TestRunnerReportsTheStandardErrorOfACommandThatFails(t *testing.T) {
 	var commandErr *kssh.CommandError
 	require.ErrorAs(t, err, &commandErr)
 	assert.Equal(t, "first line\nlast line\n", commandErr.Stderr)
+}
+
+func TestRunnerReturnsTheStandardOutputOfACommand(t *testing.T) {
+	privateKey, publicKey := newKeyPair(t)
+	s := startServer(t, publicKey, 0)
+	s.mu.Lock()
+	s.stdout = "kubelet-version: Kubernetes v1.37.0\n"
+	s.mu.Unlock()
+
+	out, err := kssh.NewRunner().Output(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port,
+		"sudo bash -s", strings.NewReader("echo\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "kubelet-version: Kubernetes v1.37.0\n", out)
+	_, commands := s.recorded()
+	assert.Equal(t, []string{"sudo bash -s"}, commands)
+}
+
+func TestRunnerReturnsTheStandardOutputOfACommandThatFails(t *testing.T) {
+	privateKey, publicKey := newKeyPair(t)
+	s := startServer(t, publicKey, 1)
+	s.mu.Lock()
+	s.stdout = "printed\n"
+	s.stderr = "failed\n"
+	s.mu.Unlock()
+
+	out, err := kssh.NewRunner().Output(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "false", nil)
+	var commandErr *kssh.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	assert.Equal(t, "failed\n", commandErr.Stderr)
+	assert.Equal(t, "printed\n", out)
+}
+
+func TestRunnerOutputReportsAMachineThatRefusesTheKey(t *testing.T) {
+	privateKey, _ := newKeyPair(t)
+	_, otherPublicKey := newKeyPair(t)
+	s := startServer(t, otherPublicKey, 0)
+
+	out, err := kssh.NewRunner().Output(context.Background(), testUser, privateKey, s.hostKey, s.host, s.port, "true", nil)
+	var connectErr *kssh.ConnectError
+	require.ErrorAs(t, err, &connectErr)
+	assert.Empty(t, out)
 }
 
 func TestRunnerReportsAMachineThatDoesNotAnswer(t *testing.T) {

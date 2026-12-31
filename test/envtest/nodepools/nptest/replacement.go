@@ -192,7 +192,9 @@ func BootImageUpToDate() gomegatypes.GomegaMatcher {
 
 // RunImages makes the machines of the nodes of a NodePool object run every command on the fake image that imageOf
 // returns for the image of the node and the order in which machines of that image first ran a command, counted from
-// zero, from now on. A nil image, and every machine of another pool, succeeds at every command.
+// zero, from now on. A nil image runs every command on an image that meets the contract of a node image for
+// harness.ControlPlaneVersion. Every machine of another pool succeeds at every command, and its check of the image
+// prints what it prints on that image.
 func RunImages(
 	ctx context.Context,
 	pool *kubernetesimalv1alpha1.NodePool,
@@ -200,18 +202,22 @@ func RunImages(
 ) {
 	var mu sync.Mutex
 	seen := map[string][]string{}
-	harness.Machines.Answer(func(call harness.CommandCall) error {
+	good := fakeimage.Good(harness.ControlPlaneVersion)
+	harness.Machines.AnswerOutput(func(call harness.CommandCall) (string, error) {
 		addresses, err := NodeAddresses(ctx, pool)
 		if err != nil {
-			return err
+			return "", err
 		}
 		name, ok := addresses[call.Address]
 		if !ok {
-			return nil
+			if IsImageCheck(call) {
+				return good.Output(ctx, call.Stdin)
+			}
+			return "", nil
 		}
 		nodes, err := PoolNodes(ctx, pool)()
 		if err != nil {
-			return err
+			return "", err
 		}
 		image := nodes[name].Image
 		mu.Lock()
@@ -228,9 +234,9 @@ func RunImages(
 		mu.Unlock()
 		fake := imageOf(image, order)
 		if fake == nil {
-			return nil
+			fake = &good
 		}
-		return fake.Answer(ctx, call.Stdin)
+		return fake.Output(ctx, call.Stdin)
 	})
 }
 
