@@ -1772,14 +1772,6 @@ sizes and the alarms come from etcd with the client certificate, and the operato
 
 ## Differences from the current behavior
 
-Until the revision of 2026-12-30 for issue #627 is implemented, the code differs from this specification in these
-points:
-
-- ETCD-251 to ETCD-253: one failed health check makes a ready member not ready, with no second one. During the
-  replacement of the certificates of a member (ETCD-193) the health check of the operator can so meet the moment
-  between the renames of the key and of the certificate, and the member is then not ready for about five seconds,
-  against ETCD-194. The end-to-end test of ETCD-194 saw it on 2026-12-30, and it fits what it saw on 2026-12-27.
-
 Until the end-to-end test of the revision of 2026-12-29 for issue #734 is written (issue #736), the code differs from
 this specification in these points:
 

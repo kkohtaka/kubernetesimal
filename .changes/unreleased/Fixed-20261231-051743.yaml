@@ -1,0 +1,3 @@
+kind: Fixed
+body: A ready etcd member that fails one health check is asked again one second later, and is shown as not ready only when that fails too. A healthy member is no longer shown as not ready for a few seconds, and taken out of the ready endpoints of the cluster Service, when a health check meets the moment in which its certificates are replaced.
+time: 2026-12-31T05:17:43.375917951Z

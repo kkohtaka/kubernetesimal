@@ -470,7 +470,7 @@ func promoteLearner(
 
 // probeEtcdMember reports whether a member is ready, and, when it is not, why, in words that stay the same while the
 // cause stays the same (ETCD-115). With an error, the reason is the message for the condition Ready, or nothing when
-// the error itself is.
+// the error itself is. It makes one health check, after reading what it needs for it (memberHealthTarget).
 func probeEtcdMember(
 	ctx context.Context,
 	c client.Client,
@@ -479,28 +479,58 @@ func probeEtcdMember(
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 ) (bool, string, error) {
-	var span trace.Span
-	ctx, span = tracing.FromContext(ctx).Start(ctx, "probeEtcdMember")
-	defer span.End()
+	target, why, err := memberHealthTarget(ctx, c, obj, spec, status)
+	if err != nil {
+		return false, why, err
+	}
+	return checkMemberHealth(ctx, etcd, target)
+}
 
+// healthTarget is where and how the operator asks a member for its health: the address of its Service, and the TLS
+// configuration built from the Secrets.
+type healthTarget struct {
+	address   string
+	tlsConfig *tls.Config
+}
+
+// memberHealthTarget reads what a health check of a member needs from the management cluster: the address from the
+// Service of the member and the TLS configuration from the Secrets. When it cannot, the member is not ready without a
+// health check (ETCD-253), and it returns the message for the condition Ready, or nothing when the error itself is.
+func memberHealthTarget(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+) (healthTarget, string, error) {
 	address, err := k8s_service.GetAddressFromServiceRef(ctx, c, obj.GetNamespace(), "etcd", status.PeerServiceRef)
 	if err != nil {
-		return false, whyNoAddress(err, status.PeerServiceRef.Name),
+		return healthTarget{}, whyNoAddress(err, status.PeerServiceRef.Name),
 			fmt.Errorf("unable to get an etcd address from a peer Service: %w", err)
 	}
 
 	// The member's Service has the name of the member.
 	tlsConfig, err := clientTLSConfig(ctx, c, obj, spec, serviceServerName(obj, status.PeerServiceRef.Name))
 	if err != nil {
-		return false, whyNoTLSConfig(err, spec), err
+		return healthTarget{}, whyNoTLSConfig(err, spec), err
 	}
+	return healthTarget{address: address, tlsConfig: tlsConfig}, "", nil
+}
 
-	healthy, why, err := etcd.Health(ctx, address, tlsConfig)
+// checkMemberHealth makes the health check of a member (the term "health check"): /health, and then the status
+// request that tells whether the member is a learner. It reports whether the member is ready, and, when it is not,
+// why, as probeEtcdMember does.
+func checkMemberHealth(ctx context.Context, etcd etcdclient.Interface, target healthTarget) (bool, string, error) {
+	var span trace.Span
+	ctx, span = tracing.FromContext(ctx).Start(ctx, "checkMemberHealth")
+	defer span.End()
+
+	healthy, why, err := etcd.Health(ctx, target.address, target.tlsConfig)
 	if err != nil || !healthy {
 		return healthy, why, err
 	}
 	// A learner answers a health check, but it does not count for the quorum, so it is not ready (the term "ready").
-	learner, err := etcd.Learner(ctx, "https://"+address, tlsConfig)
+	learner, err := etcd.Learner(ctx, "https://"+target.address, target.tlsConfig)
 	if err != nil {
 		// The error of gRPC holds the port of the operator's end of the connection, so the message has only its
 		// cause, and the error goes to the log.
