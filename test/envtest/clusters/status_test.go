@@ -84,6 +84,7 @@ var _ = Describe("The conditions of a Cluster object", Serial, func() {
 
 			By("an API server that answers, and a node that has not joined")
 			answerAPIServer(ctx, cluster, apiServerVersion)
+			rollOutControlPlane(ctx, cluster)
 			Eventually(status, within, harness.Interval).Should(SatisfyAll(
 				available(metav1.ConditionTrue, "ControlPlaneAvailable", Not(BeEmpty())),
 				ready(metav1.ConditionFalse, "NodePoolNotReady",
@@ -113,8 +114,8 @@ var _ = Describe("The conditions of a Cluster object", Serial, func() {
 			))
 			expectWellFormedConditions(ctx, cluster)
 
-			By("a new version of the API server")
-			answerAPIServer(ctx, cluster, "v1.37.1")
+			By("a new version of the control plane")
+			reportControlPlaneVersion(ctx, cluster, "v1.37.1")
 			Eventually(status, within, harness.Interval).Should(HaveField("Version", HaveValue(Equal("v1.37.1"))))
 
 			By("a pool that is scaled up")

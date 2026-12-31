@@ -47,9 +47,9 @@ const (
 	KubeconfigSuffix = "-kubeconfig"
 	// StatusServiceCIDR is the service network of the control planes of these tests.
 	StatusServiceCIDR = "10.96.0.0/16"
-	// AnsweredVersion is what the fake API server answers a request for /version with. It is not spec.version, so
-	// that a test can tell the answer from a copy of the specification.
-	AnsweredVersion = "v1.37.0-answered.1"
+	// AnsweredVersion is what the fake API server answers a request for /version with: spec.version, the version
+	// that the replicas run, because status.version shows only a version that every replica runs (CP-061).
+	AnsweredVersion = harness.ControlPlaneVersion
 	// HoldFinalizer is a finalizer of the tests that keeps a ControlPlane object that is being deleted.
 	HoldFinalizer = "test.kubernetesimal.kkohtaka.org/hold"
 )

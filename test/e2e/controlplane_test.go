@@ -118,6 +118,16 @@ type controlPlaneStatus struct {
 	} `json:"conditions"`
 }
 
+// condition returns the status of a condition and its reason, or empty strings when there is no such condition.
+func (s controlPlaneStatus) condition(conditionType string) (string, string) {
+	for _, c := range s.Conditions {
+		if c.Type == conditionType {
+			return c.Status, c.Reason
+		}
+	}
+	return "", ""
+}
+
 // available returns the status of the condition Available, its reason, and when it last changed.
 func (s controlPlaneStatus) available() (string, string, time.Time) {
 	for _, c := range s.Conditions {
@@ -725,6 +735,11 @@ func TestControlPlane(t *testing.T) {
 		verifyVersion(t, c)
 	})
 
+	t.Run("[CP-061] [CP-267] status.version is spec.version, and the condition VersionUpToDate is True with the "+
+		"reason UpToDate", func(t *testing.T) {
+		verifyVersionReported(t)
+	})
+
 	t.Run("[CP-031] a client that trusts only the cluster authority accepts the certificate of <name>-apiserver-tls "+
 		"under the endpoint name", func(t *testing.T) {
 		verifyServingCertificate(t, c)
@@ -957,6 +972,20 @@ func verifyVersion(t *testing.T, c controlPlaneClients) {
 				p.Name, code, body, controlPlaneVersion)
 		}
 	}
+}
+
+// verifyVersionReported verifies CP-061 and the row UpToDate of CP-267 on a control plane whose replicas all run
+// spec.version and whose workload cluster the operator has written: within one minute, status.version is spec.version
+// and the condition VersionUpToDate is True with the reason UpToDate.
+func verifyVersionReported(t *testing.T) {
+	t.Helper()
+	wait.Poll{What: fmt.Sprintf("the ControlPlane object %s to report the version %s", controlPlaneName,
+		controlPlaneVersion), Within: time.Minute, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		status := readControlPlaneStatus(t)
+		condition, reason := status.condition("VersionUpToDate")
+		return status.Version == controlPlaneVersion && condition == "True" && reason == "UpToDate",
+			fmt.Sprintf("version %q, condition VersionUpToDate %q (%s)", status.Version, condition, reason)
+	})
 }
 
 // verifyServingCertificate verifies CP-031.
