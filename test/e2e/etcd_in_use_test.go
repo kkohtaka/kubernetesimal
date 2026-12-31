@@ -195,8 +195,9 @@ func checkWriteProbe(t *testing.T, p writeProbe, results []writeProbeResult, fro
 	record changeRecord) writeProbeCheck {
 	t.Helper()
 	c := writeProbeCheck{problems: map[string][]string{}}
-	note := func(requirement, format string, args ...any) {
-		c.problems[requirement] = append(c.problems[requirement], fmt.Sprintf(format, args...))
+	// Every check here is one of the exception of ETCD-239.
+	note := func(format string, args ...any) {
+		c.problems["ETCD-239"] = append(c.problems["ETCD-239"], fmt.Sprintf(format, args...))
 	}
 	var inWindow []writeProbeResult
 	for _, r := range results {
@@ -219,19 +220,19 @@ func checkWriteProbe(t *testing.T, p writeProbe, results []writeProbeResult, fro
 		}
 	}
 	for _, r := range c.failedLists {
-		note("ETCD-239", "a request to list sent at %s failed: %s", timeOf(p.testTime(r.sent)), r.error)
+		note("a request to list sent at %s failed: %s", timeOf(p.testTime(r.sent)), r.error)
 	}
 	if len(c.failedPatches) > 1 {
-		note("ETCD-239", "%d requests to patch failed in one change, more than the one of a move of the leadership: %v",
+		note("%d requests to patch failed in one change, more than the one of a move of the leadership: %v",
 			len(c.failedPatches), c.failedPatches)
 	}
 	for _, r := range c.failedPatches {
 		if r.answered-r.sent > int64(writeProbeTimeout.Seconds()) {
-			note("ETCD-239", "a request to patch sent at %s was answered after %d seconds", timeOf(p.testTime(r.sent)),
+			note("a request to patch sent at %s was answered after %d seconds", timeOf(p.testTime(r.sent)),
 				r.answered-r.sent)
 		}
 		if !strings.Contains(r.error, "Error from server") {
-			note("ETCD-239", "a request to patch sent at %s failed without a server error: %s",
+			note("a request to patch sent at %s failed without a server error: %s",
 				timeOf(p.testTime(r.sent)), r.error)
 		}
 		// The leadership moved between the last request to patch that succeeded before and the first that succeeded
@@ -252,7 +253,7 @@ func checkWriteProbe(t *testing.T, p writeProbe, results []writeProbeResult, fro
 		leaderBefore := record.leaderAt(p.testTime(before))
 		leaderAfter := record.leaderAt(p.testTime(after).Add(leaderObservationSlack))
 		if leaderBefore == "" || leaderBefore == leaderAfter {
-			note("ETCD-239", "a request to patch sent at %s failed, and the leader was %q before and %q after it",
+			note("a request to patch sent at %s failed, and the leader was %q before and %q after it",
 				timeOf(p.testTime(r.sent)), leaderBefore, leaderAfter)
 		}
 	}
