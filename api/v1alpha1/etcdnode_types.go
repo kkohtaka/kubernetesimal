@@ -89,6 +89,11 @@ type EtcdNodeSpec struct {
 	// boot disk of its virtual machine.
 	// +optional
 	DataDisk *DataDisk `json:"dataDisk,omitempty"`
+
+	// VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+	// CPU and 2Gi of memory.
+	// +optional
+	VirtualMachine *VirtualMachine `json:"virtualMachine,omitempty"`
 }
 
 // EtcdNodeStatus is the state of the member as the operator last saw it.

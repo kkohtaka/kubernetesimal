@@ -244,6 +244,40 @@ spec:
                 - 3.7.5
                 pattern: ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
                 type: string
+              virtualMachine:
+                description: |-
+                  VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory.
+                  Without it, a member has one virtual CPU and 2Gi of memory, which is also the smallest size. A change of the
+                  size replaces every member, one at a time, and needs room in the management cluster for one more virtual machine
+                  of the new size. Writing the default size out, or removing it when it is the default size, replaces no member.
+                properties:
+                  cpus:
+                    default: 1
+                    description: CPUs is the number of virtual CPUs that the guest
+                      has. At least 1.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 2Gi
+                    description: |-
+                      Memory is the memory of the guest, which the management cluster reserves for the virtual machine. A whole number
+                      of bytes, at least 2Gi.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
+                x-kubernetes-validations:
+                - fieldPath: .memory
+                  message: memory must be a whole number of bytes
+                  rule: '!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity(''0''))
+                    == 0'
+                - fieldPath: .memory
+                  message: memory must be at least 2Gi
+                  rule: '!has(self.memory) || quantity(string(self.memory)).compareTo(quantity(''2Gi''))
+                    >= 0'
             required:
             - bootImage
             - version

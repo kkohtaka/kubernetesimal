@@ -1797,10 +1797,10 @@ this specification in these points:
 Until the revision of 2026-12-30 for issue #840 is implemented, the code differs from this specification in these
 points as well:
 
-- ETCD-224 to ETCD-229, ETCD-231, and ETCD-232 are not implemented: there is no `spec.virtualMachine`, every member
-  has one virtual CPU and `2Gi` of memory, and no configuration of etcd sets a quota. What ETCD-229 says of a
-  virtual machine that cannot be scheduled is what the code is expected to do today for every change of ETCD-060,
-  as far as reading it shows: it was not run, and no test claims it. ETCD-230 reports it.
+- ETCD-231 is not implemented: no configuration of etcd sets a quota. ETCD-224 to ETCD-229 and ETCD-232 are
+  implemented (issue #853); the releases up to and including v0.2.0 do not have `spec.virtualMachine`, and every
+  member that they create has one virtual CPU and `2Gi` of memory. ETCD-229 holds for the condition
+  `DatabaseSizeWithinLimit` only in that the condition does not exist yet.
 - ETCD-233 to ETCD-238 are not implemented: there is no condition `DatabaseSizeWithinLimit` and no event, and
   ETCD-111 does not cover them. The operator asks every member for its status and reads nothing of the answer.
 

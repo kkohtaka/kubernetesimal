@@ -98,8 +98,9 @@ kinds, with its default and the rules that it must follow.
 
 An `Etcd` object describes an etcd cluster: the etcd version, the number of members, and the image that the members
 boot from. The operator creates one virtual machine for each member, sets up etcd in it over SSH, and keeps the
-cluster at the size and version you asked for. When you change the version or the image, the operator replaces the
-members one at a time, adding a new member before it removes an old one, so the cluster keeps its data.
+cluster at the size and version you asked for. When you change the version, the image, or the size of the virtual
+machines, the operator replaces the members one at a time, adding a new member before it removes an old one, so the
+cluster keeps its data.
 
 The operator also creates what clients need to reach etcd: a certificate authority, a client certificate, and a
 Service with the name of the `Etcd` object. With `spec.dataDisk`, each member keeps its data on a
@@ -170,7 +171,9 @@ signing key in Secrets of the management cluster. etcd stays in virtual machines
 When there are two or more replicas of a component, the management cluster places them on different nodes where it
 can, so that the control plane keeps serving when one replica is lost.
 
-Each virtual machine, of an etcd member or of a node, gets 2 GiB of memory and one CPU. The size cannot be set.
+An etcd member gets the number of virtual CPUs and the memory of `spec.virtualMachine` of its `Etcd` object, and one
+CPU and 2 GiB of memory without it (see [Choosing the size of the members](#choosing-the-size-of-the-members)). Each
+virtual machine of a node gets 2 GiB of memory and one CPU, and that size cannot be set.
 
 ## How the parts reach each other
 
@@ -377,11 +380,11 @@ the minor version that the etcd cluster reports.
 
 ## How much data an etcd cluster holds
 
-Every etcd member is a virtual machine of one CPU and 2 GiB of memory, and the size cannot be set yet. That is less
+Unless you choose a larger size, every etcd member is a virtual machine of one CPU and 2 GiB of memory. That is less
 than the smallest machine that the [hardware recommendations of etcd](https://etcd.io/docs/v3.7/op-guide/hardware/)
-describe, and it limits how much the workload cluster can store. **Keep the database of etcd under about 500 MB in
-use.** Expect trouble before that while objects of 100 kB or more are written in bulk, such as large ConfigMaps or
-Secrets.
+describe, and it limits how much the workload cluster can store. **With members of this size, keep the database of
+etcd under about 500 MB in use.** Expect trouble before that while objects of 100 kB or more are written in bulk, such
+as large ConfigMaps or Secrets.
 
 The numbers come from an experiment in one environment, an etcd cluster of three members in a kind cluster in a
 virtual machine, and most of them from one run each
@@ -469,8 +472,46 @@ out of memory and was killed, both times it was tried.
 size of the database in memory: about 2.2 GB at 500 MB, and 3.9 GB at 1 GB. Its Pods request 256 MiB and have no
 limit, so the management cluster has to have that memory free on the nodes where they run.
 
-Choosing the size of a member, and a warning from the operator when the database comes near what the member can
-serve, are planned for a later release ([#840](https://github.com/kkohtaka/kubernetesimal/issues/840)).
+A warning from the operator when the database comes near what the members can serve is planned for a later release
+([#840](https://github.com/kkohtaka/kubernetesimal/issues/840)).
+
+### Choosing the size of the members
+
+`spec.virtualMachine` of an `Etcd` object sets the size of the virtual machine of every member: `cpus`, the number of
+virtual CPUs, and `memory`, the memory of the guest. A `Cluster` object has the same field as
+`spec.etcd.virtualMachine`, which it copies to its `Etcd` object.
+
+```yaml
+spec:
+  virtualMachine:
+    cpus: 2
+    memory: 4Gi
+```
+
+- The smallest size, and the size without the field, is one virtual CPU and `2Gi`. Fewer CPUs, less memory, and a
+  memory that is not a whole number of bytes are rejected. There is no largest size. A field that you leave out of
+  `spec.virtualMachine` gets its default, one CPU or `2Gi`.
+- The management cluster reserves the whole memory for each virtual machine, so it needs that much memory free on a
+  node for every member. Of the CPU it reserves a tenth of a CPU for each virtual CPU, as KubeVirt does by default.
+- What limits the database is the memory of a member. With members of `3Gi`, 500 MB of objects of 100 kB were served
+  without a failed request in the experiment of #795, where members of `2Gi` let a few requests fail. That the limit
+  grows with the memory in proportion is expected but was not measured, and neither was a member with more CPUs.
+- The quota of etcd stays at its default of 2 GB, whatever the size.
+
+**A change of the size replaces every member**, one at a time, as a change of the version does: the operator adds a
+member of the new size, waits until it is ready, and only then removes an old member. During the change, the
+management cluster needs room for one more virtual machine of the new size. A smaller size is accepted as well; make
+sure that the database fits.
+
+When the management cluster has no room for the virtual machine of a new member, its `VirtualMachineInstance` stays
+pending with the condition `PodScheduled` `False` and the reason `Unschedulable`. The operator then removes no member
+and adds no other, and the cluster keeps working with the members that it has. The change goes on by itself once
+there is room. To give up on it, change `spec.virtualMachine` back: the virtual machine that is waiting is deleted,
+and no member is removed.
+
+Writing the default size out, as `cpus: 1` and `memory: 2Gi`, or the same memory another way, such as `2048Mi`,
+replaces no member, and neither does removing the field when it had the default size. An upgrade of the operator from
+a release without the field keeps the members as they are.
 
 ## Creating and deleting the layers
 

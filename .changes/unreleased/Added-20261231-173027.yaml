@@ -1,0 +1,3 @@
+kind: Added
+body: 'The size of the virtual machines of the etcd members can be chosen with spec.virtualMachine of an Etcd object and spec.etcd.virtualMachine of a Cluster object: cpus, the number of virtual CPUs, and memory, at least one CPU and 2Gi, which is also the size without the field. A change of the size replaces the members one at a time and needs room in the management cluster for one more virtual machine of the new size; while a new virtual machine cannot be scheduled, no member is removed. Clusters that do not set the field keep their virtual machines when the operator is upgraded.'
+time: 2026-12-31T17:30:27.900103933Z

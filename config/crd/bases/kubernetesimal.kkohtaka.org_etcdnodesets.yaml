@@ -334,6 +334,38 @@ spec:
                         description: Version is the version of etcd that the member
                           runs.
                         type: string
+                      virtualMachine:
+                        description: |-
+                          VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+                          CPU and 2Gi of memory.
+                        properties:
+                          cpus:
+                            default: 1
+                            description: CPUs is the number of virtual CPUs that the
+                              guest has. At least 1.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          memory:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            default: 2Gi
+                            description: |-
+                              Memory is the memory of the guest, which the management cluster reserves for the virtual machine. A whole number
+                              of bytes, at least 2Gi.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                        x-kubernetes-validations:
+                        - fieldPath: .memory
+                          message: memory must be a whole number of bytes
+                          rule: '!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity(''0''))
+                            == 0'
+                        - fieldPath: .memory
+                          message: memory must be at least 2Gi
+                          rule: '!has(self.memory) || quantity(string(self.memory)).compareTo(quantity(''2Gi''))
+                            >= 0'
                     required:
                     - asFirstNode
                     - caCertificateRef

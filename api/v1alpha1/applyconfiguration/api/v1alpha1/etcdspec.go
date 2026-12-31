@@ -66,6 +66,11 @@ type EtcdSpecApplyConfiguration struct {
 	// fails comes back with its data. Without it, the data of a member is on the boot disk of its virtual machine and
 	// is lost with it. Setting it, removing it, or changing it replaces every member, one at a time.
 	DataDisk *DataDiskApplyConfiguration `json:"dataDisk,omitempty"`
+	// VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory.
+	// Without it, a member has one virtual CPU and 2Gi of memory, which is also the smallest size. A change of the
+	// size replaces every member, one at a time, and needs room in the management cluster for one more virtual machine
+	// of the new size. Writing the default size out, or removing it when it is the default size, replaces no member.
+	VirtualMachine *VirtualMachineApplyConfiguration `json:"virtualMachine,omitempty"`
 }
 
 // EtcdSpecApplyConfiguration constructs a declarative configuration of the EtcdSpec type for use with
@@ -111,5 +116,13 @@ func (b *EtcdSpecApplyConfiguration) WithLoginPasswordSecretKeySelector(value v1
 // If called multiple times, the DataDisk field is set to the value of the last call.
 func (b *EtcdSpecApplyConfiguration) WithDataDisk(value *DataDiskApplyConfiguration) *EtcdSpecApplyConfiguration {
 	b.DataDisk = value
+	return b
+}
+
+// WithVirtualMachine sets the VirtualMachine field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the VirtualMachine field is set to the value of the last call.
+func (b *EtcdSpecApplyConfiguration) WithVirtualMachine(value *VirtualMachineApplyConfiguration) *EtcdSpecApplyConfiguration {
+	b.VirtualMachine = value
 	return b
 }

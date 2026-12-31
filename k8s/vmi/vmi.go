@@ -200,6 +200,37 @@ func WithDataDisk(claimName string) k8s_object.ObjectOption {
 	}
 }
 
+// WithMemory sets the memory of the virtual machine: the memory request, which is also the memory of the guest, since
+// no spec.domain.memory is set.
+func WithMemory(memory resource.Quantity) k8s_object.ObjectOption {
+	return func(o runtime.Object) error {
+		vmi, ok := o.(*kubevirtv1.VirtualMachineInstance)
+		if !ok {
+			return errors.New("not a instance of VirtualMachineInstance")
+		}
+		if vmi.Spec.Domain.Resources.Requests == nil {
+			vmi.Spec.Domain.Resources.Requests = corev1.ResourceList{}
+		}
+		vmi.Spec.Domain.Resources.Requests[corev1.ResourceMemory] = memory
+		return nil
+	}
+}
+
+// WithCPUs gives the guest a number of virtual CPUs, as cores of one socket. It sets nothing for one, which KubeVirt
+// gives a guest without spec.domain.cpu.
+func WithCPUs(cpus int32) k8s_object.ObjectOption {
+	return func(o runtime.Object) error {
+		vmi, ok := o.(*kubevirtv1.VirtualMachineInstance)
+		if !ok {
+			return errors.New("not a instance of VirtualMachineInstance")
+		}
+		if cpus > 1 {
+			vmi.Spec.Domain.CPU = &kubevirtv1.CPU{Cores: uint32(cpus)}
+		}
+		return nil
+	}
+}
+
 func WithReadinessTCPProbe(tcpAction *corev1.TCPSocketAction) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		vmi, ok := o.(*kubevirtv1.VirtualMachineInstance)

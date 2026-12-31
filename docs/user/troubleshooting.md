@@ -950,11 +950,12 @@ members as soon as you change the object. With v0.2.0, upgrade the operator firs
 with no load on it, and the controller manager and the scheduler of the workload cluster restart.
 
 **Why.** The database of etcd is larger than its members can serve: about 500 MB in use with the members of 2 GiB
-that the operator creates, and less while large objects are written. The size of a member cannot be set yet.
+that the operator creates by default, and less while large objects are written.
 
 **What to do.** Read the size, and keep the database under that, as
-[How much data an etcd cluster holds](concepts.md#how-much-data-an-etcd-cluster-holds) says. Do not defragment a
-member by hand to make room: that page says why.
+[How much data an etcd cluster holds](concepts.md#how-much-data-an-etcd-cluster-holds) says, or give the members more
+memory with `spec.virtualMachine`, as [Choosing the size of the members](concepts.md#choosing-the-size-of-the-members)
+says. Do not defragment a member by hand to make room: that page says why.
 
 ### A node whose kubelet stopped is not replaced
 

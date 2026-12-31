@@ -94,6 +94,13 @@ type EtcdSpec struct {
 	// is lost with it. Setting it, removing it, or changing it replaces every member, one at a time.
 	// +optional
 	DataDisk *DataDisk `json:"dataDisk,omitempty"`
+
+	// VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory.
+	// Without it, a member has one virtual CPU and 2Gi of memory, which is also the smallest size. A change of the
+	// size replaces every member, one at a time, and needs room in the management cluster for one more virtual machine
+	// of the new size. Writing the default size out, or removing it when it is the default size, replaces no member.
+	// +optional
+	VirtualMachine *VirtualMachine `json:"virtualMachine,omitempty"`
 }
 
 // EtcdStatus is the state of the etcd cluster as the operator last saw it. The operator writes it.

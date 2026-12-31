@@ -34,6 +34,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -235,6 +236,15 @@ func reconcileVirtualMachineInstance(
 		// The data disk comes after the boot disk and the cloud-init data, and the guest finds it by its serial
 		// number (ETCD-172).
 		opts = append(opts, k8s_vmi.WithDataDisk(status.DataDiskRef.Name))
+	}
+	if spec.VirtualMachine != nil {
+		// A member of the default size gets the VirtualMachineInstance of earlier versions, field for field
+		// (ETCD-226, ETCD-227). The VirtualMachineInstance is never updated, so a member keeps its size (ETCD-228).
+		size := spec.VirtualMachine.Size()
+		opts = append(opts,
+			k8s_vmi.WithMemory(*resource.NewQuantity(size.Memory, resource.BinarySI)),
+			k8s_vmi.WithCPUs(size.CPUs),
+		)
 	}
 	_, vmi, err := k8s_vmi.CreateOnlyIfNotExist(
 		ctx,
