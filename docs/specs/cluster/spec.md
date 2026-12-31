@@ -1329,8 +1329,8 @@ Today:
   [order of work](plan.md#order-of-work-for-issues-723-and-735), and tests claim each of them: the `Cluster` kind
   has `status.etcdVersion`, the four rules on `spec.etcd.version`, and the condition `EtcdVersionUpToDate`. The
   envtest of CLUSTER-130 with the example of issue #790 holds `status.etcdVersion` behind, as CLUSTER-156 says, since
-  CLUSTER-151 rejects that example otherwise. What is left is the end-to-end claim of CLUSTER-157, which step 11
-  gives to issue #736.
+  CLUSTER-151 rejects that example otherwise. `TestEtcdMinorUpgrade` of issue #736, step 11, claims CLUSTER-157 end
+  to end.
 
 CLUSTER-160 to CLUSTER-162 and the row of CLUSTER-021 for `spec.virtualMachine` were added on 2026-12-30 for
 [issue #840](https://github.com/kkohtaka/kubernetesimal/issues/840), with the revision of the specification of etcd
