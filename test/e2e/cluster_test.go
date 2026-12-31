@@ -119,6 +119,13 @@ func readClusterSampleAs(t *testing.T, name string, etcdReplicas int) clusterSam
 	if err != nil {
 		t.Fatalf("the sample Cluster object cannot be read: %v", err)
 	}
+	return parseClusterSampleAs(t, data, name, etcdReplicas)
+}
+
+// parseClusterSampleAs reads a sample Cluster object from data, as readClusterSampleAs does with the sample of this
+// checkout.
+func parseClusterSampleAs(t *testing.T, data []byte, name string, etcdReplicas int) clusterSample {
+	t.Helper()
 	raw, err := yaml.YAMLToJSON(data)
 	if err != nil {
 		t.Fatalf("the sample Cluster object is not YAML: %v", err)
