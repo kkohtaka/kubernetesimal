@@ -1497,10 +1497,10 @@ func TestEtcdThreeMembers(t *testing.T) {
 		old = append(old, n.Name)
 	}
 
-	// The size of the members changes with the version, from the default size to more memory, so that one
+	// The size of the members changes with the version, from the default size to more virtual CPUs, so that one
 	// replacement shows both (ETCD-228).
-	patchEtcd(t, name, fmt.Sprintf(`{"version": %q, "virtualMachine": {"memory": %q}}`, etcdNewVersion,
-		replacedMemory))
+	patchEtcd(t, name, fmt.Sprintf(`{"version": %q, "virtualMachine": {"cpus": %d}}`, etcdNewVersion,
+		replacedCPUs))
 	replacement := followChange(t, name, watcher, change{replicas: 3, replaced: old, checkReplacement: true})
 	members = waitUntilSettledFor(t, name, 3, changeSettleTime)
 	logResourceUsage(t)
@@ -1510,8 +1510,9 @@ func TestEtcdThreeMembers(t *testing.T) {
 		verifyReplaced(t, name, old, replacement, members)
 	})
 
-	t.Run("[ETCD-228] after the replacement, the guest of every member has the changed memory", func(t *testing.T) {
-		verifyGuestSize(t, name, members, 1, replacedMemory)
+	t.Run("[ETCD-228] after the replacement, the guest of every member has the changed number of virtual CPUs, and "+
+		"the default memory", func(t *testing.T) {
+		verifyGuestSize(t, name, members, replacedCPUs, "2Gi")
 	})
 
 	t.Run("[ETCD-061] during the replacement, the cluster never has fewer than spec.replicas ready members, and "+
