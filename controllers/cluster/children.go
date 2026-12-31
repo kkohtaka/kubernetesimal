@@ -53,6 +53,7 @@ func Etcd(cluster *kubernetesimalv1alpha1.Cluster) *kubernetesimalv1alpha1.Etcd 
 			Replicas:                       spec.Replicas,
 			BootImage:                      &spec.BootImage,
 			DataDisk:                       spec.DataDisk,
+			VirtualMachine:                 spec.VirtualMachine,
 			LoginPasswordSecretKeySelector: spec.LoginPasswordSecretKeySelector,
 		},
 	}

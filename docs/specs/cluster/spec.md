@@ -1334,9 +1334,10 @@ Today:
 
 CLUSTER-160 to CLUSTER-162 and the row of CLUSTER-021 for `spec.virtualMachine` were added on 2026-12-30 for
 [issue #840](https://github.com/kkohtaka/kubernetesimal/issues/840), with the revision of the specification of etcd
-clusters that lets a user choose the size of a member (ETCD-224 to ETCD-238). Nothing of them exists in the code:
-the `Cluster` kind has no `spec.etcd.virtualMachine` and no condition `EtcdDatabaseSizeWithinLimit`, and the field
-and the condition of the `Etcd` kind that they copy do not exist either.
+clusters that lets a user choose the size of a member (ETCD-224 to ETCD-238). CLUSTER-160 and the row of
+CLUSTER-021 are implemented (issue #853): the `Cluster` kind has `spec.etcd.virtualMachine` and copies it to its
+`Etcd` object. CLUSTER-161 and CLUSTER-162 are not: the `Cluster` kind has no condition
+`EtcdDatabaseSizeWithinLimit`, and the condition of the `Etcd` kind that it copies does not exist either.
 
 CLUSTER-163 to CLUSTER-165 were added on 2026-12-30 for
 [issue #835](https://github.com/kkohtaka/kubernetesimal/issues/835), with the changed rows of the table of what a

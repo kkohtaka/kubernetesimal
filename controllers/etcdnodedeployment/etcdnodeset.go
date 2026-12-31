@@ -485,10 +485,10 @@ func getNewEtcdNodeSet(
 // computeHash returns a hash value calculated from EtcdNodeTemplateSpec and a collisionCount to avoid hash collision.
 // The hash will be safe encoded to avoid bad words.
 //
-// The template is hashed in the shape that it had before EtcdNodeSpec got ContainerDiskImage and DataDisk, and the
-// reference of a containerDisk and the data disk are written into the hash after it, each only when it is set. A
-// template without them thus keeps the hash, and its EtcdNodeSet the name, that it had before the fields were added
-// (ETCD-068, ETCD-181).
+// The template is hashed in the shape that it had before EtcdNodeSpec got ContainerDiskImage, DataDisk, and
+// VirtualMachine, and the reference of a containerDisk, the data disk, and the size are written into the hash after it,
+// each only when it is set. A template without them thus keeps the hash, and its EtcdNodeSet the name, that it had
+// before the fields were added (ETCD-068, ETCD-181, ETCD-232).
 func computeHash(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec, collisionCount *int32) string {
 	templateSpecHasher := fnv.New32a()
 	shape, containerDiskImage := hashshape.FromTemplate(template)
@@ -505,6 +505,12 @@ func computeHash(template *kubernetesimalv1alpha1.EtcdNodeTemplateSpec, collisio
 		}
 		_, _ = fmt.Fprintf(templateSpecHasher, "dataDisk=size=%s;storageClassName=%s",
 			dataDisk.Size.String(), storageClassName)
+	}
+	if template.Spec.VirtualMachine != nil {
+		// The size with its defaults and the memory in bytes, so that the same size written another way has the same
+		// hash. The Etcd controller leaves the default size out of the template (ETCD-227).
+		size := template.Spec.VirtualMachine.Size()
+		_, _ = fmt.Fprintf(templateSpecHasher, "virtualMachine=cpus=%d;memory=%d", size.CPUs, size.Memory)
 	}
 
 	// Add collisionCount in the hash if it exists.

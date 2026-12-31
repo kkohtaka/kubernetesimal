@@ -88,6 +88,10 @@ func reconcileEtcdNodeDeployment(
 			SSHPublicKeyRef:                *status.SSHPublicKeyRef,
 			ServiceRef:                     *status.ServiceRef,
 			DataDisk:                       spec.DataDisk.DeepCopy(),
+			// The size only when it is not the default size, in one form, so that the template of an object without
+			// spec.virtualMachine is the one that an earlier version wrote (ETCD-232), and the default size written
+			// out, or the same size written another way, makes no new EtcdNodeSet (ETCD-227).
+			VirtualMachine: spec.VirtualMachine.Size().VirtualMachine(),
 		},
 	}
 

@@ -44,10 +44,12 @@ does:
 
 ### Resources
 
-- Every virtual machine requests 2 GiB of memory, and has the one virtual CPU that KubeVirt gives by default. An
-  etcd cluster of three members needs 6 GiB, and every node of a node pool needs 2 GiB more.
+- Every virtual machine requests 2 GiB of memory, and has the one virtual CPU that KubeVirt gives by default, unless
+  `spec.virtualMachine` of an `Etcd` object gives its members another size. An etcd cluster of three members needs
+  6 GiB, and every node of a node pool needs 2 GiB more. A change of the size of the etcd members needs room for one
+  more member of the new size while the members are replaced.
 - Each replica of the API server of a workload cluster needs about four times the size of its etcd database in
-  memory, and such a member serves a database of about 500 MB at most. See
+  memory, and a member of 2 GiB serves a database of about 500 MB at most. See
   [How much data an etcd cluster holds](concepts.md#how-much-data-an-etcd-cluster-holds).
 - The operator requests 64 MiB of memory and is limited to 256 MiB. See
   [Resources of the operator](#resources-of-the-operator) to change that.

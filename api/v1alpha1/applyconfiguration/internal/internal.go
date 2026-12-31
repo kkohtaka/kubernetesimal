@@ -111,6 +111,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: version
       type:
         scalar: string
+    - name: virtualMachine
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.VirtualMachine
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterInitializationStatus
   map:
     fields:
@@ -537,6 +540,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: version
       type:
         scalar: string
+    - name: virtualMachine
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.VirtualMachine
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdNodeStatus
   map:
     fields:
@@ -609,6 +615,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: version
       type:
         scalar: string
+    - name: virtualMachine
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.VirtualMachine
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.EtcdStatus
   map:
     fields:
@@ -744,6 +753,17 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: replicas
       type:
         scalar: numeric
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.VirtualMachine
+  map:
+    fields:
+    - name: cpus
+      type:
+        scalar: numeric
+      default: 1
+    - name: memory
+      type:
+        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+      default: 2Gi
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.WorkerNode
   map:
     fields:

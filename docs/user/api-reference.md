@@ -246,6 +246,17 @@ it, no user of a member has a password. A change of this field replaces every me
             <i>Minimum</i>: 1<br/>
         </td>
         <td>false</td>
+      </tr><tr>
+        <td><b><a href="#clusterspecetcdvirtualmachine">virtualMachine</a></b></td>
+        <td>object</td>
+        <td>
+          VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory. It
+is spec.virtualMachine of the Etcd object. Without it, a member has one virtual CPU and 2Gi of memory, which is
+also the smallest size. A change of the size replaces every member, one at a time.<br/>
+          <br/>
+            <i>Validations</i>:<li>!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity('0')) == 0: memory must be a whole number of bytes</li><li>!has(self.memory) || quantity(string(self.memory)).compareTo(quantity('2Gi')) >= 0: memory must be at least 2Gi</li>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
@@ -434,6 +445,50 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
         <td>boolean</td>
         <td>
           Specify whether the Secret or its key must be defined<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Cluster.spec.etcd.virtualMachine
+<sup><sup>[↩ Parent](#clusterspecetcd)</sup></sup>
+
+
+
+VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory. It
+is spec.virtualMachine of the Etcd object. Without it, a member has one virtual CPU and 2Gi of memory, which is
+also the smallest size. A change of the size replaces every member, one at a time.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>cpus</b></td>
+        <td>integer</td>
+        <td>
+          CPUs is the number of virtual CPUs that the guest has. At least 1.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>memory</b></td>
+        <td>int or string</td>
+        <td>
+          Memory is the memory of the guest, which the management cluster reserves for the virtual machine. A whole number
+of bytes, at least 2Gi.<br/>
+          <br/>
+            <i>Default</i>: "2Gi"<br/>
+            <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -1856,6 +1911,16 @@ of the member boots from a copy of. It is empty when containerDiskImage is set.<
 kubernetesimal can log in on the console of the virtual machine.<br/>
         </td>
         <td>false</td>
+      </tr><tr>
+        <td><b><a href="#etcdnodedeploymentspectemplatespecvirtualmachine">virtualMachine</a></b></td>
+        <td>object</td>
+        <td>
+          VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+CPU and 2Gi of memory.<br/>
+          <br/>
+            <i>Validations</i>:<li>!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity('0')) == 0: memory must be a whole number of bytes</li><li>!has(self.memory) || quantity(string(self.memory)).compareTo(quantity('2Gi')) >= 0: memory must be at least 2Gi</li>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
@@ -2301,6 +2366,49 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 </table>
 
 
+### EtcdNodeDeployment.spec.template.spec.virtualMachine
+<sup><sup>[↩ Parent](#etcdnodedeploymentspectemplatespec)</sup></sup>
+
+
+
+VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+CPU and 2Gi of memory.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>cpus</b></td>
+        <td>integer</td>
+        <td>
+          CPUs is the number of virtual CPUs that the guest has. At least 1.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>memory</b></td>
+        <td>int or string</td>
+        <td>
+          Memory is the memory of the guest, which the management cluster reserves for the virtual machine. A whole number
+of bytes, at least 2Gi.<br/>
+          <br/>
+            <i>Default</i>: "2Gi"<br/>
+            <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
 ### EtcdNodeDeployment.status
 <sup><sup>[↩ Parent](#etcdnodedeployment)</sup></sup>
 
@@ -2570,6 +2678,16 @@ of the member boots from a copy of. It is empty when containerDiskImage is set.<
         <td>
           LoginPasswordSecretKeySelector selects the key of a Secret that holds the password with which the user
 kubernetesimal can log in on the console of the virtual machine.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#etcdnodespecvirtualmachine">virtualMachine</a></b></td>
+        <td>object</td>
+        <td>
+          VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+CPU and 2Gi of memory.<br/>
+          <br/>
+            <i>Validations</i>:<li>!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity('0')) == 0: memory must be a whole number of bytes</li><li>!has(self.memory) || quantity(string(self.memory)).compareTo(quantity('2Gi')) >= 0: memory must be at least 2Gi</li>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -3011,6 +3129,49 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
         <td>boolean</td>
         <td>
           Specify whether the Secret or its key must be defined<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### EtcdNode.spec.virtualMachine
+<sup><sup>[↩ Parent](#etcdnodespec)</sup></sup>
+
+
+
+VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+CPU and 2Gi of memory.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>cpus</b></td>
+        <td>integer</td>
+        <td>
+          CPUs is the number of virtual CPUs that the guest has. At least 1.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>memory</b></td>
+        <td>int or string</td>
+        <td>
+          Memory is the memory of the guest, which the management cluster reserves for the virtual machine. A whole number
+of bytes, at least 2Gi.<br/>
+          <br/>
+            <i>Default</i>: "2Gi"<br/>
+            <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -3628,6 +3789,16 @@ of the member boots from a copy of. It is empty when containerDiskImage is set.<
 kubernetesimal can log in on the console of the virtual machine.<br/>
         </td>
         <td>false</td>
+      </tr><tr>
+        <td><b><a href="#etcdnodesetspectemplatespecvirtualmachine">virtualMachine</a></b></td>
+        <td>object</td>
+        <td>
+          VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+CPU and 2Gi of memory.<br/>
+          <br/>
+            <i>Validations</i>:<li>!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity('0')) == 0: memory must be a whole number of bytes</li><li>!has(self.memory) || quantity(string(self.memory)).compareTo(quantity('2Gi')) >= 0: memory must be at least 2Gi</li>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
@@ -4073,6 +4244,49 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
 </table>
 
 
+### EtcdNodeSet.spec.template.spec.virtualMachine
+<sup><sup>[↩ Parent](#etcdnodesetspectemplatespec)</sup></sup>
+
+
+
+VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+CPU and 2Gi of memory.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>cpus</b></td>
+        <td>integer</td>
+        <td>
+          CPUs is the number of virtual CPUs that the guest has. At least 1.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>memory</b></td>
+        <td>int or string</td>
+        <td>
+          Memory is the memory of the guest, which the management cluster reserves for the virtual machine. A whole number
+of bytes, at least 2Gi.<br/>
+          <br/>
+            <i>Default</i>: "2Gi"<br/>
+            <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
 ### EtcdNodeSet.status
 <sup><sup>[↩ Parent](#etcdnodeset)</sup></sup>
 
@@ -4282,6 +4496,18 @@ each after the one before is ready. When it shrinks, the operator removes member
             <i>Minimum</i>: 1<br/>
         </td>
         <td>false</td>
+      </tr><tr>
+        <td><b><a href="#etcdspecvirtualmachine">virtualMachine</a></b></td>
+        <td>object</td>
+        <td>
+          VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory.
+Without it, a member has one virtual CPU and 2Gi of memory, which is also the smallest size. A change of the
+size replaces every member, one at a time, and needs room in the management cluster for one more virtual machine
+of the new size. Writing the default size out, or removing it when it is the default size, replaces no member.<br/>
+          <br/>
+            <i>Validations</i>:<li>!has(self.memory) || quantity(string(self.memory)).sub(int(quantity(string(self.memory)).asApproximateFloat())).compareTo(quantity('0')) == 0: memory must be a whole number of bytes</li><li>!has(self.memory) || quantity(string(self.memory)).compareTo(quantity('2Gi')) >= 0: memory must be at least 2Gi</li>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
@@ -4476,6 +4702,51 @@ More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/nam
         <td>boolean</td>
         <td>
           Specify whether the Secret or its key must be defined<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### Etcd.spec.virtualMachine
+<sup><sup>[↩ Parent](#etcdspec)</sup></sup>
+
+
+
+VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory.
+Without it, a member has one virtual CPU and 2Gi of memory, which is also the smallest size. A change of the
+size replaces every member, one at a time, and needs room in the management cluster for one more virtual machine
+of the new size. Writing the default size out, or removing it when it is the default size, replaces no member.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>cpus</b></td>
+        <td>integer</td>
+        <td>
+          CPUs is the number of virtual CPUs that the guest has. At least 1.<br/>
+          <br/>
+            <i>Format</i>: int32<br/>
+            <i>Default</i>: 1<br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>memory</b></td>
+        <td>int or string</td>
+        <td>
+          Memory is the memory of the guest, which the management cluster reserves for the virtual machine. A whole number
+of bytes, at least 2Gi.<br/>
+          <br/>
+            <i>Default</i>: "2Gi"<br/>
+            <i>Pattern</i>: <code>^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$</code><br/>
         </td>
         <td>false</td>
       </tr></tbody>

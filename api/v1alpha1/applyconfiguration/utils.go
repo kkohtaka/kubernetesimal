@@ -119,6 +119,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.NodePoolSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("NodePoolStatus"):
 		return &apiv1alpha1.NodePoolStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("VirtualMachine"):
+		return &apiv1alpha1.VirtualMachineApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNode"):
 		return &apiv1alpha1.WorkerNodeApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("WorkerNodeDeployment"):

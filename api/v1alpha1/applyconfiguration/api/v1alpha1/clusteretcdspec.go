@@ -51,6 +51,10 @@ type ClusterEtcdSpecApplyConfiguration struct {
 	// data of a member is lost with its virtual machine. Setting it, removing it, or changing it replaces every member,
 	// one at a time.
 	DataDisk *DataDiskApplyConfiguration `json:"dataDisk,omitempty"`
+	// VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory. It
+	// is spec.virtualMachine of the Etcd object. Without it, a member has one virtual CPU and 2Gi of memory, which is
+	// also the smallest size. A change of the size replaces every member, one at a time.
+	VirtualMachine *VirtualMachineApplyConfiguration `json:"virtualMachine,omitempty"`
 	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
 	// kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
 	// it, no user of a member has a password. A change of this field replaces every member, one at a time.
@@ -92,6 +96,14 @@ func (b *ClusterEtcdSpecApplyConfiguration) WithBootImage(value *BootImageApplyC
 // If called multiple times, the DataDisk field is set to the value of the last call.
 func (b *ClusterEtcdSpecApplyConfiguration) WithDataDisk(value *DataDiskApplyConfiguration) *ClusterEtcdSpecApplyConfiguration {
 	b.DataDisk = value
+	return b
+}
+
+// WithVirtualMachine sets the VirtualMachine field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the VirtualMachine field is set to the value of the last call.
+func (b *ClusterEtcdSpecApplyConfiguration) WithVirtualMachine(value *VirtualMachineApplyConfiguration) *ClusterEtcdSpecApplyConfiguration {
+	b.VirtualMachine = value
 	return b
 }
 

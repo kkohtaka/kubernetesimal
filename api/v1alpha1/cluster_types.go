@@ -116,6 +116,12 @@ type ClusterEtcdSpec struct {
 	//+optional
 	DataDisk *DataDisk `json:"dataDisk,omitempty"`
 
+	// VirtualMachine is the size of the virtual machine of each member: the number of virtual CPUs and the memory. It
+	// is spec.virtualMachine of the Etcd object. Without it, a member has one virtual CPU and 2Gi of memory, which is
+	// also the smallest size. A change of the size replaces every member, one at a time.
+	//+optional
+	VirtualMachine *VirtualMachine `json:"virtualMachine,omitempty"`
+
 	// LoginPasswordSecretKeySelector selects a key of a Secret in the same namespace that holds a password. The user
 	// kubernetesimal can log in with it on the console of the virtual machine of a member, but not over SSH. Without
 	// it, no user of a member has a password. A change of this field replaces every member, one at a time.

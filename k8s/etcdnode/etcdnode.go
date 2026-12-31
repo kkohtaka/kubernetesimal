@@ -84,6 +84,18 @@ func WithDataDisk(dataDisk *kubernetesimalv1alpha1.DataDisk) k8s_object.ObjectOp
 	}
 }
 
+// WithVirtualMachine gives the virtual machine of the EtcdNode a size, or the default size when virtualMachine is nil.
+func WithVirtualMachine(virtualMachine *kubernetesimalv1alpha1.VirtualMachine) k8s_object.ObjectOption {
+	return func(o runtime.Object) error {
+		node, ok := o.(*kubernetesimalv1alpha1.EtcdNode)
+		if !ok {
+			return errors.New("not a instance of EtcdNode")
+		}
+		node.Spec.VirtualMachine = virtualMachine.DeepCopy()
+		return nil
+	}
+}
+
 func WithLoginPasswordSecretKeySelector(selector *corev1.SecretKeySelector) k8s_object.ObjectOption {
 	return func(o runtime.Object) error {
 		node, ok := o.(*kubernetesimalv1alpha1.EtcdNode)

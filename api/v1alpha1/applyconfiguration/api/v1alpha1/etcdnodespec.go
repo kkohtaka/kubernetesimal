@@ -67,6 +67,9 @@ type EtcdNodeSpecApplyConfiguration struct {
 	// DataDisk asks for a PersistentVolumeClaim of its own for the data of the member. Without it, the data is on the
 	// boot disk of its virtual machine.
 	DataDisk *DataDiskApplyConfiguration `json:"dataDisk,omitempty"`
+	// VirtualMachine is the size of the virtual machine of the member. Without it, the virtual machine has one virtual
+	// CPU and 2Gi of memory.
+	VirtualMachine *VirtualMachineApplyConfiguration `json:"virtualMachine,omitempty"`
 }
 
 // EtcdNodeSpecApplyConfiguration constructs a declarative configuration of the EtcdNodeSpec type for use with
@@ -176,5 +179,13 @@ func (b *EtcdNodeSpecApplyConfiguration) WithAsFirstNode(value bool) *EtcdNodeSp
 // If called multiple times, the DataDisk field is set to the value of the last call.
 func (b *EtcdNodeSpecApplyConfiguration) WithDataDisk(value *DataDiskApplyConfiguration) *EtcdNodeSpecApplyConfiguration {
 	b.DataDisk = value
+	return b
+}
+
+// WithVirtualMachine sets the VirtualMachine field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the VirtualMachine field is set to the value of the last call.
+func (b *EtcdNodeSpecApplyConfiguration) WithVirtualMachine(value *VirtualMachineApplyConfiguration) *EtcdNodeSpecApplyConfiguration {
+	b.VirtualMachine = value
 	return b
 }
