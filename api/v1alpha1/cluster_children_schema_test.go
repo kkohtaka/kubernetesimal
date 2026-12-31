@@ -295,7 +295,6 @@ func clusterUpdateCases() []clusterUpdateCase {
 		{"adds encryption settings (CLUSTER-140)", []any{"controlPlane", "encryption"},
 			map[string]any{"rotationInterval": "8760h", "rotateKeysOlderThan": "2027-01-01T00:00:00Z"}, true},
 
-		{"changes the version", []any{"version"}, "v1.37.1", false},
 		{"changes the Service range", []any{"network", "serviceCIDR"}, "10.129.0.0/16", false},
 		{"changes the Pod range", []any{"network", "podCIDR"}, "10.245.0.0/16", false},
 		{"changes the network plugin (CLUSTER-111)", []any{"network", "plugin"}, "None", false},
@@ -335,6 +334,15 @@ func clusterOnlyCases() []clusterCreateCase {
 	}
 }
 
+// clusterOnlyUpdateCases are updates of a valid Cluster object that the Cluster kind rejects although the updates of
+// its children are accepted, which CLUSTER-011 allows. A ControlPlane object accepts a change of spec.version within
+// the rules of CP-260 to CP-263, while a Cluster object refuses every change of spec.version until issue #742.
+func clusterOnlyUpdateCases() []clusterUpdateCase {
+	return []clusterUpdateCase{
+		{"changes the version", []any{"version"}, "v1.37.1", false},
+	}
+}
+
 var _ = Describe("A Cluster object and the children that the controller creates for it", func() {
 	for _, c := range clusterCreateCases() {
 		verb := "rejected"
@@ -370,6 +378,25 @@ var _ = Describe("A Cluster object and the children that the controller creates 
 			cluster.Object["spec"] = changed
 			expectOutcome(k8sClient.Update(ctx, cluster), c.accepted, "the update of the Cluster object")
 			expectChildrenOutcome(updateChildren(clusterChildren(namespace, name, changed)), c.accepted)
+		})
+	}
+
+	for _, c := range clusterOnlyUpdateCases() {
+		It(fmt.Sprintf("[CLUSTER-011] [CLUSTER-012] reject the update of the Cluster object but not of its children "+
+			"that %s", c.description), func() {
+			namespace := newClusterNamespace()
+			const name = "cluster"
+			spec := validClusterSpec()
+			cluster := newClusterObjectNamed(name, spec)
+			cluster.SetNamespace(namespace)
+			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+			Expect(createChildren(clusterChildren(namespace, name, spec))).To(BeEmpty())
+
+			changed := validClusterSpec()
+			setPath(changed, c.value, c.path...)
+			cluster.Object["spec"] = changed
+			expectOutcome(k8sClient.Update(ctx, cluster), false, "the update of the Cluster object")
+			expectChildrenOutcome(updateChildren(clusterChildren(namespace, name, changed)), true)
 		})
 	}
 
