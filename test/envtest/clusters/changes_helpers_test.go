@@ -45,10 +45,11 @@ import (
 const holdFinalizer = "test.kubernetesimal.kkohtaka.org/hold"
 
 // childWriteBackoff is how often, and for how long, a write of a child by the tests is tried again after a conflict:
-// for about 15 seconds. The operator writes a child, its status included, while it is being created and while it is
-// being deleted, a few times within a second. Under load, the five tries within 50 milliseconds of
-// retry.DefaultRetry can all fall between a read and a write of the operator.
-var childWriteBackoff = wait.Backoff{Duration: 10 * time.Millisecond, Factor: 2, Jitter: 0.1, Steps: 20, Cap: time.Second}
+// every 250 milliseconds, 60 times, so the last try comes about 15 seconds after the first. The interval is constant
+// because wait.Backoff ends as soon as a growing interval would pass its Cap. The operator writes a child, its status
+// included, while it is being created and while it is being deleted, a few times within a second. Under load, the
+// five tries within 50 milliseconds of retry.DefaultRetry can all fall between a read and a write of the operator.
+var childWriteBackoff = wait.Backoff{Duration: 250 * time.Millisecond, Factor: 1, Jitter: 0.1, Steps: 60}
 
 // changeCluster changes the spec of a Cluster object as a user would, and retries on a conflict.
 func changeCluster(
