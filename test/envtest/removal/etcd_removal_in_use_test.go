@@ -112,7 +112,7 @@ func goneWithItsMachine(ctx context.Context, m *harness.MemberModel, name string
 			return fmt.Errorf("%s is still in the member list", name)
 		}
 		if _, err := harness.GetNodeOf(ctx, m.Namespace, name); !apierrors.IsNotFound(err) {
-			return fmt.Errorf("the EtcdNode %s is still there: %v", name, err)
+			return fmt.Errorf("the EtcdNode %s is still there: %w", name, err)
 		}
 		vmis, err := harness.VirtualMachines(ctx, m.Namespace)
 		if err != nil {
@@ -159,13 +159,26 @@ func movesSince(m *harness.MemberModel, before int) []harness.Event {
 
 // moveRequests returns how many times the operator asked etcd to move the leadership so far.
 func moveRequests() int {
-	return len(callsOf(harness.EtcdMethodMoveLeader))
+	return len(moveCalls())
+}
+
+// moveCalls returns the requests to move the leadership that the operator made so far, in order.
+func moveCalls() []harness.EtcdCall {
+	harness.EtcdCluster.Mu.Lock()
+	defer harness.EtcdCluster.Mu.Unlock()
+	var calls []harness.EtcdCall
+	for _, call := range harness.EtcdCluster.Calls {
+		if call.Method == harness.EtcdMethodMoveLeader {
+			calls = append(calls, call)
+		}
+	}
+	return calls
 }
 
 // settled builds an Etcd object of a number of members and waits until they are all ready.
-func settled(ctx context.Context, namespace string, replicas int) (*kubernetesimalv1alpha1.Etcd, *harness.MemberModel) {
-	e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(int32(replicas)))
-	m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, replicas, "3.5.1"))
+func settled(ctx context.Context, namespace string, replicas int32) (*kubernetesimalv1alpha1.Etcd, *harness.MemberModel) {
+	e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(replicas))
+	m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, int(replicas), "3.5.1"))
 	return e, m
 }
 
@@ -316,7 +329,7 @@ var _ = Describe("Removing a member of an etcd cluster that is in use", func() {
 			}
 			return nil
 		}, 30*time.Second, harness.Interval).Should(Succeed())
-		calls := callsOf(harness.EtcdMethodMoveLeader)[requests:]
+		calls := moveCalls()[requests:]
 		Expect(len(calls)).To(BeNumerically(">=", 3))
 		Expect(calls[0].At.Sub(began)).To(BeNumerically("<", 11*time.Second))
 		for i := 1; i < len(calls); i++ {
@@ -418,7 +431,7 @@ var _ = Describe("Removing a member of an etcd cluster that is in use", func() {
 				return fmt.Errorf("the member list is %v", members)
 			}
 			if ready, err := readyNodes(ctx, namespace); err != nil || ready != 4 {
-				return fmt.Errorf("%d EtcdNodes are ready: %v", ready, err)
+				return fmt.Errorf("%d EtcdNodes are ready: %w", ready, err)
 			}
 			return nil
 		})
@@ -510,11 +523,11 @@ var _ = Describe("Removing a member of an etcd cluster that is in use", func() {
 					}
 				}
 				if now, err := nodeUIDs(ctx, namespace); err != nil || !equalUIDs(now, uids) {
-					return fmt.Errorf("the EtcdNodes and virtual machines are %v, not %v: %v", now, uids, err)
+					return fmt.Errorf("the EtcdNodes and virtual machines are %v, not %v: %w", now, uids, err)
 				}
 				listed, ready, err := endpointOf(ctx, e, leader)
 				if err != nil || !listed || ready {
-					return fmt.Errorf("the EndpointSlice lists %s: %t, as ready: %t, %v", leader, listed, ready, err)
+					return fmt.Errorf("the EndpointSlice lists %s: %t, as ready: %t, %w", leader, listed, ready, err)
 				}
 				status, err := harness.EtcdStatus(ctx, e)()
 				if err != nil {
