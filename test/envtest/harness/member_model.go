@@ -193,6 +193,14 @@ type MemberModel struct {
 	// member left the member list.
 	LeaveBeforeMachineGoes bool
 
+	// etcdStopped holds the names of the members whose etcd the operator stopped with the script of ETCD-244. Such a
+	// member does not answer and does not vote, and stays in the member list until the operator removes it.
+	etcdStopped map[string]bool
+	// StopFails makes the script that stops etcd fail on every machine, without stopping etcd.
+	StopFails bool
+	// events holds what happened to the cluster that the order of ETCD-241 to ETCD-248 is about, in order.
+	events []Event
+
 	violations []string
 	// secondClusters holds every moment at which a member started a new cluster while another member was set up,
 	// which ETCD-155 forbids. Unlike the other violations, it is checked at the end of every spec that has a model.
@@ -255,6 +263,8 @@ func newMemberModel(ctx context.Context, namespace string, prepare func(*MemberM
 		learners:  map[string]bool{},
 		peerURLs:  map[string]string{},
 		stopped:   map[string]bool{},
+
+		etcdStopped: map[string]bool{},
 
 		FailRotations: map[string]int{},
 		Unlisted:      map[string]bool{},
@@ -340,6 +350,15 @@ func (m *MemberModel) Run(call CommandCall) error {
 	m.calls[name] = append(m.calls[name], call)
 	m.mu.Unlock()
 	if call.Command != SetupCommand {
+		return nil
+	}
+	if IsStopScript(call.Stdin) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.StopFails {
+			return &ExitError{Status: 1}
+		}
+		m.stopEtcdLocked(name, call.At)
 		return nil
 	}
 	if setupscript.IsRotation(call.Stdin) {
@@ -704,6 +723,7 @@ func (m *MemberModel) moveLeader(clientURL string, transfereeID uint64) error {
 		if id == transfereeID && transferee != name && m.votes(transferee) {
 			m.leader = transferee
 			m.transfers = append(m.transfers, name)
+			m.events = append(m.events, Event{Kind: EventMove, Name: name, To: transferee, At: time.Now()})
 			return nil
 		}
 	}
@@ -872,11 +892,11 @@ func (m *MemberModel) memberList(address string) ([]etcdclient.Member, error) {
 }
 
 // memberStatus is what the member at a client URL answers to a status request: it fails for a member that Silent
-// holds.
+// holds, and for one whose etcd the script of ETCD-244 stopped.
 func (m *MemberModel) memberStatus(clientURL string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.Silent[nameOfURL(clientURL)] {
+	if name := nameOfURL(clientURL); m.Silent[name] || m.etcdStopped[name] {
 		return errors.New("the fake member does not answer")
 	}
 	return nil
@@ -916,6 +936,7 @@ func (m *MemberModel) memberRemove(address string, id uint64) error {
 		}
 	}
 	m.Removals++
+	m.events = append(m.events, Event{Kind: EventRemove, Name: name, At: time.Now()})
 	m.mu.Unlock()
 
 	m.leave(name)
@@ -938,6 +959,7 @@ func (m *MemberModel) BeforeDelete(obj client.Object) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.MachinesDeleted = append(m.MachinesDeleted, name)
+	m.events = append(m.events, Event{Kind: EventMachineDeleted, Name: name, At: time.Now()})
 	if m.LeaveBeforeMachineGoes && m.listed[name] {
 		m.violate("the virtual machine of %s was deleted while %s was in the member list", name, name)
 	}
@@ -1040,7 +1062,7 @@ func (m *MemberModel) RotationsOf(name string) []CommandCall {
 func (m *MemberModel) SetupsOf(name string) []CommandCall {
 	var setups []CommandCall
 	for _, call := range m.CallsOf(name) {
-		if call.Command == SetupCommand && !setupscript.IsRotation(call.Stdin) {
+		if call.Command == SetupCommand && !setupscript.IsRotation(call.Stdin) && !IsStopScript(call.Stdin) {
 			setups = append(setups, call)
 		}
 	}
@@ -1078,7 +1100,7 @@ func (m *MemberModel) RecordedViolations() []string {
 func (m *MemberModel) notReady(mayBeReady func(string) bool) string {
 	for _, name := range m.Members() {
 		m.mu.Lock()
-		ready, started, stopped := m.Ready[name], m.started[name], m.stopped[name]
+		ready, started, stopped := m.Ready[name], m.started[name], m.stopped[name] || m.etcdStopped[name]
 		m.mu.Unlock()
 		if started && !stopped && !ready && mayBeReady(name) {
 			return name
@@ -1144,7 +1166,7 @@ func LastSetupScript(ctx context.Context, namespace, name string) ([]byte, error
 	var script []byte
 	for _, call := range Machines.CallsTo(service.Spec.ClusterIP) {
 		// A script that replaces the certificates of the member is not a setup script (ETCD-193).
-		if call.Command == SetupCommand && !setupscript.IsRotation(call.Stdin) {
+		if call.Command == SetupCommand && !setupscript.IsRotation(call.Stdin) && !IsStopScript(call.Stdin) {
 			script = call.Stdin
 		}
 	}
