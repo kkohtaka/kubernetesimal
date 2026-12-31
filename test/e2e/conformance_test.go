@@ -90,45 +90,62 @@ func conformanceDir() string {
 // checks for secrets of hack/conformance run on them too.
 func TestConformance(t *testing.T) {
 	sample := readClusterSampleAs(t, conformanceClusterName, conformanceEtcdReplicas)
-	if len(sample.poolOrder) != 1 || sample.pools[conformancePoolName] != conformancePoolReplicas {
+	target := conformanceTarget{cluster: conformanceClusterName, pool: conformancePoolName,
+		nodes: conformancePoolReplicas}
+	if len(sample.poolOrder) != 1 || sample.pools[target.pool] != target.nodes {
 		t.Fatalf("the sample Cluster object has the node pools %v, want %d nodes in %s", sample.pools,
-			conformancePoolReplicas, conformancePoolName)
+			target.nodes, target.pool)
 	}
 	cluster, applied := startCluster(t, sample)
 	waitForClusterReady(t, sample, cluster.Metadata.Generation, clusterReadyTimeout)
 	t.Logf("the cluster became ready %v after the Cluster object was applied", time.Since(applied).Round(time.Second))
 	logMemoryRequests(t)
-	admin := startAdminClientOf(t, conformanceClusterName)
-	waitForJoinedNodes(t, admin, conformancePoolName, conformancePoolReplicas, nodeJoinTimeout)
-	waitForConformanceCluster(t, admin)
+	admin := startAdminClientOf(t, target.cluster)
+	if err := runConformance(t, target, admin); err != nil {
+		t.Errorf("the conformance tests failed (%v): %s/summary.md names the failed tests", err, conformanceDir())
+	}
+}
+
+// conformanceTarget is the cluster that runConformance runs the conformance tests against: the Cluster object, its
+// node pool, and the number of its nodes.
+type conformanceTarget struct {
+	cluster, pool string
+	nodes         int
+}
+
+// runConformance waits until the nodes of the node pool of a ready cluster have joined and the cluster is ready for
+// the conformance tests, runs hack/conformance/run.sh against its control plane, and returns how the script ended.
+// After a failure of the script or of the test, it writes the diagnostics of collectConformanceDiagnostics.
+func runConformance(t *testing.T, target conformanceTarget, admin clientPod) error {
+	t.Helper()
+	waitForJoinedNodes(t, admin, target.pool, target.nodes, nodeJoinTimeout)
+	waitForConformanceCluster(t, admin, target)
 
 	// The script prints only the progress and the result: the whole output goes to the results.
-	run := command("hack/conformance/run.sh", etcdNamespace, conformanceClusterName)
+	run := command("hack/conformance/run.sh", etcdNamespace, target.cluster)
 	run.Stdout = os.Stdout
 	run.Stderr = os.Stderr
-	recorder := startConformanceRecorder(t)
+	recorder := startConformanceRecorder(t, target)
 	started := time.Now()
 	err := run.Run()
 	t.Logf("hack/conformance/run.sh took %v", time.Since(started).Round(time.Second))
 	recorded := recorder.stop(t)
 	logResourceUsage(t)
-	if err != nil {
-		t.Errorf("the conformance tests failed (%v): %s/summary.md names the failed tests", err, conformanceDir())
+	if err != nil || t.Failed() {
+		collectConformanceDiagnostics(t, target, started, recorded)
 	}
-	if t.Failed() {
-		collectConformanceDiagnostics(t, started, recorded)
-	}
+	return err
 }
 
 // waitForConformanceCluster waits until the node pool is ready, and so are, in the workload cluster, every Pod of
 // kube-system, a Pod of konnectivity-agent, of kube-proxy, and of cilium on each node, and both replicas of coredns.
-func waitForConformanceCluster(t *testing.T, admin clientPod) {
+func waitForConformanceCluster(t *testing.T, admin clientPod, target conformanceTarget) {
 	t.Helper()
 	wait.Poll{What: "the cluster to become ready for the conformance tests", Within: nodeReadyTimeout,
 		Every: 5 * time.Second}.Until(t, func() (bool, string) {
 		var problems []string
-		pool, _ := readNodePool(t, conformancePoolName)
-		if ready := conditionOf(pool.Status.Conditions, "Ready"); pool.Status.ReadyReplicas != conformancePoolReplicas ||
+		pool, _ := readNodePool(t, target.pool)
+		if ready := conditionOf(pool.Status.Conditions, "Ready"); pool.Status.ReadyReplicas != target.nodes ||
 			ready.Status != "True" {
 			problems = append(problems, "the NodePool object has "+pool.String())
 		}
@@ -163,7 +180,7 @@ func waitForConformanceCluster(t *testing.T, admin clientPod) {
 		if coreDNS != "2" {
 			problems = append(problems, fmt.Sprintf("coredns has %q ready replicas", coreDNS))
 		}
-		if len(nodes) == conformancePoolReplicas && len(problems) == 0 {
+		if len(nodes) == target.nodes && len(problems) == 0 {
 			t.Logf("the nodes, the add-ons, and the NodePool object are ready: %s", pool)
 			logResourceUsage(t)
 			return true, ""
@@ -180,7 +197,7 @@ func waitForConformanceCluster(t *testing.T, admin clientPod) {
 // because the log of a job on a self-hosted runner is public, and the checks for secrets of hack/conformance run on
 // the files before anything uploads them. It starts a client of its own, since a full run outlives the client of the
 // test.
-func collectConformanceDiagnostics(t *testing.T, started time.Time, recorded string) {
+func collectConformanceDiagnostics(t *testing.T, target conformanceTarget, started time.Time, recorded string) {
 	t.Helper()
 	dir := filepath.Join(conformanceDir(), "diagnostics")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -196,7 +213,7 @@ func collectConformanceDiagnostics(t *testing.T, started time.Time, recorded str
 		}
 	}
 
-	admin := startAdminClientOf(t, conformanceClusterName)
+	admin := startAdminClientOf(t, target.cluster)
 	out, err := admin.run("kubectl get nodes -o wide; kubectl get pods -A -o wide")
 	write("workload.txt", out, err)
 	out, err = admin.run("kubectl get events -A --sort-by=.lastTimestamp")
@@ -212,8 +229,8 @@ func collectConformanceDiagnostics(t *testing.T, started time.Time, recorded str
 done`)
 	write("pod-logs.txt", out, err)
 
-	write("journals.txt", nodeJournals(t), nil)
-	out, err = apiServerLogs(started)
+	write("journals.txt", nodeJournals(t, target.pool), nil)
+	out, err = apiServerLogs(target.cluster, started)
 	write("apiserver.txt", out, err)
 	writeRecorded(t, recorded, dir)
 
@@ -232,13 +249,13 @@ done`)
 // nodeJournals returns the end of the journals of kubelet and containerd of each node of the node pool, which it
 // reads over SSH as the login user from a client Pod in etcdNamespace. Unlike runOverSSHWith, it never writes what
 // the nodes print to the log of the test, and it reports a failure in what it returns instead of failing the test.
-func nodeJournals(t *testing.T) string {
+func nodeJournals(t *testing.T, pool string) string {
 	t.Helper()
-	machines := poolMachines(t, conformancePoolName)
+	machines := poolMachines(t, pool)
 	if len(machines) == 0 {
 		return "no virtual machine of the node pool exists\n"
 	}
-	setup, secrets := nodeSSHSetup(machines)
+	setup, secrets := nodeSSHSetup(pool, machines)
 
 	name := fmt.Sprintf("conformance-journals-%d", time.Now().UnixNano())
 	var volumes, mounts []string
@@ -277,8 +294,8 @@ func nodeJournals(t *testing.T) string {
 
 // nodeSSHSetup returns a shell script that, in a Pod that mounts the returned Secrets under /secrets/<name>, writes
 // the private key of the node pool to /tmp/id and the host keys of the machines to /tmp/known_hosts, for sshCommand.
-func nodeSSHSetup(machines []machine) (string, []string) {
-	keyPair := conformancePoolName + "-ssh-keypair"
+func nodeSSHSetup(pool string, machines []machine) (string, []string) {
+	keyPair := pool + "-ssh-keypair"
 	secrets := []string{keyPair}
 	var setup strings.Builder
 	fmt.Fprintf(&setup, "install -m 0600 /secrets/%s/ssh-privatekey /tmp/id\n: >/tmp/known_hosts\n", keyPair)

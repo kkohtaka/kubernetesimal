@@ -122,13 +122,13 @@ type conformanceRecorder struct {
 
 // startConformanceRecorder starts the recorder and waits until it runs. A recorder that does not start is logged and
 // fails nothing, since it only keeps evidence for a failure.
-func startConformanceRecorder(t *testing.T) *conformanceRecorder {
+func startConformanceRecorder(t *testing.T, target conformanceTarget) *conformanceRecorder {
 	t.Helper()
 	name := fmt.Sprintf("conformance-recorder-%d", time.Now().UnixNano())
 	recorder := &conformanceRecorder{pod: name, started: time.Now()}
 
-	machines := poolMachines(t, conformancePoolName)
-	setup, secrets := nodeSSHSetup(machines)
+	machines := poolMachines(t, target.pool)
+	setup, secrets := nodeSSHSetup(target.pool, machines)
 	var nodes strings.Builder
 	nodes.WriteString("set -u\n" + setup + recorderStamp)
 	for _, m := range machines {
@@ -197,7 +197,7 @@ wait
 		name, etcdNamespace,
 		recorderWorkloadContainer, etcdClientImage, encode(workload), recordMount,
 		recorderNodesContainer, sshClientImage, encode(nodes.String()), recordMount, strings.Join(sshMounts, ","),
-		conformanceClusterName+"-kubeconfig", name, strings.Join(sshVolumes, ","))
+		target.cluster+"-kubeconfig", name, strings.Join(sshVolumes, ","))
 
 	// The templates of the watches go in a ConfigMap, so that no shell quotes them.
 	configMap := map[string]any{
@@ -380,9 +380,9 @@ func writeRecorded(t *testing.T, recorded, dir string) {
 
 // apiServerLogs returns the lines of the logs of the replicas of the API server of the control plane since a time
 // that apiServerLogLine matches, each under a line that names its Pod.
-func apiServerLogs(since time.Time) (string, error) {
+func apiServerLogs(cluster string, since time.Time) (string, error) {
 	pods, err := output(kubectl("-n", etcdNamespace, "get", "pods", "-o", "name", "-l",
-		"app.kubernetes.io/instance="+conformanceClusterName+",app.kubernetes.io/component=apiserver"))
+		"app.kubernetes.io/instance="+cluster+",app.kubernetes.io/component=apiserver"))
 	if err != nil {
 		return pods, err
 	}
