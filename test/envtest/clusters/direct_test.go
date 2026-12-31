@@ -27,6 +27,7 @@ package clusters
 import (
 	"context"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -61,6 +62,15 @@ var _ = Describe("A child of a Cluster object that is changed directly", func() 
 	}
 	withLogin := func(c *kubernetesimalv1alpha1.Cluster) {
 		c.Spec.Etcd.LoginPasswordSecretKeySelector = loginPassword("login", "password")
+	}
+	withEncryption := func(c *kubernetesimalv1alpha1.Cluster) {
+		c.Spec.ControlPlane.Encryption = &kubernetesimalv1alpha1.ControlPlaneEncryption{
+			RotationInterval:    &metav1.Duration{Duration: 720 * time.Hour},
+			RotateKeysOlderThan: ptr.To(metav1.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)),
+		}
+	}
+	controlPlaneOf := func(obj client.Object) *kubernetesimalv1alpha1.ControlPlane {
+		return obj.(*kubernetesimalv1alpha1.ControlPlane)
 	}
 	etcdOf := func(obj client.Object) *kubernetesimalv1alpha1.Etcd { return obj.(*kubernetesimalv1alpha1.Etcd) }
 
@@ -100,6 +110,26 @@ var _ = Describe("A child of a Cluster object that is changed directly", func() 
 		{"spec.replicas of the ControlPlane object", "ControlPlane", nil, func(o client.Object) {
 			o.(*kubernetesimalv1alpha1.ControlPlane).Spec.Replicas = ptr.To[int32](3)
 		}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.encryption of the ControlPlane object, set while the Cluster object has none",
+			"ControlPlane", nil, func(o client.Object) {
+				controlPlaneOf(o).Spec.Encryption = &kubernetesimalv1alpha1.ControlPlaneEncryption{
+					RotationInterval: &metav1.Duration{Duration: 168 * time.Hour},
+				}
+			}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.encryption.rotationInterval of the ControlPlane object, changed",
+			"ControlPlane", withEncryption, func(o client.Object) {
+				controlPlaneOf(o).Spec.Encryption.RotationInterval = &metav1.Duration{Duration: 8760 * time.Hour}
+			}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.encryption.rotateKeysOlderThan of the ControlPlane object, changed",
+			"ControlPlane", withEncryption, func(o client.Object) {
+				controlPlaneOf(o).Spec.Encryption.RotateKeysOlderThan = ptr.To(metav1.Now())
+			}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.encryption.rotateKeysOlderThan of the ControlPlane object, removed",
+			"ControlPlane", withEncryption, func(o client.Object) {
+				controlPlaneOf(o).Spec.Encryption.RotateKeysOlderThan = nil
+			}},
+		{"[CLUSTER-140] [CLUSTER-021] spec.encryption of the ControlPlane object, removed", "ControlPlane",
+			withEncryption, func(o client.Object) { controlPlaneOf(o).Spec.Encryption = nil }},
 		{"spec.replicas of a NodePool object", "NodePool", nil, func(o client.Object) {
 			o.(*kubernetesimalv1alpha1.NodePool).Spec.Replicas = ptr.To[int32](5)
 		}},

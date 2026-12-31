@@ -186,6 +186,13 @@ func clusterCreateCases() []clusterCreateCase {
 			true},
 		{"several pools", "pools", clusterSpecWithChanges([]any{"nodePools"}, nodePools("a", "b", "c")), true},
 		{"the network plugin None", "none", clusterSpecWithChanges([]any{"network", "plugin"}, "None"), true},
+		{"encryption settings (CLUSTER-140)", "encrypted", clusterSpecWithChanges([]any{"controlPlane", "encryption"},
+			map[string]any{"rotationInterval": "720h", "rotateKeysOlderThan": "2026-12-31T09:00:00+09:00"}), true},
+		{"an empty spec.controlPlane.encryption (CLUSTER-140)", "unset",
+			clusterSpecWithChanges([]any{"controlPlane", "encryption"}, map[string]any{}), true},
+		{"the shortest rotation interval (CLUSTER-140)", "bounds", clusterSpecWithChanges(
+			[]any{"controlPlane", "encryption"}, map[string]any{"rotationInterval": "168h"},
+		), true},
 
 		{"a name of 54 characters", strings.Repeat("a", 54), clusterSpecWithout([]any{"nodePools"}), false},
 		{"a name that begins with a digit", "1cluster", validClusterSpec(), false},
@@ -241,6 +248,10 @@ func clusterCreateCases() []clusterCreateCase {
 			clusterSpecWithChanges([]any{"nodePools", 0, "name"}, "workers-"), false},
 		{"a pool with a name with a dot", "c",
 			clusterSpecWithChanges([]any{"nodePools", 0, "name"}, "work.ers"), false},
+		{"a rotation interval shorter than 168h (CLUSTER-140)", "c",
+			clusterSpecWithChanges([]any{"controlPlane", "encryption", "rotationInterval"}, "167h59m59s"), false},
+		{"a rotation interval longer than 8760h (CLUSTER-140)", "c",
+			clusterSpecWithChanges([]any{"controlPlane", "encryption", "rotationInterval"}, "8760h1s"), false},
 	}
 }
 
@@ -268,6 +279,8 @@ func clusterUpdateCases() []clusterUpdateCase {
 		{"changes the replicas of a pool", []any{"nodePools", 0, "replicas"}, int64(0), true},
 		{"changes the boot image of a pool", []any{"nodePools", 0, "bootImage"}, pvc, true},
 		{"adds a pool", []any{"nodePools"}, nodePools("workers", "more"), true},
+		{"adds encryption settings (CLUSTER-140)", []any{"controlPlane", "encryption"},
+			map[string]any{"rotationInterval": "8760h", "rotateKeysOlderThan": "2027-01-01T00:00:00Z"}, true},
 
 		{"changes the version", []any{"version"}, "v1.37.1", false},
 		{"changes the Service range", []any{"network", "serviceCIDR"}, "10.129.0.0/16", false},
@@ -284,6 +297,8 @@ func clusterUpdateCases() []clusterUpdateCase {
 		{"adds a pool whose NodePool object would have a name of 41 characters", []any{"nodePools"},
 			nodePools("workers", strings.Repeat("p", 40-len("cluster-")+1)), false},
 		{"adds a pool with a name that ends with a hyphen", []any{"nodePools"}, nodePools("workers", "more-"), false},
+		{"adds a rotation interval of 7 days less a minute (CLUSTER-140)", []any{"controlPlane", "encryption"},
+			map[string]any{"rotationInterval": "167h59m"}, false},
 	}
 }
 
