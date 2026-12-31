@@ -291,6 +291,19 @@ func TestCluster(t *testing.T) {
 	t.Logf("the cluster became ready %v after the sample was applied", time.Since(applied).Round(time.Second))
 	logResourceUsage(t)
 
+	t.Run("[CLUSTER-163] with every member of etcd ready and answering, EtcdMembersHealthy is True within one minute",
+		func(t *testing.T) {
+			wait.Poll{What: fmt.Sprintf("the condition EtcdMembersHealthy of the Cluster object %s", sample.name),
+				Within: clusterWithin, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+				c, ok := readCluster(t, sample.name)
+				if !ok {
+					t.Fatalf("the Cluster object %s is gone", sample.name)
+				}
+				condition := conditionOf(c.Status.Conditions, "EtcdMembersHealthy")
+				return condition.Status == "True" && condition.Reason == "MembersHealthy", condition.String()
+			})
+		})
+
 	admin := startAdminClientOf(t, sample.name)
 	t.Cleanup(func() {
 		if t.Failed() {
