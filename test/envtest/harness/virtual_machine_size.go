@@ -31,6 +31,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/client-go/util/retry"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -98,31 +99,40 @@ func Size(cpus int32, memory string) kubernetesimalv1alpha1.VirtualMachineSize {
 // MakeUnschedulable gives a VirtualMachineInstance the condition PodScheduled with the status False and the reason
 // Unschedulable, as KubeVirt copies it from the Pod of a virtual machine that the scheduler finds no room for.
 func MakeUnschedulable(ctx context.Context, namespace, name string) error {
-	var vmi kubevirtv1.VirtualMachineInstance
-	if err := K8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &vmi); err != nil {
-		return err
-	}
-	vmi.Status.Conditions = append(vmi.Status.Conditions, kubevirtv1.VirtualMachineInstanceCondition{
-		Type:    kubevirtv1.VirtualMachineInstanceConditionType(corev1.PodScheduled),
-		Status:  corev1.ConditionFalse,
-		Reason:  corev1.PodReasonUnschedulable,
-		Message: "0/1 nodes are available: 1 Insufficient memory.",
+	return changeVirtualMachine(ctx, namespace, name, func(vmi *kubevirtv1.VirtualMachineInstance) {
+		vmi.Status.Conditions = append(vmi.Status.Conditions, kubevirtv1.VirtualMachineInstanceCondition{
+			Type:    kubevirtv1.VirtualMachineInstanceConditionType(corev1.PodScheduled),
+			Status:  corev1.ConditionFalse,
+			Reason:  corev1.PodReasonUnschedulable,
+			Message: "0/1 nodes are available: 1 Insufficient memory.",
+		})
 	})
-	return K8sClient.Update(ctx, &vmi)
+}
+
+// changeVirtualMachine reads a VirtualMachineInstance, changes it, and writes it, again when another writer changed it
+// in between.
+func changeVirtualMachine(
+	ctx context.Context, namespace, name string, change func(*kubevirtv1.VirtualMachineInstance),
+) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var vmi kubevirtv1.VirtualMachineInstance
+		if err := K8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &vmi); err != nil {
+			return err
+		}
+		change(&vmi)
+		return K8sClient.Update(ctx, &vmi)
+	})
 }
 
 // MakeSchedulable removes the condition PodScheduled from a VirtualMachineInstance, as once its Pod is scheduled.
 func MakeSchedulable(ctx context.Context, namespace, name string) error {
-	var vmi kubevirtv1.VirtualMachineInstance
-	if err := K8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &vmi); err != nil {
-		return err
-	}
-	var kept []kubevirtv1.VirtualMachineInstanceCondition
-	for _, c := range vmi.Status.Conditions {
-		if string(c.Type) != string(corev1.PodScheduled) {
-			kept = append(kept, c)
+	return changeVirtualMachine(ctx, namespace, name, func(vmi *kubevirtv1.VirtualMachineInstance) {
+		var kept []kubevirtv1.VirtualMachineInstanceCondition
+		for _, c := range vmi.Status.Conditions {
+			if string(c.Type) != string(corev1.PodScheduled) {
+				kept = append(kept, c)
+			}
 		}
-	}
-	vmi.Status.Conditions = kept
-	return K8sClient.Update(ctx, &vmi)
+		vmi.Status.Conditions = kept
+	})
 }

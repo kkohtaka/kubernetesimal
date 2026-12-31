@@ -145,8 +145,11 @@ func sizedAt(
 // addressPattern matches an IPv4 address.
 var addressPattern = regexp.MustCompile(`\b\d+\.\d+\.\d+\.\d+\b`)
 
+// tokenPattern matches the line of the initial cluster token, which is different for every cluster.
+var tokenPattern = regexp.MustCompile(`(?m)^initial-cluster-token: .*$`)
+
 // memberConfig returns the configuration of etcd that the last setup script of a member wrote, with the name of the
-// member, the name of its Etcd object, and the addresses replaced by placeholders.
+// member, the name of its Etcd object, the initial cluster token, and the addresses replaced by placeholders.
 func memberConfig(ctx context.Context, e *kubernetesimalv1alpha1.Etcd, member string) string {
 	script, err := harness.LastSetupScript(ctx, e.Namespace, member)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
@@ -155,6 +158,7 @@ func memberConfig(ctx context.Context, e *kubernetesimalv1alpha1.Etcd, member st
 	config := string(parsed.Files[harness.EtcdConfigPath].Content)
 	config = strings.ReplaceAll(config, member, "MEMBER")
 	config = strings.ReplaceAll(config, e.Name, "ETCD")
+	config = tokenPattern.ReplaceAllString(config, "initial-cluster-token: TOKEN")
 	return addressPattern.ReplaceAllString(config, "ADDRESS")
 }
 
@@ -457,7 +461,10 @@ var _ = Describe("The size of the members of an etcd cluster", func() {
 
 				By("letting the virtual machine start")
 				Expect(harness.MakeSchedulable(ctx, namespace, waiting)).To(Succeed())
-				Expect(harness.KubeVirt.Release(ctx, namespace)).To(Succeed())
+				// The fake KubeVirt sees the change of the condition as well, and may start the virtual machine at
+				// the same time, which fails one of the two writes. Starting it again does nothing.
+				Eventually(func() error { return harness.KubeVirt.Release(ctx, namespace) }, harness.Timeout,
+					harness.Interval).Should(Succeed())
 				var replaced []string
 				if tc.replaces {
 					replaced = old
