@@ -150,6 +150,8 @@ var _ = Describe("Removing a member of an etcd cluster", func() {
 			}
 			return m.Run(call)
 		})
+		// Nor does its etcd answer, which went with the machine.
+		m.Set(func(m *harness.MemberModel) { m.Silent[node.Name] = true })
 
 		// The operator removes the member when its EtcdNode is deleted. Which member a decrease of the replicas
 		// removes is the operator's choice, so the test chooses by deleting the EtcdNode itself.
