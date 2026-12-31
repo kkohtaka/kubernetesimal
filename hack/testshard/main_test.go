@@ -276,6 +276,7 @@ first TestInstall
 
 one TestA
 two TestB TestC
+extra three TestD
 last TestEnd
 `
 
@@ -290,31 +291,39 @@ func TestParseGroups(t *testing.T) {
 	g, err := parseGroups(strings.NewReader(definition), "shards")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"one", "two"}, g.Shards)
-	assert.Equal(t, []string{"first", "one", "two", "last"}, g.order())
+	assert.Equal(t, []string{"three"}, g.Extras)
+	assert.Equal(t, []string{"first", "one", "two", "three", "last"}, g.order())
 	assert.Equal(t, []string{"TestB", "TestC"}, g.Tests["two"])
+	assert.Equal(t, []string{"TestD"}, g.Tests["three"])
 
-	_, err = parseGroups(strings.NewReader("Bad TestA\none TestA\none TestB\nempty\n"), "shards")
+	_, err = parseGroups(strings.NewReader("Bad TestA\none TestA\none TestB\nempty\nextra\n"+
+		"extra TestE\nextra first TestF\n"), "shards")
 	require.Error(t, err)
 	for _, want := range []string{
 		`line 1: "Bad" is not a name of a group`,
 		"line 3: the group one is defined twice",
 		"line 4: the group empty has no tests",
-		"there is no group first",
+		"line 5: the extra group has no name",
+		`line 6: "TestE" is not a name of a group`,
+		"line 7: the group first cannot be extra",
 		"there is no group last",
 	} {
 		assert.ErrorContains(t, err, want)
 	}
-	_, err = parseGroups(strings.NewReader("first TestA\nlast TestB\n"), "shards")
+	_, err = parseGroups(strings.NewReader(extraKeyword+" "+extraKeyword+" TestA\n"), "shards")
+	assert.ErrorContains(t, err, `"extra" is not a name of a group`)
+	_, err = parseGroups(strings.NewReader("first TestA\nextra other TestC\nlast TestB\n"), "shards")
 	assert.ErrorContains(t, err, "there is no shard")
 }
 
 func TestCheckGroups(t *testing.T) {
 	g, err := parseGroups(strings.NewReader(definition), "shards")
 	require.NoError(t, err)
-	assert.Empty(t, g.check([]string{"TestA", "TestB", "TestC", "TestEnd", "TestInstall"}))
+	assert.Empty(t, g.check([]string{"TestA", "TestB", "TestC", "TestD", "TestEnd", "TestInstall"}))
 	assert.Equal(t, []string{
 		"TestNew is in no group: add it to the group of a shard",
 		"the group two names TestC, which is not a test function",
+		"the group three names TestD, which is not a test function",
 	}, g.check([]string{"TestA", "TestB", "TestEnd", "TestInstall", "TestNew"}))
 
 	g, err = parseGroups(strings.NewReader("first TestInstall\none TestA TestInstall\nlast TestEnd\n"), "shards")
@@ -338,8 +347,9 @@ func TestE2EGroupCommands(t *testing.T) {
 	def := writeDefinition(t, definition)
 	code, stdout, _ := runCommand(t, "e2e-groups", "-definition", def)
 	assert.Equal(t, 0, code)
-	assert.Equal(t, "first\none\ntwo\nlast\n", stdout)
+	assert.Equal(t, "first\none\ntwo\nthree\nlast\n", stdout)
 
+	// An extra group is not a shard.
 	code, stdout, _ = runCommand(t, "e2e-shards", "-definition", def)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "one\ntwo\n", stdout)
@@ -347,12 +357,15 @@ func TestE2EGroupCommands(t *testing.T) {
 	code, stdout, _ = runCommand(t, "e2e-run", "-definition", def, "two")
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "^(TestB|TestC)$\n", stdout)
+	code, stdout, _ = runCommand(t, "e2e-run", "-definition", def, "three")
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "^(TestD)$\n", stdout)
 
 	// A group that does not exist never gives an empty pattern, which would run every test.
-	code, stdout, stderr := runCommand(t, "e2e-run", "-definition", def, "three")
+	code, stdout, stderr := runCommand(t, "e2e-run", "-definition", def, "four")
 	assert.Equal(t, 2, code)
 	assert.Empty(t, stdout)
-	assert.Contains(t, stderr, `defines no group "three"; it has first, one, two, last`)
+	assert.Contains(t, stderr, `defines no group "four"; it has first, one, two, three, last`)
 
 	code, _, _ = runCommand(t, "e2e-run", "-definition", def)
 	assert.Equal(t, 2, code)
@@ -397,6 +410,14 @@ func TestCheckE2ECommand(t *testing.T) {
 	log("two", "TestInstall", "TestTwo", "Test", "TestEnd")
 	code, stdout, stderr = runCommand(t, "check-e2e", "-definition", def, "-dir", "testdata/e2e", "-ran", ran)
 	assert.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "Each of the 2 shards ran the groups first, its own, and last, and nothing else.")
+
+	// An extra group leaves no log in CI, and none is asked for.
+	extra := writeDefinition(t, "first TestInstall\none TestOne\ntwo TestTwo\nextra three Test\nlast TestEnd\n")
+	log("two", "TestInstall", "TestTwo", "TestEnd")
+	code, stdout, stderr = runCommand(t, "check-e2e", "-definition", extra, "-dir", "testdata/e2e", "-ran", ran)
+	assert.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "Each of the 5 test functions of testdata/e2e is in exactly one group")
 	assert.Contains(t, stdout, "Each of the 2 shards ran the groups first, its own, and last, and nothing else.")
 
 	code, _, _ = runCommand(t, "check-e2e", "-definition", def, "-dir", "testdata/specs/none")
