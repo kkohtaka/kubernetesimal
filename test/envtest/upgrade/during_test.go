@@ -251,7 +251,8 @@ var _ = Describe("An upgrade during a change of a cluster", Serial, func() {
 		expectKept(before, after, deleted, 0)
 	})
 
-	It("[UPG-045] carries the deletion of a node pool on to its end, and deletes or creates no other machine", func() {
+	It("[UPG-045] [UPG-016] carries the deletion of a node pool on to its end, draining the node that the previous "+
+		"release set up, and deletes or creates no other machine", func() {
 		upgradeFrom(ctx, generate.Deletion)
 		before, err := machinesOf(ctx, generate.Deletion)()
 		Expect(err).NotTo(HaveOccurred())
@@ -284,5 +285,51 @@ var _ = Describe("An upgrade during a change of a cluster", Serial, func() {
 		after, err := machinesOf(ctx, generate.Deletion)()
 		Expect(err).NotTo(HaveOccurred())
 		expectKept(before, after, nodes, 0)
+	})
+
+	It("[UPG-045] [UPG-012] carries a scale-down of etcd on to its end, from the member that was being removed, in the "+
+		"set that exists, and creates no machine", func() {
+		m := upgradeFrom(ctx, generate.ScaleDown)
+		before, err := machinesOf(ctx, generate.ScaleDown)()
+		Expect(err).NotTo(HaveOccurred())
+		etcdSet := onlySet(before, "EtcdNodeSet")
+		members, err := listOf(ctx, generate.ScaleDown, "EtcdNode")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(members).To(HaveLen(3))
+		var removing []string
+		for _, member := range members {
+			if member.GetDeletionTimestamp() != nil {
+				removing = append(removing, member.GetName())
+			}
+		}
+		Expect(removing).To(HaveLen(1), "one member is being removed")
+		Expect(m.Members()).To(HaveLen(3))
+
+		By("starting the operator of this checkout, whose removals of members succeed")
+		harness.StartManager()
+		m.Drive(harness.AnyMember, func() error {
+			if members, learners := m.Members(), m.Learners(); len(members) != 1 || len(learners) > 0 {
+				return fmt.Errorf("the members are %v, and the learners %v", members, learners)
+			}
+			return nodesIn(ctx, generate.ScaleDown, "EtcdNode", 1, etcdSet)()
+		})
+		Eventually(conditionsObserved(ctx, generate.ScaleDown), settleWithin, harness.Interval).Should(Succeed())
+
+		after, err := machinesOf(ctx, generate.ScaleDown)()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(setsOf(after, "EtcdNodeSet")).To(ConsistOf(setsOf(before, "EtcdNodeSet")), "a set was created")
+		Expect(setsOf(after, "WorkerNodeSet")).To(ConsistOf(setsOf(before, "WorkerNodeSet")), "a set was created")
+		var deleted []string
+		for name := range before.VMs {
+			if _, ok := after.VMs[name]; !ok {
+				deleted = append(deleted, name)
+			}
+		}
+		Expect(deleted).To(ContainElements(removing), "the member that was being removed is not")
+		Expect(deleted).To(HaveLen(2), "the scale-down removes two members, and nothing else")
+		for _, name := range deleted {
+			Expect(before.Nodes).To(HaveKey("EtcdNode/"+name), "the virtual machine %s is not a member", name)
+		}
+		expectKept(before, after, deleted, 0)
 	})
 })
