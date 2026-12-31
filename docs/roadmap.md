@@ -404,7 +404,8 @@ build. `kubectl` succeeds throughout; no VirtualMachineInstance has a new UID, a
 **End-to-end test:** `TestEtcdMinorUpgrade` ([#736](https://github.com/kkohtaka/kubernetesimal/issues/736)) creates a
 `Cluster` on etcd 3.6 with a key and objects, and changes `spec.etcd.version` to 3.7. Every member is new and runs the
 new version, the data is there, and no request to the API server failed. Then the smoke subset of the conformance
-tests runs.
+tests runs. It takes about half an hour, so pull requests do not run it: the scheduled workflow
+`e2e-etcd-minor-upgrade` runs it every week (D5 of #716).
 
 ### M6c. The Kubernetes minor version
 
