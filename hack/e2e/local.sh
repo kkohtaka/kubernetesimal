@@ -146,7 +146,7 @@ step() {
 # operator and of KubeVirt, the Pods, and the events. It keeps no Secret, and leaves out any line of the log that looks
 # like a private key or a kubeconfig, which the operator must never log anyway. It also keeps the logs of the Pods of
 # the operator that the tests replaced, which they keep in e2e-operator-logs as replaced-*.log (see keepOperatorLog in
-# test/e2e), with the same filter.
+# test/e2e), with the same filter, and the diagnostics that TestEtcdMinorUpgrade keeps there after a failure.
 keep_logs() {
   local dir pod
   dir="${E2E_LOGS_DIR:-${HOME}/.cache/kubernetesimal/e2e-logs}/$(date -u +%Y%m%dT%H%M%SZ)-${E2E_VM_RUN:-${CLUSTER_NAME}}"
@@ -160,6 +160,8 @@ keep_logs() {
       >"${dir}/operator-${pod}.log" || true
   done
   cp e2e-operator-logs/replaced-*.log "${dir}/" 2>/dev/null || true
+  # TestEtcdMinorUpgrade keeps the journals of etcd, the events, and the log of the operator of a failed run there.
+  cp -R e2e-operator-logs/etcd-minor-upgrade-* "${dir}/" 2>/dev/null || true
   kubectl get etcd,etcdnodedeployment,etcdnodeset,etcdnode,controlplane -A -o yaml >"${dir}/objects.yaml" 2>&1 || true
   kubectl get nodepool,workernodedeployment,workernodeset,workernode -A -o yaml >"${dir}/node-pools.yaml" 2>&1 || true
   kubectl get vm,vmi -A -o yaml >"${dir}/virtual-machines.yaml" 2>&1 || true

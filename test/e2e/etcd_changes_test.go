@@ -39,6 +39,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kkohtaka/kubernetesimal/test/e2e/minorupgrade"
 	"github.com/kkohtaka/kubernetesimal/test/e2e/readiness"
 	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
@@ -334,6 +335,14 @@ type change struct {
 	// checkReplacement turns on what is checked of ETCD-061: at most replicas plus one members are in the member list,
 	// and at least replicas of them are ready. See changeRecord.readinessDips.
 	checkReplacement bool
+	// within is how long the change may take, or changeTimeout if it is zero.
+	within time.Duration
+	// stopEarly, unless it is nil, ends the following of the change before it is over, at the first observation of
+	// which it returns true.
+	stopEarly func(o observation) bool
+	// askVersions turns on asking every member that has started for /version at each observation, into
+	// changeRecord.versions.
+	askVersions bool
 }
 
 // changeRecord is what followChange saw.
@@ -360,6 +369,8 @@ type changeRecord struct {
 	leaders []leaderSeen
 	// leaderMoves holds every change of the leader that the healthy members named, in order (ETCD-243).
 	leaderMoves []leaderMove
+	// versions holds what the members answered to /version, in order, when change.askVersions is set.
+	versions []minorupgrade.VersionAnswer
 }
 
 // leaderSeen is the ID of the leader that a healthy member named when it was asked at a time.
@@ -455,8 +466,12 @@ func followChange(t *testing.T, name string, p clientPod, c change) changeRecord
 		f.replaced[n] = true
 	}
 	i := 0
+	within := c.within
+	if within == 0 {
+		within = changeTimeout
+	}
 	wait.Poll{What: fmt.Sprintf("the Etcd object %s to change to %d members", name, c.replicas),
-		Within: changeTimeout, Every: time.Second}.Until(t, func() (bool, string) {
+		Within: within, Every: time.Second}.Until(t, func() (bool, string) {
 		o := f.observe(i)
 		i++
 		if o.listErr != nil {
@@ -472,6 +487,14 @@ func followChange(t *testing.T, name string, p clientPod, c change) changeRecord
 		} else {
 			f.check(o)
 			f.lastListed, f.lastListAsked = o.members, o.listAsked
+		}
+		if c.askVersions && f.lastListed != nil {
+			f.record.versions = append(f.record.versions, askVersions(f.pod, f.name, f.lastListed, f.clientSecret)...)
+		}
+		if c.stopEarly != nil && c.stopEarly(o) {
+			t.Logf("the following of the Etcd object %s ends before the change is over, after %d observations: %s",
+				name, f.record.observations, o.state)
+			return true, o.state
 		}
 		if f.done(o) {
 			t.Logf("the Etcd object %s has changed to %d members after %d observations, of which %d could not "+
