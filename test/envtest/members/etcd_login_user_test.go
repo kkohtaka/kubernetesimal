@@ -244,14 +244,25 @@ var _ = Describe("The login user", func() {
 				Expect(config).NotTo(HaveKey("users"))
 			}
 
-			By("removing an earlier member, which logs in to no member")
+			By("removing an earlier member, which logs in as fedora to that member only, to stop its etcd")
 			left := len(m.LeftMembers())
 			beforeRemoval := callCounts(m)
 			harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
 			m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
 			Expect(m.LeftMembers()).To(HaveLen(left + 1))
+			removed := m.LeftMembers()[left]
 			for _, name := range m.CalledMembers() {
-				Expect(callsSince(m, name, beforeRemoval)).To(BeEmpty(), "the operator logged in to %s", name)
+				calls := callsSince(m, name, beforeRemoval)
+				if name != removed {
+					Expect(calls).To(BeEmpty(), "the operator logged in to %s", name)
+					continue
+				}
+				// The stop of ETCD-244, which a cluster of three members gets.
+				Expect(calls).NotTo(BeEmpty(), "the operator did not stop the etcd of %s", name)
+				Expect(users(calls)).To(HaveEach(harness.EarlierLoginUser))
+				for _, call := range calls {
+					Expect(harness.IsStopScript(call.Stdin)).To(BeTrue(), "the operator ran another command on %s", name)
+				}
 			}
 		})
 
