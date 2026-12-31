@@ -191,6 +191,10 @@ var _ = Describe("Reporting a member whose virtual machine cannot be scheduled",
 		Expect(harness.NodeStatus(ctx, node)()).
 			To(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeFalse()))
 
+		// The member starts the cluster, so etcd answers only from now on, as in the tests of ETCD-093: a cluster that
+		// answered as healthy before its first member was created would make that member join a cluster instead.
+		Expect(node.Spec.AsFirstNode).To(BeTrue(), "the member was created to join a cluster")
+		harness.EtcdCluster.AnswerHealth(func(string) (bool, error) { return true, nil })
 		letRun(ctx, namespace, node)
 		Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).Should(SatisfyAll(
 			WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsProvisioned, BeTrue()),
