@@ -1,0 +1,470 @@
+/*
+MIT License
+
+Copyright (c) 2022 Kazumasa Kohtaka
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+package generate
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
+	"github.com/kkohtaka/kubernetesimal/test/envtest/nodepools/nptest"
+)
+
+// The scenarios. Each is one cluster in a namespace of its name: with a Cluster object or with the layers alone, and
+// with every optional field of the specification that a user sets, or with none of them (UPG-012). Fields that the
+// operator writes, such as spec.controlPlaneEndpoint of a ControlPlane object, are left to the operator in both.
+const (
+	ClusterNone = "cluster-none"
+	ClusterAll  = "cluster-all"
+	LayersNone  = "layers-none"
+	LayersAll   = "layers-all"
+)
+
+const (
+	kubernetesVersion = "v1.37.0"
+	etcdVersion       = "3.7.5"
+	podCIDR           = "10.244.0.0/16"
+
+	// etcdImage and nodeImage are the containerDisks of the scenarios, pinned by digest as the schema requires.
+	etcdImage = "quay.io/containerdisks/ubuntu:26.04@sha256:" +
+		"9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a"
+	nodeImage = "registry.example:5000/kubernetesimal/node-image:v1.37.0@sha256:" +
+		"d16d4ab825ef604cb42b0d7e7a1af926ce7ac779ff7715958169eaa6284d1a69"
+
+	// etcdImageClaim and nodeImageClaim are the PersistentVolumeClaims that the scenarios with every field name as
+	// boot images.
+	etcdImageClaim = "etcd-image"
+	nodeImageClaim = "node-image"
+
+	// loginSecret holds the password of the login user of the members in the scenarios with every field.
+	loginSecret = "etcd-login"
+
+	// settleWithin is how long a scenario waits for its cluster to become ready.
+	settleWithin = 5 * time.Minute
+	// quiet is how long a scenario waits after its cluster is ready, so that the operator writes what it writes
+	// once everything is ready before the objects are read.
+	quiet = 15 * time.Second
+)
+
+var _ = Describe("The stored objects of a release", Ordered, func() {
+	It("are built and written", func() {
+		ctx := context.Background()
+		builds := map[string]func(context.Context, string){
+			ClusterNone: buildClusterNone,
+			ClusterAll:  buildClusterAll,
+			LayersNone:  buildLayersNone,
+			LayersAll:   buildLayersAll,
+		}
+		var scenario string
+		var build func(context.Context, string)
+		for name, b := range builds {
+			if name == os.Getenv(scenarioEnv) {
+				scenario, build = name, b
+			}
+		}
+		Expect(build).NotTo(BeNil(), "unknown scenario %q", os.Getenv(scenarioEnv))
+
+		harness.ResetFakes()
+		namespace := scenario
+		Expect(harness.K8sClient.Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+		build(ctx, namespace)
+
+		By("waiting until the operator has written what it writes for a ready cluster")
+		time.Sleep(quiet)
+		write(ctx, namespace)
+	})
+})
+
+func containerDisk(image string) kubernetesimalv1alpha1.BootImage {
+	return kubernetesimalv1alpha1.BootImage{ContainerDisk: &kubernetesimalv1alpha1.ContainerDiskSource{Image: image}}
+}
+
+func claimImage(name string) kubernetesimalv1alpha1.BootImage {
+	return kubernetesimalv1alpha1.BootImage{
+		PersistentVolumeClaim: &kubernetesimalv1alpha1.LocalPersistentVolumeClaimReference{Name: name},
+	}
+}
+
+// newClaim creates a PersistentVolumeClaim that a boot image names.
+func newClaim(ctx context.Context, namespace, name string) {
+	Expect(harness.K8sClient.Create(ctx, &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("10Gi")},
+			},
+		},
+	})).To(Succeed())
+}
+
+// newLoginSecret creates the Secret with the password of the login user of the members.
+func newLoginSecret(ctx context.Context, namespace string) *corev1.SecretKeySelector {
+	Expect(harness.K8sClient.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: loginSecret},
+		StringData: map[string]string{"password": "a password of the scenario"},
+	})).To(Succeed())
+	return &corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: loginSecret},
+		Key:                  "password",
+	}
+}
+
+func dataDisk() *kubernetesimalv1alpha1.DataDisk {
+	return &kubernetesimalv1alpha1.DataDisk{Size: resource.MustParse("2Gi"), StorageClassName: ptr.To("standard")}
+}
+
+// buildClusterNone builds a Cluster object with the fields that the schema requires and nothing else: no node pool.
+func buildClusterNone(ctx context.Context, namespace string) {
+	m := harness.NewMemberModel(ctx, namespace)
+	cluster := &kubernetesimalv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "none"},
+		Spec: kubernetesimalv1alpha1.ClusterSpec{
+			Version: kubernetesVersion,
+			Network: kubernetesimalv1alpha1.ClusterNetworkSpec{
+				ServiceCIDR: harness.WorkloadServiceCIDR,
+				PodCIDR:     podCIDR,
+				Plugin:      kubernetesimalv1alpha1.NetworkPluginNone,
+			},
+			Etcd: kubernetesimalv1alpha1.ClusterEtcdSpec{Version: etcdVersion, BootImage: containerDisk(etcdImage)},
+		},
+	}
+	Expect(harness.K8sClient.Create(ctx, cluster)).To(Succeed())
+	harness.WorkloadClusters.Serve(namespace, cluster.Name)
+	settle(ctx, m, namespace, cluster.Name, cluster.Name, nil)
+	// Without a node no Pod of an add-on runs, so the cluster is available and not ready.
+	waitForCluster(ctx, cluster, kubernetesimalv1alpha1.ClusterConditionTypeAvailable)
+}
+
+// buildClusterAll builds a Cluster object with every optional field set: three members of etcd with a data disk and
+// a login password, two replicas of the control plane, and two node pools, one from a containerDisk and one from a
+// PersistentVolumeClaim.
+func buildClusterAll(ctx context.Context, namespace string) {
+	newClaim(ctx, namespace, nodeImageClaim)
+	login := newLoginSecret(ctx, namespace)
+	m := harness.NewMemberModel(ctx, namespace)
+	cluster := &kubernetesimalv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "all"},
+		Spec: kubernetesimalv1alpha1.ClusterSpec{
+			Version: kubernetesVersion,
+			Network: kubernetesimalv1alpha1.ClusterNetworkSpec{
+				ServiceCIDR: harness.WorkloadServiceCIDR,
+				PodCIDR:     podCIDR,
+				Plugin:      kubernetesimalv1alpha1.NetworkPluginNone,
+			},
+			Etcd: kubernetesimalv1alpha1.ClusterEtcdSpec{
+				Version:                        etcdVersion,
+				Replicas:                       ptr.To[int32](3),
+				BootImage:                      containerDisk(etcdImage),
+				DataDisk:                       dataDisk(),
+				LoginPasswordSecretKeySelector: login,
+			},
+			ControlPlane: kubernetesimalv1alpha1.ClusterControlPlaneSpec{Replicas: ptr.To[int32](2)},
+			NodePools: []kubernetesimalv1alpha1.ClusterNodePoolSpec{
+				{Name: "workers", Replicas: ptr.To[int32](2), BootImage: containerDisk(nodeImage)},
+				{Name: "claimed", Replicas: ptr.To[int32](1), BootImage: claimImage(nodeImageClaim)},
+			},
+		},
+	}
+	Expect(harness.K8sClient.Create(ctx, cluster)).To(Succeed())
+	harness.WorkloadClusters.Serve(namespace, cluster.Name)
+	settle(ctx, m, namespace, cluster.Name, cluster.Name, []string{"all-workers", "all-claimed"})
+	waitForCluster(ctx, cluster, kubernetesimalv1alpha1.ClusterConditionTypeReady)
+}
+
+// buildLayersNone builds an Etcd, a ControlPlane, and a NodePool object without a Cluster object, each with the fields
+// that the schema requires and nothing else.
+func buildLayersNone(ctx context.Context, namespace string) {
+	m := harness.NewMemberModel(ctx, namespace)
+	Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.Etcd{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd"},
+		Spec: kubernetesimalv1alpha1.EtcdSpec{
+			Version:   ptr.To(etcdVersion),
+			BootImage: ptr.To(containerDisk(etcdImage)),
+		},
+	})).To(Succeed())
+	Expect(harness.K8sClient.Create(ctx, controlPlane(namespace, nil))).To(Succeed())
+	harness.WorkloadClusters.Serve(namespace, "cp")
+	Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.NodePool{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workers"},
+		Spec: kubernetesimalv1alpha1.NodePoolSpec{
+			ControlPlaneRef: kubernetesimalv1alpha1.LocalControlPlaneReference{Name: "cp"},
+			BootImage:       containerDisk(nodeImage),
+		},
+	})).To(Succeed())
+	settle(ctx, m, namespace, "etcd", "cp", []string{"workers"})
+}
+
+// buildLayersAll builds an Etcd, a ControlPlane, and a NodePool object without a Cluster object, each with every
+// optional field that a user sets.
+func buildLayersAll(ctx context.Context, namespace string) {
+	newClaim(ctx, namespace, etcdImageClaim)
+	newClaim(ctx, namespace, nodeImageClaim)
+	login := newLoginSecret(ctx, namespace)
+	m := harness.NewMemberModel(ctx, namespace)
+	Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.Etcd{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd"},
+		Spec: kubernetesimalv1alpha1.EtcdSpec{
+			Version:                        ptr.To(etcdVersion),
+			Replicas:                       ptr.To[int32](1),
+			BootImage:                      ptr.To(claimImage(etcdImageClaim)),
+			LoginPasswordSecretKeySelector: login,
+			DataDisk:                       dataDisk(),
+		},
+	})).To(Succeed())
+	Expect(harness.K8sClient.Create(ctx, controlPlane(namespace, ptr.To[int32](2)))).To(Succeed())
+	harness.WorkloadClusters.Serve(namespace, "cp")
+	Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.NodePool{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workers"},
+		Spec: kubernetesimalv1alpha1.NodePoolSpec{
+			ControlPlaneRef: kubernetesimalv1alpha1.LocalControlPlaneReference{Name: "cp"},
+			Replicas:        ptr.To[int32](2),
+			BootImage:       claimImage(nodeImageClaim),
+		},
+	})).To(Succeed())
+	settle(ctx, m, namespace, "etcd", "cp", []string{"workers"})
+}
+
+// controlPlane returns the ControlPlane object "cp" of the scenarios without a Cluster object.
+func controlPlane(namespace string, replicas *int32) *kubernetesimalv1alpha1.ControlPlane {
+	return &kubernetesimalv1alpha1.ControlPlane{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "cp"},
+		Spec: kubernetesimalv1alpha1.ControlPlaneSpec{
+			Version:  kubernetesVersion,
+			Replicas: replicas,
+			EtcdRef:  kubernetesimalv1alpha1.LocalEtcdReference{Name: "etcd"},
+			Network: kubernetesimalv1alpha1.ControlPlaneNetworkSpec{
+				ServiceCIDR: harness.WorkloadServiceCIDR,
+				PodCIDR:     podCIDR,
+				Plugin:      kubernetesimalv1alpha1.NetworkPluginNone,
+			},
+		},
+	}
+}
+
+// settle plays the parts of the cluster that envtest does not run until every layer is ready: the members of etcd,
+// the API server, the nodes of the pools, and the Pods of the add-ons on them.
+func settle(ctx context.Context, m *harness.MemberModel, namespace, etcdName, cpName string, pools []string) {
+	By("making etcd ready")
+	var e kubernetesimalv1alpha1.Etcd
+	Eventually(func() error {
+		return harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: etcdName}, &e)
+	}, settleWithin, harness.Interval).Should(Succeed())
+	m.ServeEtcd(ctx, &e)
+	m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, &e, int(*e.Spec.Replicas), e.Spec.VersionOrDefault()))
+	Eventually(harness.ReconciledStatus(ctx, &e), settleWithin, harness.Interval).
+		Should(harness.HaveReady(metav1.ConditionTrue))
+	removeReconcileAnnotation(ctx, &e)
+
+	By("making the API server answer")
+	answerAPIServer(ctx, namespace, cpName)
+	Eventually(controlPlaneCondition(ctx, namespace, cpName, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable),
+		settleWithin, harness.Interval).Should(Equal(metav1.ConditionTrue))
+
+	By("making the nodes and the add-ons ready")
+	var nodes []string
+	for _, name := range pools {
+		var pool kubernetesimalv1alpha1.NodePool
+		Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &pool)).
+			To(Succeed())
+		var names []string
+		Eventually(func() ([]string, error) {
+			var err error
+			names, err = nptest.MachineNames(ctx, &pool)()
+			return names, err
+		}, settleWithin, harness.Interval).Should(HaveLen(int(*pool.Spec.Replicas)))
+		nodes = append(nodes, names...)
+	}
+	for _, node := range nodes {
+		nptest.MarkNode(ctx, node, true)
+		runningPod(ctx, "kube-proxy-"+node, node, "kube-proxy",
+			podLabels(ctx, &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "kube-proxy"}}))
+		runningPod(ctx, "konnectivity-agent-"+node, node, "konnectivity-agent",
+			podLabels(ctx, &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "konnectivity-agent"}}))
+	}
+	if len(nodes) > 0 {
+		runningPod(ctx, "coredns-"+nodes[0], nodes[0], "coredns",
+			podLabels(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "coredns"}}))
+	}
+	for _, name := range pools {
+		Eventually(nodePoolCondition(ctx, namespace, name, kubernetesimalv1alpha1.NodePoolConditionTypeReady),
+			settleWithin, harness.Interval).Should(Equal(metav1.ConditionTrue))
+	}
+	if len(nodes) > 0 {
+		Eventually(controlPlaneCondition(ctx, namespace, cpName,
+			kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady),
+			settleWithin, harness.Interval).Should(Equal(metav1.ConditionTrue))
+	}
+}
+
+// removeReconcileAnnotation removes the annotation with which harness.ReconciledStatus asks for a reconciliation, so
+// that the stored object has only what a user and the operator wrote.
+func removeReconcileAnnotation(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) {
+	Expect(harness.K8sClient.Patch(ctx, e, client.RawPatch(types.MergePatchType,
+		[]byte(`{"metadata":{"annotations":{"test.kubernetesimal.kkohtaka.org/reconcile":null}}}`)))).To(Succeed())
+}
+
+// waitForCluster waits until a condition of a Cluster object is True for its generation.
+func waitForCluster(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, conditionType string) {
+	Eventually(func() (metav1.ConditionStatus, error) {
+		var current kubernetesimalv1alpha1.Cluster
+		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil {
+			return "", err
+		}
+		c := meta.FindStatusCondition(current.Status.Conditions, conditionType)
+		if c == nil || c.ObservedGeneration != current.Generation {
+			return "", nil
+		}
+		return c.Status, nil
+	}, settleWithin, harness.Interval).Should(Equal(metav1.ConditionTrue))
+}
+
+func controlPlaneCondition(
+	ctx context.Context, namespace, name, conditionType string,
+) func() (metav1.ConditionStatus, error) {
+	return func() (metav1.ConditionStatus, error) {
+		var cp kubernetesimalv1alpha1.ControlPlane
+		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &cp); err != nil {
+			return "", err
+		}
+		if c := meta.FindStatusCondition(cp.Status.Conditions, conditionType); c != nil {
+			return c.Status, nil
+		}
+		return "", nil
+	}
+}
+
+func nodePoolCondition(
+	ctx context.Context, namespace, name, conditionType string,
+) func() (metav1.ConditionStatus, error) {
+	return func() (metav1.ConditionStatus, error) {
+		var pool kubernetesimalv1alpha1.NodePool
+		if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &pool); err != nil {
+			return "", err
+		}
+		if c := meta.FindStatusCondition(pool.Status.Conditions, conditionType); c != nil {
+			return c.Status, nil
+		}
+		return "", nil
+	}
+}
+
+// answering holds the URLs of the API servers that answer.
+var answering = struct {
+	sync.Mutex
+	servers map[string]bool
+}{servers: map[string]bool{}}
+
+// answerAPIServer makes the API server of a control plane present its serving certificate and answer that it is
+// ready, with kubernetesVersion.
+func answerAPIServer(ctx context.Context, namespace, name string) {
+	server := fmt.Sprintf("https://%s-apiserver.%s.svc:6443", name, namespace)
+	secret := harness.WaitForSecret(ctx, namespace, name+"-apiserver-tls")
+	certificate, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
+	Expect(err).NotTo(HaveOccurred())
+	harness.APIServers.Present(server, certificate)
+	answering.Lock()
+	answering.servers[server] = true
+	answering.Unlock()
+	harness.APIServers.AnswerReady(func(server string) bool {
+		answering.Lock()
+		defer answering.Unlock()
+		return answering.servers[server]
+	})
+	harness.APIServers.AnswerVersion(func(server string) (string, error) {
+		answering.Lock()
+		defer answering.Unlock()
+		if answering.servers[server] {
+			return kubernetesVersion, nil
+		}
+		return harness.NoVersion(server)
+	})
+}
+
+// podLabels returns the labels of the Pods of a DaemonSet or a Deployment of kube-system of the workload cluster,
+// once the control plane has written it.
+func podLabels(ctx context.Context, obj client.Object) map[string]string {
+	obj.SetNamespace("kube-system")
+	var labels map[string]string
+	Eventually(func() (map[string]string, error) {
+		if err := harness.WorkloadClusters.Admin().Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+			return nil, err
+		}
+		switch o := obj.(type) {
+		case *appsv1.DaemonSet:
+			labels = o.Spec.Template.Labels
+		case *appsv1.Deployment:
+			labels = o.Spec.Template.Labels
+		}
+		return labels, nil
+	}, settleWithin, harness.Interval).ShouldNot(BeEmpty())
+	return labels
+}
+
+// runningPod creates a Pod of kube-system on a node, ready and running, as the controllers, the scheduler, and the
+// kubelet of the workload cluster would.
+func runningPod(ctx context.Context, name, node, container string, labels map[string]string) {
+	workload := harness.WorkloadClusters.Admin()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: name, Labels: labels},
+		Spec: corev1.PodSpec{
+			NodeName:   node,
+			Containers: []corev1.Container{{Name: container, Image: "registry.k8s.io/pause:3.10"}},
+		},
+	}
+	Expect(workload.Create(ctx, pod)).To(Succeed())
+	Eventually(func() error {
+		if err := workload.Get(ctx, client.ObjectKeyFromObject(pod), pod); err != nil {
+			return err
+		}
+		pod.Status = corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: container, Image: pod.Spec.Containers[0].Image, Ready: true,
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Now()}},
+			}},
+		}
+		return workload.Status().Update(ctx, pod)
+	}, harness.Timeout, harness.Interval).Should(Succeed())
+}

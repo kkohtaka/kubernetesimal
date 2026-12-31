@@ -1,0 +1,49 @@
+# The stored objects of the previous release
+
+The specs of this package start the operator of this checkout over the objects that the operator of the previous
+release stored, and check that it keeps them ([`docs/specs/upgrade`](../../../docs/specs/upgrade/spec.md), the
+"Stored objects" of its plan). The previous release is the one that [`test/previous-release`](../../previous-release)
+pins, the same pin that `TestOperatorUpgrade` in `test/e2e` uses.
+
+## The test data
+
+`testdata/<version>/` holds, for the release `<version>`:
+
+- `install.yaml`: the asset of the GitHub release. The specs install its CustomResourceDefinitions before they load
+  the objects, and check that its SHA-256 checksum is the one that `test/previous-release` pins.
+- One directory for each scenario of the package `generate`, each a cluster in a namespace of the scenario's name:
+
+  | Scenario | What it is |
+  |---|---|
+  | `cluster-none` | A `Cluster` object with the fields that the schema requires and nothing else: one member, one replica, no node pool. |
+  | `cluster-all` | A `Cluster` object with every optional field set: three members with a data disk and a login password, two replicas, a pool of two nodes from a containerDisk and a pool of one node from a PersistentVolumeClaim. |
+  | `layers-none` | An `Etcd`, a `ControlPlane`, and a `NodePool` object without a `Cluster` object, with the fields that the schema requires. |
+  | `layers-all` | The same with every optional field that a user sets: a boot image from a PersistentVolumeClaim, a login password, and a data disk for etcd, two replicas, and two nodes from a PersistentVolumeClaim. |
+
+  Each directory has `management.yaml`, every object of the namespace in the management cluster but events, and
+  `workload.yaml`, the `Node` objects and the Pods of `kube-system` of the workload cluster. The objects are what the
+  operator of the release wrote, with the fakes of `test/envtest/harness` standing in for KubeVirt, etcd, the API
+  server of the control plane, and the kubelets, once every layer was ready. The add-on objects that the operator
+  writes into the workload cluster are not kept: the operator writes them again when it starts.
+
+A spec loads a scenario with the definitions of the release, replaces the definitions with those of this checkout,
+and starts the operator. The API server gives every loaded object a new UID, a new `creationTimestamp`, and a
+`metadata.generation` of 1; the loader replaces every UID that an object names, in an owner reference, in its status,
+or in its managed fields, with the new one. Everything else is as the release stored it.
+
+## Moving the test data to the next release
+
+When a release is made and `test/previous-release` moves to it, the test data move with it, in the same pull request:
+
+1. Fetch the tag of the release (`git fetch --tags`), and run `make envtest-assets`.
+2. Run `test/envtest/upgrade/generate.sh` from the root of the repository. It reads the version and the checksum of
+   `install.yaml` from `test/previous-release`, downloads `install.yaml` and checks its checksum, checks the tag out
+   into a temporary worktree, copies the package `generate` of this checkout into it, and runs it there once for
+   each scenario, with the controllers and the harness of the release. It writes `testdata/<version>/`. It takes
+   about three minutes.
+3. Delete `testdata/<earlier version>/`, and commit `testdata/<version>/` together with the change of
+   `test/previous-release`.
+
+Until both are done, the specs fail and say which is missing. The package `generate` is compiled and vetted on every
+pull request, so it compiles against the harness of a release made from `main`. A scenario that the release cannot
+build any more, because a requirement changed, is changed in the package `generate` before the release is made.
