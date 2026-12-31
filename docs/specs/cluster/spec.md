@@ -39,7 +39,11 @@ is the cluster that a `Cluster` object describes.
   (CLUSTER-110 to CLUSTER-114) and passes that on to its `ControlPlane` object. That the operator installs Cilium, and
   how, is what the specification of control planes says after its revision
   ([#675](https://github.com/kkohtaka/kubernetesimal/issues/675)).
-- **Changing the Kubernetes version.** `spec.version` cannot be changed. M6 specifies upgrades and their order.
+- **The order of an upgrade of the Kubernetes version.** A `Cluster` object passes a change of `spec.version` and of
+  the images of its pools on to its children (CLUSTER-175), and the layers keep the order: the
+  [specification of control planes](../controlplane/spec.md) for the components (CP-264), that of
+  [node pools](../nodepool/spec.md) for the nodes (NP-140), and the
+  [specification of upgrades](../upgrade/spec.md) for the cluster as a whole.
 - **Restoring a lost etcd cluster or control plane.** A lost one is reported and not created again (CLUSTER-061).
   M6 specifies a restore ([#599](https://github.com/kkohtaka/kubernetesimal/issues/599)).
 - **Adopting existing objects.** An `Etcd`, `ControlPlane`, or `NodePool` object that exists is never taken over by a
@@ -82,8 +86,10 @@ These are preconditions, not requirements. When one does not hold, the behavior 
   cluster, the images of the etcd members and of the nodes, the network between the virtual machines and the Pods of
   the management cluster, and ranges of addresses that do not overlap those of the management cluster.
 - `spec.etcd.version` is a version of etcd that the Kubernetes version of `spec.version` supports. Nothing checks it.
-- The node image of every pool has the kubelet and the kubeadm of `spec.version` exactly, as the contract of a node
-  image says. A pool whose image does not is reported by its `NodePool` object (NP-020).
+- The node image of every pool has a kubelet and a kubeadm of the minor version of `spec.version`, as the contract
+  of a node image says, or, between the two steps of an upgrade, of the minor version before it. A pool whose image
+  does not is reported by its `NodePool` object (NP-020, NP-140). Nothing in a `Cluster` object says which version
+  an image has, and the operator does not compare `spec.version` with the images.
 - Nobody removes or changes the owner reference of a child, and nobody deletes a `Cluster` object in the foreground.
 
 ### Terms
@@ -104,6 +110,9 @@ These are preconditions, not requirements. When one does not hold, the behavior 
 - A condition of a child **is true** when the child exists, is owned, is not being deleted, and has that condition with
   the status `True`. It **is false** when the child exists, is owned, is not being deleted, and has that condition
   with the status `False`. It **is current** when its `observedGeneration` is the `metadata.generation` of the child.
+- The **version that the control plane is at** is `status.version` of the `Cluster` object (CLUSTER-070), a copy of
+  the `status.version` of its `ControlPlane` object: the Kubernetes version that every replica of its components
+  runs (CP-061). The **minor version** of a version `vMAJOR.MINOR.PATCH` is `MAJOR.MINOR`.
 - The **version that the etcd cluster is at** is `status.etcdVersion` of the `Cluster` object (CLUSTER-150), a copy
   of the `status.version` of its `Etcd` object: the lowest version that a member runs (ETCD-205).
 - The **minimum patch versions** are those of ETCD-203: `3.5.32` for a change to `3.6`, and `3.6.11` for a change to
@@ -168,8 +177,9 @@ runs and the API server of the management cluster accepts its writes.
   of lower-case letters, digits, and hyphens only, beginning with a letter and ending with a letter or a digit. The
   error says which of the two it is. This is the rule of CP-008.
 - **CLUSTER-002**: Creating or updating a `Cluster` object is rejected when `spec.version` is missing or is not of
-  the form `vMAJOR.MINOR.PATCH`, such as `v1.37.0`, as CP-002 says. Updating is rejected when it changes
-  `spec.version`. The error names the field `spec.version`.
+  the form `vMAJOR.MINOR.PATCH`, such as `v1.37.0`, as CP-002 says. The error names the field `spec.version`. Until
+  the revision of issue #739 every update that changed `spec.version` was rejected; CLUSTER-170 to CLUSTER-173 now
+  say which changes of it are rejected.
 - **CLUSTER-003**: Creating or updating a `Cluster` object is rejected when `spec.network.serviceCIDR` is missing or
   is not a network that CP-005 accepts, when `spec.network.podCIDR` is missing or is not a network that CP-110
   accepts, or when the two overlap as CP-111 says. Updating is rejected when it changes either of them. The error
@@ -200,13 +210,15 @@ runs and the API server of the management cluster accepts its writes.
   An update may change both.
 - **CLUSTER-011**: Every `Cluster` object that CLUSTER-001 to CLUSTER-010 accept leads to children that the schemas
   of the `Etcd`, `ControlPlane`, and `NodePool` kinds accept, and every update of a `Cluster` object that they accept
-  leads to updates of its children that those schemas accept. The only exception is a change of `spec.etcd.version`
+  leads to updates of its children that those schemas accept. The only exceptions are a change of `spec.etcd.version`
   that ETCD-201 to ETCD-203 or ETCD-212 reject for the `Etcd` object while `status.etcdVersion` of the `Cluster`
-  object is not the `status.version` of its `Etcd` object: those rules compare with the status of the `Etcd` object,
-  and the rules of the `Cluster` kind with a copy of it, which can be behind (CLUSTER-156). Such a change is accepted
-  for the `Cluster` object, and CLUSTER-130 to CLUSTER-136 say what happens then.
+  object is not the `status.version` of its `Etcd` object, and a change of `spec.version` that CP-260 to CP-262
+  reject for the `ControlPlane` object while `status.version` of the `Cluster` object is not the `status.version` of
+  its `ControlPlane` object: those rules compare with the status of the child, and the rules of the `Cluster` kind
+  with a copy of it, which can be behind (CLUSTER-156, CLUSTER-174). Such a change is accepted for the `Cluster`
+  object, and CLUSTER-130 to CLUSTER-136 say what happens then.
 - **CLUSTER-012**: The defaults and the rejections of CLUSTER-001 to CLUSTER-010 also apply while the operator is
-  not running.
+  not running. So do those of CLUSTER-170 to CLUSTER-172.
 - **CLUSTER-160**: Creating or updating a `Cluster` object is rejected when `spec.etcd.virtualMachine` is set and is
   not a size that ETCD-224 accepts: `cpus` of less than one, or `memory` that is not a quantity, is not a whole
   number of bytes, or is less than `2Gi`. The error names the field. A `Cluster` object that has
@@ -651,6 +663,95 @@ change back to `3.6` is accepted (CLUSTER-155) and carried out (ETCD-208). From 
 (CLUSTER-151), or, in the minute in which `status.etcdVersion` is still `3.6.18`, accepted and reported
 (CLUSTER-156).
 
+### Upgrading the Kubernetes version
+
+A user upgrades the Kubernetes version of a cluster with one update of the `Cluster` object, which changes
+`spec.version` and the `bootImage` of every entry of `spec.nodePools` to an image of the new version. The
+`ControlPlane` kind accepts a change of its `spec.version` within a minor version and to the next one, compared with
+the version that the control plane is at (CP-260 to CP-263). These requirements give the `Cluster` kind the same
+rules, so that a change that cannot be carried out is refused when it is made, and they say what the `Cluster`
+object does with the change and what it shows of it. The order is not the `Cluster` object's: the control plane
+moves its components in the order of CP-264, and a node pool whose image is ahead of its control plane waits for it
+(NP-140, NP-141). The [specification of upgrades](../upgrade/spec.md) says what holds for the cluster as a whole
+(UPG-060 to UPG-069). The term **version that the control plane is at** is defined under [Terms](#terms).
+
+- **CLUSTER-170**: Updating a `Cluster` object is rejected when it changes `spec.version` to a version whose minor
+  version is lower than the minor version of the version that the control plane is at, or whose major version is
+  another one. The error names the field `spec.version`, and its message says that the change lowers the minor
+  version and names the version that the control plane is at. This is the rule of CP-260.
+- **CLUSTER-171**: Updating a `Cluster` object is rejected when it changes `spec.version` to a version whose minor
+  version is more than one above the minor version of the version that the control plane is at, such as to `v1.38.0`
+  while `status.version` is `v1.36.8`. The error names the field `spec.version`, and its message says that the change
+  skips a minor version and names the version that the control plane is at. This is the rule of CP-261.
+- **CLUSTER-172**: While `status.version` is not set, updating a `Cluster` object is rejected when it changes
+  `spec.version` to a version of another minor or major version than the `spec.version` that the object has. The
+  error names the field `spec.version`, and its message says that the operator has not reported the version of the
+  control plane in `status.version` yet. A change to another patch version of the same minor version is accepted
+  then. This is the rule of CP-262.
+- **CLUSTER-173**: Every other change of `spec.version` to a version of the form of CLUSTER-002 is accepted, as
+  CP-263 says of a `ControlPlane` object. An update that leaves `spec.version` as it is, a write of the status, and
+  the creation of an object are never rejected by CLUSTER-170 to CLUSTER-172. For every pair of versions and every
+  `status.version`, set or not, the `Cluster` kind accepts the change exactly when the `ControlPlane` kind accepts
+  the same change of `spec.version` for an object with that `status.version`. An update may change `spec.version`
+  and other fields, such as the `bootImage` of the entries of `spec.nodePools`, at the same time.
+- **CLUSTER-174**: `status.version` can be behind the `status.version` of the `ControlPlane` object, by up to a
+  minute and for as long as the operator does not run. A change of `spec.version` that CLUSTER-170 to CLUSTER-173
+  accept for that reason, and that CP-260 to CP-262 reject for the `ControlPlane` object, is accepted for the
+  `Cluster` object and is then reported as a rejected write, as CLUSTER-130 to CLUSTER-136 say: the `ControlPlane`
+  object keeps its `spec.version`, and no replica is replaced. The other children get their values as CLUSTER-030
+  says, so a pool whose image was changed in the same update gets the new image, and its new node waits for the
+  control plane (NP-140). The operator does not change `spec.version` itself. Within one minute after the
+  rejection, `status.version` is the `status.version` of the `ControlPlane` object again.
+- **CLUSTER-175**: An update of a `Cluster` object that changes `spec.version` and the `bootImage` of entries of
+  `spec.nodePools` reaches the `ControlPlane` object and the `NodePool` objects as CLUSTER-030 says, each within one
+  minute, in no order, and without waiting for a child. The operator does not hold a value back from one child
+  until another child is ready, and it changes no field of a child other than those of CLUSTER-021 for the upgrade.
+  The cluster is then upgraded in the order that the layers keep: no node of the new minor version joins before the
+  control plane is at the new version (NP-140), and no old node is removed before a new one is ready (NP-031). The
+  same holds for an update that changes only `spec.version`, after which the nodes stay as they are (NP-142), and
+  for one that changes only images.
+- **CLUSTER-176**: A `Cluster` object has the condition `KubernetesVersionUpToDate` within one minute after it is
+  created, and keeps it. It says whether the control plane runs `spec.version`. Its `status` and `reason` are those
+  of the first case of this table, from the top, that applies.
+
+  | Status | Reason | Case |
+  |---|---|---|
+  | `False` | `Deleting` | Deletion of the `Cluster` object has been requested. |
+  | `False` | `ControlPlaneLost` | The `ControlPlane` object is lost. The message names it. |
+  | `False` | `VersionNotApplied` | The `ControlPlane` object exists and is owned, and its `spec.version` is not `spec.version` of the `Cluster` object: the operator has not updated it yet, the update fails for a while, or it is rejected. The message names both versions, and says that the condition `Ready` reports a rejected update. |
+  | `False` | `NotReported` | The `ControlPlane` object does not exist yet, is not owned, or its condition `VersionUpToDate` is absent or not current. The message is as CLUSTER-073 says. |
+  | `False` | `NotProgressing`, `UpdatingAPIServer`, `UpdatingControllerManagerAndScheduler`, or `UpdatingWorkloadCluster` | The condition `VersionUpToDate` of the `ControlPlane` object is false with that reason (CP-267). The message is as CLUSTER-073 says. |
+  | `True` | `UpToDate` | None of the above: the condition `VersionUpToDate` of the `ControlPlane` object is true and current. |
+
+  CLUSTER-074 and CLUSTER-075 apply to the condition. The control plane of a cluster has been upgraded when the
+  condition is `True` with an `observedGeneration` of the `metadata.generation` that the change of `spec.version`
+  gave the `Cluster` object; `status.version` is then `spec.version`. The condition says nothing about the nodes.
+- **CLUSTER-177**: The conditions `Available` and `Ready` do not depend on the condition
+  `KubernetesVersionUpToDate`, and their tables do not change. While the control plane is upgraded, `Available`
+  stays `True` (CP-270). `Ready` is what CLUSTER-072 says: it is `False` with the reason `NodePoolNotReady` while a
+  pool waits for the control plane or replaces its nodes (NP-121), and with `AddonsNotReady` while a node has no
+  ready Pod of kube-proxy. An upgrade of a cluster is complete when `KubernetesVersionUpToDate` and `Ready` are both
+  `True` with an `observedGeneration` of the `metadata.generation` that the update gave the `Cluster` object. The
+  operator records no event for the `Cluster` object when the condition `KubernetesVersionUpToDate` changes.
+- **CLUSTER-178**: When the operator is upgraded from a version that did not have CLUSTER-170 to CLUSTER-177, every
+  `Cluster` object that exists stays as it is and can still be updated: an update that leaves `spec.version` as it
+  is is accepted, and a change of `spec.version` is judged by CLUSTER-170 to CLUSTER-173. No child is changed
+  because of the upgrade. Within one minute after the new operator has started, every `Cluster` object has the
+  condition `KubernetesVersionUpToDate`.
+
+What a user sees of an upgrade of a cluster from `v1.36.8` to `v1.37.0` with one update, which also changes the
+image of the one pool, by CLUSTER-070, CLUSTER-072, and CLUSTER-176:
+
+| Moment | `status.version` | `KubernetesVersionUpToDate` | `Ready` |
+|---|---|---|---|
+| Before the update | `v1.36.8` | `True`, `UpToDate` | `True` |
+| The update is accepted, and the children do not have it yet | `v1.36.8` | `False`, `VersionNotApplied` | `True`, or `False` because the conditions of the children are not current |
+| The components of the control plane are replaced, and the first new node boots and waits | `v1.36.8` | `False`, `UpdatingAPIServer`, then `UpdatingControllerManagerAndScheduler`, then `UpdatingWorkloadCluster` | `False`, `NodePoolNotReady` |
+| The control plane is at `v1.37.0`, and the nodes are replaced one at a time | `v1.37.0` | `True`, `UpToDate` | `False`, `NodePoolNotReady` or `AddonsNotReady` |
+| Every node is new and ready | `v1.37.0` | `True`, `UpToDate` | `True` |
+
+Each row of the `Cluster` object comes up to a minute after the same state of its children.
+
 ### The size of the database of etcd
 
 The members of the etcd cluster have the size that `spec.etcd.virtualMachine` gives (CLUSTER-160), and their memory
@@ -777,7 +878,7 @@ plural `clusters` and a status subresource. No existing kind changes.
 
 | Field | Type | Written by | Rules |
 |---|---|---|---|
-| `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH`. Cannot be changed (CLUSTER-002). |
+| `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH` (CLUSTER-002). Until the revision of issue #739 it could not be changed; since then within a minor version and to the next one (CLUSTER-170 to CLUSTER-173). |
 | `spec.network.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28. Cannot be changed (CLUSTER-003). |
 | `spec.network.podCIDR` | string | The user | Required. An IPv4 network with a prefix length from 8 to 22 that does not overlap `serviceCIDR`. Cannot be changed (CLUSTER-003). |
 | `spec.network.plugin` | string | The user | Required, no default. `Cilium` or `None`. Cannot be changed (CLUSTER-110, CLUSTER-111). |
@@ -795,12 +896,12 @@ plural `clusters` and a status subresource. No existing kind changes.
 | `spec.nodePools[].replicas` | integer | The user | Default 1, minimum 0 (CLUSTER-010). |
 | `spec.nodePools[].bootImage` | object | The user | Required. The `BootImage` type (CLUSTER-010). |
 | `status.controlPlaneEndpoint.host`, `.port` | string, integer | The operator | Absent until the `ControlPlane` object has its endpoint (CLUSTER-070). |
-| `status.version` | string | The operator | Absent until the API server answered (CLUSTER-070). |
+| `status.version` | string | The operator | The version that the control plane is at, a copy of the `status.version` of the `ControlPlane` object. Absent until that object has it (CLUSTER-070). |
 | `status.etcdVersion` | string | The operator | **Added by the revision of issue #735.** The `status.version` of the `Etcd` object. Absent until that object has it (CLUSTER-150). |
 | `status.certificatesExpirationTime` | time | The operator | **Added by the revision of issue #723.** The earliest end of the validity of a certificate of the etcd layer. Absent until a child has its field (CLUSTER-144). |
 | `status.initialization.etcdCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
 | `status.initialization.controlPlaneCreated` | boolean | The operator | Absent until `true` (CLUSTER-062). |
-| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102); `DataEncrypted` (CLUSTER-141), added by the revision of issue #794; `CertificatesUpToDate` (CLUSTER-142), added by the revision of issue #723; `EtcdVersionUpToDate` (CLUSTER-157), added by the revision of issue #735; `EtcdDatabaseSizeWithinLimit` (CLUSTER-161), added by the revision of issue #840; and `EtcdMembersHealthy` (CLUSTER-163), added by the revision of issue #835. |
+| `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available`, `Ready`, and `NameConflict` (CLUSTER-071, CLUSTER-072, CLUSTER-102); `DataEncrypted` (CLUSTER-141), added by the revision of issue #794; `CertificatesUpToDate` (CLUSTER-142), added by the revision of issue #723; `EtcdVersionUpToDate` (CLUSTER-157), added by the revision of issue #735; `EtcdDatabaseSizeWithinLimit` (CLUSTER-161), added by the revision of issue #840; `EtcdMembersHealthy` (CLUSTER-163), added by the revision of issue #835; and `KubernetesVersionUpToDate` (CLUSTER-176), added by the revision of issue #739. |
 
 - The name of a `Cluster` object is limited as CLUSTER-001 says, by a rule in the schema. A cluster whose name has
   more than 38 characters can have no node pool, because no `<cluster>-<pool>` of 40 characters is left.
@@ -872,6 +973,24 @@ These requirements change the API of the `Cluster` kind as follows.
   The wording outside the text of the API server is not part of the requirements beyond what CLUSTER-131 says.
 - **CLUSTER-011 gets an exception** for the changes of `spec.etcd.version` that the rules of the `Etcd` kind reject
   by the status of the `Etcd` object. No rule of the schema of the `Cluster` kind changes.
+
+### The Kubernetes version (CLUSTER-170 to CLUSTER-178)
+
+The revision of issue #739 changes the API of the `Cluster` kind as follows. No other kind changes by it; the
+changes of the `ControlPlane` kind are in the
+[specification of control planes](../controlplane/spec.md#the-revision-of-issue-739-specversion-can-change-and-a-condition).
+
+- **`spec.version` can be changed.** The transition rule of the field goes, and three rules of the object take its
+  place, each a copy of the rule of the `ControlPlane` kind, with `status.version` of the `Cluster` object in the
+  place of that of the `ControlPlane` object (CLUSTER-170 to CLUSTER-172). This loosens a validation: every update
+  that was accepted before is still accepted.
+- **`status.version` keeps its type and its source,** the `status.version` of the `ControlPlane` object, and says
+  what that field now says: the version that the control plane is at (CP-061).
+- **A new condition type, `KubernetesVersionUpToDate`,** with the reasons `UpToDate`, `VersionNotApplied`,
+  `NotReported`, `ControlPlaneLost`, `Deleting`, and the four reasons that it copies from the condition
+  `VersionUpToDate` of the `ControlPlane` kind (CLUSTER-176). The conditions `Available` and `Ready` and their
+  reasons do not change.
+- No field is added, and no printer column changes.
 
 ### Certificates and the version of etcd (CLUSTER-142 to CLUSTER-159)
 
@@ -1010,6 +1129,23 @@ A user who may create `Cluster` objects in a namespace thereby has the operator 
 
 These are true of a cluster of this specification, are not requirements, and are not changed by it. Nobody should
 rely on them staying this way.
+
+**Upgrading the Kubernetes version**
+
+- A `Cluster` object does not know the version of a node image. A user who changes `spec.version` and forgets the
+  image of a pool gets a control plane of the new version and nodes of the old one, which keep working (NP-142,
+  NP-143), and nothing in the `Cluster` object says that the nodes are behind: `KubernetesVersionUpToDate` and
+  `Ready` are both `True`. The `Node` objects of the workload cluster show the version of each kubelet.
+- A user who changes the image of a pool to the next minor version and leaves `spec.version` gets a virtual machine
+  that waits (NP-140) and a `Ready` that is `False` with `NodePoolNotReady` until `spec.version` follows or the
+  image is changed back.
+- The rules of CLUSTER-170 to CLUSTER-172 compare with a copy of the status of the `ControlPlane` object, which
+  can be behind (CLUSTER-174), as the rules for the version of etcd do.
+- `Ready` is `False` for most of an upgrade (CLUSTER-177), because nodes are replaced. An alert on `Ready` fires
+  during an upgrade; one on `Available` does not.
+- The version of etcd and the Kubernetes version are two fields with rules of their own. Nothing stops a user from
+  changing both in one update, and nothing orders the two changes or checks that the two versions fit. The
+  [specification of upgrades](../upgrade/spec.md) asks for one at a time.
 
 **Deleting**
 
@@ -1210,7 +1346,18 @@ the condition `MembersHealthy` and `status.readyReplicas` of the `Etcd` kind (ET
 event of ETCD-230, which the messages and the tables point to, is approved with the revision of issue #840 and not
 implemented.
 
+CLUSTER-170 to CLUSTER-178 were added, and CLUSTER-002, CLUSTER-011, CLUSTER-012, and the precondition about the
+node images revised, on 2026-12-31 for [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739). Nothing
+of it is in the code: `spec.version` of a `Cluster` object cannot be changed, and there is no condition
+`KubernetesVersionUpToDate`. Issue #742 implements it, after issues #740 and #741. Until then the tests that claim
+CLUSTER-002 verify it as it was.
+
 ## Open questions
+
+The revision for issue #739 has no question of its own for the owner. CLUSTER-170 to CLUSTER-173 follow the answer to
+the one question of the [specification of control planes](../controlplane/spec.md#open-questions): if the owner
+decides there that `spec.version` moves forward only, these rules change with those of CP-260 to CP-263. The
+decisions that were taken while drafting are 91 to 96 of the [plan](plan.md#the-revision-of-issue-739).
 
 The revision for issue #835 had five questions for the owner. **The owner answered the first three on 2026-12-30,
 each as it was recommended.** Questions 4 and 5 were shown to the owner as they are written here, and approved

@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # Node pools
@@ -17,6 +17,14 @@ to the nodes when the image changes. The second part
 pool has, how it names its control plane, how a node joins, how the size changes, what happens to a node whose
 virtual machine is lost, how a pool is deleted, the rest of its status, and objects with expected names that the
 operator does not own. The two parts are approved together.
+
+Milestone M6 revises it for upgrades of the Kubernetes version
+([issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739)): a node no longer has to have the exact
+version of its control plane. Nodes of the minor version before that of the control plane keep running and can
+still be added, and a node whose version is ahead of its control plane waits until the control plane has arrived,
+so that an upgrade replaces the nodes only after the control plane. What an upgrade of a whole cluster is, is in the
+[specification of upgrades](../upgrade/spec.md). Since this revision the specification is `approved` again, until
+[issue #741](https://github.com/kkohtaka/kubernetesimal/issues/741) has implemented it.
 
 ## Scope
 
@@ -45,7 +53,13 @@ is the cluster that the nodes of a node pool join.
 - **Credentials for pulling a containerDisk.** The containerDisk is pulled with the credentials that the nodes of
   the management cluster have. Pull Secrets cannot be set.
 - **Following a moving tag.** The operator never changes `spec.bootImage` by itself.
-- **Upgrades of the Kubernetes version.** M6 specifies them, with the mechanism of this specification.
+- **Upgrades of the Kubernetes version as a whole.** The [specification of upgrades](../upgrade/spec.md) says what
+  a user does and in which order the layers move, and the
+  [specification of control planes](../controlplane/spec.md) how the version of a control plane changes (CP-260 to
+  CP-274). This specification says which nodes join a control plane of which version (NP-020, NP-140 to NP-145).
+- **Nodes that are more than one minor version behind their control plane.** Kubernetes allows a kubelet to be up
+  to three minor versions older than the API server. The operator adds only nodes of the minor version of the
+  control plane and of the one before it (NP-020).
 - **Settings of the nodes.** The size of the virtual machines, labels and taints of the `Node` objects, settings of
   the kubelet other than those of the control plane (CP-152), a login password, and placement of the virtual machines
   on the nodes of the management cluster cannot be set.
@@ -65,7 +79,15 @@ The owner decided on 2026-12-22, in the breakdown of M4 ([#495](https://github.c
 that kubernetesimal builds its own node pools without Cluster API (D1), that a node joins with `kubeadm join` and a
 short-lived bootstrap token that the operator creates, run by the operator over SSH after the check of the image
 (D3), that the internal kinds get controllers ported from the etcd ones (D14), and that the kubelet and kubeadm of a
-node match the version of the control plane exactly (D16). The control plane offers a joining node what the
+node match the version of the control plane exactly (D16). The revision of issue #739 replaces D16, which decision 8
+of the [plan](plan.md#decisions) had foreseen: the
+[version skew policy](https://kubernetes.io/releases/version-skew-policy/) of Kubernetes says that a kubelet "must
+not be newer than `kube-apiserver`" and "may be up to three minor versions older", states every rule in minor
+versions, and has no rule about patch versions. The experiment of
+[#738](https://github.com/kkohtaka/kubernetesimal/issues/738#issuecomment-8184019683) showed what the exact match
+does to an upgrade: with the control plane at the new version, a pool of the old image could not add a node, and
+with the image changed first, the first new node failed the check for good and the pool stayed stuck after the
+control plane had arrived. The control plane offers a joining node what the
 [specification of control planes](../controlplane/spec.md) says in CP-110 to CP-156: bootstrap tokens, the signing
 of the certificates of kubelets, ranges of Pod addresses, and the objects that `kubeadm join` reads.
 
@@ -123,9 +145,11 @@ unspecified, except for what the check of NP-020 detects. The contract names no 
 - containerd is installed as the systemd unit `containerd.service`, enabled, and serves the CRI on
   `/run/containerd/containerd.sock` with the `systemd` cgroup driver. Its version is one that the Kubernetes version
   of the workload cluster supports.
-- `kubelet` and `kubeadm` are installed, and both report the Kubernetes version of the workload cluster, the
-  `spec.version` of its control plane, exactly: the same major, minor, and patch version. The kubelet is installed
-  as the systemd unit `kubelet.service`, enabled, as the packages of the Kubernetes project install it.
+- `kubelet` and `kubeadm` are installed, and both report the same Kubernetes version. Its minor version is the one
+  of the version that the control plane of the workload cluster is at, or the one before it; its patch version need
+  not be that of the control plane (NP-020). An image whose version is one minor version ahead of the control plane
+  is used once the control plane has arrived (NP-140). The kubelet is installed as the systemd unit
+  `kubelet.service`, enabled, as the packages of the Kubernetes project install it.
 - `crictl` is installed, and `kubeadm join` passes its preflight checks on the image without errors.
 - A node does not need to download anything to start and join the cluster.
 
@@ -148,6 +172,13 @@ Ubuntu base image a single change. The [plan](plan.md#decided-by-the-owner) reco
   namespace of the `NodePool` object, and the workload cluster is the one that its API server serves. The control
   plane is **available** when that object exists, is not being deleted, and has the condition `Available` with the
   status `True` (CP-062).
+- The **version that the control plane is at** is the `status.version` of that `ControlPlane` object (CP-061): the
+  Kubernetes version that every replica of its components runs. During a change of `spec.version` it stays the
+  earlier version until the change is complete. The **minor version** of a version `vMAJOR.MINOR.PATCH` is
+  `MAJOR.MINOR`.
+- The **versions of a node** are what `kubelet --version` and `kubeadm version` report in its virtual machine.
+- A node **waits for the control plane** as NP-140 says. Such a node has neither passed nor failed the check of
+  NP-020.
 - The **administrator's kubeconfig** is the one of the control plane (CP-052). It is the only credential with which
   the operator acts in the workload cluster.
 - A **node** is one virtual machine of a node pool, together with the `Node` object under which it appears in the
@@ -236,12 +267,49 @@ plane.
 
 - **NP-020**: Before a node joins the workload cluster, the operator checks in its virtual machine that `/sys/fs/cgroup`
   is a cgroup v2 file system, that containerd answers on `/run/containerd/containerd.sock`, and that `kubelet
-  --version` and `kubeadm version` report the `spec.version` of the control plane of the node pool. A node that
-  fails any of these checks does not join the workload cluster and is not ready.
+  --version` and `kubeadm version` each report a version that the control plane accepts: a version of the form
+  `vMAJOR.MINOR.PATCH` with the major version of the version that the control plane is at, and with its minor
+  version or the one before it, such as `v1.37.4` and `v1.36.8` for a control plane at `v1.37.0`. The patch version
+  is not compared. A node fails the check when `/sys/fs/cgroup` or containerd is not as required, or when its
+  kubelet or its kubeadm reports nothing, something of another form, another major version, or a minor version that
+  is more than one below that of the control plane. A node that fails the check does not join the workload cluster
+  and is not ready. A node whose versions are ahead of the control plane does not fail: it waits (NP-140).
 - **NP-021**: A node that fails the check of NP-020 is kept, so that its virtual machine can be inspected, until it
   is removed because `spec.bootImage` changes or for another reason that this specification names.
 - **NP-022**: While a node from an image has failed the check of NP-020, the operator creates no further node from
   that image.
+- **NP-140**: A node waits for the control plane when `/sys/fs/cgroup` and containerd are as NP-020 requires, its
+  kubelet and its kubeadm each report a version of the form and the major version that NP-020 requires and of a
+  minor version that is not more than one below that of the control plane, and at least one of the two reports a
+  higher minor version than the version that the control plane is at. A node also waits when it is checked while
+  the `ControlPlane` object has no `status.version`. A node that waits does not join and is not ready, and it has
+  not failed: NP-021 and NP-022 do not apply to it, and its virtual machine keeps running. There is no time limit.
+  Within two minutes after the control plane has come to be at a version that accepts the node, the operator has
+  checked the node again and begun to join it as NP-081 says, without any change to the `NodePool` object.
+- **NP-141**: While a new node of a replacement waits for the control plane, the operator removes no old node, as
+  NP-032 says of every new node that is not ready: the old nodes keep running and stay ready, and the pool keeps
+  the desired number of ready nodes. Once the new node has joined and is ready, the replacement goes on as NP-031
+  says. So `spec.bootImage` can be changed to an image of the next minor version before the `spec.version` of the
+  control plane is changed, in the same moment, or afterwards, and the pool ends up the same way each time: with the
+  desired number of nodes, all new, and with no node of the new minor version joined before the control plane was
+  at that version.
+- **NP-142**: A node that has passed the check of NP-020 is not checked again, and is not removed, replaced, or made
+  unschedulable because the version of its control plane changes. Nodes of the minor version before that of the
+  control plane stay in the workload cluster and stay ready when the control plane comes to be at the next minor
+  version, for as long as `spec.bootImage` stays as it is.
+- **NP-143**: A node pool whose `spec.bootImage` has the versions of the minor version before that of the control
+  plane keeps working as this specification says: the operator creates nodes from that image when the number of
+  nodes is less than the desired number (NP-090) and when a virtual machine is lost (NP-100), and those nodes pass
+  the check of NP-020 and join.
+- **NP-144**: The check of NP-020 compares with the version that the control plane is at when the node is checked,
+  not with `spec.version` of the `ControlPlane` object. The message of the reason `ImageCheckFailed` (NP-050) says,
+  for the kubelet and for kubeadm, the version that it reported and the minor versions that the control plane
+  accepted when the node was checked. A node that has failed stays failed when the version of the control plane
+  changes afterwards, until it is removed as NP-021 says.
+- **NP-145**: When the operator is upgraded from a version that checked for the exact version of the control plane,
+  every node that exists keeps the result that it has: a node that has passed is not checked again, and no node is
+  removed, replaced, or created because of the upgrade. A node that had failed stays failed until `spec.bootImage`
+  changes (NP-021), also when the new check would let it wait or pass.
 
 ### Replacing nodes when the image changes
 
@@ -252,8 +320,9 @@ plane.
   and never more than the desired number plus one nodes. A node that is being removed is not counted among them, so
   that while an old node is drained, up to two virtual machines more than the desired number may exist.
 - **NP-032**: When a new node does not become ready, whether because its image cannot be pulled, its
-  PersistentVolumeClaim does not exist, it fails the check of NP-020, or its `Node` never becomes ready, the operator
-  removes no old node. The old nodes keep running until `spec.bootImage` changes again.
+  PersistentVolumeClaim does not exist, it fails the check of NP-020, it waits for the control plane (NP-140), or its
+  `Node` never becomes ready, the operator removes no old node. The old nodes keep running until `spec.bootImage`
+  changes again.
 - **NP-033**: When `spec.bootImage` changes again while a replacement is in progress, the node pool ends up with the
   desired number of nodes that all boot from the latest `spec.bootImage`. A node from an intermediate image that is
   not ready yet is removed without waiting for it to become ready.
@@ -292,11 +361,12 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
   |---|---|
   | `PersistentVolumeClaimNotFound` | The PersistentVolumeClaim that `spec.bootImage` names does not exist. The message names it. |
   | `ImageCheckFailed` | A node from `spec.bootImage` has failed the check of NP-020. The message names the node and each check that failed. |
+  | `WaitingForControlPlaneVersion` | A node from `spec.bootImage` waits for the control plane (NP-140). The message names the node, the versions that its kubelet and its kubeadm report, and the version that the control plane is at, or says that the control plane has reported none yet. |
   | `DrainBlocked` | The last eviction of a Pod on a node that is being drained was refused. The message names the node and the Pods. |
   | `NewNodeNotReady` | A new node exists that is not ready, and none of the reasons above applies. The message names the node. |
   | `Replacing` | None of the reasons above applies. |
 
-  When several of the first four reasons apply, the first one in the table is reported. While the `NodePool` object
+  When several of the first five reasons apply, the first one in the table is reported. While the `NodePool` object
   is being deleted, the desired number is zero, as NP-121 says, so that the condition follows the nodes that are left
   while they are removed.
 - **NP-051**: The condition `BootImageUpToDate` changes within one minute after what it reports changes.
@@ -420,6 +490,7 @@ when the node pool is deleted (NP-110), except where NP-111 says otherwise.
   |---|---|
   | `ControlPlaneNotFound` | The `ControlPlane` object does not exist, or is being deleted. The message names it. |
   | `ControlPlaneNotAvailable` | The `ControlPlane` object exists, and its condition `Available` is not `True`. The message names it. |
+  | `WaitingForControlPlaneVersion` | A node waits for the control plane (NP-140). The message names up to ten such nodes, their versions, and the version that the control plane is at. |
   | `JoinFailed` | The last attempt to join a node that has not joined yet failed. The message names the node and the last line of what `kubeadm join` printed on its standard error. |
   | `DrainBlocked` | As NP-050 says. |
   | `NodeNotReady` | A node exists that is not ready. The message names up to ten such nodes. |
@@ -485,6 +556,11 @@ plural `nodepools` and a status subresource. It is the only kind of node pools t
 - `kubectl get nodepools` prints the columns `ControlPlane` (`spec.controlPlaneRef.name`), `Replicas`
   (`spec.replicas`), `Ready` (`status.readyReplicas`), `BootImageUpToDate` (the status of the condition), and `Age`.
 - The condition types `Ready`, `BootImageUpToDate`, and `NameConflict` and their reasons are part of the API.
+
+**The revision of issue #739** adds the reason `WaitingForControlPlaneVersion` to the conditions `Ready` (NP-121) and
+`BootImageUpToDate` (NP-050), and changes the text of the message of `ImageCheckFailed` (NP-144). No kind, field,
+default, or validation changes, and `make api-check` has nothing to report. The internal kind `WorkerNode` gets what
+the operator needs to remember that a node waits; the [plan](plan.md#the-revision-of-issue-739) has it.
 
 ```yaml
 apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
@@ -562,6 +638,24 @@ on them staying this way.
 - When the contents of a PersistentVolumeClaim are overwritten in place, or the claim is deleted and created again
   under the same name with other contents, the operator does not notice. No node is replaced, and nodes that are
   created afterwards boot the new contents, so the node pool runs two images. Use a new claim with a new name.
+- A node pool does not know the version of an image before a node has booted from it. A pool whose image is ahead
+  of its control plane therefore creates a virtual machine that waits (NP-140): one in a replacement, and as many
+  as are missing when the pool is created or made larger. They use memory and addresses of the management cluster
+  until the control plane arrives or `spec.bootImage` is changed.
+- The patch version of a node is not compared with that of the control plane (NP-020). Kubernetes has no rule
+  about it, and a node can run a later patch version than its control plane.
+- Adding a node of the minor version before that of the control plane (NP-143) relies on `kubeadm join` of that
+  version reading what the operator writes for the newer control plane. The
+  [documentation of kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/#version-skew-policy)
+  names a kubeadm that is as new as the control plane or one minor version newer, not one that is older. The
+  experiment of #738 saw a node of `v1.36.8` join a control plane of `v1.37.0` once, and the end-to-end test of the
+  upgrade repeats it for the versions that the project moves to.
+- Nodes that are two minor versions behind their control plane, after two changes of the version of the control
+  plane without a change of the image, keep running, which Kubernetes allows, but the pool can add no node from that
+  image: a new node fails the check (NP-020), and a node whose virtual machine is lost is not replaced by a working
+  one until `spec.bootImage` is changed.
+- Nothing in the status of a `NodePool` object says which Kubernetes version its nodes run. The `Node` objects of
+  the workload cluster do (`status.nodeInfo.kubeletVersion`).
 - The check of NP-020 covers only what it lists. An image that passes it and misses another item of the contract may
   still fail to join or to run Pods.
 - A node pool whose user never changes `spec.bootImage` keeps running an old image. The operator does not warn about
@@ -603,7 +697,17 @@ on them staying this way.
 
 ## Differences from the current behavior
 
-None. The code meets every requirement above, and each of them is claimed by a test that passes.
+The code meets every requirement above except the ones in this table, and each requirement that the code meets is
+claimed by a test that passes.
+
+| Requirement | Current behavior |
+|---|---|
+| NP-020, as revised, and NP-144 | The check compares the versions of a node with `spec.version` of the `ControlPlane` object, and passes only the exact version, patch included. The tests that claim NP-020 verify that. |
+| NP-140, NP-141 | A node whose version is ahead fails the check for good, is kept, and is not checked again. A pool whose image was changed before the control plane stays stuck after the control plane has arrived (run 2 of the experiment of issue #738). |
+| NP-143 | A node of the minor version before that of the control plane fails the check: with the control plane at the new version, a pool of the old image cannot add a node (run 1 of that experiment). |
+| NP-050, NP-121 | There is no reason `WaitingForControlPlaneVersion`. |
+
+NP-142 holds today: a node is checked once. NP-145 is about the release that brings the revision.
 
 Issues #523 to #529 implemented the specification in the order of the [plan](plan.md#order-of-work). It became
 `implemented` on 2026-12-28, when the end-to-end test of node pools came to claim NP-012 and NP-014, the last
@@ -624,7 +728,22 @@ condition does not keep the value it had before the deletion while the nodes are
 The known limitation about a deletion in the foreground was added on 2026-12-29 for issue #664, from a deletion of
 each of the three layers alone in the foreground in the environment of the end-to-end tests.
 
+NP-020, NP-032, NP-050, NP-121, and the contract of a node image were revised, and NP-140 to NP-145 added, on
+2026-12-31 for issue #739, from the experiment of issue #738. The specification went back to `approved` with it,
+and issue #741 implements it.
+
 ## Open questions
 
-None. The decisions of the owner and the decisions that were taken while drafting are listed in the
-[plan](plan.md#decisions), so that they can be overruled.
+Two questions of the revision of issue #739 are the owner's. The draft has the recommended answer to each, and
+merging the revision answers them so. The [plan](plan.md#the-revision-of-issue-739) has the options and what each
+means for a user.
+
+1. **Does the patch version of a node have to be that of the control plane?** The draft says no (NP-020): only the
+   minor version is compared. Not taken: the exact patch version for a node of the minor version of the control
+   plane, and a patch version that is not higher than that of the control plane.
+2. **May a pool add nodes of the minor version before that of the control plane?** The draft says yes (NP-143), for
+   scaling up and for the replacement of a lost virtual machine. Not taken: such a pool keeps its nodes and adds
+   none until its image is changed.
+
+There is no other open question. The decisions of the owner and the decisions that were taken while drafting are
+listed in the [plan](plan.md#decisions), so that they can be overruled.

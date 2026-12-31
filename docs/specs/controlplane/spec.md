@@ -46,6 +46,12 @@ the operator has Cilium chain the CNI plugin `portmap`, and kube-proxy stays as 
 ([issue #850](https://github.com/kkohtaka/kubernetesimal/issues/850),
 [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)).
 
+A third revision of M6 lets the Kubernetes version of a control plane change: `spec.version` can be raised by one
+minor version, the operator moves the API server first, then the controller manager and the scheduler, then what
+carries the version in the workload cluster, and the status says how far a change is and when it does not go on
+([issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739)). What an upgrade of the Kubernetes version of
+a whole cluster is, with its nodes, is in the [specification of upgrades](../upgrade/spec.md).
+
 ## Scope
 
 The `ControlPlane` kind of the API group `kubernetesimal.kkohtaka.org`, version `v1alpha1`, and everything a user can
@@ -76,7 +82,11 @@ the cluster whose control plane a `ControlPlane` object describes.
   contents of the objects that run them are how the operator is built, not an interface. They may change, and a later
   form of the control plane may not have them at all.
 - **Reaching the API server from outside the management cluster.** M7 specifies it.
-- **Changing the Kubernetes version.** `spec.version` cannot be changed. M6 specifies upgrades.
+- **Lowering the Kubernetes version by a minor version, and raising it by more than one.** Both are rejected
+  (CP-260, CP-261). Kubernetes documents neither a downgrade nor an upgrade that skips a minor version.
+- **The nodes during a change of the version.** The [specification of node pools](../nodepool/spec.md) says which
+  nodes join a control plane of which version, and the [specification of upgrades](../upgrade/spec.md) says what an
+  upgrade of a whole cluster does.
 - **Renewing anything but the administrator's certificate.** The authorities and the certificates of the components
   are not renewed. Their rotation is not part of M6: the owner moved it to a later milestone
   ([issue #724](https://github.com/kkohtaka/kubernetesimal/issues/724)).
@@ -186,13 +196,22 @@ end-to-end tests boot a node image, that version is `v1.37.0`, the version of th
 end-to-end tests. Any other version of the form that CP-002 accepts is taken as it is: nothing checks that it exists,
 that it is supported, or that the components of that version accept the arguments the operator gives them.
 
-The **versions of the add-ons** are these. Only kube-proxy follows `spec.version`. The others are fixed by the release
-of the operator: they are the versions that go with the tested Kubernetes version, and a release that changes one
-says so in its change file (decision 59 of the [plan](plan.md#decisions)). The images of Cilium are pinned by digest.
+The operator is tested with one change of the minor version: from the latest patch version of the minor version
+before the tested one for which this repository publishes a node image, to the tested version, which is `v1.36.8`
+to `v1.37.0` today ([issue #722](https://github.com/kkohtaka/kubernetesimal/issues/722), D4 of
+[#716](https://github.com/kkohtaka/kubernetesimal/issues/716)). The schema accepts more (CP-263), and every other
+change is taken as it is, as every other version is. For a change of `spec.version`, the preconditions above hold
+for the version that the control plane is at and for the new one: the images of both exist, and the etcd cluster
+runs a version of etcd that both support.
+
+The **versions of the add-ons** are these. Only kube-proxy follows `spec.version`, as CP-266 says. The others are
+fixed by the release of the operator: they are the versions that go with the tested Kubernetes version, and a release
+that changes one says so in its change file (decision 59 of the [plan](plan.md#decisions)). The images of Cilium are
+pinned by digest.
 
 | Add-on | Image | Version |
 |---|---|---|
-| kube-proxy | `registry.k8s.io/kube-proxy` | `spec.version` |
+| kube-proxy | `registry.k8s.io/kube-proxy` | The version in the workload cluster (CP-266): `spec.version`, except while a change of it is in progress |
 | CoreDNS | `registry.k8s.io/coredns/coredns` | `v1.14.6`, the one that kubeadm of the tested Kubernetes version installs |
 | konnectivity server | `registry.k8s.io/kas-network-proxy/proxy-server` | `v0.37.3` |
 | konnectivity agent | `registry.k8s.io/kas-network-proxy/proxy-agent` | `v0.37.3` |
@@ -221,6 +240,25 @@ says so in its change file (decision 59 of the [plan](plan.md#decisions)). The i
   server**), kube-controller-manager (the **controller manager**), and kube-scheduler (the **scheduler**).
 - A **replica** of a component is one running instance of it. A replica is **ready** when the management cluster
   reports it as ready, which it does while the replica answers its own health check.
+- A **version** is a Kubernetes version of the form of CP-002, `vMAJOR.MINOR.PATCH`. Its **minor version** is
+  `MAJOR.MINOR`. A version is **higher** than another when its major version is higher, or, with the same major
+  version, its minor version, or, with the same minor version, its patch version; **lower** is the reverse. The
+  **next minor version** after `1.36` is `1.37`.
+- A replica **runs** a version when its process is the component of that release of Kubernetes: a replica of the API
+  server answers a request for `/version` at its own address with it as `gitVersion`, and a replica of any component
+  runs the image of the component with the version as its tag.
+- A replica **counts** for the order of CP-264 from the time it is created. A replica of the API server counts until
+  it is gone, also while it is not ready and while it is stopping, as in CP-214. A replica of the controller manager
+  or of the scheduler counts until it is asked to stop.
+- The **version that the control plane is at** is `status.version` (CP-061): the last version that every replica of
+  the three components ran together, with the workload cluster told so.
+- The **version in the workload cluster** is the version that the operator writes into the workload cluster: the tag
+  of the image of the DaemonSet `kube-proxy` (CP-160) and `kubernetesVersion` of the ConfigMap `kubeadm-config`
+  (CP-151). CP-266 says when the operator changes it.
+- A **change of the version** is an update of `spec.version` that CP-260 to CP-263 accept. It **is in progress**
+  until it **is complete**: until the condition `VersionUpToDate` is `True` with an `observedGeneration` of the
+  `metadata.generation` that the update gave the object (CP-267). The **parts** of a change are the API server, the
+  controller manager and the scheduler together, and the version in the workload cluster.
 - The **etcd cluster** of a control plane is the one of the `Etcd` object that `spec.etcdRef` names, and the **etcd
   authority** is the certificate authority of that object (ETCD-010).
 - The **cluster authority** is the certificate authority in the Secret `<name>-ca`, and the **front proxy authority**
@@ -313,10 +351,11 @@ what the API server of that control plane serves.
 - **CP-005**: Creating or updating a `ControlPlane` object is rejected when `spec.network.serviceCIDR` is missing, or is
   not an IPv4 network in CIDR notation with a prefix length from 12 to 28 and no bits set after the prefix, such as
   `10.96.0.0/16`. The error names the field `spec.network.serviceCIDR`.
-- **CP-006**: Updating a `ControlPlane` object is rejected when it changes `spec.version`, `spec.etcdRef`, or
-  `spec.network.serviceCIDR`. The error names the field that was changed.
-- **CP-007**: The default of CP-001 and the rejections of CP-002 to CP-006 and of CP-008 also apply while the operator
-  is not running.
+- **CP-006**: Updating a `ControlPlane` object is rejected when it changes `spec.etcdRef` or
+  `spec.network.serviceCIDR`. The error names the field that was changed. Until the revision of issue #739 it also
+  rejected every change of `spec.version`; CP-260 to CP-263 now say which changes of it are rejected.
+- **CP-007**: The default of CP-001 and the rejections of CP-002 to CP-006, of CP-008, and of CP-260 to CP-262 also
+  apply while the operator is not running.
 - **CP-008**: Creating a `ControlPlane` object is rejected when its name is longer than 53 characters, or is not made
   of lower-case letters, digits, and hyphens only, beginning with a letter and ending with a letter or a digit. The
   error says which of the two it is.
@@ -420,7 +459,9 @@ its condition `CertificatesUpToDate` and in `status.certificatesExpirationTime`,
 ### The API server
 
 - **CP-030**: The API server serves the Kubernetes API of the version in `spec.version`: a request for `/version` is
-  answered with that version as `gitVersion`.
+  answered with that version as `gitVersion`. While a change of the version is in progress, each replica answers
+  with the version that it runs, so a request at the endpoint is answered with the version that the control plane is
+  at, with `spec.version`, or with a version that `spec.version` had in between (CP-271).
 - **CP-031**: The certificate that the API server presents on the endpoint is the one of CP-013. A client that trusts
   only the cluster authority and connects under the endpoint name accepts it.
 - **CP-032**: The API server gives access only to clients that are authenticated and authorized. A request for the
@@ -499,8 +540,17 @@ elsewhere it does not resolve. Such a client reads the same keys from the API se
 
 - **CP-060**: `status.readyReplicas` is the smallest of three numbers: the ready replicas of the API server, of the
   controller manager, and of the scheduler.
-- **CP-061**: `status.version` is the `gitVersion` that the API server last answered a request for `/version` with,
-  made as CP-062 says. It is absent until the first answer.
+- **CP-061**: `status.version` is the version that the control plane is at. The operator writes a version into it
+  when all of these hold at the same time: the API server answers a request for `/version`, made as CP-062 says,
+  with that version as `gitVersion`; every replica of the API server, of the controller manager, and of the
+  scheduler that counts runs that version, and each component has `spec.replicas` replicas that count; and the
+  version in the workload cluster is that version (CP-266). While they do not all hold, `status.version` keeps the
+  value that it has. It is absent until it is written for the first time. Within one minute after they have come to
+  hold for a version, `status.version` shows it. So `status.version` never shows a version that a replica that
+  counts does not run, it does not change between two versions while replicas of two versions answer, and outside
+  of a change of the version it is the `gitVersion` that the API server answers with, as it was before the revision
+  of issue #739. When the API server answers with a `gitVersion` that is not of the form of CP-002, such as one with
+  a suffix, `status.version` is not written.
 - **CP-062**: The condition `Available` is `True` when a request for `/readyz` at the endpoint, made with the
   credentials of the administrator's kubeconfig and accepting only a server that CP-031 describes, is answered with
   the HTTP status 200. Otherwise it is `False`. It is also `False`, whatever that request is answered with, in the
@@ -526,10 +576,13 @@ elsewhere it does not resolve. Such a client reads the same keys from the API se
   | `NameConflict` | `True` | `ObjectNotOwned` | An object with an expected name is not owned by the operator, as CP-103 says. |
   | `NameConflict` | `False` | `NoConflict` | No such object is left. |
 
+  The condition `VersionUpToDate` has the table of CP-267.
+
 - **CP-065**: When the API server begins to answer, when a replica becomes ready, and when a replica stops being
-  ready, `status.readyReplicas`, `status.version`, `status.initialization`, and the conditions show it within 30
-  seconds. When the API server stops answering, the condition `Available` shows it within one minute. These bounds
-  hold while the API server of the management cluster accepts writes of the status.
+  ready, `status.readyReplicas`, `status.initialization`, and the conditions `Available` and `NameConflict` show it
+  within 30 seconds. `status.version` and the condition `VersionUpToDate` have the bounds of CP-061 and CP-267. When
+  the API server stops answering, the condition `Available` shows it within one minute. These bounds hold while the
+  API server of the management cluster accepts writes of the status.
 - **CP-066**: When the operator cannot write the status of a `ControlPlane` object, it tries again until the write
   succeeds, without waiting for any other change to the object or to the objects that belong to it. Once a write
   succeeds, the status shows the state of the control plane at the time of that write. The operator keeps running
@@ -562,6 +615,156 @@ fails.
   ready stay as they are when the number grows, and when it shrinks, only as many are stopped as are too many. The
   Secrets and the endpoint do not change. While the number changes between values of two and more, the condition
   `Available` stays `True`.
+
+### Changing the Kubernetes version
+
+A user changes the Kubernetes version of a control plane by changing `spec.version`. Kubernetes supports a change by
+one minor version at a time and fixes an order: its
+[version skew policy](https://kubernetes.io/releases/version-skew-policy/) says that the controller manager and the
+scheduler "must not be newer than the `kube-apiserver` instances they communicate with", that where they can reach
+any API server "all `kube-apiserver` instances must be upgraded before upgrading these components", and that
+kube-proxy "must not be newer than `kube-apiserver`". The experiment of
+[#738](https://github.com/kkohtaka/kubernetesimal/issues/738#issuecomment-8184019683) showed what happens without
+an order: every component changed in the same second, the scheduler of the new version did not work against an API
+server of the old one, and the workload cluster had no scheduler for 8 to 41 seconds, and for as long as a new API
+server did not start.
+
+The rules compare a new `spec.version` with the version that the control plane is at, not with the `spec.version`
+before the update, as the rules of the `Etcd` kind do (ETCD-201). That is what lets a user correct a version that
+does not start, in either direction, while the change is in progress, and what keeps two changes in a row from
+skipping a minor version. The terms **version**, **higher**, **runs**, **counts**, **version that the control plane
+is at**, **version in the workload cluster**, **change of the version**, and **parts** are defined under
+[Terms](#terms).
+
+- **CP-260**: Updating a `ControlPlane` object is rejected when it changes `spec.version` to a version whose minor
+  version is lower than the minor version of the version that the control plane is at, or whose major version is
+  another one. The error names the field `spec.version`, and its message says that the change lowers the minor
+  version and names the version that the control plane is at.
+- **CP-261**: Updating a `ControlPlane` object is rejected when it changes `spec.version` to a version whose minor
+  version is more than one above the minor version of the version that the control plane is at, such as to `v1.38.0`
+  while `status.version` is `v1.36.8`. The error names the field `spec.version`, and its message says that the change
+  skips a minor version and names the version that the control plane is at.
+- **CP-262**: While `status.version` is not set, updating a `ControlPlane` object is rejected when it changes
+  `spec.version` to a version of another minor or major version than the `spec.version` that the object has. The
+  error names the field `spec.version`, and its message says that the operator has not reported the version of the
+  control plane in `status.version` yet. A change to another patch version of the same minor version is accepted
+  then.
+- **CP-263**: Every other change of `spec.version` to a version of the form of CP-002 is accepted: to a version of
+  the minor version of the version that the control plane is at, with a higher or a lower patch version, and to any
+  version of the next minor version. So while a change from `v1.36.8` to `v1.37.0` is in progress and
+  `status.version` is still `v1.36.8`, a change back to `v1.36.8`, to another `v1.36` version, and to another
+  `v1.37` version are all accepted. An update that leaves `spec.version` as it is, a write of the status, and the
+  creation of an object are never rejected by CP-260 to CP-262, whatever `spec.version` and `status.version` are.
+- **CP-264**: At every moment, also while a change of the version is in progress, while the operator restarts, and
+  while it does not run:
+  - no replica of the controller manager or of the scheduler that counts runs a higher version than a replica of the
+    API server that counts, and
+  - the version in the workload cluster is not higher than the version that a replica of any of the three components
+    that counts runs.
+
+  So a change that raises the version reaches the API server first, then the controller manager and the scheduler,
+  then the workload cluster, and a change that lowers it goes the other way.
+- **CP-265**: Within one minute after CP-264 allows a part to be changed to `spec.version`, the operator has begun
+  to change it. The replicas of a component are replaced as UPG-021 says: one at a time, and an old replica is
+  stopped only after the new replica that takes its place is ready. The controller manager and the scheduler are
+  changed at the same time. A part is **done** when every replica of it that counts runs `spec.version`, and each of
+  its components has `spec.replicas` ready replicas; the version in the workload cluster is done when the operator
+  has written it (CP-266). The operator begins a part only after the part before it is done.
+- **CP-266**: The operator changes the version in the workload cluster to `spec.version` in one write of the objects
+  of the control plane in the workload cluster (CP-154, CP-190): the image of the DaemonSet `kube-proxy` and
+  `kubernetesVersion` of the ConfigMap `kubeadm-config` name the same version after it. For a new control plane it
+  is `spec.version` from the first write. Until CP-264 allows the change, both keep the version that they have, also
+  when the operator writes the objects again for another reason, such as after one was deleted. The Pods of
+  kube-proxy are then replaced as CP-194 to CP-196 say, one node at a time, and neither the change of the version nor
+  `status.version` waits for them. A change of the version changes nothing else that the operator writes into the
+  workload cluster: the other objects for joining, the ConfigMap `kube-proxy`, CoreDNS, the agents of the tunnel,
+  and the objects of Cilium keep their contents, and no Pod of them is replaced because of it.
+- **CP-267**: Once `status.version` has been written for the first time, the `ControlPlane` object has the condition
+  `VersionUpToDate`, and keeps it. CP-064 applies to it, except that its `status` and `reason` are those of the
+  first case of this table, from the top, that applies. It shows a change of what it depends on within one minute.
+
+  | Status | Reason | Case |
+  |---|---|---|
+  | `False` | `Deleting` | Deletion of the `ControlPlane` object has been requested. |
+  | `True` | `UpToDate` | `status.version` is `spec.version`, every replica of the three components that counts runs `spec.version`, and the version in the workload cluster is `spec.version`. |
+  | `False` | `NotProgressing` | The part that the change is at has made no progress for ten minutes (CP-268). |
+  | `False` | `UpdatingAPIServer` | The part that the change is at is the API server. |
+  | `False` | `UpdatingControllerManagerAndScheduler` | The part that the change is at is the controller manager and the scheduler. |
+  | `False` | `UpdatingWorkloadCluster` | The part that the change is at is the version in the workload cluster, or every part is done and `status.version` is not `spec.version` yet. |
+
+  The **part that the change is at** is the first part, in the order in which CP-264 lets the operator change them,
+  that is not done. While the condition is `False`, its message names `spec.version` and the version that the control
+  plane is at, and says of the part that the change is at how many replicas of each of its components run
+  `spec.version`, of `spec.replicas`.
+- **CP-268**: A part **makes progress** when a replica of it that runs `spec.version` becomes ready, when a replica
+  of it that runs another version is gone, and, for the version in the workload cluster, when the operator has
+  written it. The ten minutes of `NotProgressing` are counted from the later of the moment at which the part before
+  it was done, or the change was made for the first part, and the last progress of the part, also across a restart
+  of the operator. With the reason `NotProgressing`, the message also names the part, and says what the operator
+  knows of the cause: for a component, how many of its replicas run `spec.version` and are ready, whether a replica
+  of the API server of another version is still stopping, and that the replicas of that component in the namespace
+  of the `ControlPlane` object show why they do not start, such as an image that cannot be pulled; and for the
+  version in the workload cluster, the reason for which the operator does not write there, which is the reason of
+  the condition `AddonsReady` (`WorkloadUnreachable` or `AddressRangeOverlap`, CP-163). Within one minute after the
+  part makes progress again, the reason is that of the part again. The operator records an event of the type
+  `Warning` with the reason `VersionChangeNotProgressing` for the `ControlPlane` object when the reason becomes
+  `NotProgressing`, whose note names the part.
+- **CP-269**: A part that is not done holds every later part back, without a time limit, and nothing that works is
+  taken away for it. When a new replica of the API server does not become ready, such as when `spec.version` names
+  a version whose image does not exist: the replicas of the API server that were ready stay and serve, every
+  replica of the controller manager and of the scheduler keeps the version that it runs, the version in the workload
+  cluster and `status.version` stay as they are, the condition `Available` stays `True`, and CP-040 to CP-042 hold.
+  The operator does not go back by itself. The change goes on without anything done by the user once the cause is
+  gone, and a user ends it by changing `spec.version` to another version that CP-263 accepts, such as the one that
+  the control plane is at.
+- **CP-270**: While a change of the version is in progress on a control plane that was available with
+  `status.readyReplicas` equal to `spec.replicas` when the change was made, for one replica and for more:
+  - the condition `Available` stays `True`, and UPG-021 to UPG-024 hold for each component whose replicas are
+    replaced, as they do for every roll;
+  - the controller manager and the scheduler go on working, as CP-040 and CP-041 say: a Namespace that is created
+    in the workload cluster at any time during the change has its ServiceAccount `default` within one minute, and a
+    Pod that is created at any time during the change is scheduled within one minute when a node has room for it,
+    and has the condition `PodScheduled` with the reason `Unschedulable` within one minute when none has;
+  - the endpoint and the Secrets of CP-010 to CP-017 and `<name>-kubeconfig` do not change, and neither do the
+    arguments and the other settings of the components that do not depend on the version.
+- **CP-271**: When `spec.version` is changed again while a change of the version is in progress, to a version that
+  CP-263 accepts, the control plane ends up at the latest `spec.version`, and CP-264 holds throughout: replicas that
+  already run a version that is higher than the new `spec.version` are replaced in the order of a change that lowers
+  the version, and the others in the order of one that raises it. A change back to the version that the control plane
+  is at, while no replica of the controller manager or of the scheduler has been replaced yet, replaces only the
+  replicas of the API server that run the abandoned version.
+- **CP-272**: A change of the version that is in progress goes on to its end when the operator restarts, when a
+  replica is lost (CP-071), and when `spec.replicas` is changed (CP-080). A replica that is created during the change
+  runs the version that its component is being changed to, or has. An update of the `ControlPlane` object that leaves
+  `spec.version` as it is, such as applying the same manifest again, starts no change of the version and replaces no
+  replica. When the `ControlPlane` object is deleted during a change, it is deleted as CP-090 to CP-092 say, and the
+  change is not carried on.
+- **CP-273**: A change of the version is complete within ten minutes after it is made, on a control plane of up to
+  three replicas that was available with `status.readyReplicas` equal to `spec.replicas` when the change was made,
+  where the nodes of the management cluster can pull the images and the replicas of the new version become ready,
+  and while the condition `AddonsReady` does not have the reason `WorkloadUnreachable` or `AddressRangeOverlap`.
+  `status.version` is then `spec.version`.
+- **CP-274**: When the operator is upgraded from a version that did not have CP-260 to CP-273, every `ControlPlane`
+  object that exists stays as it is and can still be updated: `status.version` keeps the value that it has, an
+  update that leaves `spec.version` as it is is accepted, and a change of `spec.version` is judged by CP-260 to
+  CP-263. No replica of a component is replaced because of the revision. Within one minute after the new operator
+  has started, every `ControlPlane` object with `status.version` has the condition `VersionUpToDate`.
+
+What a user sees of a change from `v1.36.8` to `v1.37.0`, by CP-061 and CP-267:
+
+| Moment | `status.version` | `VersionUpToDate` | The workload cluster |
+|---|---|---|---|
+| Before the change | `v1.36.8` | `True`, `UpToDate` | kube-proxy and `kubeadm-config` name `v1.36.8` |
+| The replicas of the API server are replaced | `v1.36.8` | `False`, `UpdatingAPIServer` | The same. The controller manager and the scheduler of `v1.36.8` work |
+| The last replica of the API server of `v1.36.8` is gone | `v1.36.8` | `False`, `UpdatingControllerManagerAndScheduler` | The same |
+| Every replica runs `v1.37.0` | `v1.36.8` | `False`, `UpdatingWorkloadCluster` | The same |
+| The operator has written the workload cluster | `v1.37.0` | `True`, `UpToDate` | kube-proxy and `kubeadm-config` name `v1.37.0`, and the Pods of kube-proxy are replaced one node at a time |
+
+Until the last row, a change back to `v1.36` is accepted (CP-263) and carried out (CP-271). From the last row on, it
+is rejected (CP-260). `status.version` lags behind the control plane by up to a minute, and is not written while the
+operator does not run, so in that time `spec.version` can still be changed back although every replica runs
+`v1.37.0`; the operator then takes the control plane back in the order of CP-264, which is a downgrade that
+Kubernetes does not document (see [Known limitations](#known-limitations)).
 
 ### Deleting
 
@@ -689,11 +892,11 @@ its ClusterRoleBinding, have the same name unless the requirement says otherwise
 - **CP-151**: The workload cluster has the ConfigMap `kubeadm-config` of the namespace `kube-system`. Its key
   `ClusterConfiguration` holds a YAML document of the `apiVersion` `kubeadm.k8s.io/v1beta4` and the `kind`
   `ClusterConfiguration` with these fields and no others: `clusterName` is the name of the `ControlPlane` object,
-  `kubernetesVersion` is `spec.version`, `controlPlaneEndpoint` is the host and the port of the endpoint joined by a
-  colon, and `networking` has `serviceSubnet` set to `spec.network.serviceCIDR`, `podSubnet` set to
-  `spec.network.podCIDR`, and `dnsDomain` set to `cluster.local`. The Role `kubeadm:nodes-kubeadm-config` of the
-  namespace `kube-system` allows `get` on that ConfigMap and nothing else, and its RoleBinding gives it to the joining
-  group and to the group `system:nodes`.
+  `kubernetesVersion` is the version in the workload cluster (CP-266), `controlPlaneEndpoint` is the host and the port
+  of the endpoint joined by a colon, and `networking` has `serviceSubnet` set to `spec.network.serviceCIDR`,
+  `podSubnet` set to `spec.network.podCIDR`, and `dnsDomain` set to `cluster.local`. The Role
+  `kubeadm:nodes-kubeadm-config` of the namespace `kube-system` allows `get` on that ConfigMap and nothing else, and
+  its RoleBinding gives it to the joining group and to the group `system:nodes`.
 - **CP-152**: The workload cluster has the ConfigMap `kubelet-config` of the namespace `kube-system`. Its key
   `kubelet` holds a YAML document of the `apiVersion` `kubelet.config.k8s.io/v1beta1` and the `kind`
   `KubeletConfiguration` with these fields and no others: `authentication.anonymous.enabled` is `false`,
@@ -1353,7 +1556,7 @@ The revision of issue #675 groups the network settings of the `ControlPlane` kin
 
 | Field | Type | Written by | Rules |
 |---|---|---|---|
-| `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH` (CP-002). Cannot be changed (CP-006). |
+| `spec.version` | string | The user | Required. `vMAJOR.MINOR.PATCH` (CP-002). Until the revision of issue #739 it could not be changed; since then within a minor version and to the next one (CP-260 to CP-263). |
 | `spec.replicas` | integer | The user | Default 1, minimum 1 (CP-001, CP-003). One number for all three components. |
 | `spec.etcdRef.name` | string | The user | Required, not empty (CP-004). Names an `Etcd` object in the same namespace. Cannot be changed (CP-006). |
 | `spec.network.serviceCIDR` | string | The user | Required. An IPv4 network with a prefix length from 12 to 28 (CP-005). Cannot be changed (CP-006). `spec.serviceCIDR` until M5. |
@@ -1362,7 +1565,7 @@ The revision of issue #675 groups the network settings of the `ControlPlane` kin
 | `spec.controlPlaneEndpoint.host` | string | The operator | Optional as a whole. `host` is not empty when the field is present (CP-051, CP-055). |
 | `spec.controlPlaneEndpoint.port` | integer | The operator | 1 to 65535 when the field is present. |
 | `status.initialization.controlPlaneInitialized` | boolean | The operator | Absent until `true` (CP-063). |
-| `status.version` | string | The operator | Absent until the API server answered (CP-061). |
+| `status.version` | string | The operator | The version that the control plane is at. Absent until it is written for the first time (CP-061). |
 | `status.readyReplicas` | integer | The operator | CP-060. |
 | `status.conditions` | list of the standard condition type, a map keyed by `type` | The operator | `Available` and `NameConflict` (CP-064), `AddonsReady` and `TunnelReady` (CP-180). |
 
@@ -1403,6 +1606,34 @@ The revision of issue #850 changes no kind, field, default, validation, conditio
 permissions that they grant in the workload cluster stay those of the table under
 [Permission changes](#permission-changes): the rendering with the new value differs from the one before in the
 ConfigMap `cilium-config` and in the checksum of it in the two Pod templates, and in nothing else.
+
+### The revision of issue #739: `spec.version` can change, and a condition
+
+The revision of issue #739 changes the `ControlPlane` kind in these ways (decisions 175 to 190 of the
+[plan](plan.md#decisions)):
+
+- **`spec.version` can be changed.** The rule `self == oldSelf` of the field goes, and three rules of the object
+  take its place, which compare the new `spec.version` with `status.version` (CP-260 to CP-262). This loosens a
+  validation: every update that was accepted before is still accepted, so `make api-check` has nothing that needs an
+  entry in `docs/api-breaking-changes.md`. The rules stand on the object because they read the `spec` and the
+  status.
+- **`status.version` keeps its type and changes what it says** (CP-061): the version that every replica runs, and
+  no longer the last answer of one replica. Outside of a change of the version the value is the same as before. A
+  reader that took the field for "what the API server answered a moment ago" sees it stay at the earlier version
+  until a change is complete, and sees it appear up to a minute later on a new control plane, after the operator has
+  written the workload cluster.
+- **A new condition type, `VersionUpToDate`,** with the reasons `UpToDate`, `NotProgressing`, `UpdatingAPIServer`,
+  `UpdatingControllerManagerAndScheduler`, `UpdatingWorkloadCluster`, and `Deleting` (CP-267). The type and the
+  reasons are part of the API. The conditions `Available`, `AddonsReady`, and `TunnelReady` do not change.
+- **A new event reason, `VersionChangeNotProgressing`** (CP-268).
+- No field is added or removed, no default changes, and no printer column changes: `Version` stays
+  `spec.version`.
+
+```console
+$ kubectl patch controlplane cluster --type merge -p '{"spec":{"version":"v1.38.0"}}'
+The ControlPlane "cluster" is invalid: spec.version: Invalid value: skips a minor version: the control plane is at
+v1.36.8. Change the version by one minor version at a time.
+```
 
 ### The revision of issue #794: `spec.encryption`, `status.encryption`, and a condition
 
@@ -1572,10 +1803,52 @@ it has in a new way:
   reads no object for it beyond what the API server answers to such an update. No RBAC rule of the workload
   cluster is added, and no object is created there.
 
+The revision of issue #739 gives the operator no new permission. It finds the replicas of the API server, also
+those that are stopping, through the EndpointSlices of the Service `<name>-apiserver`, as it does for CP-214, and
+reads the versions of the controller manager and of the scheduler from the objects that run them, which it writes
+itself. It still gets no permission on Pods of the management cluster. In the workload cluster it writes the two
+objects that it wrote before, the DaemonSet `kube-proxy` and the ConfigMap `kubeadm-config`.
+
 ## Known limitations
 
 These are true of a control plane of this specification, are not requirements, and are not changed by it. Nobody
 should rely on them staying this way.
+
+**Changing the Kubernetes version**
+
+- Nothing checks that the new version exists, that the etcd cluster supports it, or that its components accept the
+  arguments that the operator gives them. A change to a version that does not start is held at the API server
+  (CP-269), and is reported after ten minutes (CP-267). The operator is tested with one change, named in the
+  Background.
+- The operator does not go back by itself when a change does not go on. The user changes `spec.version`.
+- The condition `VersionUpToDate` does not say why a replica of the new version does not start (CP-268): the
+  operator has no permission to read the Pods of the management cluster. The Pods of the component show it, such
+  as with `ErrImagePull`.
+- Going back while a change to the next minor version is in progress (CP-271) replaces API servers of the new minor
+  version by API servers of the old one. Kubernetes documents no downgrade. Its version skew policy supports API
+  servers of two consecutive minor versions serving together, which is the state that such a change back starts
+  from, but what an API server of the new version has written in the meantime stays in the etcd cluster. The
+  experiment of #738 did not try it.
+- Lowering the patch version within a minor version is accepted (CP-263) and is carried out in the reverse order.
+  Kubernetes documents nothing about it either.
+- In the minute in which `status.version` is behind, and while the operator does not run, a change back to the
+  earlier minor version can be accepted although every replica runs the new one. The operator carries it out.
+- A change of the version does not wait for the nodes. Kubernetes allows a kubelet to be up to three minor versions
+  older than the API server, and nothing stops a second change of the version while nodes are two minor versions
+  behind; the [specification of node pools](../nodepool/spec.md) says which nodes a pool can still add then.
+- CoreDNS, the tunnel, and Cilium do not follow `spec.version`: they change with the release of the operator. A
+  user who wants a Kubernetes version that a later release of the operator is tested with upgrades the operator
+  first ([specification of upgrades](../upgrade/spec.md)).
+- The condition `VersionUpToDate` says nothing about the Pods of kube-proxy, which are replaced after the change is
+  complete. The condition `AddonsReady` names a node whose kube-proxy does not become ready (CP-181).
+- While a change is in progress, a request to the endpoint is answered by a replica of either version (CP-030), so
+  a client can see a resource in one answer and not in the next.
+- A replica of the controller manager or of the scheduler that is stopping is not counted (CP-264), so for the
+  seconds in which it stops after a change that lowers the version, it can be of a higher version than a new
+  replica of the API server.
+- The ten minutes of CP-273 were not measured for three replicas: the experiment of #738 had two, and took 59 to
+  81 seconds for the API server and less than 20 for the other two components, before the delay of UPG-022 was
+  added to the stopping of an API server.
 
 **Security**
 
@@ -1864,6 +2137,7 @@ claimed by a test that passes.
 | Requirement | Current behavior |
 |---|---|
 | CP-210 to CP-249 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `encryption-config-<etcd>`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, the operator reads no value of an etcd cluster, and no key is rotated. |
+| CP-260 to CP-274, and the revised CP-006, CP-030, CP-061, CP-065, CP-151, and CP-160 | `spec.version` cannot be changed: the rule of the schema rejects every change of it. `status.version` is the last answer of the API server to `/version`. There is no condition `VersionUpToDate`. With the rule removed by hand, the experiment of issue #738 saw a change of `spec.version` reach all three components, kube-proxy, and `kubeadm-config` in the same second. |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
 | CP-206, while the agent of a node is replaced | Holds as far as the experiment of issue #728 saw it: a NetworkPolicy that existed stayed enforced, and one that was created meanwhile was enforced 17 to 28 seconds after the new agent was ready. The test that claims CP-206 replaces no agent, so no test shows this part. |
 
@@ -1968,12 +2242,26 @@ ways on a cluster of the operator, and the owner had decided on its result that 
 (decisions 169 to 174 of the [plan](plan.md#decisions)). Their rows were removed on the same day, when Cilium came
 to chain the plugin and the end-to-end test of node pools came to claim CP-252 and CP-253 (issue #850).
 
+CP-260 to CP-274 and the section on changing the Kubernetes version were added, and CP-006, CP-007, CP-030, CP-061,
+CP-065, CP-151, and the row of kube-proxy in the table of the add-ons revised, on 2026-12-31 for issue #739, from
+the experiment of issue #738 (decisions 175 to 190 of the [plan](plan.md#decisions)). Nothing of it is in the code:
+issue #740 implements it, and until then the tests that claim CP-006 and CP-061 verify them as they were.
+
 ## Open questions
 
-None. The owner answered the three questions of the draft of the revision of issue #850 on 2026-12-30, on the
-measurements of [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md), and the
-[plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-850) records the answers with the options that were not
-taken:
+One question of the revision of issue #739 is the owner's, and merging the revision answers it as the draft has it.
+The [plan](plan.md#decided-for-the-revision-of-issue-739-and-open-until-the-owner-merges-it) has the options.
+
+1. **May `spec.version` be changed back while a change to the next minor version is in progress, and may a patch
+   version be lowered?** The draft says yes to both (CP-263, CP-271), as the `Etcd` kind does for its version: the
+   rules compare with the version that the control plane is at. Not taken: forward only, with which a version that
+   does not start can be left only towards a higher one; and back only while no API server of the new version has
+   become ready.
+
+For the questions before it: the owner answered the three questions of the draft of the revision of issue #850 on
+2026-12-30, on the measurements of [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md),
+and the [plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-850) records the answers with the options that
+were not taken:
 
 1. **The way to host ports:** Cilium chains the `portmap` plugin, and the kube-proxy of the operator stays as it is
    (CP-203, CP-252, CP-253). The replacement of kube-proxy by Cilium next to the kube-proxy of the operator was not

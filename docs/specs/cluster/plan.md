@@ -1378,3 +1378,73 @@ behavior for the clusters that a release reported.
 | The condition and that of the `Etcd` object differ, and a user takes one of them for wrong | `TooFewMembers` is a reason that the `Etcd` object does not have, and its message names the field that it was computed from (CLUSTER-164). |
 | Eight condition types on the main kind | Five of them are copies with one or two rules. A user who wants one answer still reads `Ready`; the others are for what `Ready` deliberately does not say. |
 | The message points to an event that the running operator does not record yet | It names "the events of the `Etcd` object" and the condition of the `EtcdNode` object, which has said why a member is not ready since ETCD-115. |
+
+## The revision of issue #739
+
+The revision of [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739) lets `spec.version` of a
+`Cluster` object change, and gives the object a condition for it (CLUSTER-170 to CLUSTER-178). It follows the
+revision of issue #735 for the version of etcd, rule for rule. The
+[plan of upgrades](../upgrade/plan.md#upgrades-of-the-kubernetes-version-739) has the facts and the decisions that
+cross the layers. Nothing was run for this revision.
+
+### Decisions of the revision of issue #739
+
+Decided while drafting, for the owner to overrule. The one open question that touches this file is decision 30 of
+the plan of upgrades: if `spec.version` moves forward only, CLUSTER-170 to CLUSTER-173 change with CP-260 to CP-263.
+
+91. **The `Cluster` kind gets the rules of the `ControlPlane` kind** (CLUSTER-170 to CLUSTER-173), compared with its
+    own `status.version`, so that a change that cannot be carried out is refused in the answer to `kubectl apply`.
+    As decision 68 for the version of etcd.
+92. **The `Cluster` controller keeps no order** (CLUSTER-175, decision 31 of the plan of upgrades). It passes the
+    version and the images on at once, as CLUSTER-030 says of every field.
+93. **The condition is `KubernetesVersionUpToDate`** (CLUSTER-176), named as `EtcdVersionUpToDate` is, and it copies
+    the reasons of the condition `VersionUpToDate` of the `ControlPlane` object. It is about the control plane
+    only.
+94. **`Available` and `Ready` keep their tables** (CLUSTER-177), as the owner decided for the version of etcd
+    (decision 61). An upgrade of a cluster is complete when the new condition and `Ready` are both `True` for the
+    generation of the update.
+95. **The `Cluster` object does not compare `spec.version` with the images of its pools.** The operator does not
+    know the version of an image before a node has booted from it. A user who changes one and forgets the other
+    gets what the known limitations say.
+96. **A copy of the status that is behind is handled as for etcd** (CLUSTER-174, as CLUSTER-156 and decision 69): the
+    change is accepted, the `ControlPlane` kind rejects it, and `Ready` reports the rejected write.
+
+### Design of the revision of issue #739
+
+All of it is in `api/v1alpha1/cluster_types.go` and `controllers/cluster`.
+
+- **The rules.** The marker `self == oldSelf` of `spec.version` goes, and three `XValidation` markers on the
+  `Cluster` type take its place, each a copy of the rule of the `ControlPlane` type with `self.status.version` of
+  the `Cluster` object.
+- **The condition** is a pure function, `kubernetesVersionCondition`, next to `etcdVersionCondition`, called from
+  `setStatus`. It compares `spec.version` with the `spec.version` of the `ControlPlane` object that was read, and
+  copies the reason of its condition `VersionUpToDate`.
+- **Writing the children** does not change: `spec.version` and the images are fields of CLUSTER-021 already.
+- **No event, no new watch, no permission, no flag.**
+
+### How the requirements of the revision of issue #739 are tested
+
+| Requirement | Kind of test | How |
+|---|---|---|
+| CLUSTER-170 to CLUSTER-173, CLUSTER-002 and CLUSTER-012 as revised | envtest | Schema tests with no manager running. One table of changes, with the status set and not set, is run against a `Cluster` object and against a `ControlPlane` object with the same versions, and the two answers are compared, with the field and the text of each error. An update that changes the version and an image together is accepted. |
+| CLUSTER-174 | envtest | `harness.Writes` refuses the writes of the status of the `Cluster` object while the control plane comes to the new version; a change back is then accepted for the `Cluster` object, rejected for the `ControlPlane` object, and reported, and a pool whose image was changed in the same update gets it. |
+| CLUSTER-175 | envtest | One update with the version and the image: both children have their values within a minute, in a run in which the control plane is held at its first part; the fake `CommandRunner` records no join of a new node until `status.version` is the new version. An update of the version alone leaves every `WorkerNode` object. |
+| CLUSTER-176, CLUSTER-177 | unit, envtest, end-to-end | A unit test for every row and its message. An envtest reads the rows of the table of the specification in their order, with `Available` `True` throughout and no event. End to end, `TestClusterUpgrade` (#743) waits for the condition and for `Ready` with the generation of the update. |
+| CLUSTER-178 | envtest | The status of an object of the release before, a restart of the manager, and an update that changes nothing. |
+| CLUSTER-011, as revised | envtest | The case of CLUSTER-174. |
+
+Every requirement can be verified automatically.
+
+### Order of work for issue #742
+
+After issues #740 and #741. One pull request, tests first: the schema tests and the envtests above, and the tests
+"Layers" of the [plan of upgrades](../upgrade/plan.md#how-each-requirement-is-tested-1), which need the three
+controllers together; then the rules and the condition. Changes under `api/` and `config/crd/`, and a change file:
+the Kubernetes version of a `Cluster` can be raised by one minor version, with the images of its pools in the same
+update.
+
+### Not verified by the revision of issue #739
+
+- That a rule of the `Cluster` type can cut the leading `v` and compare as the rule of the `ControlPlane` type
+  does. The rules of issue #735 compare versions without it.
+- Everything that the plan of upgrades lists.
