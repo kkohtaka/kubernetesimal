@@ -86,6 +86,26 @@ var _ = Describe("The report of the certificates of an etcd cluster, for other c
 		return end
 	}
 
+	// lastToEnd returns the member whose certificates end last, of those that the members use now.
+	lastToEnd := func(m *harness.MemberModel) string {
+		var last string
+		EventuallyWithOffset(1, func() error {
+			var lastEnd time.Time
+			last = ""
+			for _, member := range m.Members() {
+				end, err := installedEnd(ctx, namespace, member)
+				if err != nil {
+					return err
+				}
+				if last == "" || end.After(lastEnd) {
+					last, lastEnd = member, end
+				}
+			}
+			return nil
+		}, harness.Timeout, harness.Interval).Should(Succeed())
+		return last
+	}
+
 	It("[ETCD-217] [ETCD-218] [ETCD-220] reports the client certificate while the update of its Secret is rejected",
 		func() {
 			e, _ := newCluster(1)
@@ -132,7 +152,12 @@ var _ = Describe("The report of the certificates of an etcd cluster, for other c
 	It("[ETCD-217] [ETCD-219] reports a certificate that became overdue while the operator did not run within one "+
 		"minute after it runs again, and records no second event after a restart", func() {
 		e, m := newCluster(3)
-		member := m.Members()[1]
+		// The certificates that are kept from being replaced are those that end last. Every other certificate that
+		// is not replaced before the operator stops is then overdue when it runs again, so the first report names all
+		// of them at once, and no later report names a certificate that the event did not name. Of a member whose
+		// certificates end a few seconds later, the operator could not replace them within those seconds after it
+		// started under load, and their report would be a second event, as ETCD-219 says.
+		member := lastToEnd(m)
 		end := failInstallations(m, member)
 
 		By("stopping the operator until the certificates of " + member + " are overdue")

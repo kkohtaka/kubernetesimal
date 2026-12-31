@@ -32,6 +32,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -42,6 +43,12 @@ import (
 
 // holdFinalizer is a finalizer of the tests that keeps an object that is being deleted until the test removes it.
 const holdFinalizer = "test.kubernetesimal.kkohtaka.org/hold"
+
+// childWriteBackoff is how often, and for how long, a write of a child by the tests is tried again after a conflict:
+// for about 15 seconds. The operator writes a child, its status included, while it is being created and while it is
+// being deleted, a few times within a second. Under load, the five tries within 50 milliseconds of
+// retry.DefaultRetry can all fall between a read and a write of the operator.
+var childWriteBackoff = wait.Backoff{Duration: 10 * time.Millisecond, Factor: 2, Jitter: 0.1, Steps: 20, Cap: time.Second}
 
 // changeCluster changes the spec of a Cluster object as a user would, and retries on a conflict.
 func changeCluster(
@@ -63,7 +70,7 @@ func changeCluster(
 // retries on a conflict. It returns the object as the API server stored it.
 func changeChild(ctx context.Context, namespace string, c child, change func(client.Object)) client.Object {
 	var stored client.Object
-	ExpectWithOffset(1, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	ExpectWithOffset(1, retry.RetryOnConflict(childWriteBackoff, func() error {
 		obj, err := c.get(ctx, namespace)
 		if err != nil {
 			return err
@@ -91,7 +98,7 @@ func holdObject(ctx context.Context, namespace string, c child) client.Object {
 // releaseObject removes the finalizer of the tests from the object, unless it is gone or is another object of the
 // same name.
 func releaseObject(ctx context.Context, obj client.Object) {
-	ExpectWithOffset(1, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	ExpectWithOffset(1, retry.RetryOnConflict(childWriteBackoff, func() error {
 		current := obj.DeepCopyObject().(client.Object)
 		if err := harness.K8sClient.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
 			return client.IgnoreNotFound(err)
