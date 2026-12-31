@@ -248,7 +248,7 @@ func SetProgressing(ctx context.Context, namespace, name string, status corev1.C
 				conditions = append(conditions, c)
 			}
 		}
-		deployment.Status.Conditions = append(conditions, appsv1.DeploymentCondition{
+		conditions = append(conditions, appsv1.DeploymentCondition{
 			Type:               appsv1.DeploymentProgressing,
 			Status:             status,
 			Reason:             reason,
@@ -256,6 +256,7 @@ func SetProgressing(ctx context.Context, namespace, name string, status corev1.C
 			LastUpdateTime:     metav1.NewTime(at),
 			LastTransitionTime: metav1.NewTime(at),
 		})
+		deployment.Status.Conditions = conditions
 		return harness.K8sClient.Status().Update(ctx, &deployment)
 	}, harness.Timeout, harness.Interval).Should(gomega.Succeed())
 }
