@@ -114,7 +114,14 @@ pool of two nodes, and Cilium as its network plugin. Its comments say what each 
 ### All members are running
 
 `Ready` of the cluster becomes `True` as soon as a majority of the etcd members are healthy, so a member that never
-starts does not hold it up. Check that every virtual machine runs:
+starts does not hold it up. The condition `EtcdMembersHealthy` of the `Cluster` object becomes `True` only once every
+etcd member is ready and answers, so wait for it too:
+
+```sh
+kubectl -n kubernetesimal-test wait cluster cluster-sample --for=condition=EtcdMembersHealthy --timeout=15m
+```
+
+Check that every virtual machine runs:
 
 ```sh
 kubectl -n kubernetesimal-test get virtualmachineinstances
@@ -133,8 +140,8 @@ Your names and addresses differ. The etcd members start one after another, so th
 when `Ready` becomes `True`. A virtual machine that stays in the phase `Scheduling` does not fit in the management
 cluster, usually for lack of memory: its Pod `virt-launcher-<name>-...` stays `Pending`, and
 `kubectl -n kubernetesimal-test describe pod` of that Pod says why. While a member is missing, the `Etcd` object
-`cluster-sample` stays in the phase `Creating`, and its condition `MembersHealthy` is `False` with the reason
-`MemberMissing`. The Pod is scheduled once the management cluster has room for it.
+`cluster-sample` stays in the phase `Creating`, and the condition `EtcdMembersHealthy` of the `Cluster` object, like
+`MembersHealthy` of the `Etcd` object, is `False` with the reason `MemberMissing`. The Pod is scheduled once the management cluster has room for it.
 
 ## Get the kubeconfig
 

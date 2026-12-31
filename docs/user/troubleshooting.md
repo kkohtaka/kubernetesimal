@@ -52,6 +52,7 @@ Use `cluster "$CLUSTER"`, `controlplane "$CP"`, or `nodepool "$POOL"` instead of
 | | `NameConflict` | As for `Etcd`. |
 | | `EtcdVersionUpToDate` | The etcd cluster runs `spec.etcd.version`: `VersionUpToDate` of its `Etcd` object is `True` for that version. See [The version of etcd of a `Cluster` object](concepts.md#the-version-of-etcd-of-a-cluster-object). |
 | | `CertificatesUpToDate` | No certificate that the operator replaces is overdue, as the conditions of its `Etcd` and its `ControlPlane` object say. See [A certificate is not replaced](#a-certificate-is-not-replaced-certificatesuptodate). |
+| | `EtcdMembersHealthy` | The etcd cluster has the members that `spec.etcd.replicas` asks for, all of them ready, and `MembersHealthy` of its `Etcd` object is `True`. See [A member of etcd is missing or does not answer](#a-member-of-etcd-is-missing-or-does-not-answer-etcdmembershealthy). |
 | `Etcd` | `Ready` | etcd answers its health check. |
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
@@ -623,6 +624,44 @@ update keeps the client certificates from being replaced.
 does not run, when the conditions are no longer kept up to date, so a monitoring system can compare them with the
 clock. `CertificatesUpToDate` of a `Cluster` object counts only the certificates of the etcd layer: the authorities
 and the other certificates of the control plane are valid for ten years, and nothing reports them.
+
+### A member of etcd is missing or does not answer: `EtcdMembersHealthy`
+
+**What you see.** A `Cluster` object has the condition `EtcdMembersHealthy` `False`, while `Ready` and `Available`
+can be `True`: an etcd cluster of three members serves while two of them answer, and it does not survive the loss of
+another one. The reason says what is wrong:
+
+| Reason | What it means |
+|---|---|
+| `MemberMissing` | A member that the operator runs is not in the member list of etcd, such as one whose virtual machine does not start. |
+| `MemberNotAnswering` | A member in the member list does not answer. |
+| `MemberUnexpected` | The member list has a member that the operator does not run. |
+| `MemberListUnavailable` | etcd did not give its member list, as while no member answers. `Ready` is `False` then too. |
+| `TooFewMembers` | Fewer members are ready than `spec.etcd.replicas` asks for, as while the members of a new cluster still start. |
+
+The first four are the reason of the condition `MembersHealthy` of the `Etcd` object `<cluster>`, and its message
+names the member. With `TooFewMembers`, compare `status.readyReplicas` of the `Etcd` object with
+`spec.etcd.replicas`. The condition is also `False` with `NotReported` for a short while after the cluster is
+created, and with `Deleting` or `EtcdLost` as `Ready` is. The operator records no event for the `Cluster` object when
+the condition changes.
+
+**Why.** The condition is also `False`, with `MemberMissing`, `MemberUnexpected`, or `MemberNotAnswering`, for the
+minutes in which a member is added, replaced, or removed: after a change of `spec.etcd.replicas`,
+`spec.etcd.version`, `spec.etcd.bootImage`, or `spec.etcd.dataDisk`, a new member is not in the member list until
+it has joined. A replacement that goes well turns the condition `True` again after each
+member; a member that never comes leaves it `False`. So an alert on the condition needs to wait longer than a member
+takes to join, and `lastTransitionTime` says how long it has been `False`.
+
+**What to do.**
+
+- Read `MembersHealthy` of the `Etcd` object, whose message names the member, and then `Ready` of the `EtcdNode`
+  object of that member, which says why it is not ready. See also
+  [An etcd member is not set up](#an-etcd-member-is-not-set-up-provisioningfailed).
+- A virtual machine that stays in the phase `Scheduling` does not fit in the management cluster, usually for lack of
+  memory: its Pod `virt-launcher-<name>-...` stays `Pending`, and `kubectl describe pod` of that Pod says why. Make
+  room in the management cluster.
+- `True` means that every member that was asked for is there and answers, not that the cluster survives the loss of a
+  member: a cluster of one member does not.
 
 ### An object is in the way: `NameConflict`
 

@@ -62,6 +62,8 @@ type children struct {
 
 	// etcdVersion is spec.etcd.version of the Cluster object (CLUSTER-157).
 	etcdVersion string
+	// etcdReplicas is spec.etcd.replicas of the Cluster object (CLUSTER-163).
+	etcdReplicas int32
 }
 
 // Messages of the conditions of a Cluster object (CLUSTER-073). They are built from the kind, the name, the type, and
@@ -510,13 +512,97 @@ func certificatesExpirationTime(etcd, controlPlane *expected) *metav1.Time {
 	return earliest
 }
 
-// setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, and CertificatesUpToDate,
+// Messages of the condition EtcdMembersHealthy (CLUSTER-164).
+const (
+	etcdMembersHealthyMessage = "The etcd cluster has the members that spec.etcd.replicas of the Cluster object " +
+		"asks for, and each of them answers."
+	// memberChangeSentences is added to the message of MemberMissing, MemberUnexpected, and MemberNotAnswering.
+	memberChangeSentences = "The condition is False in the same way for the minutes in which a member is added, " +
+		"replaced, or removed. The condition Ready of the EtcdNode object of the member and the events of the Etcd " +
+		"object say why a member does not come."
+)
+
+// etcdReplicasOf returns spec.etcd.replicas of a Cluster object, or the default of the field when it is absent, as in
+// an object that the API server has not defaulted.
+func etcdReplicasOf(cluster *kubernetesimalv1alpha1.Cluster) int32 {
+	return ptr.Deref(cluster.Spec.Etcd.Replicas, kubernetesimalv1alpha1.DefaultEtcdReplicas)
+}
+
+// etcdMembersCondition returns the condition EtcdMembersHealthy of a Cluster object, as the table of CLUSTER-163
+// says, without the observed generation. It reads the condition MembersHealthy and status.readyReplicas of the Etcd
+// object, which need not be current, and Available and Ready do not depend on it (CLUSTER-165). Its message holds no
+// name of a member and no number, so that it stays the same while the case and the reason do (CLUSTER-164).
+func etcdMembersCondition(c children) metav1.Condition {
+	notHealthy := func(reason, message string) metav1.Condition {
+		return metav1.Condition{
+			Type:    kubernetesimalv1alpha1.ClusterConditionTypeEtcdMembersHealthy,
+			Status:  metav1.ConditionFalse,
+			Reason:  reason,
+			Message: message,
+		}
+	}
+	if c.deleting {
+		return notHealthy(kubernetesimalv1alpha1.ClusterReasonDeleting, "The Cluster object is being deleted.")
+	}
+	e := c.etcd
+	if message := lostMessage(e, c.etcdCreated, c.deleting); message != "" {
+		return notHealthy(kubernetesimalv1alpha1.ClusterReasonEtcdLost, message)
+	}
+	name := e.object.GetName()
+	var notReported string
+	switch {
+	case e.state == childMissing:
+		notReported = fmt.Sprintf("The Etcd object %s does not exist yet.", name)
+	case e.state == childNotOwned:
+		notReported = fmt.Sprintf("The Etcd object %s exists and is not owned by the Cluster object.", name)
+	case !e.existing.GetDeletionTimestamp().IsZero():
+		notReported = fmt.Sprintf("The Etcd object %s is being deleted.", name)
+	}
+	if notReported != "" {
+		return notHealthy(kubernetesimalv1alpha1.ClusterReasonNotReported, notReported)
+	}
+	etcd := e.existing.(*kubernetesimalv1alpha1.Etcd)
+	condition := meta.FindStatusCondition(etcd.Status.Conditions, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy)
+	if condition == nil || (condition.Status != metav1.ConditionTrue && condition.Status != metav1.ConditionFalse) {
+		return notHealthy(kubernetesimalv1alpha1.ClusterReasonNotReported, fmt.Sprintf(
+			"The Etcd object %s does not have the condition %s yet.", name, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy))
+	}
+	if condition.Status == metav1.ConditionFalse {
+		message := fmt.Sprintf("The condition %s of the Etcd object %s is False with the reason %s, and its message ",
+			condition.Type, name, condition.Reason)
+		switch condition.Reason {
+		case kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable:
+			message += "names the member or says why the member list was not obtained."
+		case kubernetesimalv1alpha1.EtcdReasonMemberMissing,
+			kubernetesimalv1alpha1.EtcdReasonMemberUnexpected,
+			kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering:
+			message += "names the member. " + memberChangeSentences
+		default:
+			message += "names the member."
+		}
+		return notHealthy(condition.Reason, message)
+	}
+	if etcd.Status.ReadyReplicas < c.etcdReplicas {
+		return notHealthy(kubernetesimalv1alpha1.ClusterReasonTooFewMembers, fmt.Sprintf(
+			"The status.readyReplicas of the Etcd object %s is less than spec.etcd.replicas of the Cluster object.",
+			name))
+	}
+	return metav1.Condition{
+		Type:    kubernetesimalv1alpha1.ClusterConditionTypeEtcdMembersHealthy,
+		Status:  metav1.ConditionTrue,
+		Reason:  kubernetesimalv1alpha1.EtcdReasonMembersHealthy,
+		Message: etcdMembersHealthyMessage,
+	}
+}
+
+// setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, CertificatesUpToDate, and EtcdMembersHealthy,
 // status.controlPlaneEndpoint, status.version, status.etcdVersion, and status.certificatesExpirationTime of the status
 // of a Cluster object from its children.
 // meta.SetStatusCondition keeps lastTransitionTime while the status of a condition stays the same (CLUSTER-074).
 func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c children) {
 	for _, condition := range []metav1.Condition{
 		availableCondition(c), readyCondition(c), etcdVersionCondition(c), certificatesCondition(c),
+		etcdMembersCondition(c),
 	} {
 		condition.ObservedGeneration = generation
 		meta.SetStatusCondition(&status.Conditions, condition)

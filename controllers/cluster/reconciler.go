@@ -297,6 +297,7 @@ func (r *Reconciler) doReconcile(
 			etcd: etcd, controlPlane: controlPlane, pools: all[2:], removed: removedPools(cluster, pools.Items),
 			etcdCreated: etcdCreated, controlPlaneCreated: controlPlaneCreated,
 			plugin: cluster.Spec.Network.Plugin, etcdVersion: cluster.Spec.Etcd.Version,
+			etcdReplicas: etcdReplicasOf(cluster),
 		}
 		if report != nil {
 			c.rejected = report.message()
@@ -507,7 +508,8 @@ func (r *Reconciler) applyStatus(
 			kubernetesimalv1alpha1.ClusterConditionTypeReady,
 			kubernetesimalv1alpha1.ClusterConditionTypeNameConflict,
 			kubernetesimalv1alpha1.ClusterConditionTypeEtcdVersionUpToDate,
-			kubernetesimalv1alpha1.ClusterConditionTypeCertificatesUpToDate)...)
+			kubernetesimalv1alpha1.ClusterConditionTypeCertificatesUpToDate,
+			kubernetesimalv1alpha1.ClusterConditionTypeEtcdMembersHealthy)...)
 		if t := s.CertificatesExpirationTime; t != nil {
 			applied.WithCertificatesExpirationTime(*t)
 		}

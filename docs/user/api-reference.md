@@ -731,7 +731,13 @@ CertificatesUpToDate is True, with the reason UpToDate, while no certificate tha
 overdue, as the conditions of the Etcd and the ControlPlane object say. It is False with the reason
 EtcdCertificatesOverdue or ControlPlaneCertificateOverdue, whose message names the child to read, while a
 replacement keeps failing, some four months before the certificate expires; Ready does not change because of it.
-It is also False with the reason Deleting, EtcdLost, ControlPlaneLost, or NotReported while it cannot say.<br/>
+It is also False with the reason Deleting, EtcdLost, ControlPlaneLost, or NotReported while it cannot say.
+EtcdMembersHealthy is True, with the reason MembersHealthy, while the etcd cluster has the members that
+spec.etcd.replicas asks for, all of them ready, listed, and answering. It is False with the reason of the
+condition MembersHealthy of the Etcd object, such as MemberMissing or MemberNotAnswering, while that condition is
+False, which is also so for some minutes while a member is added, replaced, or removed; with TooFewMembers while
+fewer members are ready than spec.etcd.replicas; and with Deleting, EtcdLost, or NotReported while it cannot say.
+Available and Ready do not depend on it.<br/>
         </td>
         <td>false</td>
       </tr><tr>
