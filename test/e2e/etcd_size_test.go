@@ -42,9 +42,11 @@ const (
 	// both.
 	sizedCPUs   = 2
 	sizedMemory = "3Gi"
-	// replacedMemory is the memory that the replacement of TestEtcdThreeMembers changes the size of the members to,
-	// together with the version.
-	replacedMemory = "3Gi"
+	// replacedCPUs is the number of virtual CPUs that the replacement of TestEtcdThreeMembers changes the size of the
+	// members to, together with the version. It changes the CPUs and not the memory because a virtual machine requests
+	// its memory and not its CPUs (ETCD-226): four members of 3Gi, during the replacement, do not fit next to the rest
+	// of the cluster on a node of 16Gi.
+	replacedCPUs = 2
 )
 
 // guestSizeScript prints the number of virtual CPUs and the memory in kB that the guest sees.
