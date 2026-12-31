@@ -182,7 +182,7 @@ jobs:
       fail-fast: false
       matrix:
         # The shards of hack/e2e/shards. The job "Run end-to-end tests" fails when one of them is missing here.
-        shard: [etcd-one, etcd-three, controlplane, controlplane-rotation, nodepool, conformance]
+        shard: [etcd-one, etcd-three, controlplane, controlplane-rotation, nodepool, conformance, upgrade]
 
     env:
       SHARD: ${{ matrix.shard }}
@@ -249,6 +249,11 @@ jobs:
         if: ${{ failure() }}
         run: |
           section() { echo; echo "::group::$1"; }
+          # The shard upgrade runs three nodes at its peak, more than any other shard.
+          section "Disk and memory of the runner"
+          df -h / || true
+          free -m || true
+          echo "::endgroup::"
           section "Nodes and Pods"
           kubectl get nodes -o wide || true
           kubectl get pods -A -o wide || true
