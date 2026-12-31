@@ -443,6 +443,14 @@ func (u upgradeEffects) union() record {
 // writtenByBuild builds a scenario with the operator of this checkout, and returns the entries of the objects that it
 // writes for it.
 func writtenByBuild(ctx context.Context, scenario string) entries {
+	buildWithThisCheckout(ctx, scenario)
+	time.Sleep(writtenAfter)
+	return stateOf(ctx, scenario).entriesOf()
+}
+
+// buildWithThisCheckout builds a scenario as generate.sh does, with the operator of this checkout, in an empty
+// namespace and an empty workload cluster.
+func buildWithThisCheckout(ctx context.Context, scenario string) {
 	harness.StopManager()
 	harness.ResetFakes()
 	emptyNamespace(ctx, scenario)
@@ -451,8 +459,6 @@ func writtenByBuild(ctx context.Context, scenario string) entries {
 
 	By("building the scenario " + scenario + " with the operator of this checkout")
 	generate.Build(ctx, scenario)
-	time.Sleep(writtenAfter)
-	return stateOf(ctx, scenario).entriesOf()
 }
 
 // observeUpgrade plays the upgrade of a scenario from the objects that the previous release stored, and returns what
