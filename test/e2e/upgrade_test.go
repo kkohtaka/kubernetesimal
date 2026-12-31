@@ -1298,10 +1298,12 @@ func verifyUpgradeLeaseTime(t *testing.T, c *upgradeCase) {
 func verifyUpgradeSettled(t *testing.T, c *upgradeCase) {
 	t.Helper()
 	controlPlane, clusterKey := "ControlPlane "+c.sample.name, "Cluster "+c.sample.name
+	problems := &observedProblems{}
+	defer problems.report(t)
 	for _, s := range c.run.samples {
 		for _, key := range []string{controlPlane, clusterKey} {
 			if conditions, ok := s.conditions[key]; ok && conditions["Available"] != "True" {
-				t.Errorf("at %+ds Available of the %s was %q", s.at-c.run.began, key, conditions["Available"])
+				problems.add(s.at-c.run.began, "Available of the %s was %q", key, conditions["Available"])
 			}
 		}
 	}
@@ -1348,12 +1350,14 @@ func verifyUpgradeVirtualMachines(t *testing.T, c *upgradeCase) {
 		t.Errorf("the cluster had %d VirtualMachineInstances before the upgrade, want %d: %v", len(want),
 			c.sample.etcdReplicas+c.sample.nodes(), want)
 	}
+	problems := &observedProblems{}
 	for _, s := range c.run.samples {
 		if len(s.vmis) > 0 && !reflect.DeepEqual(s.vmis, want) {
-			t.Errorf("at %+ds the VirtualMachineInstances were %v, and before the upgrade %v", s.at-c.run.began,
-				s.vmis, want)
+			problems.add(s.at-c.run.began, "the VirtualMachineInstances were %v, and before the upgrade %v", s.vmis,
+				want)
 		}
 	}
+	problems.report(t)
 	for key, o := range c.before.machines {
 		if !strings.HasPrefix(key, "VirtualMachineInstance ") {
 			continue
@@ -1386,12 +1390,14 @@ func verifyUpgradeMachines(t *testing.T, c *upgradeCase) {
 	if !slices.Equal(c.before.members, c.after.members) || len(c.before.members) != c.sample.etcdReplicas {
 		t.Errorf("the members of etcd were %v before the upgrade and are %v after", c.before.members, c.after.members)
 	}
+	problems := &observedProblems{}
 	for _, s := range c.run.samples {
 		if s.members != nil && !slices.Equal(s.members, c.before.members) {
-			t.Errorf("at %+ds the members of etcd were %v, and before the upgrade %v", s.at-c.run.began, s.members,
+			problems.add(s.at-c.run.began, "the members of etcd were %v, and before the upgrade %v", s.members,
 				c.before.members)
 		}
 	}
+	problems.report(t)
 	if len(c.before.nodes) != c.sample.nodes() {
 		t.Errorf("the workload cluster had %d nodes before the upgrade, want %d", len(c.before.nodes), c.sample.nodes())
 	}
@@ -1449,15 +1455,17 @@ func verifyUpgradeControlPlane(t *testing.T, c *upgradeCase) {
 			t.Logf("the new release changed the Pod template of the Deployment %s", name)
 		}
 	}
+	problems := &observedProblems{}
 	for _, s := range c.run.samples {
 		for _, component := range strings.Fields(rollComponents) {
 			if s.controlPlaneReplicas > 0 && int64(s.ready[component]) < s.controlPlaneReplicas &&
 				!slices.ContainsFunc(s.problems, func(p string) bool { return strings.Contains(p, "control plane") }) {
-				t.Errorf("at %+ds only %d Pods of the %s were ready, want %d", s.at-c.run.began, s.ready[component],
+				problems.add(s.at-c.run.began, "only %d Pods of the %s were ready, want %d", s.ready[component],
 					component, s.controlPlaneReplicas)
 			}
 		}
 	}
+	problems.report(t)
 }
 
 // verifyUpgradeRequests checks UPG-022 and UPG-040: no request of the probe on new connections and of the client of the
@@ -1490,6 +1498,7 @@ func verifyUpgradeRequests(t *testing.T, c *upgradeCase) {
 	}
 
 	var inWindow, workloadInWindow int
+	problems := &observedProblems{}
 	if c.workloadErr != nil {
 		t.Errorf("what the client of the workload printed cannot be read: %v", c.workloadErr)
 	}
@@ -1518,18 +1527,19 @@ func verifyUpgradeRequests(t *testing.T, c *upgradeCase) {
 		}
 		inWindow++
 		if s.members == nil {
-			t.Errorf("at %+ds, without a holder of the Lease, etcd did not answer: %v", s.at-c.run.began, s.problems)
+			problems.add(s.at-c.run.began, "without a holder of the Lease, etcd did not answer: %v", s.problems)
 		}
 		if len(s.nodes) != c.sample.nodes() {
-			t.Errorf("at %+ds, without a holder of the Lease, the nodes were %v: %v", s.at-c.run.began, s.nodes,
+			problems.add(s.at-c.run.began, "without a holder of the Lease, the nodes were %v: %v", s.nodes,
 				s.problems)
 		}
 		for name, n := range s.nodes {
 			if !n.ready {
-				t.Errorf("at %+ds, without a holder of the Lease, the node %s was not ready", s.at-c.run.began, name)
+				problems.add(s.at-c.run.began, "without a holder of the Lease, the node %s was not ready", name)
 			}
 		}
 	}
+	problems.report(t)
 	t.Logf("without a holder of the Lease, %d observations of the cluster and %d requests of the workload were "+
 		"made", inWindow, workloadInWindow)
 	if inWindow == 0 || workloadInWindow == 0 {
@@ -1578,13 +1588,15 @@ func verifyUpgradeWorkload(t *testing.T, c *upgradeCase) {
 		t.Errorf("the workload cluster had %d Pods that are not of an add-on, want at least %d", workload,
 			nodePoolReplicas+1)
 	}
+	problems := &observedProblems{}
 	for _, s := range c.run.samples {
 		for name, n := range s.nodes {
 			if n.unschedulable {
-				t.Errorf("at %+ds the node %s was cordoned", s.at-c.run.began, name)
+				problems.add(s.at-c.run.began, "the node %s was cordoned", name)
 			}
 		}
 	}
+	problems.report(t)
 }
 
 // verifyUpgradeAddons checks UPG-031 and UPG-033: the Pods of an add-on whose Pod template is that of before kept their
@@ -1694,6 +1706,46 @@ func verifyUpgradeScale(t *testing.T, c *upgradeCase) {
 		} else {
 			t.Logf("the new WorkerNode %s is controlled by the WorkerNodeSet %s that existed", name, set)
 		}
+	}
+}
+
+// observedProblems gathers what the observations of the upgrade show wrong, so that a problem that many observations
+// show is reported once, with the first and the last of them.
+type observedProblems struct {
+	order []string
+	seen  map[string]*observedProblem
+}
+
+// observedProblem is a problem of observedProblems: the seconds since the upgrade began of the first and the last
+// observation that showed it, and their number.
+type observedProblem struct {
+	first, last int64
+	count       int
+}
+
+// add adds a problem that the observation at seconds since the upgrade began shows.
+func (p *observedProblems) add(at int64, format string, args ...any) {
+	message := fmt.Sprintf(format, args...)
+	if p.seen == nil {
+		p.seen = map[string]*observedProblem{}
+	}
+	o, ok := p.seen[message]
+	if !ok {
+		o = &observedProblem{first: at}
+		p.seen[message] = o
+		p.order = append(p.order, message)
+	}
+	o.last = at
+	o.count++
+}
+
+// report fails the test with each problem, in the order in which they were first seen.
+func (p *observedProblems) report(t *testing.T) {
+	t.Helper()
+	for _, message := range p.order {
+		o := p.seen[message]
+		t.Errorf("%s: seen %d times, from %+ds to %+ds after the manifests were applied", message, o.count, o.first,
+			o.last)
 	}
 }
 
