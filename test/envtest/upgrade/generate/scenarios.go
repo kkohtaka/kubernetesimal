@@ -481,6 +481,7 @@ func settle(ctx context.Context, m *harness.MemberModel, namespace, etcdName, cp
 
 	ginkgo.By("making the API server answer")
 	answerAPIServer(ctx, namespace, cpName)
+	rollOutControlPlane(ctx, namespace, cpName)
 	gomega.Eventually(controlPlaneCondition(ctx, namespace, cpName, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable),
 		settleWithin, harness.Interval).Should(gomega.Equal(metav1.ConditionTrue))
 
@@ -602,6 +603,35 @@ func answerAPIServer(ctx context.Context, namespace, name string) {
 		}
 		return harness.NoVersion(server)
 	})
+}
+
+// rollOutControlPlane plays the management cluster for the Deployments of the three components of a control plane,
+// which envtest does not run: each reports that its replicas are of its Pod template and ready. The operator of this
+// checkout writes status.version of the ControlPlane object only then (CP-061), and the nodes of a pool wait for it
+// (NP-140), so that no node pool becomes ready without it. Only the status of the Deployments changes, not their
+// generation or Pod template, which the record compares. The operator of the previous release counts these replicas in
+// status.readyReplicas of the ControlPlane object, so objects that generate.sh stores after this change have the
+// replicas of the control plane ready, where the objects stored before have none ready.
+func rollOutControlPlane(ctx context.Context, namespace, name string) {
+	for _, component := range []string{"apiserver", "controller-manager", "scheduler"} {
+		gomega.Eventually(func() error {
+			var deployment appsv1.Deployment
+			if err := harness.K8sClient.Get(ctx, types.NamespacedName{
+				Namespace: namespace, Name: name + "-" + component,
+			}, &deployment); err != nil {
+				return err
+			}
+			replicas := ptr.Deref(deployment.Spec.Replicas, 1)
+			deployment.Status = appsv1.DeploymentStatus{
+				ObservedGeneration: deployment.Generation,
+				Replicas:           replicas,
+				UpdatedReplicas:    replicas,
+				ReadyReplicas:      replicas,
+				AvailableReplicas:  replicas,
+			}
+			return harness.K8sClient.Status().Update(ctx, &deployment)
+		}, settleWithin, harness.Interval).Should(gomega.Succeed())
+	}
 }
 
 // podLabels returns the labels of the Pods of a DaemonSet or a Deployment of kube-system of the workload cluster,
