@@ -44,10 +44,12 @@ import (
 	"github.com/kkohtaka/kubernetesimal/test/setupscript"
 )
 
-// These tests claim UPG-043 of docs/specs/upgrade/spec.md for certificates that are due for the operator of this
-// checkout because the previous release gave them a longer validity: the stored objects of the scenario
-// long-certificates, whose leaf certificates of the etcd layer the previous release issued for two years, while this
-// checkout issues them for 365 days and calls a certificate due whose end is further away than that (ETCD-190).
+// These tests claim UPG-043 of docs/specs/upgrade/spec.md for both kinds of certificates that are due for the operator
+// of this checkout: those of the scenario long-certificates, whose leaf certificates of the etcd layer the previous
+// release issued for two years, while this checkout issues them for 365 days and calls a certificate due whose end is
+// further away than that (ETCD-190); and those of short-certificates, which the previous release issued for minutes,
+// so that they expired while no operator acted. They claim UPG-016 for the replacement of certificates on members as
+// the previous release set them up.
 
 // rotationWithin is the time within which the operator replaces a certificate that is due (ETCD-192, ETCD-193,
 // CP-024), with a margin for the polls of the test.
@@ -61,12 +63,20 @@ func secretData(ctx context.Context, namespace, name string) map[string][]byte {
 	return secret.Data
 }
 
-var _ = Describe("An upgrade over certificates that the previous release issued for longer than this checkout",
-	Serial, func() {
-		It("[UPG-043] replaces the client certificates and the certificates of all members within their times, and "+
-			"restarts no etcd and no replica of the API server", func() {
+// certificateScenarios are the scenarios of the certificates that are due for the operator of this checkout, with what
+// makes them due.
+var certificateScenarios = []struct{ namespace, due string }{
+	{generate.LongCertificates, "that the previous release issued for longer than this checkout"},
+	{generate.ShortCertificates, "that expired while no operator acted"},
+}
+
+var _ = Describe("An upgrade over certificates that are due", Serial, func() {
+	for _, scenario := range certificateScenarios {
+		namespace := scenario.namespace
+		It("[UPG-043] [UPG-016] replaces the client certificates and the certificates of all members "+scenario.due+
+			", within their times, on the members as the previous release set them up, and restarts no etcd and no "+
+			"replica of the API server", func() {
 			ctx := context.Background()
-			const namespace = generate.LongCertificates
 			m := upgradeFrom(ctx, namespace)
 			before, err := machinesOf(ctx, namespace)()
 			Expect(err).NotTo(HaveOccurred())
@@ -137,4 +147,5 @@ var _ = Describe("An upgrade over certificates that the previous release issued 
 			Expect(current.Generation).To(Equal(apiServer.Generation), "the Deployment of the API server changed")
 			Expect(current.Spec.Template).To(Equal(apiServer.Spec.Template))
 		})
-	})
+	}
+})

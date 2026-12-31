@@ -32,6 +32,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	gomegatypes "github.com/onsi/gomega/types"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
@@ -67,16 +68,30 @@ func countOf(ctx context.Context, namespace, kind string) int {
 	return len(items)
 }
 
-// notAfter returns the end of the validity of the certificate in PEM under a key of a Secret of LongCertificates.
-func notAfter(ctx context.Context, name, key string) time.Time {
+// notAfter returns the end of the validity of the certificate in PEM under a key of a Secret of a namespace.
+func notAfter(ctx context.Context, namespace, name, key string) time.Time {
 	var secret corev1.Secret
-	ExpectWithOffset(1, harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: generate.LongCertificates, Name: name},
+	ExpectWithOffset(1, harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name},
 		&secret)).To(Succeed(), "the Secret %s", name)
 	block, _ := pem.Decode(secret.Data[key])
 	ExpectWithOffset(1, block).NotTo(BeNil(), "no PEM block in %s of the Secret %s", key, name)
 	cert, err := x509.ParseCertificate(block.Bytes)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	return cert.NotAfter
+}
+
+// expectCertificateEnds expects the client certificate of etcd and the server certificate of every member of a
+// scenario of certificates to end as a matcher says.
+func expectCertificateEnds(ctx context.Context, namespace string, matcher gomegatypes.GomegaMatcher) {
+	ExpectWithOffset(1, notAfter(ctx, namespace, "api-client-etcd", "tls.crt")).To(matcher,
+		"the client certificate of etcd")
+	members, err := listOf(ctx, namespace, "EtcdNode")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, members).To(HaveLen(3))
+	for _, member := range members {
+		ExpectWithOffset(1, notAfter(ctx, namespace, "member-tls-"+member.GetName(), "server.crt")).To(matcher,
+			"the server certificate of %s", member.GetName())
+	}
 }
 
 var _ = Describe("The generator of the stored objects, run with this checkout", Serial, func() {
@@ -124,19 +139,32 @@ var _ = Describe("The generator of the stored objects, run with this checkout", 
 		Expect(workers[0].GetDeletionTimestamp()).NotTo(BeNil())
 	})
 
+	It("stores a scale-down of etcd with a member that is being removed", func() {
+		DeferCleanup(harness.EtcdCluster.AnswerMemberRemove, (func(string, uint64) error)(nil))
+		buildWithThisCheckout(ctx, generate.ScaleDown)
+
+		members, err := listOf(ctx, generate.ScaleDown, "EtcdNode")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(members).To(HaveLen(3))
+		removing := 0
+		for _, member := range members {
+			if member.GetDeletionTimestamp() != nil {
+				removing++
+			}
+		}
+		Expect(removing).To(Equal(1), "the member that is being removed")
+		Expect(countOf(ctx, generate.ScaleDown, "EtcdNodeSet")).To(Equal(1))
+	})
+
 	It("stores certificates of the etcd layer that end later than the validity of this checkout", func() {
 		DeferCleanup(harness.RestartManagerWithValidity, time.Duration(0))
 		buildWithThisCheckout(ctx, generate.LongCertificates)
+		expectCertificateEnds(ctx, generate.LongCertificates, BeTemporally(">", time.Now().Add(400*24*time.Hour)))
+	})
 
-		beyond := time.Now().Add(400 * 24 * time.Hour)
-		Expect(notAfter(ctx, "api-client-etcd", "tls.crt")).
-			To(BeTemporally(">", beyond), "the client certificate of etcd")
-		members, err := listOf(ctx, generate.LongCertificates, "EtcdNode")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(members).To(HaveLen(3))
-		for _, member := range members {
-			Expect(notAfter(ctx, "member-tls-"+member.GetName(), "server.crt")).
-				To(BeTemporally(">", beyond), "the server certificate of %s", member.GetName())
-		}
+	It("stores certificates of the etcd layer that end within minutes, so that they expire while stored", func() {
+		DeferCleanup(harness.RestartManagerWithValidity, time.Duration(0))
+		buildWithThisCheckout(ctx, generate.ShortCertificates)
+		expectCertificateEnds(ctx, generate.ShortCertificates, BeTemporally("<", time.Now().Add(time.Hour)))
 	})
 })
