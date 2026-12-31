@@ -504,6 +504,22 @@ var _ = Describe("Removing a member of an etcd cluster that is in use", func() {
 				}
 			}
 			Expect(vmis).To(Equal(4))
+			// The status of the Etcd object counts the new member as not ready once the operator has written it
+			// again (ETCD-040), which takes a moment after the member stopped being ready.
+			Eventually(func() error {
+				status, err := harness.EtcdStatus(ctx, e)()
+				if err != nil {
+					return err
+				}
+				readyCount, err := readyNodes(ctx, namespace)
+				if err != nil {
+					return err
+				}
+				if int(status.ReadyReplicas) != readyCount {
+					return fmt.Errorf("the status counts %d ready members of %d", status.ReadyReplicas, readyCount)
+				}
+				return nil
+			}, harness.Timeout, harness.Interval).Should(Succeed())
 			Consistently(func() error {
 				if n := moveRequests() - requests; n > 0 {
 					return fmt.Errorf("the operator asked for %d moves of the leadership", n)
