@@ -65,9 +65,13 @@ const (
 	// previousReleaseFile is the pin of the previous release, which test/e2e reads as well.
 	previousReleaseFile = "test/previous-release"
 
-	// managementFile and workloadFile are the files of a scenario that the package generate writes.
+	// managementFile, workloadFile, and writtenFile are the files of a scenario that the package generate writes.
 	managementFile = "management.yaml"
 	workloadFile   = "workload.yaml"
+	writtenFile    = "written.yaml"
+
+	// operatorFieldManagerPrefix begins the names of the field managers of the operator.
+	operatorFieldManagerPrefix = "kubernetesimal-"
 )
 
 // repositoryRoot returns the root of the repository.
@@ -153,6 +157,9 @@ type storedObjects struct {
 	management []unstructured.Unstructured
 	// workload are the Node objects and the Pods of kube-system of the workload cluster.
 	workload []unstructured.Unstructured
+	// written are the objects of the workload cluster that the operator wrote: the add-ons, and the objects for
+	// joining nodes.
+	written []unstructured.Unstructured
 }
 
 // readStored reads the stored objects of a scenario.
@@ -162,6 +169,7 @@ func readStored(scenario string) storedObjects {
 	return storedObjects{
 		management: readObjects(filepath.Join(dir, managementFile)),
 		workload:   readObjects(filepath.Join(dir, workloadFile)),
+		written:    readObjects(filepath.Join(dir, writtenFile)),
 	}
 }
 
@@ -203,7 +211,7 @@ func upgradeFrom(ctx context.Context, scenario string, changes ...func(*storedOb
 	By("loading the objects that the previous release stored for " + scenario)
 	installDefinitions(envtest.CRDInstallOptions{CRDs: previousDefinitions()})
 	emptyNamespace(ctx, scenario)
-	loadWorkload(ctx, stored.workload)
+	loadWorkload(ctx, stored.workload, stored.written)
 	loadObjects(ctx, harness.K8sClient, stored.management)
 
 	By("replacing the definitions with those of this checkout")
@@ -279,28 +287,64 @@ func playStored(ctx context.Context, namespace string) *harness.MemberModel {
 	return m
 }
 
-// loadWorkload replaces the Node objects and the Pods of kube-system of the workload cluster with stored ones.
-func loadWorkload(ctx context.Context, objects []unstructured.Unstructured) {
+// loadWorkload replaces the Node objects, the Pods of kube-system, and the objects that the operator wrote of the
+// workload cluster with stored ones.
+func loadWorkload(ctx context.Context, objects, written []unstructured.Unstructured) {
+	emptyWorkload(ctx)
 	workload := harness.WorkloadClusters.Admin()
-	Eventually(func() (int, error) {
-		if err := workload.DeleteAllOf(ctx, &corev1.Node{}); err != nil {
-			return 0, err
-		}
-		if err := workload.DeleteAllOf(ctx, &corev1.Pod{}, client.InNamespace("kube-system"),
-			client.GracePeriodSeconds(0)); err != nil {
-			return 0, err
-		}
-		var nodes corev1.NodeList
-		if err := workload.List(ctx, &nodes); err != nil {
-			return 0, err
-		}
-		var pods corev1.PodList
-		if err := workload.List(ctx, &pods, client.InNamespace("kube-system")); err != nil {
-			return 0, err
-		}
-		return len(nodes.Items) + len(pods.Items), nil
-	}, harness.Timeout, harness.Interval).Should(BeZero())
 	loadObjects(ctx, workload, objects)
+	loadObjects(ctx, workload, written)
+}
+
+// emptyWorkload deletes the Node objects, the Pods of kube-system, and every object that a field manager of the
+// operator wrote from the workload cluster, which every scenario shares.
+func emptyWorkload(ctx context.Context) {
+	workload := harness.WorkloadClusters.Admin()
+	config := harness.WorkloadClusters.Config()
+	resources, err := discovery.NewDiscoveryClientForConfigOrDie(config).ServerPreferredResources()
+	Expect(err).NotTo(HaveOccurred())
+	dynamicClient := dynamic.NewForConfigOrDie(config)
+	Eventually(func(g Gomega) {
+		g.Expect(workload.DeleteAllOf(ctx, &corev1.Node{})).To(Succeed())
+		g.Expect(workload.DeleteAllOf(ctx, &corev1.Pod{}, client.InNamespace("kube-system"),
+			client.GracePeriodSeconds(0))).To(Succeed())
+		var nodes corev1.NodeList
+		g.Expect(workload.List(ctx, &nodes)).To(Succeed())
+		var pods corev1.PodList
+		g.Expect(workload.List(ctx, &pods, client.InNamespace("kube-system"))).To(Succeed())
+		left := len(nodes.Items) + len(pods.Items)
+		for _, list := range resources {
+			gv, err := schema.ParseGroupVersion(list.GroupVersion)
+			g.Expect(err).NotTo(HaveOccurred())
+			for _, resource := range list.APIResources {
+				if !slices.Contains(resource.Verbs, "list") || !slices.Contains(resource.Verbs, "delete") {
+					continue
+				}
+				objects := dynamicClient.Resource(gv.WithResource(resource.Name))
+				items, err := objects.List(ctx, metav1.ListOptions{})
+				g.Expect(err).NotTo(HaveOccurred())
+				for _, item := range items.Items {
+					if !writtenByOperator(&item) {
+						continue
+					}
+					left++
+					g.Expect(client.IgnoreNotFound(objects.Namespace(item.GetNamespace()).Delete(ctx, item.GetName(),
+						metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)}))).To(Succeed())
+				}
+			}
+		}
+		g.Expect(left).To(BeZero(), "objects are left in the workload cluster")
+	}, harness.Timeout, harness.Interval).Should(Succeed())
+}
+
+// writtenByOperator tells whether a field manager of the operator wrote an object.
+func writtenByOperator(obj client.Object) bool {
+	for _, entry := range obj.GetManagedFields() {
+		if strings.HasPrefix(entry.Manager, operatorFieldManagerPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadObjects creates stored objects through a client, each with its status, its finalizers, and its
