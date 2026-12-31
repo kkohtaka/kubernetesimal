@@ -503,11 +503,12 @@ member of the new size, waits until it is ready, and only then removes an old me
 management cluster needs room for one more virtual machine of the new size. A smaller size is accepted as well; make
 sure that the database fits.
 
-When the management cluster has no room for the virtual machine of a new member, its `VirtualMachineInstance` stays
-pending with the condition `PodScheduled` `False` and the reason `Unschedulable`. The operator then removes no member
-and adds no other, and the cluster keeps working with the members that it has. The change goes on by itself once
-there is room. To give up on it, change `spec.virtualMachine` back: the virtual machine that is waiting is deleted,
-and no member is removed.
+When the management cluster has no room for the virtual machine of a new member, the operator removes no member and
+adds no other, and the cluster keeps working with the members that it has. It records the event
+`MemberUnschedulable` for the `Etcd` object (see [The virtual machine of an etcd member cannot be
+scheduled](troubleshooting.md#the-virtual-machine-of-an-etcd-member-cannot-be-scheduled-memberunschedulable)). The
+change goes on by itself once there is room. To give up on it, change `spec.virtualMachine` back: the virtual machine
+that is waiting is deleted, and no member is removed.
 
 Writing the default size out, as `cpus: 1` and `memory: 2Gi`, or the same memory another way, such as `2048Mi`,
 replaces no member, and neither does removing the field when it had the default size. An upgrade of the operator from

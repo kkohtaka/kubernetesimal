@@ -712,8 +712,8 @@ the event is there whenever you look, although events are kept for one hour.
 reads it there. A virtual machine that merely has not started yet is not reported.
 
 This happens to a new member: in a new cluster, after `spec.replicas` was raised, or in a change that replaces the
-members, such as a new `spec.version` or `spec.bootImage` (for a `Cluster` object, the same fields under
-`spec.etcd`). The operator removes no member while it waits, and adds no
+members, such as a new `spec.version`, `spec.bootImage`, or `spec.virtualMachine` (for a `Cluster` object, the same
+fields under `spec.etcd`). The operator removes no member while it waits, and adds no
 further one, so the cluster keeps the members that are ready, and its quorum.
 
 **What to do.**
