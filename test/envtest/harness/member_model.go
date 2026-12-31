@@ -170,7 +170,8 @@ type MemberModel struct {
 	Unlisted map[string]bool
 	// Strangers holds the names of members that the member list has in addition, which the operator does not run.
 	Strangers []string
-	// Silent holds the names of members that do not answer a status request, although they are listed.
+	// Silent holds the names of members that do not answer a status request or a request for the leader, although
+	// they are listed.
 	Silent map[string]bool
 
 	// calls holds the commands that the operator ran on the machines of the cluster, by the name of the member, in
@@ -698,7 +699,7 @@ func (m *MemberModel) leaderAt(clientURL string) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	name := nameOfURL(clientURL)
-	if !m.listed[name] || !m.started[name] || !m.Ready[name] {
+	if !m.listed[name] || !m.started[name] || !m.Ready[name] || m.Silent[name] || m.etcdStopped[name] {
 		return 0, fmt.Errorf("unable to get the status of the etcd member at %s: the fake member does not answer",
 			clientURL)
 	}
