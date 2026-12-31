@@ -16,7 +16,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M0](#m0-revive-the-foundation) | The project builds, CI is green, and the guardrails for AI-assisted development exist. | Done |
 | [M1](#m1-pin-down-the-etcd-layer) | The existing behavior is fixed by specifications and tests. | Done |
 | [M2](#m2-harden-the-etcd-layer) | The etcd layer is a foundation a control plane can trust. | Done |
-| [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Exit criteria met; the decision on Cluster API remains |
+| [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Done |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Done |
 | [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | Not started |
@@ -170,12 +170,11 @@ Done:
   through the kubeadm bootstrap provider. It ran in a throwaway virtual machine of the size of a hosted runner, and
   its measurements are on the issue. Joining a worker needs the controller manager to sign kubelet certificates with
   the cluster authority, whichever way the decision goes.
-
-Remaining:
-
 - The decision whether kubernetesimal conforms to Cluster API
   ([#452](https://github.com/kkohtaka/kubernetesimal/issues/452)), which
-  [ADR 0007](adr/0007-cluster-api-conformance.md) puts before the start of M4.
+  [ADR 0007](adr/0007-cluster-api-conformance.md) put before the start of M4. The owner took it on 2026-12-22:
+  kubernetesimal stays independent, and a Cluster API provider can be added later as a thin layer over
+  `ControlPlane`. [ADR 0024](adr/0024-independent-of-cluster-api.md) is its record, written on 2026-12-31.
 
 **Exit criteria:**
 
@@ -190,7 +189,7 @@ Both hold: the end-to-end tests of CP-053, CP-070, and CP-071 run in CI for ever
 
 M4 started from the breakdown of [#495](https://github.com/kkohtaka/kubernetesimal/issues/495), whose decisions D1 to
 D16 the owner adopted on 2026-12-22. By D1, kubernetesimal stays independent of Cluster API and builds its own node
-pools.
+pools ([ADR 0024](adr/0024-independent-of-cluster-api.md)).
 
 Done:
 
@@ -491,7 +490,6 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| Whether kubernetesimal conforms to [Cluster API](https://cluster-api.sigs.k8s.io), after the experiment that [ADR 0007](adr/0007-cluster-api-conformance.md) asks for | Start of M4 | An ADR |
 | How the control plane moves between the management cluster and the self-hosted cluster | Start of M7 | An ADR |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
@@ -500,7 +498,9 @@ release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
 cluster while etcd stays in virtual machines
 ([ADR 0006](adr/0006-control-plane-as-pods-in-the-management-cluster.md)), that kubernetesimal does not become a
 Cluster API provider in M2 or M3 but takes over its conventions where they cost nothing
-([ADR 0007](adr/0007-cluster-api-conformance.md)), that virtual machines keep KubeVirt's bridge binding in M1,
+([ADR 0007](adr/0007-cluster-api-conformance.md)), that it stays independent of Cluster API after that and builds its
+own node pools and `Cluster` kind, with a provider as a possible later layer over `ControlPlane`
+([ADR 0024](adr/0024-independent-of-cluster-api.md)), that virtual machines keep KubeVirt's bridge binding in M1,
 which requires a network plugin that supports it (the [etcd specification](specs/etcd/spec.md), approved in
 [#300](https://github.com/kkohtaka/kubernetesimal/pull/300)), that the requirements on the OS image of a
 virtual machine are a contract, with reference images that this repository names, tests, and, for nodes, builds and
