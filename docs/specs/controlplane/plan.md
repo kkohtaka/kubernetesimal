@@ -1442,7 +1442,7 @@ The owner decided 169, 171, and 173 on 2026-12-30, on the measurements of
      of the test's own and not through the conformance test, whose result claims no requirement. The conformance
      test of host ports is the second evidence, in the smoke subset (decision 173) and in the full run.
 
-### Decided for the revision of issue #739, and open until the owner merges it
+### Decided by the owner for the revision of issue #739
 
 The revision of [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739) lets `spec.version` change. It
 was written from the experiment of
@@ -1450,11 +1450,15 @@ was written from the experiment of
 Kubernetes, and the [plan of upgrades](../upgrade/plan.md#upgrades-of-the-kubernetes-version-739) has the facts,
 sorted into documented, seen, and inferred, and the decisions that cross the layers.
 
-175. **Whether `spec.version` may be changed back while a change is in progress, and a patch version lowered
-     (CP-263, CP-271), is the owner's question.** It is decision 30 of the
-     [plan of upgrades](../upgrade/plan.md#open-until-the-owner-merges-the-revision-of-739), with its options. The
-     draft says yes to both. With "forward only", CP-260 would reject every lower version, compared with the
-     `spec.version` before, CP-262 would go, and CP-271 would lose the order of a change that lowers the version.
+175. **`spec.version` may be changed back while a change is in progress, and a patch version lowered** (CP-263,
+     CP-271). Decided by the owner on 2026-12-31, as recommended: until the change is complete the version can be
+     changed back, after that a lower minor version is rejected (CP-260), and a lower patch version of the same minor
+     version is always accepted. It is decision 30 of the [plan of
+     upgrades](../upgrade/plan.md#decided-by-the-owner-on-2026-12-31), which has the options that were not taken. The
+     owner decided it knowing that going back after an API server of the new version has served is not covered by the
+     documentation of Kubernetes and was not tried: the specification has it as a known limitation, and the end-to-end
+     test goes back before the first new API server is ready ([the
+     tests](#how-each-requirement-of-the-revision-of-issue-739-is-tested)).
 
 ### Decided while drafting the revision of issue #739
 
@@ -3093,11 +3097,11 @@ scheduled full run close issue #850.
 
 "Schema" is a test in `api/v1alpha1` against the API server of envtest, with no manager running. "envtest" runs the
 reconciler with its seams, and plays the management cluster for the objects that run the components: the test sets
-their status, and writes the EndpointSlices of the Service, as the tests of CP-060 and CP-214 do. "Version change"
-is an end-to-end test, `TestControlPlaneVersionChange`, with an `Etcd` object of one member and a `ControlPlane`
-object of two replicas at `v1.36.8`, which it changes first to a version whose image does not exist and then to
-`v1.37.0`, while it watches the replicas of the three components and runs the probe of UPG-022. Where it runs is D5
-of #716.
+their status, and writes the EndpointSlices of the Service, as the tests of CP-060 and CP-214 do. "Version change" is
+an end-to-end test, `TestControlPlaneVersionChange`, with an `Etcd` object of one member and a `ControlPlane` object
+of two replicas at `v1.36.8`, which it changes first to a version whose image does not exist, then back to `v1.36.8`,
+and then to `v1.37.0`, while it watches the replicas of the three components and runs the probe of UPG-022. Where it
+runs is D5 of #716.
 
 | Requirements | Test | Notes |
 |---|---|---|
@@ -3109,7 +3113,7 @@ of #716.
 | CP-267, CP-268 | unit, envtest | Unit: every row, its order, and its message. envtest: the rows of the table of the specification in their order; `NotProgressing` and the event with the clock of the test, and across a restart of the manager; the reason of the part again after progress. |
 | CP-269 | envtest, Version change | envtest: a new replica of the API server that never becomes ready. Version change: with the version whose image does not exist, the control plane stays available, the controller manager and the scheduler keep `v1.36.8`, and the workload cluster is as before, for as long as the test waits; the ten minutes are not waited for end to end. |
 | CP-270 | Version change | The probe of UPG-022, the conditions, a Namespace and a Pod created every ten seconds. The Secrets are compared before and after. |
-| CP-271 | envtest, Version change | envtest: a change back at each part, and a change to another patch version in the middle. Version change: from the version that does not exist to `v1.37.0`. |
+| CP-271 | envtest, Version change | envtest: a change back at each part, and a change to another patch version in the middle. Version change: from the version that does not exist, while no replica of the API server of it is ready, back to `v1.36.8`, after which no replica of that version is left and the control plane is as before the change; then to `v1.37.0`. A change back after a new API server has served is not run end to end. |
 | CP-272 | envtest | A restart of the manager, a lost replica, and a change of `spec.replicas` at each part; the same manifest applied again. |
 | CP-273 | Version change | The time from the change to the condition. |
 | CP-274 | envtest | The status of an object of the release before, a restart of the manager, and the generations of the objects that run the components. |

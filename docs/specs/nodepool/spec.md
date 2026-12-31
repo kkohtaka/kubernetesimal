@@ -734,16 +734,17 @@ and issue #741 implements it.
 
 ## Open questions
 
-Two questions of the revision of issue #739 are the owner's. The draft has the recommended answer to each, and
-merging the revision answers them so. The [plan](plan.md#the-revision-of-issue-739) has the options and what each
-means for a user.
+None. The owner answered the two questions of the revision of issue #739 on 2026-12-31, each as the draft
+recommended, and the [plan](plan.md#the-revision-of-issue-739) records the answers with the options that were not
+taken:
 
-1. **Does the patch version of a node have to be that of the control plane?** The draft says no (NP-020): only the
-   minor version is compared. Not taken: the exact patch version for a node of the minor version of the control
-   plane, and a patch version that is not higher than that of the control plane.
-2. **May a pool add nodes of the minor version before that of the control plane?** The draft says yes (NP-143), for
-   scaling up and for the replacement of a lost virtual machine. Not taken: such a pool keeps its nodes and adds
-   none until its image is changed.
+1. **The patch version of a node does not have to be that of the control plane** (NP-020): only the minor version
+   is compared. Not taken: the exact patch version for a node of the minor version of the control plane, and a
+   patch version that is not higher than that of the control plane.
+2. **A pool may add nodes of the minor version before that of the control plane** (NP-143), when it is made larger
+   and when a virtual machine is lost, for as long as the control plane is exactly one minor version ahead. A test
+   joins such a node for every pair of versions that the project moves to. Not taken: such a pool keeps its nodes
+   and adds none until its image is changed.
 
-There is no other open question. The decisions of the owner and the decisions that were taken while drafting are
+The decisions of the owner and the decisions that were taken while drafting are
 listed in the [plan](plan.md#decisions), so that they can be overruled.

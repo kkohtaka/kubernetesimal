@@ -1389,8 +1389,9 @@ cross the layers. Nothing was run for this revision.
 
 ### Decisions of the revision of issue #739
 
-Decided while drafting, for the owner to overrule. The one open question that touches this file is decision 30 of
-the plan of upgrades: if `spec.version` moves forward only, CLUSTER-170 to CLUSTER-173 change with CP-260 to CP-263.
+Decided while drafting, for the owner to overrule. The one decision of the owner that touches this file is
+decision 30 of the plan of upgrades, of 2026-12-31: `spec.version` can be changed back until an upgrade is complete,
+which CLUSTER-170 to CLUSTER-173 have as CP-260 to CP-263 do.
 
 91. **The `Cluster` kind gets the rules of the `ControlPlane` kind** (CLUSTER-170 to CLUSTER-173), compared with its
     own `status.version`, so that a change that cannot be carried out is refused in the answer to `kubectl apply`.

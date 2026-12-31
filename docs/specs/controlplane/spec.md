@@ -2249,16 +2249,18 @@ issue #740 implements it, and until then the tests that claim CP-006 and CP-061 
 
 ## Open questions
 
-One question of the revision of issue #739 is the owner's, and merging the revision answers it as the draft has it.
-The [plan](plan.md#decided-for-the-revision-of-issue-739-and-open-until-the-owner-merges-it) has the options.
+None. The owner answered the one question of the revision of issue #739 on 2026-12-31, as the draft recommended,
+and the [plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-739) records it:
 
-1. **May `spec.version` be changed back while a change to the next minor version is in progress, and may a patch
-   version be lowered?** The draft says yes to both (CP-263, CP-271), as the `Etcd` kind does for its version: the
-   rules compare with the version that the control plane is at. Not taken: forward only, with which a version that
-   does not start can be left only towards a higher one; and back only while no API server of the new version has
-   become ready.
+1. **`spec.version` may be changed back while a change to the next minor version is in progress, and a patch
+   version may be lowered** (CP-263, CP-271), as the `Etcd` kind has it for its version: the rules compare with the
+   version that the control plane is at. Once the change is complete, a lower minor version is rejected (CP-260).
+   Not taken: forward only, with which a version that does not start can be left only towards a higher one; and
+   back only while no API server of the new version has become ready. The owner decided it knowing that going back
+   after an API server of the new version has served is not covered by the documentation of Kubernetes and was not
+   tried, which is a [known limitation](#known-limitations).
 
-For the questions before it: the owner answered the three questions of the draft of the revision of issue #850 on
+Before that, the owner answered the three questions of the draft of the revision of issue #850 on
 2026-12-30, on the measurements of [ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md),
 and the [plan](plan.md#decided-by-the-owner-for-the-revision-of-issue-850) records the answers with the options that
 were not taken:
