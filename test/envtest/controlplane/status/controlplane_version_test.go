@@ -105,13 +105,15 @@ var _ = Describe("The version of a control plane", func() {
 		noVersion()
 
 		By("leaving the scheduler with fewer replicas than spec.replicas")
-		cptest.SetReadyReplicas(ctx, namespace, "first-apiserver", 2)
 		cptest.SetRollingReplicas(ctx, namespace, "first-scheduler", 1, 1, 1)
+		cptest.SetReadyReplicas(ctx, namespace, "first-apiserver", 2)
 		noVersion()
 
 		By("answering with a version that no replica runs, once every replica runs spec.version")
-		cptest.SetReadyReplicas(ctx, namespace, "first-scheduler", 2)
 		harness.APIServers.AnswerVersion(func(string) (string, error) { return "v1.37.1", nil })
+		cptest.WaitForCalls(harness.APIServerMethodVersion, server,
+			len(harness.APIServers.CallsTo(harness.APIServerMethodVersion, server)))
+		cptest.SetReadyReplicas(ctx, namespace, "first-scheduler", 2)
 		noVersion()
 
 		By("answering with spec.version from a server whose certificate another authority signed")
