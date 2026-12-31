@@ -500,8 +500,8 @@ var _ = Describe("What an upgrade from the objects that the previous release sto
 		// when its Pod template changes, and this spec shows the template and the generation of every Deployment of
 		// the control plane. That no Pod of a Deployment whose template stays is replaced or restarted is shown on a
 		// running cluster by the spec of UPG-020 in TestOperatorUpgrade.
-		It("[UPG-020] changes a Deployment of the control plane only when its Pod template changes, at most once, and "+
-			"only as the record names it", func() {
+		It("[UPG-020] keeps the generation and the Pod template of every Deployment of the control plane that the "+
+			"record does not name, and changes the generation of one only with its template, at most once", func() {
 			for _, scenario := range scenarios {
 				e := upgrades[scenario]
 				Expect(e.violations).To(BeEmpty(), "in the scenario %s", scenario)
@@ -515,8 +515,8 @@ var _ = Describe("What an upgrade from the objects that the previous release sto
 
 		// That a kubeconfig and a service account token from before the upgrade are accepted after it needs a running
 		// API server: the spec of UPG-025 in TestOperatorUpgrade shows it, as #873 leaves it there.
-		It("[UPG-025] keeps the endpoint and the contents of the Secrets of the control plane, but certificates that "+
-			"the record names as due", func() {
+		It("[UPG-025] keeps the endpoint and the bytes of the Secrets of CP-010 to CP-017 and of <name>-kubeconfig, "+
+			"apart from certificates that the record names as due", func() {
 			for _, scenario := range scenarios {
 				e := upgrades[scenario]
 				Expect(e.violations).NotTo(ContainElement(ContainSubstring("UPG-025")), "in the scenario %s", scenario)
@@ -531,7 +531,7 @@ var _ = Describe("What an upgrade from the objects that the previous release sto
 		// envtest runs no Pods, so this spec shows the Pod template, which carries the checksum of the configuration
 		// of the add-on (CP-193); that the Pods of an add-on whose template stays keep their UIDs is shown on a
 		// running cluster by the spec of UPG-031 in TestOperatorUpgrade.
-		It("[UPG-031] replaces an add-on only when its Pod template changes, as the record names it", func() {
+		It("[UPG-031] keeps the Pod template of every add-on that the record does not name as replaced", func() {
 			for _, scenario := range scenarios {
 				for _, entry := range upgrades[scenario].lists[listAddons].sorted() {
 					Expect(recorded[listAddons]).To(HaveKey(entry),
@@ -541,6 +541,10 @@ var _ = Describe("What an upgrade from the objects that the previous release sto
 			}
 		})
 
+		// The operator deletes only retired objects of the workload cluster (CP-208), within one minute after it
+		// starts, which the observation of observeSinceStart covers; the spec below shows that deletion directly. It
+		// has no deletion of a retired object of the management cluster: a release that stopped writing one fails this
+		// spec until the record names the object as left behind.
 		It("[UPG-034] deletes every stored object that this checkout does not write, or the record names it as left "+
 			"behind, and never deletes a Secret or a PersistentVolumeClaim", func() {
 			for _, scenario := range scenarios {
