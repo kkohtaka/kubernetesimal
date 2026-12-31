@@ -571,8 +571,6 @@ func etcdMembersCondition(c children) metav1.Condition {
 		message := fmt.Sprintf("The condition %s of the Etcd object %s is False with the reason %s, and its message ",
 			condition.Type, name, condition.Reason)
 		switch condition.Reason {
-		case kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable:
-			message += "names the member or says why the member list was not obtained."
 		case kubernetesimalv1alpha1.EtcdReasonMemberMissing,
 			kubernetesimalv1alpha1.EtcdReasonMemberUnexpected,
 			kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering:
