@@ -276,8 +276,9 @@ spec:
                 type: integer
               version:
                 description: |-
-                  Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
-                  API server has answered.
+                  Version is the version that the control plane is at, such as v1.37.0: the last version that the API server
+                  answered with at /version while every replica of the three components ran it and the workload cluster was told
+                  it. It is absent until that has happened for the first time.
                 type: string
             type: object
         type: object

@@ -1,0 +1,3 @@
+kind: Added
+body: A ControlPlane object has the condition VersionUpToDate once status.version is written, and status.version now shows the version that every replica of the control plane runs, written once the operator has also told the workload cluster that version. A new control plane shows status.version a little later than before, and never a version that only some replicas run.
+time: 2026-12-31T13:10:53.509141616Z

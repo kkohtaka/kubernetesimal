@@ -238,7 +238,7 @@ func objectsForJoining(p *joiningParameters) ([]runtime.ApplyConfiguration, erro
 	var objects []runtime.ApplyConfiguration
 	objects = append(objects, readableConfigMap("kube-public", "cluster-info", "kubeconfig", string(kubeconfig),
 		"kubeadm:bootstrap-signer-clusterinfo", userSubject("system:anonymous"))...)
-	objects = append(objects, readableConfigMap("kube-system", "kubeadm-config", "ClusterConfiguration",
+	objects = append(objects, readableConfigMap("kube-system", kubeadmConfigName, clusterConfigurationKey,
 		string(clusterConfig), "kubeadm:nodes-kubeadm-config", groupSubject(joiningGroup), groupSubject(nodesGroup))...)
 	objects = append(objects, readableConfigMap("kube-system", "kubelet-config", "kubelet", string(kubeletConfig),
 		"kubeadm:kubelet-config", groupSubject(joiningGroup), groupSubject(nodesGroup))...)

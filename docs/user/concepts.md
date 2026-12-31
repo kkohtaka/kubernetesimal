@@ -122,6 +122,12 @@ is tested with Kubernetes `v1.37.0`, which needs etcd `3.5.24` or later, and the
 Only one control plane can use an etcd cluster. If two `ControlPlane` objects name the same `Etcd` object, only the
 one that was created first gets an API server.
 
+`status.version` is the version that the control plane is at: the version that every replica of the three components
+runs, once the operator has told the workload cluster that version too, in the image of kube-proxy and in the
+ConfigMap `kubeadm-config`. It is absent until that has happened for the first time. From then on the condition
+`VersionUpToDate` is `True` with the reason `UpToDate` while every replica runs `spec.version` and the workload cluster
+names it.
+
 ### Node pools: the `NodePool` kind
 
 A `NodePool` object describes a group of worker nodes of the workload cluster: the `ControlPlane` object whose

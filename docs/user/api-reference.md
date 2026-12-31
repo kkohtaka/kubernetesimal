@@ -1263,8 +1263,9 @@ and of the scheduler.<br/>
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
-API server has answered.<br/>
+          Version is the version that the control plane is at, such as v1.37.0: the last version that the API server
+answered with at /version while every replica of the three components ran it and the workload cluster was told
+it. It is absent until that has happened for the first time.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
