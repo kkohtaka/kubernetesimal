@@ -51,6 +51,7 @@ package harness
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -124,30 +125,58 @@ var (
 // KubeVirt. The fakes are kept from one manager to the next, so that a test can restart the operator without losing
 // what the fakes recorded.
 func startManager() {
+	stopManager = runManager(newManager(managerOptions{}))
+}
+
+// managerOptions are what tells the managers of the harness apart.
+type managerOptions struct {
+	// leaderElectionNamespace, when it is not empty, turns on the leader election of main.go, with the Lease in this
+	// namespace.
+	leaderElectionNamespace string
+	// onWrite, when it is not nil, is told of every write of the operator to the API server of the management
+	// cluster, before it is made.
+	onWrite func(what string)
+}
+
+// newManager returns a manager with every controller of the operator, wired as main.go wires them, and the fakes that
+// run as controllers.
+func newManager(options managerOptions) ctrl.Manager {
 	// The suite does not turn on the recovery of panics that main.go turns on, so that a panic in a reconciler
 	// ends the suite, and every test shows that the operator does not panic.
 	mgr, err := ctrl.NewManager(TestEnv.Config, ctrl.Options{
-		Scheme:         K8sClient.Scheme(),
-		LeaderElection: false,
-		Metrics:        metricsserver.Options{BindAddress: "0"},
+		Scheme:                  K8sClient.Scheme(),
+		LeaderElection:          options.leaderElectionNamespace != "",
+		LeaderElectionID:        OperatorLeaderElectionID,
+		LeaderElectionNamespace: options.leaderElectionNamespace,
+		Metrics:                 metricsserver.Options{BindAddress: "0"},
 		// controller-runtime refuses a controller whose name a controller of any earlier manager of the process
 		// used, and a test may restart the operator.
 		Controller: config.Controller{SkipNameValidation: ptr.To(true)},
 		// As main.go sets it.
 		Client: client.Options{Cache: &client.CacheOptions{EnableReadYourWritesConsistency: ptr.To(true)}},
-		NewClient: func(config *rest.Config, options client.Options) (client.Client, error) {
-			c, err := client.NewWithWatch(config, options)
+		NewClient: func(config *rest.Config, opts client.Options) (client.Client, error) {
+			c, err := client.NewWithWatch(config, opts)
 			if err != nil {
 				return nil, err
 			}
-			return interceptor.NewClient(c, Writes.Funcs()), nil
+			c = interceptor.NewClient(c, Writes.Funcs())
+			if options.onWrite != nil {
+				c = interceptor.NewClient(c, recordingWrites(options.onWrite))
+			}
+			return c, nil
 		},
 	})
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+	gomega.ExpectWithOffset(2, err).NotTo(gomega.HaveOccurred())
 
-	KubeVirt.SetClient(mgr.GetClient())
-	gomega.ExpectWithOffset(1, KubeVirt.SetupWithManager(mgr)).To(gomega.Succeed())
-	gomega.ExpectWithOffset(1, GarbageCollector.SetupWithManager(mgr)).To(gomega.Succeed())
+	if options.onWrite == nil {
+		KubeVirt.SetClient(mgr.GetClient())
+	} else {
+		// The fake KubeVirt writes through the client of the test, so that only the operator's writes are recorded,
+		// and two managers that record their writes do not share the client of one of them.
+		KubeVirt.SetClient(K8sClient)
+	}
+	gomega.ExpectWithOffset(2, KubeVirt.SetupWithManager(mgr)).To(gomega.Succeed())
+	gomega.ExpectWithOffset(2, GarbageCollector.SetupWithManager(mgr)).To(gomega.Succeed())
 
 	// The operator creates RSA keys of 4096 bits for every Etcd and ControlPlane object, which takes seconds each. The
 	// suite creates so many of them that it uses keys of 2048 bits, which no test depends on.
@@ -164,19 +193,89 @@ func startManager() {
 		KeySize:                     2048,
 		ControlPlaneAddonSources:    addonSources,
 	})
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(), "unable to create %s %s", role, kind)
+	gomega.ExpectWithOffset(2, err).NotTo(gomega.HaveOccurred(), "unable to create %s %s", role, kind)
+	return mgr
+}
 
+// runManager starts a manager and returns the function that stops it and returns once it has stopped.
+func runManager(mgr ctrl.Manager) (stop func()) {
 	ctx, cancel := context.WithCancel(suiteCtx)
 	done := make(chan struct{})
-	stopManager = func() {
-		cancel()
-		<-done
-	}
 	go func() {
 		defer ginkgo.GinkgoRecover()
 		defer close(done)
 		gomega.Expect(mgr.Start(ctx)).To(gomega.Succeed())
 	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// recordingWrites tells onWrite of every write that a client makes.
+func recordingWrites(onWrite func(what string)) interceptor.Funcs {
+	return interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			onWrite(describeWrite("Create", obj))
+			return c.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			onWrite(describeWrite("Update", obj))
+			return c.Update(ctx, obj, opts...)
+		},
+		Patch: func(
+			ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption,
+		) error {
+			onWrite(describeWrite("Patch", obj))
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+		Apply: func(
+			ctx context.Context, c client.WithWatch, obj k8sruntime.ApplyConfiguration, opts ...client.ApplyOption,
+		) error {
+			namespace, name, kind, _ := applyTarget(obj)
+			onWrite(fmt.Sprintf("Apply %s %s/%s", kind, namespace, name))
+			return c.Apply(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			onWrite(describeWrite("Delete", obj))
+			return c.Delete(ctx, obj, opts...)
+		},
+		DeleteAllOf: func(
+			ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteAllOfOption,
+		) error {
+			onWrite(describeWrite("DeleteAllOf", obj))
+			return c.DeleteAllOf(ctx, obj, opts...)
+		},
+		SubResourceCreate: func(
+			ctx context.Context, c client.Client, subResource string, obj, subResourceObj client.Object,
+			opts ...client.SubResourceCreateOption,
+		) error {
+			onWrite(describeWrite("Create "+subResource+" of", obj))
+			return c.SubResource(subResource).Create(ctx, obj, subResourceObj, opts...)
+		},
+		SubResourceUpdate: func(
+			ctx context.Context, c client.Client, subResource string, obj client.Object,
+			opts ...client.SubResourceUpdateOption,
+		) error {
+			onWrite(describeWrite("Update "+subResource+" of", obj))
+			return c.SubResource(subResource).Update(ctx, obj, opts...)
+		},
+		SubResourcePatch: func(
+			ctx context.Context, c client.Client, subResource string, obj client.Object, patch client.Patch,
+			opts ...client.SubResourcePatchOption,
+		) error {
+			onWrite(describeWrite("Patch "+subResource+" of", obj))
+			return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
+		},
+		SubResourceApply: func(
+			ctx context.Context, c client.Client, subResource string, obj k8sruntime.ApplyConfiguration,
+			opts ...client.SubResourceApplyOption,
+		) error {
+			namespace, name, kind, _ := applyTarget(obj)
+			onWrite(fmt.Sprintf("Apply %s of %s %s/%s", subResource, kind, namespace, name))
+			return c.SubResource(subResource).Apply(ctx, obj, opts...)
+		},
+	}
 }
 
 // RestartManager stops the operator and starts it again, as a restart of its process does: nothing that it holds in
