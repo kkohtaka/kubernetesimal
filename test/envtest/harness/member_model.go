@@ -165,6 +165,13 @@ type MemberModel struct {
 	// FailRotations holds, by the name of a member, how many of the scripts that replace its certificates fail
 	// before one succeeds.
 	FailRotations map[string]int
+	// Unlisted holds the names of members that the member list leaves out, although they stay members and keep
+	// running, so that the operator sees a member that it runs and that etcd does not list.
+	Unlisted map[string]bool
+	// Strangers holds the names of members that the member list has in addition, which the operator does not run.
+	Strangers []string
+	// Silent holds the names of members that do not answer a status request, although they are listed.
+	Silent map[string]bool
 
 	// calls holds the commands that the operator ran on the machines of the cluster, by the name of the member, in
 	// order.
@@ -250,6 +257,8 @@ func newMemberModel(ctx context.Context, namespace string, prepare func(*MemberM
 		stopped:   map[string]bool{},
 
 		FailRotations: map[string]int{},
+		Unlisted:      map[string]bool{},
+		Silent:        map[string]bool{},
 	}
 	if prepare != nil {
 		prepare(m)
@@ -257,7 +266,7 @@ func newMemberModel(ctx context.Context, namespace string, prepare func(*MemberM
 	Machines.Answer(m.Run)
 	EtcdCluster.AnswerHealth(m.health)
 	EtcdCluster.AnswerMemberList(m.memberList)
-	EtcdCluster.AnswerMemberStatus(func(string) error { return nil })
+	EtcdCluster.AnswerMemberStatus(m.memberStatus)
 	EtcdCluster.AnswerMemberRemove(m.memberRemove)
 	EtcdCluster.AnswerLeader(m.leaderAt)
 	EtcdCluster.AnswerMoveLeader(m.moveLeader)
@@ -845,10 +854,32 @@ func (m *MemberModel) memberList(address string) ([]etcdclient.Member, error) {
 			member.Name = name
 			member.ClientURLs = []string{MemberURL(name)}
 		}
+		unlisted := m.Unlisted[name]
 		m.mu.Unlock()
-		members = append(members, member)
+		if !unlisted {
+			members = append(members, member)
+		}
 	}
+	m.mu.Lock()
+	for i, name := range m.Strangers {
+		members = append(members, etcdclient.Member{
+			ID: uint64(1<<32 + i), Name: name, ClientURLs: []string{MemberURL(name)},
+			PeerURLs: []string{fmt.Sprintf("https://%s:2380", name)},
+		})
+	}
+	m.mu.Unlock()
 	return members, nil
+}
+
+// memberStatus is what the member at a client URL answers to a status request: it fails for a member that Silent
+// holds.
+func (m *MemberModel) memberStatus(clientURL string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Silent[nameOfURL(clientURL)] {
+		return errors.New("the fake member does not answer")
+	}
+	return nil
 }
 
 // memberRemove is what the cluster does when the operator asks it through its Service to remove a member.
