@@ -22,20 +22,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package generate writes the stored objects of a release, which the tests of the package upgrade load: it builds
-// clusters with the controllers of the checkout that it runs in and the fakes of the harness, and writes what the
-// API servers then store.
-//
-// It is meant to run in a checkout of the previous release, not in this one: test/envtest/upgrade/generate.sh copies
-// it there and runs it once for each scenario. See test/envtest/upgrade/README.md. Without the environment variable
-// that the script sets, the test does nothing, so that go test ./... passes over it.
-//
-// It uses only what the harness of the previous release has as well, so that it compiles there.
 package generate
 
 import (
+	"context"
 	"os"
 	"testing"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kkohtaka/kubernetesimal/test/envtest/harness"
 )
@@ -46,6 +44,10 @@ const (
 	// outDirectory is the directory next to this file that the stored objects of a scenario are written to, in a
 	// directory of the name of the scenario.
 	outDirectory = "out"
+
+	// quiet is how long a scenario waits after its cluster is ready, so that the operator writes what it writes
+	// once everything is ready before the objects are read.
+	quiet = 15 * time.Second
 )
 
 func TestGenerate(t *testing.T) {
@@ -55,3 +57,26 @@ func TestGenerate(t *testing.T) {
 	}
 	harness.Run(t, "Generate the stored objects of a release")
 }
+
+var _ = Describe("The stored objects of a release", Ordered, func() {
+	It("are built and written", func() {
+		ctx := context.Background()
+		var scenario string
+		for _, name := range Scenarios() {
+			if name == os.Getenv(scenarioEnv) {
+				scenario = name
+			}
+		}
+		Expect(scenario).NotTo(BeEmpty(), "unknown scenario %q", os.Getenv(scenarioEnv))
+
+		harness.ResetFakes()
+		Expect(harness.K8sClient.Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: scenario},
+		})).To(Succeed())
+		Build(ctx, scenario)
+
+		By("waiting until the operator has written what it writes for a ready cluster")
+		time.Sleep(quiet)
+		write(ctx, scenario)
+	})
+})
