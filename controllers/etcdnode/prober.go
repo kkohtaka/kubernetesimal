@@ -47,6 +47,7 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
+	k8s_vmi "github.com/kkohtaka/kubernetesimal/k8s/vmi"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
 
@@ -130,6 +131,15 @@ func (r *Prober) doReconcile(
 
 	if !obj.GetDeletionTimestamp().IsZero() {
 		logger.V(4).Info("EtcdNode is being deleted")
+		return status, nil
+	}
+
+	if unschedulable, err := machineUnschedulable(ctx, r.Client, obj, status); err != nil {
+		return status, err
+	} else if unschedulable {
+		// Said before any other check, whether the member was set up or not (ETCD-230). The text of the scheduler is
+		// not copied, since it can differ from one attempt to the next (ETCD-115).
+		status.WithReady(obj.GetGeneration(), false, unschedulableMessage).DeepCopyInto(status)
 		return status, nil
 	}
 
@@ -233,6 +243,35 @@ func (r *Prober) probe(
 	return checkMemberHealth(ctx, r.EtcdClient, target)
 }
 
+// unschedulableMessage is the message of the condition Ready of a member whose virtual machine cannot be scheduled
+// (ETCD-230).
+const unschedulableMessage = "the virtual machine of the etcd member cannot be scheduled"
+
+// machineUnschedulable reports whether the virtual machine of a member cannot be scheduled (ETCD-229). A member
+// without a virtual machine has none that cannot be scheduled.
+func machineUnschedulable(
+	ctx context.Context,
+	c client.Client,
+	obj client.Object,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+) (bool, error) {
+	if status.VirtualMachineInstanceRef == nil {
+		return false, nil
+	}
+	var vmi kubevirtv1.VirtualMachineInstance
+	if err := c.Get(
+		ctx,
+		types.NamespacedName{Namespace: obj.GetNamespace(), Name: status.VirtualMachineInstanceRef.Name},
+		&vmi,
+	); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("unable to get the VirtualMachineInstance of an etcd member: %w", err)
+	}
+	return k8s_vmi.IsUnschedulable(&vmi), nil
+}
+
 // notSetUpInItsMachine returns why a member that was set up is not set up in its current virtual machine, or nothing
 // when it is. The reconciler records the UID of the virtual machine that a member was set up in only once it is set
 // up and has the peer URL of its address, so a member whose virtual machine was created again is not ready until then.
@@ -288,7 +327,7 @@ func (r *Prober) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // machineTriggers is what makes the prober probe a member at once when something happens to its virtual machine: the
-// virtual machine is created, deleted, or changes its phase. A member whose virtual machine is gone, or is a new one
+// virtual machine is created, deleted, changes its phase, or comes to be or stops being unschedulable (ETCD-230). A member whose virtual machine is gone, or is a new one
 // that it has not been set up in, is then not ready at once, rather than at the end of the interval of a ready member.
 func machineTriggers() predicate.Predicate {
 	return predicate.Funcs{
@@ -300,7 +339,8 @@ func machineTriggers() predicate.Predicate {
 				return false
 			}
 			after, ok := e.ObjectNew.(*kubevirtv1.VirtualMachineInstance)
-			return ok && before.Status.Phase != after.Status.Phase
+			return ok && (before.Status.Phase != after.Status.Phase ||
+				k8s_vmi.IsUnschedulable(before) != k8s_vmi.IsUnschedulable(after))
 		},
 		GenericFunc: func(event.GenericEvent) bool { return false },
 	}
