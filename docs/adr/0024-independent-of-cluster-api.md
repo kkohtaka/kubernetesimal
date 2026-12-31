@@ -149,8 +149,9 @@ but it saved less and depended on more than expected.
 - **ADR 0006 holds as written:** the node pools reuse the structure of the etcd layer.
 - **ADR 0007 is not superseded.** It decided to defer, and this record makes the decision it deferred. Its status
   stays `accepted`.
-- **To change this decision, write a new record.** The time to ask again is when someone wants the layer, or when
-  M7 chooses how physical machines join.
+- **To change this decision, write a new record.** A reason to look at it again would be a release of
+  cluster-api-provider-kubevirt that follows the `v1beta2` contract, someone who wants the layer, or the choice in M7
+  of how physical machines join. This record plans none of that work.
 
 ### What is true on 2026-12-31
 
@@ -201,12 +202,12 @@ In Cluster API and its KubeVirt provider, read on 2026-12-31:
   - the issue that asks for the `v1beta2` contract,
     [#390](https://github.com/kubernetes-sigs/cluster-api-provider-kubevirt/issues/390), is open.
 
-  Nobody ran the main branch here, so whether it follows the `v1beta2` contract with Cluster API v1.15 is not
-  known. But the statement of the first reason that the provider "still follows the `v1beta1` contract" is true of
-  its release and no longer of its source. **This weakens the first reason in part:** the risk that the provider is
-  left behind when `v1beta1` ends is smaller than it looked on 2026-12-22. What remains of that reason is a provider
-  with an API at `v1alpha1`, no release for ten months, and the matrix of versions. The other three reasons do not
-  depend on it.
+  So support of the `v1beta2` contract is on the main branch of the provider, in no release, and not tried here:
+  whether the main branch follows the contract with Cluster API v1.15 is not known. But the statement of the first
+  reason that the provider "still follows the `v1beta1` contract" is true of its release and no longer of its source.
+  **This weakens the first reason in part:** the risk that the provider is left behind when `v1beta1` ends is smaller
+  than it looked on 2026-12-22. What remains of that reason is a provider with an API at `v1alpha1`, no release for
+  ten months, and the matrix of versions. The other three reasons do not depend on it.
 - **Kamaji's provider is unchanged.** The
   [last release](https://github.com/clastix/cluster-api-control-plane-provider-kamaji/releases) of its control plane
   provider is still v0.22.0, from November 2026.
