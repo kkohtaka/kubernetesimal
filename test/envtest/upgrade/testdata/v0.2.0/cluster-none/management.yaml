@@ -1,0 +1,2872 @@
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Cluster
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  finalizers:
+  - kubernetesimal.kkohtaka.org/finalizer
+  generation: 1
+  managedFields:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:certificatesExpirationTime: {}
+        f:conditions:
+          k:{"type":"Available"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"CertificatesUpToDate"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"EtcdVersionUpToDate"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+        f:controlPlaneEndpoint:
+          f:host: {}
+          f:port: {}
+        f:initialization:
+          f:controlPlaneCreated: {}
+          f:etcdCreated: {}
+        f:version: {}
+    manager: kubernetesimal-cluster-reconciler
+    operation: Apply
+    subresource: status
+    time: "2026-12-31T13:05:45Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:finalizers:
+          .: {}
+          v:"kubernetesimal.kkohtaka.org/finalizer": {}
+      f:spec:
+        .: {}
+        f:controlPlane:
+          .: {}
+          f:replicas: {}
+        f:etcd:
+          .: {}
+          f:bootImage:
+            .: {}
+            f:containerDisk:
+              .: {}
+              f:image: {}
+          f:replicas: {}
+          f:version: {}
+        f:network:
+          .: {}
+          f:plugin: {}
+          f:podCIDR: {}
+          f:serviceCIDR: {}
+        f:version: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none
+  namespace: cluster-none
+  uid: 7baf78ec-c975-4d52-b560-d23f77cdeee9
+spec:
+  controlPlane:
+    replicas: 1
+  etcd:
+    bootImage:
+      containerDisk:
+        image: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+    replicas: 1
+    version: 3.7.5
+  network:
+    plugin: None
+    podCIDR: 10.244.0.0/16
+    serviceCIDR: 10.112.16.0/20
+  version: v1.37.0
+status:
+  certificatesExpirationTime: "2027-12-31T13:05:38Z"
+  conditions:
+  - lastTransitionTime: "2026-12-31T13:05:45Z"
+    message: The API server of the cluster answers.
+    observedGeneration: 1
+    reason: ControlPlaneAvailable
+    status: "True"
+    type: Available
+  - lastTransitionTime: "2026-12-31T13:05:38Z"
+    message: The condition AddonsReady of the ControlPlane object none is False with
+      the reason NoNodes.
+    observedGeneration: 1
+    reason: NoNodes
+    status: "False"
+    type: Ready
+  - lastTransitionTime: "2026-12-31T13:05:38Z"
+    message: The condition VersionUpToDate of the Etcd object none is False with the
+      reason ClusterVersionNotReported.
+    observedGeneration: 1
+    reason: ClusterVersionNotReported
+    status: "False"
+    type: EtcdVersionUpToDate
+  - lastTransitionTime: "2026-12-31T13:05:45Z"
+    message: No certificate that the operator replaces is overdue.
+    observedGeneration: 1
+    reason: UpToDate
+    status: "True"
+    type: CertificatesUpToDate
+  controlPlaneEndpoint:
+    host: none-apiserver.cluster-none.svc
+    port: 6443
+  initialization:
+    controlPlaneCreated: true
+    etcdCreated: true
+  version: v1.37.0
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: ControlPlane
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  finalizers:
+  - kubernetesimal.kkohtaka.org/finalizer
+  generation: 2
+  managedFields:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:spec:
+        f:controlPlaneEndpoint:
+          f:host: {}
+          f:port: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T13:05:39Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          k:{"type":"AddonsReady"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"Available"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"EtcdClientCertificateUpToDate"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"TunnelReady"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+        f:etcdClientCertificateExpirationTime: {}
+        f:initialization:
+          f:controlPlaneInitialized: {}
+        f:readyReplicas: {}
+        f:version: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    subresource: status
+    time: "2026-12-31T13:05:45Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:finalizers:
+          .: {}
+          v:"kubernetesimal.kkohtaka.org/finalizer": {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"7baf78ec-c975-4d52-b560-d23f77cdeee9"}: {}
+      f:spec:
+        .: {}
+        f:etcdRef: {}
+        f:network:
+          .: {}
+          f:plugin: {}
+          f:podCIDR: {}
+          f:serviceCIDR: {}
+        f:replicas: {}
+        f:version: {}
+    manager: kubernetesimal-cluster-reconciler
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Cluster
+    name: none
+    uid: 7baf78ec-c975-4d52-b560-d23f77cdeee9
+  uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+spec:
+  controlPlaneEndpoint:
+    host: none-apiserver.cluster-none.svc
+    port: 6443
+  etcdRef:
+    name: none
+  network:
+    plugin: None
+    podCIDR: 10.244.0.0/16
+    serviceCIDR: 10.112.16.0/20
+  replicas: 1
+  version: v1.37.0
+status:
+  conditions:
+  - lastTransitionTime: "2026-12-31T13:05:45Z"
+    message: https://none-apiserver.cluster-none.svc:6443 answers /readyz with the
+      HTTP status 200
+    observedGeneration: 2
+    reason: APIServerReady
+    status: "True"
+    type: Available
+  - lastTransitionTime: "2026-12-31T13:05:45Z"
+    message: the workload cluster has no node
+    observedGeneration: 2
+    reason: NoNodes
+    status: "False"
+    type: AddonsReady
+  - lastTransitionTime: "2026-12-31T13:05:45Z"
+    message: the workload cluster has no node
+    observedGeneration: 2
+    reason: NoNodes
+    status: "False"
+    type: TunnelReady
+  - lastTransitionTime: "2026-12-31T13:05:45Z"
+    message: the etcd client certificate of the API server is not overdue
+    observedGeneration: 2
+    reason: UpToDate
+    status: "True"
+    type: EtcdClientCertificateUpToDate
+  etcdClientCertificateExpirationTime: "2027-12-31T13:05:45Z"
+  initialization:
+    controlPlaneInitialized: true
+  readyReplicas: 0
+  version: v1.37.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  creationTimestamp: "2026-12-31T13:05:45Z"
+  generation: 1
+  labels:
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/instance: none
+    app.kubernetes.io/managed-by: kubernetesimal
+  managedFields:
+  - apiVersion: apps/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          f:app.kubernetes.io/component: {}
+          f:app.kubernetes.io/instance: {}
+          f:app.kubernetes.io/managed-by: {}
+        f:ownerReferences:
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:spec:
+        f:replicas: {}
+        f:selector: {}
+        f:strategy:
+          f:rollingUpdate:
+            f:maxSurge: {}
+            f:maxUnavailable: {}
+          f:type: {}
+        f:template:
+          f:metadata:
+            f:labels:
+              f:app.kubernetes.io/component: {}
+              f:app.kubernetes.io/instance: {}
+              f:app.kubernetes.io/managed-by: {}
+          f:spec:
+            f:affinity:
+              f:podAntiAffinity:
+                f:preferredDuringSchedulingIgnoredDuringExecution: {}
+            f:automountServiceAccountToken: {}
+            f:containers:
+              k:{"name":"konnectivity-server"}:
+                .: {}
+                f:command: {}
+                f:image: {}
+                f:lifecycle:
+                  f:preStop:
+                    f:sleep:
+                      f:seconds: {}
+                f:livenessProbe:
+                  f:failureThreshold: {}
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                  f:periodSeconds: {}
+                  f:timeoutSeconds: {}
+                f:name: {}
+                f:ports:
+                  k:{"containerPort":8132,"protocol":"TCP"}:
+                    .: {}
+                    f:containerPort: {}
+                    f:name: {}
+                f:resources:
+                  f:requests:
+                    f:cpu: {}
+                    f:memory: {}
+                f:securityContext:
+                  f:allowPrivilegeEscalation: {}
+                  f:capabilities:
+                    f:drop: {}
+                  f:readOnlyRootFilesystem: {}
+                f:volumeMounts:
+                  k:{"mountPath":"/etc/kubernetes/konnectivity-kubeconfig"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/konnectivity-uds"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                  k:{"mountPath":"/etc/kubernetes/tls"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+              k:{"name":"kube-apiserver"}:
+                .: {}
+                f:command: {}
+                f:env:
+                  k:{"name":"POD_IP"}:
+                    .: {}
+                    f:name: {}
+                    f:valueFrom:
+                      f:fieldRef: {}
+                f:image: {}
+                f:name: {}
+                f:ports:
+                  k:{"containerPort":6443,"protocol":"TCP"}:
+                    .: {}
+                    f:containerPort: {}
+                    f:name: {}
+                f:readinessProbe:
+                  f:failureThreshold: {}
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                    f:scheme: {}
+                  f:periodSeconds: {}
+                  f:timeoutSeconds: {}
+                f:resources:
+                  f:requests:
+                    f:cpu: {}
+                    f:memory: {}
+                f:securityContext:
+                  f:allowPrivilegeEscalation: {}
+                  f:capabilities:
+                    f:add: {}
+                    f:drop: {}
+                  f:readOnlyRootFilesystem: {}
+                f:volumeMounts:
+                  k:{"mountPath":"/etc/kubernetes/ca"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/egress-selector"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/etcd-ca"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/etcd-client"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/front-proxy-client"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/konnectivity-uds"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                  k:{"mountPath":"/etc/kubernetes/kubelet-client"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/proxy-ca"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/sa"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/tls"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+            f:enableServiceLinks: {}
+            f:securityContext:
+              f:fsGroup: {}
+              f:runAsGroup: {}
+              f:runAsNonRoot: {}
+              f:runAsUser: {}
+              f:seccompProfile:
+                f:type: {}
+            f:terminationGracePeriodSeconds: {}
+            f:volumes:
+              k:{"name":"ca"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:items: {}
+                  f:secretName: {}
+              k:{"name":"egress-selector"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"etcd-ca"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:items: {}
+                  f:secretName: {}
+              k:{"name":"etcd-client"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"front-proxy-client"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"konnectivity-kubeconfig"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"konnectivity-uds"}:
+                .: {}
+                f:emptyDir: {}
+                f:name: {}
+              k:{"name":"kubelet-client"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"proxy-ca"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:items: {}
+                  f:secretName: {}
+              k:{"name":"sa"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"tls"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T13:05:45Z"
+  name: none-apiserver
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: b508c0ab-191e-4da8-a3b8-2f470795d27e
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: apiserver
+      app.kubernetes.io/instance: none
+      app.kubernetes.io/managed-by: kubernetesimal
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: apiserver
+        app.kubernetes.io/instance: none
+        app.kubernetes.io/managed-by: kubernetesimal
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: apiserver
+                  app.kubernetes.io/instance: none
+                  app.kubernetes.io/managed-by: kubernetesimal
+              topologyKey: kubernetes.io/hostname
+            weight: 100
+      automountServiceAccountToken: false
+      containers:
+      - command:
+        - kube-apiserver
+        - --advertise-address=$(POD_IP)
+        - --secure-port=6443
+        - --etcd-servers=https://none.cluster-none.svc:2379
+        - --etcd-cafile=/etc/kubernetes/etcd-ca/tls.crt
+        - --etcd-certfile=/etc/kubernetes/etcd-client/tls.crt
+        - --etcd-keyfile=/etc/kubernetes/etcd-client/tls.key
+        - --tls-cert-file=/etc/kubernetes/tls/tls.crt
+        - --tls-private-key-file=/etc/kubernetes/tls/tls.key
+        - --client-ca-file=/etc/kubernetes/ca/tls.crt
+        - --service-account-key-file=/etc/kubernetes/sa/tls.crt
+        - --service-account-signing-key-file=/etc/kubernetes/sa/tls.key
+        - --service-account-issuer=https://kubernetes.default.svc.cluster.local
+        - --service-account-jwks-uri=https://kubernetes.default.svc.cluster.local/openid/v1/jwks
+        - --requestheader-client-ca-file=/etc/kubernetes/proxy-ca/tls.crt
+        - --requestheader-allowed-names=front-proxy-client
+        - --requestheader-username-headers=X-Remote-User
+        - --requestheader-group-headers=X-Remote-Group
+        - --requestheader-extra-headers-prefix=X-Remote-Extra-
+        - --proxy-client-cert-file=/etc/kubernetes/front-proxy-client/tls.crt
+        - --proxy-client-key-file=/etc/kubernetes/front-proxy-client/tls.key
+        - --service-cluster-ip-range=10.112.16.0/20
+        - --authorization-mode=Node,RBAC
+        - --enable-admission-plugins=NodeRestriction
+        - --allow-privileged=true
+        - --enable-bootstrap-token-auth=true
+        - --kubelet-client-certificate=/etc/kubernetes/kubelet-client/tls.crt
+        - --kubelet-client-key=/etc/kubernetes/kubelet-client/tls.key
+        - --kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname
+        - --egress-selector-config-file=/etc/kubernetes/egress-selector/egress-selector-configuration.yaml
+        - --enable-aggregator-routing=true
+        - --shutdown-delay-duration=10s
+        env:
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.podIP
+        image: registry.k8s.io/kube-apiserver:v1.37.0
+        imagePullPolicy: IfNotPresent
+        name: kube-apiserver
+        ports:
+        - containerPort: 6443
+          name: https
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /readyz
+            port: 6443
+            scheme: HTTPS
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            add:
+            - NET_BIND_SERVICE
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /etc/kubernetes/konnectivity-uds
+          name: konnectivity-uds
+        - mountPath: /etc/kubernetes/etcd-ca
+          name: etcd-ca
+          readOnly: true
+        - mountPath: /etc/kubernetes/etcd-client
+          name: etcd-client
+          readOnly: true
+        - mountPath: /etc/kubernetes/tls
+          name: tls
+          readOnly: true
+        - mountPath: /etc/kubernetes/ca
+          name: ca
+          readOnly: true
+        - mountPath: /etc/kubernetes/sa
+          name: sa
+          readOnly: true
+        - mountPath: /etc/kubernetes/proxy-ca
+          name: proxy-ca
+          readOnly: true
+        - mountPath: /etc/kubernetes/front-proxy-client
+          name: front-proxy-client
+          readOnly: true
+        - mountPath: /etc/kubernetes/kubelet-client
+          name: kubelet-client
+          readOnly: true
+        - mountPath: /etc/kubernetes/egress-selector
+          name: egress-selector
+          readOnly: true
+      - command:
+        - /proxy-server
+        - --logtostderr=true
+        - --mode=grpc
+        - --uds-name=/etc/kubernetes/konnectivity-uds/konnectivity-server.socket
+        - --delete-existing-uds-file=true
+        - --server-port=0
+        - --agent-port=8132
+        - --cluster-cert=/etc/kubernetes/tls/tls.crt
+        - --cluster-key=/etc/kubernetes/tls/tls.key
+        - --admin-bind-address=127.0.0.1
+        - --admin-port=8133
+        - --health-port=8134
+        - --agent-namespace=kube-system
+        - --agent-service-account=konnectivity-agent
+        - --authentication-audience=system:konnectivity-server
+        - --kubeconfig=/etc/kubernetes/konnectivity-kubeconfig/value
+        - --enable-lease-controller
+        - --lease-namespace=kube-system
+        - --lease-label=k8s-app=konnectivity-server
+        - --server-count=1
+        - --proxy-strategies=destHost,default
+        image: registry.k8s.io/kas-network-proxy/proxy-server:v0.37.3
+        imagePullPolicy: IfNotPresent
+        lifecycle:
+          preStop:
+            sleep:
+              seconds: 10
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: 8134
+            scheme: HTTP
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
+        name: konnectivity-server
+        ports:
+        - containerPort: 8132
+          name: konnectivity
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /etc/kubernetes/konnectivity-uds
+          name: konnectivity-uds
+        - mountPath: /etc/kubernetes/tls
+          name: tls
+          readOnly: true
+        - mountPath: /etc/kubernetes/konnectivity-kubeconfig
+          name: konnectivity-kubeconfig
+          readOnly: true
+      dnsPolicy: ClusterFirst
+      enableServiceLinks: false
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext:
+        fsGroup: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 75
+      volumes:
+      - name: etcd-ca
+        secret:
+          defaultMode: 288
+          items:
+          - key: tls.crt
+            path: tls.crt
+          secretName: ca-none
+      - name: etcd-client
+        secret:
+          defaultMode: 288
+          secretName: none-apiserver-etcd-client
+      - name: tls
+        secret:
+          defaultMode: 288
+          secretName: none-apiserver-tls
+      - name: ca
+        secret:
+          defaultMode: 288
+          items:
+          - key: tls.crt
+            path: tls.crt
+          secretName: none-ca
+      - name: sa
+        secret:
+          defaultMode: 288
+          secretName: none-sa
+      - name: proxy-ca
+        secret:
+          defaultMode: 288
+          items:
+          - key: tls.crt
+            path: tls.crt
+          secretName: none-proxy
+      - name: front-proxy-client
+        secret:
+          defaultMode: 288
+          secretName: none-front-proxy-client
+      - name: kubelet-client
+        secret:
+          defaultMode: 288
+          secretName: none-apiserver-kubelet-client
+      - name: egress-selector
+        secret:
+          defaultMode: 288
+          secretName: none-egress-selector
+      - emptyDir: {}
+        name: konnectivity-uds
+      - name: konnectivity-kubeconfig
+        secret:
+          defaultMode: 288
+          secretName: none-konnectivity-server
+status: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  creationTimestamp: "2026-12-31T13:05:45Z"
+  generation: 1
+  labels:
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/instance: none
+    app.kubernetes.io/managed-by: kubernetesimal
+  managedFields:
+  - apiVersion: apps/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          f:app.kubernetes.io/component: {}
+          f:app.kubernetes.io/instance: {}
+          f:app.kubernetes.io/managed-by: {}
+        f:ownerReferences:
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:spec:
+        f:replicas: {}
+        f:selector: {}
+        f:strategy:
+          f:rollingUpdate:
+            f:maxSurge: {}
+            f:maxUnavailable: {}
+          f:type: {}
+        f:template:
+          f:metadata:
+            f:labels:
+              f:app.kubernetes.io/component: {}
+              f:app.kubernetes.io/instance: {}
+              f:app.kubernetes.io/managed-by: {}
+          f:spec:
+            f:affinity:
+              f:podAntiAffinity:
+                f:preferredDuringSchedulingIgnoredDuringExecution: {}
+            f:automountServiceAccountToken: {}
+            f:containers:
+              k:{"name":"kube-controller-manager"}:
+                .: {}
+                f:command: {}
+                f:image: {}
+                f:name: {}
+                f:readinessProbe:
+                  f:failureThreshold: {}
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                    f:scheme: {}
+                  f:periodSeconds: {}
+                  f:timeoutSeconds: {}
+                f:resources:
+                  f:requests:
+                    f:cpu: {}
+                    f:memory: {}
+                f:securityContext:
+                  f:allowPrivilegeEscalation: {}
+                  f:capabilities:
+                    f:drop: {}
+                  f:readOnlyRootFilesystem: {}
+                f:volumeMounts:
+                  k:{"mountPath":"/etc/kubernetes/ca"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/cluster-signing"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/kubeconfig"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/etc/kubernetes/sa"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/var/run/kubernetes"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+            f:enableServiceLinks: {}
+            f:securityContext:
+              f:fsGroup: {}
+              f:runAsGroup: {}
+              f:runAsNonRoot: {}
+              f:runAsUser: {}
+              f:seccompProfile:
+                f:type: {}
+            f:volumes:
+              k:{"name":"ca"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:items: {}
+                  f:secretName: {}
+              k:{"name":"cert-dir"}:
+                .: {}
+                f:emptyDir: {}
+                f:name: {}
+              k:{"name":"cluster-signing"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"kubeconfig"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+              k:{"name":"sa"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T13:05:45Z"
+  name: none-controller-manager
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 17f31c4f-6e17-4777-b3b3-7fd62d48081a
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: controller-manager
+      app.kubernetes.io/instance: none
+      app.kubernetes.io/managed-by: kubernetesimal
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: controller-manager
+        app.kubernetes.io/instance: none
+        app.kubernetes.io/managed-by: kubernetesimal
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: controller-manager
+                  app.kubernetes.io/instance: none
+                  app.kubernetes.io/managed-by: kubernetesimal
+              topologyKey: kubernetes.io/hostname
+            weight: 100
+      automountServiceAccountToken: false
+      containers:
+      - command:
+        - kube-controller-manager
+        - --kubeconfig=/etc/kubernetes/kubeconfig/value
+        - --authentication-kubeconfig=/etc/kubernetes/kubeconfig/value
+        - --authorization-kubeconfig=/etc/kubernetes/kubeconfig/value
+        - --leader-elect=true
+        - --cert-dir=/var/run/kubernetes
+        - --root-ca-file=/etc/kubernetes/ca/tls.crt
+        - --use-service-account-credentials=true
+        - --controllers=*,bootstrapsigner,tokencleaner
+        - --cluster-signing-cert-file=/etc/kubernetes/cluster-signing/tls.crt
+        - --cluster-signing-key-file=/etc/kubernetes/cluster-signing/tls.key
+        - --service-account-private-key-file=/etc/kubernetes/sa/tls.key
+        - --cluster-name=none
+        - --allocate-node-cidrs=true
+        - --cluster-cidr=10.244.0.0/16
+        - --node-cidr-mask-size=24
+        - --service-cluster-ip-range=10.112.16.0/20
+        image: registry.k8s.io/kube-controller-manager:v1.37.0
+        imagePullPolicy: IfNotPresent
+        name: kube-controller-manager
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: 10257
+            scheme: HTTPS
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 20m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /var/run/kubernetes
+          name: cert-dir
+        - mountPath: /etc/kubernetes/kubeconfig
+          name: kubeconfig
+          readOnly: true
+        - mountPath: /etc/kubernetes/ca
+          name: ca
+          readOnly: true
+        - mountPath: /etc/kubernetes/cluster-signing
+          name: cluster-signing
+          readOnly: true
+        - mountPath: /etc/kubernetes/sa
+          name: sa
+          readOnly: true
+      dnsPolicy: ClusterFirst
+      enableServiceLinks: false
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext:
+        fsGroup: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      volumes:
+      - name: kubeconfig
+        secret:
+          defaultMode: 288
+          secretName: none-controller-manager
+      - name: ca
+        secret:
+          defaultMode: 288
+          items:
+          - key: tls.crt
+            path: tls.crt
+          secretName: none-ca
+      - name: cluster-signing
+        secret:
+          defaultMode: 288
+          secretName: none-ca
+      - name: sa
+        secret:
+          defaultMode: 288
+          secretName: none-sa
+      - emptyDir: {}
+        name: cert-dir
+status: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  creationTimestamp: "2026-12-31T13:05:45Z"
+  generation: 1
+  labels:
+    app.kubernetes.io/component: scheduler
+    app.kubernetes.io/instance: none
+    app.kubernetes.io/managed-by: kubernetesimal
+  managedFields:
+  - apiVersion: apps/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          f:app.kubernetes.io/component: {}
+          f:app.kubernetes.io/instance: {}
+          f:app.kubernetes.io/managed-by: {}
+        f:ownerReferences:
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:spec:
+        f:replicas: {}
+        f:selector: {}
+        f:strategy:
+          f:rollingUpdate:
+            f:maxSurge: {}
+            f:maxUnavailable: {}
+          f:type: {}
+        f:template:
+          f:metadata:
+            f:labels:
+              f:app.kubernetes.io/component: {}
+              f:app.kubernetes.io/instance: {}
+              f:app.kubernetes.io/managed-by: {}
+          f:spec:
+            f:affinity:
+              f:podAntiAffinity:
+                f:preferredDuringSchedulingIgnoredDuringExecution: {}
+            f:automountServiceAccountToken: {}
+            f:containers:
+              k:{"name":"kube-scheduler"}:
+                .: {}
+                f:command: {}
+                f:image: {}
+                f:name: {}
+                f:readinessProbe:
+                  f:failureThreshold: {}
+                  f:httpGet:
+                    f:path: {}
+                    f:port: {}
+                    f:scheme: {}
+                  f:periodSeconds: {}
+                  f:timeoutSeconds: {}
+                f:resources:
+                  f:requests:
+                    f:cpu: {}
+                    f:memory: {}
+                f:securityContext:
+                  f:allowPrivilegeEscalation: {}
+                  f:capabilities:
+                    f:drop: {}
+                  f:readOnlyRootFilesystem: {}
+                f:volumeMounts:
+                  k:{"mountPath":"/etc/kubernetes/kubeconfig"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+                    f:readOnly: {}
+                  k:{"mountPath":"/var/run/kubernetes"}:
+                    .: {}
+                    f:mountPath: {}
+                    f:name: {}
+            f:enableServiceLinks: {}
+            f:securityContext:
+              f:fsGroup: {}
+              f:runAsGroup: {}
+              f:runAsNonRoot: {}
+              f:runAsUser: {}
+              f:seccompProfile:
+                f:type: {}
+            f:volumes:
+              k:{"name":"cert-dir"}:
+                .: {}
+                f:emptyDir: {}
+                f:name: {}
+              k:{"name":"kubeconfig"}:
+                .: {}
+                f:name: {}
+                f:secret:
+                  f:defaultMode: {}
+                  f:secretName: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T13:05:45Z"
+  name: none-scheduler
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 9a89b7bb-880b-4c63-a8d6-d4b8e413d7fe
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: scheduler
+      app.kubernetes.io/instance: none
+      app.kubernetes.io/managed-by: kubernetesimal
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: scheduler
+        app.kubernetes.io/instance: none
+        app.kubernetes.io/managed-by: kubernetesimal
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: scheduler
+                  app.kubernetes.io/instance: none
+                  app.kubernetes.io/managed-by: kubernetesimal
+              topologyKey: kubernetes.io/hostname
+            weight: 100
+      automountServiceAccountToken: false
+      containers:
+      - command:
+        - kube-scheduler
+        - --kubeconfig=/etc/kubernetes/kubeconfig/value
+        - --authentication-kubeconfig=/etc/kubernetes/kubeconfig/value
+        - --authorization-kubeconfig=/etc/kubernetes/kubeconfig/value
+        - --leader-elect=true
+        - --cert-dir=/var/run/kubernetes
+        image: registry.k8s.io/kube-scheduler:v1.37.0
+        imagePullPolicy: IfNotPresent
+        name: kube-scheduler
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: 10259
+            scheme: HTTPS
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /var/run/kubernetes
+          name: cert-dir
+        - mountPath: /etc/kubernetes/kubeconfig
+          name: kubeconfig
+          readOnly: true
+      dnsPolicy: ClusterFirst
+      enableServiceLinks: false
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext:
+        fsGroup: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      volumes:
+      - name: kubeconfig
+        secret:
+          defaultMode: 288
+          secretName: none-scheduler
+      - emptyDir: {}
+        name: cert-dir
+status: {}
+---
+addressType: IPv4
+apiVersion: discovery.k8s.io/v1
+endpoints:
+- addresses:
+  - 10.244.0.2
+  conditions:
+    ready: true
+    serving: true
+    terminating: false
+  hostname: none-877c678bc-l8qvr
+  targetRef:
+    apiVersion: kubevirt.io/v1
+    kind: VirtualMachineInstance
+    name: none-877c678bc-l8qvr
+    namespace: cluster-none
+    uid: b7ac449f-ba91-4813-ac74-a37a793051c6
+kind: EndpointSlice
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  generation: 3
+  labels:
+    endpointslice.kubernetes.io/managed-by: etcd-controller.kubernetesimal.kkohtaka.org
+    kubernetes.io/service-name: none
+  managedFields:
+  - apiVersion: discovery.k8s.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:addressType: {}
+      f:endpoints: {}
+      f:metadata:
+        f:labels:
+          .: {}
+          f:endpointslice.kubernetes.io/managed-by: {}
+          f:kubernetes.io/service-name: {}
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"3a19854b-a131-42d4-b00d-dd575815671f"}: {}
+      f:ports: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:44Z"
+  name: none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Etcd
+    name: none
+    uid: 3a19854b-a131-42d4-b00d-dd575815671f
+  uid: 74503fb2-addb-47eb-b0c1-26c0c1e495dd
+ports:
+- name: etcd
+  port: 2379
+  protocol: TCP
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: Etcd
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  finalizers:
+  - kubernetesimal.kkohtaka.org/finalizer
+  generation: 1
+  managedFields:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:certificatesExpirationTime: {}
+        f:conditions:
+          k:{"type":"CertificatesUpToDate"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"MembersHealthy"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+          k:{"type":"VersionUpToDate"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+        f:initialization:
+          f:becameReady: {}
+    manager: kubernetesimal-etcd-prober
+    operation: Apply
+    subresource: status
+    time: "2026-12-31T13:05:45Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:caCertificateRef: {}
+        f:caPrivateKeyRef: {}
+        f:clientCertificateRef: {}
+        f:clientPrivateKeyRef: {}
+        f:endpointSliceRef: {}
+        f:peerCertificateRef: {}
+        f:peerPrivateKeyRef: {}
+        f:phase: {}
+        f:readyReplicas: {}
+        f:replicas: {}
+        f:serviceRef: {}
+        f:sshPrivateKeyRef: {}
+        f:sshPublicKeyRef: {}
+    manager: kubernetesimal-etcd-reconciler
+    operation: Apply
+    subresource: status
+    time: "2026-12-31T13:05:45Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"7baf78ec-c975-4d52-b560-d23f77cdeee9"}: {}
+      f:spec:
+        .: {}
+        f:bootImage:
+          .: {}
+          f:containerDisk:
+            .: {}
+            f:image: {}
+        f:replicas: {}
+        f:version: {}
+    manager: kubernetesimal-cluster-reconciler
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:finalizers:
+          .: {}
+          v:"kubernetesimal.kkohtaka.org/finalizer": {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:45Z"
+  name: none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Cluster
+    name: none
+    uid: 7baf78ec-c975-4d52-b560-d23f77cdeee9
+  uid: 3a19854b-a131-42d4-b00d-dd575815671f
+spec:
+  bootImage:
+    containerDisk:
+      image: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+  replicas: 1
+  version: 3.7.5
+status:
+  caCertificateRef:
+    key: tls.crt
+    name: ca-none
+  caPrivateKeyRef:
+    key: tls.key
+    name: ca-none
+  certificatesExpirationTime: "2027-12-31T13:05:38Z"
+  clientCertificateRef:
+    key: tls.crt
+    name: api-client-none
+  clientPrivateKeyRef:
+    key: tls.key
+    name: api-client-none
+  conditions:
+  - lastTransitionTime: "2026-12-31T13:05:45Z"
+    message: ""
+    observedGeneration: 1
+    reason: HealthCheckSucceeded
+    status: "True"
+    type: Ready
+  - lastTransitionTime: "2026-12-31T13:05:40Z"
+    message: ""
+    observedGeneration: 1
+    reason: MembersHealthy
+    status: "True"
+    type: MembersHealthy
+  - lastTransitionTime: "2026-12-31T13:05:38Z"
+    message: etcd cannot be reached through the cluster Service to read its cluster
+      version
+    observedGeneration: 1
+    reason: ClusterVersionNotReported
+    status: "False"
+    type: VersionUpToDate
+  - lastTransitionTime: "2026-12-31T13:05:40Z"
+    message: no certificate that the operator replaces is overdue
+    observedGeneration: 1
+    reason: UpToDate
+    status: "True"
+    type: CertificatesUpToDate
+  endpointSliceRef:
+    name: none
+  initialization:
+    becameReady: true
+  peerCertificateRef:
+    key: tls.crt
+    name: peer-none
+  peerPrivateKeyRef:
+    key: tls.key
+    name: peer-none
+  phase: Running
+  readyReplicas: 1
+  replicas: 1
+  serviceRef:
+    name: none
+  sshPrivateKeyRef:
+    key: ssh-privatekey
+    name: ssh-keypair-none
+  sshPublicKeyRef:
+    key: ssh-publickey
+    name: ssh-keypair-none
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: EtcdNode
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  finalizers:
+  - kubernetesimal.kkohtaka.org/finalizer
+  generateName: none-877c678bc-
+  generation: 1
+  labels:
+    app.kubernetes.io/managed-by: etcd.kubernetesimal.kkohtaka.org
+    app.kubernetes.io/part-of: none
+    etcd-node-template-hash: 877c678bc
+  managedFields:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+        f:initialization:
+          f:becameReady: {}
+    manager: kubernetesimal-etcdnode-prober
+    operation: Apply
+    subresource: status
+    time: "2026-12-31T13:05:44Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          k:{"type":"Provisioned"}:
+            .: {}
+            f:lastTransitionTime: {}
+            f:message: {}
+            f:observedGeneration: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+        f:installedCertificateNotAfter: {}
+        f:installedCertificateSerial: {}
+        f:memberID: {}
+        f:peerServiceRef: {}
+        f:phase: {}
+        f:provisionedVirtualMachineInstanceUID: {}
+        f:userDataRef: {}
+        f:virtualMachineInstanceRef: {}
+    manager: kubernetesimal-etcdnode-reconciler
+    operation: Apply
+    subresource: status
+    time: "2026-12-31T13:05:44Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:finalizers:
+          .: {}
+          v:"kubernetesimal.kkohtaka.org/finalizer": {}
+        f:generateName: {}
+        f:labels:
+          .: {}
+          f:app.kubernetes.io/managed-by: {}
+          f:app.kubernetes.io/part-of: {}
+          f:etcd-node-template-hash: {}
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"57f23a36-af74-44f4-8140-d95b5477da1f"}: {}
+      f:spec:
+        .: {}
+        f:asFirstNode: {}
+        f:caCertificateRef: {}
+        f:caPrivateKeyRef: {}
+        f:clientCertificateRef: {}
+        f:clientPrivateKeyRef: {}
+        f:containerDiskImage: {}
+        f:imagePersistentVolumeClaimRef: {}
+        f:serviceRef: {}
+        f:sshPrivateKeyRef: {}
+        f:sshPublicKeyRef: {}
+        f:version: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-877c678bc-l8qvr
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EtcdNodeSet
+    name: none-877c678bc
+    uid: 57f23a36-af74-44f4-8140-d95b5477da1f
+  uid: af23575a-73c3-4f42-9cc9-f10a9206e447
+spec:
+  asFirstNode: true
+  caCertificateRef:
+    key: tls.crt
+    name: ca-none
+  caPrivateKeyRef:
+    key: tls.key
+    name: ca-none
+  clientCertificateRef:
+    key: tls.crt
+    name: api-client-none
+  clientPrivateKeyRef:
+    key: tls.key
+    name: api-client-none
+  containerDiskImage: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+  imagePersistentVolumeClaimRef:
+    name: ""
+  serviceRef:
+    name: none
+  sshPrivateKeyRef:
+    key: ssh-privatekey
+    name: ssh-keypair-none
+  sshPublicKeyRef:
+    key: ssh-publickey
+    name: ssh-keypair-none
+  version: 3.7.5
+status:
+  conditions:
+  - lastTransitionTime: "2026-12-31T13:05:44Z"
+    message: ""
+    observedGeneration: 1
+    reason: HealthCheckSucceeded
+    status: "True"
+    type: Ready
+  - lastTransitionTime: "2026-12-31T13:05:40Z"
+    message: ""
+    observedGeneration: 1
+    reason: Provisioned
+    status: "True"
+    type: Provisioned
+  initialization:
+    becameReady: true
+  installedCertificateNotAfter: "2027-12-31T13:05:39Z"
+  installedCertificateSerial: c2a10ec211c3931a81ba97d45dce62a0
+  memberID: "1"
+  peerServiceRef:
+    name: none-877c678bc-l8qvr
+  phase: Running
+  provisionedVirtualMachineInstanceUID: b7ac449f-ba91-4813-ac74-a37a793051c6
+  userDataRef:
+    name: userdata-none-877c678bc-l8qvr
+  virtualMachineInstanceRef:
+    name: none-877c678bc-l8qvr
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: EtcdNodeDeployment
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  finalizers:
+  - kubernetesimal.kkohtaka.org/finalizer
+  generation: 2
+  managedFields:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:finalizers:
+          .: {}
+          v:"kubernetesimal.kkohtaka.org/finalizer": {}
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"3a19854b-a131-42d4-b00d-dd575815671f"}: {}
+      f:spec:
+        .: {}
+        f:replicas: {}
+        f:revisionHistoryLimit: {}
+        f:template:
+          .: {}
+          f:metadata:
+            .: {}
+            f:labels:
+              .: {}
+              f:app.kubernetes.io/managed-by: {}
+              f:app.kubernetes.io/part-of: {}
+          f:spec:
+            .: {}
+            f:asFirstNode: {}
+            f:caCertificateRef: {}
+            f:caPrivateKeyRef: {}
+            f:clientCertificateRef: {}
+            f:clientPrivateKeyRef: {}
+            f:containerDiskImage: {}
+            f:imagePersistentVolumeClaimRef: {}
+            f:serviceRef: {}
+            f:sshPrivateKeyRef: {}
+            f:sshPublicKeyRef: {}
+            f:version: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        .: {}
+        f:availableReplicas: {}
+        f:observedGeneration: {}
+        f:readyReplicas: {}
+        f:replicas: {}
+        f:revision: {}
+        f:updatedReplicas: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:05:45Z"
+  name: none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Etcd
+    name: none
+    uid: 3a19854b-a131-42d4-b00d-dd575815671f
+  uid: 436da20f-29ce-4f8a-b280-5ae07782f9d6
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: etcd.kubernetesimal.kkohtaka.org
+        app.kubernetes.io/part-of: none
+    spec:
+      asFirstNode: false
+      caCertificateRef:
+        key: tls.crt
+        name: ca-none
+      caPrivateKeyRef:
+        key: tls.key
+        name: ca-none
+      clientCertificateRef:
+        key: tls.crt
+        name: api-client-none
+      clientPrivateKeyRef:
+        key: tls.key
+        name: api-client-none
+      containerDiskImage: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+      imagePersistentVolumeClaimRef:
+        name: ""
+      serviceRef:
+        name: none
+      sshPrivateKeyRef:
+        key: ssh-privatekey
+        name: ssh-keypair-none
+      sshPublicKeyRef:
+        key: ssh-publickey
+        name: ssh-keypair-none
+      version: 3.7.5
+status:
+  availableReplicas: 1
+  observedGeneration: 2
+  readyReplicas: 1
+  replicas: 1
+  revision: 1
+  updatedReplicas: 1
+---
+apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+kind: EtcdNodeSet
+metadata:
+  annotations:
+    etcdnodedeployment.kubernetesimal.kkohtaka.org/revision: "1"
+    etcdnodedeployment.kubernetesimal.kkohtaka.org/revision-history: ""
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  generation: 3
+  labels:
+    app.kubernetes.io/managed-by: etcd.kubernetesimal.kkohtaka.org
+    app.kubernetes.io/part-of: none
+    etcd-node-template-hash: 877c678bc
+  managedFields:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:annotations:
+          .: {}
+          f:etcdnodedeployment.kubernetesimal.kkohtaka.org/revision: {}
+          f:etcdnodedeployment.kubernetesimal.kkohtaka.org/revision-history: {}
+        f:labels:
+          .: {}
+          f:app.kubernetes.io/managed-by: {}
+          f:app.kubernetes.io/part-of: {}
+          f:etcd-node-template-hash: {}
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"436da20f-29ce-4f8a-b280-5ae07782f9d6"}: {}
+      f:spec:
+        .: {}
+        f:replicas: {}
+        f:template:
+          .: {}
+          f:metadata:
+            .: {}
+            f:labels:
+              .: {}
+              f:app.kubernetes.io/managed-by: {}
+              f:app.kubernetes.io/part-of: {}
+              f:etcd-node-template-hash: {}
+          f:spec:
+            .: {}
+            f:asFirstNode: {}
+            f:caCertificateRef: {}
+            f:caPrivateKeyRef: {}
+            f:clientCertificateRef: {}
+            f:clientPrivateKeyRef: {}
+            f:containerDiskImage: {}
+            f:imagePersistentVolumeClaimRef: {}
+            f:serviceRef: {}
+            f:sshPrivateKeyRef: {}
+            f:sshPublicKeyRef: {}
+            f:version: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        .: {}
+        f:activeReplicas: {}
+        f:availableReplicas: {}
+        f:observedGeneration: {}
+        f:readyReplicas: {}
+        f:replicas: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:05:45Z"
+  name: none-877c678bc
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EtcdNodeDeployment
+    name: none
+    uid: 436da20f-29ce-4f8a-b280-5ae07782f9d6
+  uid: 57f23a36-af74-44f4-8140-d95b5477da1f
+spec:
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: etcd.kubernetesimal.kkohtaka.org
+        app.kubernetes.io/part-of: none
+        etcd-node-template-hash: 877c678bc
+    spec:
+      asFirstNode: false
+      caCertificateRef:
+        key: tls.crt
+        name: ca-none
+      caPrivateKeyRef:
+        key: tls.key
+        name: ca-none
+      clientCertificateRef:
+        key: tls.crt
+        name: api-client-none
+      clientPrivateKeyRef:
+        key: tls.key
+        name: api-client-none
+      containerDiskImage: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+      imagePersistentVolumeClaimRef:
+        name: ""
+      serviceRef:
+        name: none
+      sshPrivateKeyRef:
+        key: ssh-privatekey
+        name: ssh-keypair-none
+      sshPublicKeyRef:
+        key: ssh-publickey
+        name: ssh-keypair-none
+      version: 3.7.5
+status:
+  activeReplicas: 1
+  availableReplicas: 1
+  observedGeneration: 3
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURDakNDQWZLZ0F3SUJBZ0lSQU9Sd0dCbjROYVJXZC9oZkFMMzhaZVF3RFFZSktvWklodmNOQVFFTEJRQXcKRHpFTk1Bc0dBMVVFQXhNRWJtOXVaVEFlRncweU5qRXlNekV4TXpBd016aGFGdzB5TnpFeU16RXhNekExTXpoYQpNQm94R0RBV0JnTlZCQU1URDJGd2FTMWpiR2xsYm5RdGJtOXVaVENDQVNJd0RRWUpLb1pJaHZjTkFRRUJCUUFECmdnRVBBRENDQVFvQ2dnRUJBTTdLV3dBQlBJQkRQQ1hWcTAwUVJ1d3E2L2hYNVZkWEM0REVBTFA2WTlvS3VHMHUKNVdsdzkrR09GQjZPRExuMGN4aHNqRHd6NFBDK0tFMHhkbWxIR3JyYVhFYm9VL1R2TGI4TUdHamw3TDRETDl2RwpISUtSWVgvRkZqVGoxMVNHNCs5Yzc5L0xBYU0ya1U3dkxjSnFGZ0tYbHozSmFHQVp5Zmc1ZVVueThHbXFNQVBFClEwSXhrRFk2K2xtZG43dEx5c0tiZGgvZXJROTFLRVBrM2RCbUplakJRNk5rdE5WSlZEU3AvSEo5WDUza0M5ZEgKdFh2R25LbHZaYjBFblhBUHdvU1BLVC9lZlRqTXpobmlBeGhxNGdKRzlQS3ZzQmxSd1JYbWZYdUhqWWkzaXZUOQpHTWVDUUhNVThleE5VWU9YdmVCTTRRVUIwV3FWMVhoUnFNNjNjeUVDQXdFQUFhTldNRlF3RGdZRFZSMFBBUUgvCkJBUURBZ1dnTUJNR0ExVWRKUVFNTUFvR0NDc0dBUVVGQndNQ01Bd0dBMVVkRXdFQi93UUNNQUF3SHdZRFZSMGoKQkJnd0ZvQVVaWStNSDNzOTlhOUR4N1hBQmttR0tZOGJra0F3RFFZSktvWklodmNOQVFFTEJRQURnZ0VCQUJJegpJWW5aNXlvSG12VkR1Mk91U0t5bkFsSWxSY3VlNDdOM1VyZFhwaEg0dS9SN000VTVweFpFTkdRYXBhV2t2SUJ4Cktvc2UvcU8rekxPMFM1MkFLR3RobXhwVVBreGlpQ3hsaWI0RS9DMDlESEVYNEp3QmRhbEhBV3pXcDlkcWVaSFMKNFl0TVloTkozRm0wRVJuNnF1UmtnQzZZVTVnbzByT2I4TklzZzlDa28rUE9iTlQzWlo3c0EvL3NyL0pXbHNtYwpIaWdYZzBZS0FHTk9pNFVOcnZUbFhNbHVIdmFuNlgveUNsWmZTUzhiNXJId3o2eGN5bEZLTFpFTjJYVXhGMmRWCmJTZlRvRllwWHdlNit4TEVLRmtmZzlIbXQwSHRuZ0RJOUtCNWNNamFObDJ4VkpsZFEyNE9OWWZWcjdEWVlBWmYKZ25IZGRHd0t4bE9BYlpiRVpNST0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcEFJQkFBS0NBUUVBenNwYkFBRThnRU04SmRXclRSQkc3Q3JyK0ZmbFYxY0xnTVFBcy9wajJncTRiUzdsCmFYRDM0WTRVSG80TXVmUnpHR3lNUERQZzhMNG9UVEYyYVVjYXV0cGNSdWhUOU84dHZ3d1lhT1hzdmdNdjI4WWMKZ3BGaGY4VVdOT1BYVkliajcxenYzOHNCb3phUlR1OHR3bW9XQXBlWFBjbG9ZQm5KK0RsNVNmTHdhYW93QThSRApRakdRTmpyNldaMmZ1MHZLd3B0Mkg5NnREM1VvUStUZDBHWWw2TUZEbzJTMDFVbFVOS244Y24xZm5lUUwxMGUxCmU4YWNxVzlsdlFTZGNBL0NoSThwUDk1OU9Nek9HZUlER0dyaUFrYjA4cSt3R1ZIQkZlWjllNGVOaUxlSzlQMFkKeDRKQWN4VHg3RTFSZzVlOTRFemhCUUhSYXBYVmVGR296cmR6SVFJREFRQUJBb0lCQUZ3c1hudVdFWDJxZW5qeQowTFE4K1IvejBkS1VleWwvSnlWeU9FNEE0ZGtpeGlvRXFVVmlrVnI4bFlNNUZmc2ROdUJBSWhJRG5kUXhMbzJaCjZvbnFvOE45Nlh2QnV3cUdRZ0hTUmw4YmZYY0V2S1JkbmYrbEJheUtFT2ZxVnVUYWEyY2FLZUc2L3pQYzh0QVkKVkhGQUVDZC9vbTVzQkJZeDZKQzRMWlFFc1p5bTdpME9lbTZKaWk0dXpxSEN2NkZZSk0za0hDR2dCUTZaS1E3ZwpyanprNUhuOG5ad3ppY0Zpb0FVTDdRQkt0WDRZc1BGNWJFYmw2OXRCNUE0dDkyZEY3QnRJdW5WWjZOYVBpTlVwCjl6YUd5OWZrNmxvRlhPZkg2QmFQTXpVN1JwVXBUK3FDVHJaUnhXbXl0MWU5U00yVlVZcTVKZzVXN3JtVHlPbzIKR0I0TDZuRUNnWUVBNjJGeTlsZm51RlRHalliNEtLVWh3am0zTTNTR0tKS2lubDBsODdVOVNvWVRwWXNBcktzYwpsbE5ZQXNuMWljMG9TbzNoaFFiQXpRV1dUaXoxZnRaV2Z3VFZJa0lMYmcxa1F1bmt3ajB1T3MrNUdPYkZqbmFRClpKRXFxZHExYUh0VUYwVTdZaStSTUNVSmR0Lzd1OU9uNEFXNW1CTFhYcm9qM3BOL2d2ZHA4S2NDZ1lFQTRPZkIKQmJZZzB0N1JLOHJqSmUrQVkwV2RaZjBYTURIU2diTEh4ZnlRbzk2ZXNDUVd1SEdUblBlZGRycTU2WEJIemZVUwp4NzlzV3U5RTQ2NmJ4eGc0NXFwR1oxWkRQNHBDNzV4K0FQTFBpMFZXSTVEeWhNc3pXOExBS0d1V1JpTzRCeWtoCko2TXdsWVBhQzVienZYdksvMVNCUXFRRmh0ZERXdytZZHFPejd2Y0NnWUVBcWVWRTNackZucjlTTVlWaVNiUW4Ka2RHbThuVUJBUGdXZU1nelJKMWxDQTJPME1ac1RqV1VCTTFUa1cvRTB4cEtJc1lXS2JhZUkxNE5CNUJjQXBragpCYnV2TzNNQVhRYzlmeTdqOTIvQmxxR29zTmloY0JzVVRnS2FFTS9VY1AzVHpKZ2tMTks0c1UrS2JVdHVvRHc5CngrMVo4UEpva2U4NVJNYWlHeDRLVWJFQ2dZRUEwSkViUjVpbXgrY3FRMXBiWEFySEhVaXB0ck1HbGdNZUhIa1gKR2x3bUpsR0ZDQVB2cmd4bHYrTkJlNkdlVndWeEVXWjhqQkRSQTJOd2wxU04wZ3g4ZUN6Z0xXU3A2SHJucUIyUQpISUVRUnk5OXVtM28rWTBYaTdrSFNuUzdYMEF3b1ROYk04NzZkeTFYUC9nMUFUdVQvVVQ0dWp3eGcrS003QjJDClhrTmgwZkVDZ1lCSG4vU0l3ZzRub1ozUStxUk1nMFBpSVM0ZXNBQVZ1cTJFWVUvbHpPTWlCZGZBUURnUnpLZFoKbzhZemdValprVjl6N0RxcFVIRVhUKzhnQU52OWk3clpkUFIvY0NISTFyN1QzaFFzelZrRmZLcEpOdldHR2lHSAplNTBIdEZDOEVEZEZLRlBVcnM0ZG1iOVNXdFZ6ZFcwZnlqQmN2TitZeDMyV3hiWWt5RExSTEE9PQotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"3a19854b-a131-42d4-b00d-dd575815671f"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: api-client-none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Etcd
+    name: none
+    uid: 3a19854b-a131-42d4-b00d-dd575815671f
+  uid: 236d8d45-0378-46b3-8864-bd6036fabab6
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUM2akNDQWRLZ0F3SUJBZ0lRWjNIUkNLdWNaanVacTBvLzl3S2FFakFOQmdrcWhraUc5dzBCQVFzRkFEQVAKTVEwd0N3WURWUVFERXdSdWIyNWxNQjRYRFRJMk1USXpNVEV6TURVek9Gb1hEVE0yTVRJek1URXpNRFV6T0ZvdwpEekVOTUFzR0ExVUVBeE1FYm05dVpUQ0NBU0l3RFFZSktvWklodmNOQVFFQkJRQURnZ0VQQURDQ0FRb0NnZ0VCCkFNWEVhUXJpcDV5ajFUYW5pWHc2a2xnQ0tlZ2xPWE80dHFhTGdMTXRwWm0rUEdJcTdVcVljRW9XVk14VFAybGQKejNNbFFxaUpyNjBEOSswZVdybjNJUnZpb1FWckVoUmFSRkpRd0dVQS9OaEtaMHhCOWE2bzhIdU9sVGR5dmo0OQpVVkNOZDg4QWkxWWg4TTh6VFczeUJMeVhLQTl5VlNNRm80RTNZVmVHMlpNenREZWhUczlMTC9xbE5WclM4d25zCmU0VW1DcFpqMlJqbWFsNG1UTk96NE52cmNmazZGT2RJQXBNeC81NnJJVzF4Uzd1bG9yeEVkbS9KcGZnVkVhQ2MKSFJpcERMVE1KMGxiT0RHenl0TXNQa0x5SEJ6b2FQcUp3a01TYU9MNVd3ZktncFU4NnNZMS9ib1l2cVVVcmpVbgpJQmNGVSt1ZmRzY1VaL2VWRUd0VFE2a0NBd0VBQWFOQ01FQXdEZ1lEVlIwUEFRSC9CQVFEQWdLa01BOEdBMVVkCkV3RUIvd1FGTUFNQkFmOHdIUVlEVlIwT0JCWUVGR1dQakI5N1BmV3ZROGUxd0FaSmhpbVBHNUpBTUEwR0NTcUcKU0liM0RRRUJDd1VBQTRJQkFRQWlXeWJXQjZKS3Y5aHg2dzJrZnF4SVorRWVHMTBJN2VGVDZ4S0l2NUN5RnN5bgpvNTBJUEcxRS9OUjJzQ1RqTHZNaDNlbVEvY1hNbGRaTk12bllwaXlXOUJVRHJLMVhJV2Q3NjhiR1ZibnZmV0tBCi9XK0NKRXdLOEhlb2swQzZMMkVNM3JQaGc4MzhBMUVWUW1Zd0l2Y3g4NVJlUXRDZEdvWkZ2VjhodVFCVWtESlcKS20wWWdUalJYbERaVHhpNDNiNjZiT3NjdEd5eW5OcTdmTDhxb0hpVHdmM1JqVi80UkhDUlpsSkNaU1FoMkk0RQpEbUNyNjJwVVc4RkwxaFBZcFRXNUV5bWtrQ1ZPemF1eXpDTzYwYlVhTXg5MWhiTWhpN01OUnlabS9jbVZtWFFQCjhXOU9DQUVYakVBWk43T1VvV050UVgyMUxnODdvRFRLcjlXSGFjUGQKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFb2dJQkFBS0NBUUVBeGNScEN1S25uS1BWTnFlSmZEcVNXQUlwNkNVNWM3aTJwb3VBc3kybG1iNDhZaXJ0ClNwaHdTaFpVekZNL2FWM1BjeVZDcUltdnJRUDM3UjVhdWZjaEcrS2hCV3NTRkZwRVVsREFaUUQ4MkVwblRFSDEKcnFqd2U0NlZOM0srUGoxUlVJMTN6d0NMVmlId3p6Tk5iZklFdkpjb0QzSlZJd1dqZ1RkaFY0Ylprek8wTjZGTwp6MHN2K3FVMVd0THpDZXg3aFNZS2xtUFpHT1pxWGlaTTA3UGcyK3R4K1RvVTUwZ0NrekgvbnFzaGJYRkx1NldpCnZFUjJiOG1sK0JVUm9Kd2RHS2tNdE13blNWczRNYlBLMHl3K1F2SWNIT2hvK29uQ1F4Sm80dmxiQjhxQ2xUenEKeGpYOXVoaStwUlN1TlNjZ0Z3VlQ2NTkyeHhSbjk1VVFhMU5EcVFJREFRQUJBb0lCQUZXQ0JxamVOdnBURyt6MQpvMHhEUnVNbWpGZ0RRRVA0cVlCNDhMeUlFQUhaYnVKRERUWWprdWwxbmxSNTZnRDB2cTFhZnVmQUlHVCtRa1FUCnk4WjhRNlI2NklRZk4wSDFoWFRSMVYzV2YzeEZMMFNaZ0ZCMFd3WVJNQk01V1dndnV1akpRZlFPbURBMW5KajUKNVpDVUE5aEd3dHRxNDhTd3UzRXpNTE5YYXR0cHpQN3VYTHNBUnAvTlpsbXhFcjhLa05WZXhXTFcvVmNYRFVSRwplZ04wTnE3M0JWMU9zRmMyamt4MklCUXlkbGFnTWU4UDRWdmJaOE5sZHR4eHN0NXpQb01mRFRtMllWK1ZURWZtCllmd3Z1d3NQWUdpT0dpbUVBSUR3REFtQ09YNG1XamJQZjQzV1ZKY0NIeDM1RlF3Uys2Y1BnY2VLeXFDa1pNNFgKUXh3UVVjRUNnWUVBNFRPRG41RWFCSEl2NWZ3eVR2QVd1dlo2MDIwUlE4bEJobEhoYlQ5SWYrM29FOU1tMWI1UQo3eitnenVHZmdJRk1tQUlvMVk5YW5DbnNDWjR2V1VTQWZyeVYybWhyOG0yTXpiS3I2cUc0M0JxbXlHM0wwMVk2CnQrblpXOU5xT0NaRGY5b2s4cU51dldEL0xuRUlRVzE0UG5LYndmb0RnWk1rS0xnRTlPbENraDhDZ1lFQTROQm8KbWVqS0Z5YVBrQkNBdWpkWkFYWVpSQ2dONjNzZFF6UnJvT1pBV3ZsMEZCbDJiaFgzZFpnTFhnakVhZzR5eW0wQQo2dGpRWVFGZm5UT0RrMzkzdVo5UU1hUVY4NXk0eFV5ejhtSW1JTGtLVWVDMHhiVmg0dGRwTnIvdFcwQ2t0bTc0CjFWSzNWQ3p6ZmJNdDd2bFdEcWJFMkxYTHlOM3dmS2o1NkhPVVFUY0NnWUFWaXJUemhaREVqaHV3MTBBRXR3aWwKbDhCR0N5L1VtU0xRYzNLcDNaelV4L0FrUFZXQXFyVFpQZS9tK2tRa3FibW03TVgxTDhKT0grQjVSdzFtYjV3UApBNEVlSkZEM0hxMlNXNTRBVXJuNUsvOTZPcTU5cDhqMElNVnUrRGszNThrYktNWFNBL29xMldWdmp0Wm9VODFsCnc5Yk1abHNCZ1E2N2FtYm0rbzBvcHdLQmdESm54K3dxTzVWeE9lTU5NQytRVlU1MGtqbXIyV01nMlhER0FoT3oKVEY2WmE2Tk9DaldvaXpFOGc5L3ppMFpVSktNcVNYaGVZR28vaXBhT2hFTy80cklsdkM5RklQN2I5cm1WOXdxegpZdVVYVis3L3VNaFRZTDBobXgrQmJOQjI3L2RQYms4MkdwQ3UrM0VGaVpqNUlvaHFiOXcrOW8vMDR3U3dSa2dPCkVnR0ZBb0dBWHcyK2M0N2VBTlZuU2I4QkN3dW50QkdFeldteHBqTHdPcVhvMERxQXI0S1VyVFAzVWk5ak5oWkQKdFV3WTdDeXBoWlgzbjVQdmZYMkVQc2c2Q09mMHN3WWFBbm53S2N1MVFKOENGMC9TR09OcVYzZzkxVVFCWm1pLwpyNTdjK2gxOExtUnAwUEtuQittQytxZmVaU0dKZ29rczNiZDhacEg1bW85OUlya056QlU9Ci0tLS0tRU5EIFJTQSBQUklWQVRFIEtFWS0tLS0tCg==
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"3a19854b-a131-42d4-b00d-dd575815671f"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: ca-none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Etcd
+    name: none
+    uid: 3a19854b-a131-42d4-b00d-dd575815671f
+  uid: 27d1211a-4727-4aee-a1ed-d61116a0a0c9
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  ca.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUM2akNDQWRLZ0F3SUJBZ0lRWjNIUkNLdWNaanVacTBvLzl3S2FFakFOQmdrcWhraUc5dzBCQVFzRkFEQVAKTVEwd0N3WURWUVFERXdSdWIyNWxNQjRYRFRJMk1USXpNVEV6TURVek9Gb1hEVE0yTVRJek1URXpNRFV6T0ZvdwpEekVOTUFzR0ExVUVBeE1FYm05dVpUQ0NBU0l3RFFZSktvWklodmNOQVFFQkJRQURnZ0VQQURDQ0FRb0NnZ0VCCkFNWEVhUXJpcDV5ajFUYW5pWHc2a2xnQ0tlZ2xPWE80dHFhTGdMTXRwWm0rUEdJcTdVcVljRW9XVk14VFAybGQKejNNbFFxaUpyNjBEOSswZVdybjNJUnZpb1FWckVoUmFSRkpRd0dVQS9OaEtaMHhCOWE2bzhIdU9sVGR5dmo0OQpVVkNOZDg4QWkxWWg4TTh6VFczeUJMeVhLQTl5VlNNRm80RTNZVmVHMlpNenREZWhUczlMTC9xbE5WclM4d25zCmU0VW1DcFpqMlJqbWFsNG1UTk96NE52cmNmazZGT2RJQXBNeC81NnJJVzF4Uzd1bG9yeEVkbS9KcGZnVkVhQ2MKSFJpcERMVE1KMGxiT0RHenl0TXNQa0x5SEJ6b2FQcUp3a01TYU9MNVd3ZktncFU4NnNZMS9ib1l2cVVVcmpVbgpJQmNGVSt1ZmRzY1VaL2VWRUd0VFE2a0NBd0VBQWFOQ01FQXdEZ1lEVlIwUEFRSC9CQVFEQWdLa01BOEdBMVVkCkV3RUIvd1FGTUFNQkFmOHdIUVlEVlIwT0JCWUVGR1dQakI5N1BmV3ZROGUxd0FaSmhpbVBHNUpBTUEwR0NTcUcKU0liM0RRRUJDd1VBQTRJQkFRQWlXeWJXQjZKS3Y5aHg2dzJrZnF4SVorRWVHMTBJN2VGVDZ4S0l2NUN5RnN5bgpvNTBJUEcxRS9OUjJzQ1RqTHZNaDNlbVEvY1hNbGRaTk12bllwaXlXOUJVRHJLMVhJV2Q3NjhiR1ZibnZmV0tBCi9XK0NKRXdLOEhlb2swQzZMMkVNM3JQaGc4MzhBMUVWUW1Zd0l2Y3g4NVJlUXRDZEdvWkZ2VjhodVFCVWtESlcKS20wWWdUalJYbERaVHhpNDNiNjZiT3NjdEd5eW5OcTdmTDhxb0hpVHdmM1JqVi80UkhDUlpsSkNaU1FoMkk0RQpEbUNyNjJwVVc4RkwxaFBZcFRXNUV5bWtrQ1ZPemF1eXpDTzYwYlVhTXg5MWhiTWhpN01OUnlabS9jbVZtWFFQCjhXOU9DQUVYakVBWk43T1VvV050UVgyMUxnODdvRFRLcjlXSGFjUGQKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+  peer.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURVekNDQWp1Z0F3SUJBZ0lSQU91a0Q0ZjE2bmNNN0pLcERhS0J0OTh3RFFZSktvWklodmNOQVFFTEJRQXcKRHpFTk1Bc0dBMVVFQXhNRWJtOXVaVEFlRncweU5qRXlNekV4TXpBd016bGFGdzB5TnpFeU16RXhNekExTXpsYQpNQjh4SFRBYkJnTlZCQU1URkc1dmJtVXRPRGMzWXpZM09HSmpMV3c0Y1haeU1JSUJJakFOQmdrcWhraUc5dzBCCkFRRUZBQU9DQVE4QU1JSUJDZ0tDQVFFQTV6aEk3VjQ1N0hvYkViWVhjN2ZQSGFvL3dzZVc0RFJvcmoycThFWVIKc1FLK01GUkdHelA5UVVUUzRXVDNzeE9XaFk4Yy9majJWMitBb2taM2VNS1FBcFliSXgvcWRmYmZZUks4SFJGZAo4aytuTkhGM2lGTDgyemxYTFF6eFB3dGZaM3ZFcE52WEt6VWoxN2t5Q2pBak5Ib2VGc0R2Slo0T2M3U1NYQkE5CktiUDhQTGxKVHNuSHo5LzR1aW1NK2Y5emxUdndsbTdVZjlkSU9yTGlWVEZrSGY0ZVNSTWxDSHJnbHlWeVlCV1UKbUh6L2VHUXgrRitkWHd2RUh6Q2owS29pNldER0grMUlpdjRPSWswcFdvSG5vaTl2QkhUVVh4VlZhOVF3MEdDRApVeExzcjFGNFdXYXJMYWZHR29xWnRSOFNwU2QrVlN1T3ZSWjFWV1Urd1NwVmlRSURBUUFCbzRHWk1JR1dNQTRHCkExVWREd0VCL3dRRUF3SUZvREFkQmdOVkhTVUVGakFVQmdnckJnRUZCUWNEQVFZSUt3WUJCUVVIQXdJd0RBWUQKVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUmxqNHdmZXozMXIwUEh0Y0FHU1lZcGp4dVNRREEyQmdOVgpIUkVFTHpBdGdpVnViMjVsTFRnM04yTTJOemhpWXkxc09IRjJjaTVqYkhWemRHVnlMVzV2Ym1VdWMzWmpod1FLCjlBQUNNQTBHQ1NxR1NJYjNEUUVCQ3dVQUE0SUJBUURFd1dnc0NwdWxoMUh0VDNiQUtJd3d3Z283dVh0eE9uYzUKcFY0TEkwL0VDSWdJWFl5cVo1Z211UFUzQ2dVSUtWRDBsWWR2amJXUFl4VzZLcW5maEpMUzNETDVlSG9MNGRzWAp0d3libHdHK2R6TFdkTGZIWEZ6ZkY3QjZUT2d3TVo0UjZ5ajdaMUk4YjAyS1EyeUlwaVhodVliMUM4NjQ3SWhBCmZST3FMNkpRMkJ6RDVnTERuWDB4QTVONnVRL202OWlUREdVSzlvVXJDRm0xWStyTGdJMzFOSWRud0RaT25uQVcKOHJJaW1qSW9BY2RvYmZrc3VqZ28wb0pVa1VIYnFWcXRLQUFTWXUyYnVtaDBDZTd2TS9lcEpxUC8wRy9peUQ1WQpoRjZOZm8wd1FVNk5MMGdIVVM3eXdTNmQybG5jaU9samNjRDRRTmpPSkoxNU9nWHUzU0R4Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+  peer.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcEFJQkFBS0NBUUVBNXpoSTdWNDU3SG9iRWJZWGM3ZlBIYW8vd3NlVzREUm9yajJxOEVZUnNRSytNRlJHCkd6UDlRVVRTNFdUM3N4T1doWThjL2ZqMlYyK0Fva1ozZU1LUUFwWWJJeC9xZGZiZllSSzhIUkZkOGsrbk5IRjMKaUZMODJ6bFhMUXp4UHd0ZlozdkVwTnZYS3pVajE3a3lDakFqTkhvZUZzRHZKWjRPYzdTU1hCQTlLYlA4UExsSgpUc25IejkvNHVpbU0rZjl6bFR2d2xtN1VmOWRJT3JMaVZURmtIZjRlU1JNbENIcmdseVZ5WUJXVW1Iei9lR1F4CitGK2RYd3ZFSHpDajBLb2k2V0RHSCsxSWl2NE9JazBwV29Ibm9pOXZCSFRVWHhWVmE5UXcwR0NEVXhMc3IxRjQKV1dhckxhZkdHb3FadFI4U3BTZCtWU3VPdlJaMVZXVSt3U3BWaVFJREFRQUJBb0lCQUJXQnNEMkNtVnVzR0k3TwpBNklXcU9sUm9uV2hHcUVIR1plS0VvektlbG5KeExGUHlCSStyemRJeWdsVXNBOSs2bTRlTU5iL1ljRWg2aDFEClN3TTNWd0xPa3lsSFk0ZTVGZStuRGtxYjNoa0JuSzZ0bG9NenlPT0drckVVNE83NWIvOGxvdFduYkh6NTNUZ2QKdUpCUnN1eVkwVDlTT2N4T0c4K3Zyam9VVHBsdGF1cEdMQ1lJQ2gwd21xUXlsTU1Ib2VwVVpWbTJnYThYVlhWUgpiM0JoMVpxZzdMWU5FcGdHWFZvOUZ1MGI5UGoyNnBVcWlUNzAzZ0Q2MEFOK2VsYStSS2JpaGdUSEFqQkNXMXpzCkIyc1RVM293dWl0MGhzaytpTmJCYmdUQkdFQ2c3QmtuOFdCN0JHNzNiK3A5T2tDQm1IdExGdGp5WWVqQXI4bm8KbWR4V2VGTUNnWUVBK1U1aG0rT3BvdTBndzJkbDI3MTZWMEJ3ekFDLzJIYkJvQmxEeXhXOTNFSE5aZEkrbURMbgpmSXlRczBJa055ZEtscDJpLzc4dEhEUHNSNjF1K1FqNzVXSnZOcHBXN204dmhTN1EzbmlhZFg1eUJ4b1pJMWx1CmtYbnNBNDFRVU0yOExqYklicFMrL3oyWXl2US9vYlowbWIwWldDOGU3a1M2SVlhU3hoNS95VzhDZ1lFQTdXMlcKSFZRM1JVM09hVENIUnFPZjFGRWM0VjlvNnk4Y2MzWWI4Uyt0WnRGaDFhR2dUUmdyUXBaV3ZWdlpoWnVJait2Vgp3NHp3ZVlTREVNOWIxWVhGUS9lUnVSbGdjZGJNY2F4MkE0cUFGM3ZZZmYyYTVHWlJ6QlpEbklJa3NyUTJnbmdyCmE4RThtMUNsdytnMXVzd0VyRWsrcTF1czZRVDNSUDVMMEdjRXBJY0NnWUVBMXd3QWNHcXlBaU1QZHQ1eTQxZ08KOXNKVVNmUi9oNlh3b1R3SjJWMDR0NHhmTTJ4bXAveUk1MHVNNmNPczM1Slo2WSt5Y1c2ajU4YjJFbUlNN200TQpjckkxQW1HaGlPeUpqaFZ5LytRQ1FFVkE4TlZYUjhHMStYQzAzOTkrbnlUSUpRa0dYVFNiaUNuRzZaSkViU2FvCmI1REpFdU1haUNicWMwN1V2bWJDamFzQ2dZRUFqU3h6N2N4OWNML3EwN0QvUG9sY0o2cHpPYTY1ZTkzdlZOZ04KbFVOOEgzNndaWTVNK29vOGJzTmxvQUpWUEpSV2h2ejdoZUx2dWRHSS9SM094UTlkVkNTSWlUOEZrYXJldFZpTwpjMXlPL1dldU9udm85WlhCWFZCL3N6ZlBDbE1OZGxadHV3eVROT2FuS2UyUXhSazZUaGJmSkpUR0kyZklmMFdWClhyMWlqVkVDZ1lCK1VZdHpYZHlHYkZEYTdZeERXM0p6dTFmdlRJUkVHams1VmU4WldUWmVxODhQbk5LSUs3cFYKK0lidFo0cTdzRWRGRTRiTlZMK3dVYUg4QXNSU3hDUFFYMnp0N1BkUnRIb0JETkFLeVlOMmRkZUhSTEpGRTNHeApxd3lhSk9HdVJkeURTdzJ3VjhhTVhrZWdJcHR3RjlIaHgwdHNMbjBGZWNwTWh2QjVmTEpDMnc9PQotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+  server.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUR0RENDQXB5Z0F3SUJBZ0lSQU1LaERzSVJ3NU1hZ2JxWDFGM09ZcUF3RFFZSktvWklodmNOQVFFTEJRQXcKRHpFTk1Bc0dBMVVFQXhNRWJtOXVaVEFlRncweU5qRXlNekV4TXpBd016bGFGdzB5TnpFeU16RXhNekExTXpsYQpNQjh4SFRBYkJnTlZCQU1URkc1dmJtVXRPRGMzWXpZM09HSmpMV3c0Y1haeU1JSUJJakFOQmdrcWhraUc5dzBCCkFRRUZBQU9DQVE4QU1JSUJDZ0tDQVFFQXJGbjA0RlFCV2hnVXBGUXQ4Nkg0YWpMQmhVSnc3d2FZMk1YMGkxc08KeGV6V1lSUk85dlZqWXNiQVp0K2w0dnZXWjJxOHlRZkNXSjByZFZMcnprYnBYZkVxR3p2Njc4OXJlWE5ROURNVwo2OUUxSVZVck0rNFpKdlN4c1crK2hkQ3JBd0Q1MjRuVlM5VVlvekFzbUFEV2F3UkRseEFBL2dURUxCM3RabDRyCmhCU1A0dG9tY0lmYVRaSkVORmpxSDFzcUhTWUNCWmdJc3AxenNFOVZZWklzVW9wZ0JDRkNaMGJWdWU0VkdhS24KNmhGd09WckYyTjVDYkJQdFlJb1pTOEZSK1lmN2poMmxNOGhFZWd6ZWR5T09VclRMOExrS1dhUTFVd24xRDBpVgpaNDlzWW8yVWNVaWczMEVNWUNHbkJpL1dnNElvSHZJMWd0OG5GbWgwMlZUZUdRSURBUUFCbzRINk1JSDNNQTRHCkExVWREd0VCL3dRRUF3SUZvREFkQmdOVkhTVUVGakFVQmdnckJnRUZCUWNEQVFZSUt3WUJCUVVIQXdJd0RBWUQKVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUmxqNHdmZXozMXIwUEh0Y0FHU1lZcGp4dVNRRENCbGdZRApWUjBSQklHT01JR0xnaVZ1YjI1bExUZzNOMk0yTnpoaVl5MXNPSEYyY2k1amJIVnpkR1Z5TFc1dmJtVXVjM1pqCmdpRnViMjVsTFRnM04yTTJOemhpWXkxc09IRjJjaTVqYkhWemRHVnlMVzV2Ym1XQ0ZXNXZibVV1WTJ4MWMzUmwKY2kxdWIyNWxMbk4yWTRJUmJtOXVaUzVqYkhWemRHVnlMVzV2Ym1XQ0NXeHZZMkZzYUc5emRJY0VDdlFBQW9jRQpmd0FBQVRBTkJna3Foa2lHOXcwQkFRc0ZBQU9DQVFFQUxGZEkxZk96V1Z3alJqRldvbG9OS3piUEJYUDQvUGRMCnZHZlhSWXZKanRJMHlSeTI2WVZqN29lRDhVVnFmQXBSTW5sSVZreHR5N0IwSzZRSENTVXN4cXYwd1VaNnNuV0cKQUpIMHdVeFNoR0VpZG90UVluQ083eDZIWFpmUitFcHdKODgvSmRmczhiSFBCTmNBanlqc2ZwYVVIZTdVYmRnZgplOUJ0ajluVW1DK2pkSEFjZ2oyNXRWSzdKUTVOd0liQVJmb3FtTmFuSXVVLzB0Ti9lNWdPenhrVVY3Q1dDWGN6CnZTSHdjZTRxR3hqUkEzcTIySE5ISG9EeW1yWUhpcFkzd0JUMllQd2kzVzdONHY1cTFRTWJCc2Z1cnZsTDFiNzUKdWE1RjVBaTB2b0Nia0w0b2N5K2E1R1ludFd6UVRUWExhVTIxMG00QVJzdmo2K2w5TjA1bi93PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+  server.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFb2dJQkFBS0NBUUVBckZuMDRGUUJXaGdVcEZRdDg2SDRhakxCaFVKdzd3YVkyTVgwaTFzT3hleldZUlJPCjl2VmpZc2JBWnQrbDR2dldaMnE4eVFmQ1dKMHJkVkxyemticFhmRXFHenY2Nzg5cmVYTlE5RE1XNjlFMUlWVXIKTSs0Wkp2U3hzVysraGRDckF3RDUyNG5WUzlVWW96QXNtQURXYXdSRGx4QUEvZ1RFTEIzdFpsNHJoQlNQNHRvbQpjSWZhVFpKRU5GanFIMXNxSFNZQ0JaZ0lzcDF6c0U5VllaSXNVb3BnQkNGQ1owYlZ1ZTRWR2FLbjZoRndPVnJGCjJONUNiQlB0WUlvWlM4RlIrWWY3amgybE04aEVlZ3plZHlPT1VyVEw4TGtLV2FRMVV3bjFEMGlWWjQ5c1lvMlUKY1VpZzMwRU1ZQ0duQmkvV2c0SW9IdkkxZ3Q4bkZtaDAyVlRlR1FJREFRQUJBb0lCQUNzNFViNlJnbGRIODZFegoxT1FrS1dua09ZQkQ1Wk1qT2VBZVlCRTBML08xVFJ0Q0h2MHlFdzY1blpVT240aFlzKzd5SnM1WXlrVXpnS3JtCnRPaGhBdk9DWHhjK1J0S3RWcHU1cmNMWEx2Zksya0oyRzZQbG9Od1NmNTdwMFVLNFRiSXVvL21JU25zK1FIUG4KeUQ4RDhzRWFiQ0t0S2pxSkVuS252Smt2bzBUM0E1UWpLY2hQKytLOHBvN05ZcmF6ZVRvUng2RTlwN0ZBU3VMZQpzOXJUUTlJUnc0eUE5VURrYzczZldNaWplODYrUDFabEluUXk3VmFFU3ZwUUNmcTRqOEl0QUd1dnBTeXhsZXk0CnRPL01rT2VDdkxOUHZGc0RHTHlheTZzWDZsL1pnaElucGZOWUJjSjA0L1o5NlBhUWNrbmd4bFFZK1hXS3cvMkUKeVE2UXNBTUNnWUVBM080VkIrQWxnalJSOEU5cktDRHI5NzVLbVBIR01YdW40SGIvMGJ6MUxzQ2VvZk5HSzIxaQo5ODFaalFjZGJ3T1FvTzk4dHRLYTBUa25YTGFHVkxVN093Vk1PRXQ2TE9LS3RGVUhZbEZuYThjL3A4cU92aEJTCjFobkdOcDZ4ZlZDQnJIdThlMm9XYVBWYm83TjBDU3d3dVdYSlJRblp4L0JxRTExOVR6eGZHYThDZ1lFQXg3WEoKMlNkQVBEaGRvWmZPMWxRSzVjMGFaSlZJaTlEVU9QM2NFZFpOVGQwNSs5c0hpT0NjL1ZDRFV3WnZzQnVJdnJSaQpIMnY5cGg5amROK0ZleEYrNUxidEdQSkduaVFLTURWOTluTTAvbDJ5cnI2Y1E3RWJxcHI2Z3lIVTUzSmdLVEVWCm5vbmhOV3Z5TU9rbWFMZ0dTQXlNTDRkSkhPNEY3VXdaNkduWkhyY0NnWUJLSjBzOXlua3NlNzBvNks4eDErTDcKMDQ0Y1NjSlpKNFVRYlVDdU9Ec2ZSeDIzZy8wQVpJVzhZTnQyMzNWOHBuaXIyOVpEVXVzTjRKNGFtMVQ1SjU5Swp6eHRuSmNaTFBIcUx6cUpjMksvYTJCVEFqOWRiYWdVendaRHJFbGJHbGZnQVdjUEl0TEh5NXErc2dYWW9BZ0lVCnFGcG01c2lIT0dXU1BHWHI2M3FNRndLQmdEK3NUeG5FTU8vQ1ROLzdoYi9COWVPRXZEaDdmRERQdVFvZXJpNmwKcytueWNjMUI3U29QNngyOHNOSWt5REZPNWc5ZmRiVnMrZWNnTk5hTGVZUmVkS1c1U09qZVBmT25xL1BvNml0TQpXZ1lMbTYrcEtDdFE2WEJBajBTRjRkcVZGZUdzTzZkYmNJbFd6Rllaejl3dGFCdEtuTnQrZDZvWW5aMGwyVkRICmhxa0xBb0dBZlR6bTExVHhSdVhvNEE1TkdHR3BmV2VHY1Zta0ZLUk9rWlk0SzBxNmgvMGtCcnJsT2o5dWlscnMKdGYzMTlzWHRIUUlVd3NiWXhaTTRZaFJqS1k0WHV2aVE4aVh5T2hFUW01T1FWMHhNUnpSTE15dlVQTElsaEkydQpsSmZnclQ4eHYwNHJJWk81TTZXa01mbFB5MVBOckR5eFRuenVTMzRESjU0cElsTlE4ajg9Ci0tLS0tRU5EIFJTQSBQUklWQVRFIEtFWS0tLS0tCg==
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:40Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:ca.crt: {}
+        f:peer.crt: {}
+        f:peer.key: {}
+        f:server.crt: {}
+        f:server.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"af23575a-73c3-4f42-9cc9-f10a9206e447"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:40Z"
+  name: member-tls-none-877c678bc-l8qvr
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EtcdNode
+    name: none-877c678bc-l8qvr
+    uid: af23575a-73c3-4f42-9cc9-f10a9206e447
+  uid: d224da15-fc59-4a83-a795-3d76ee45521d
+type: Opaque
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURGRENDQWZ5Z0F3SUJBZ0lRYzRrcnpaNHdiN3VUdXh2QW9naUN4akFOQmdrcWhraUc5dzBCQVFzRkFEQVAKTVEwd0N3WURWUVFERXdSdWIyNWxNQjRYRFRJMk1USXpNVEV6TURBME5Wb1hEVEkzTVRJek1URXpNRFUwTlZvdwpKVEVqTUNFR0ExVUVBeE1hYTNWaVpTMWhjR2x6WlhKMlpYSXRaWFJqWkMxamJHbGxiblF3Z2dFaU1BMEdDU3FHClNJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUUNxK0ZvTC9mOFpFUGJISGY0NUFROXZGVXpRSGZ5NXl4Q0MKbk1udVBBcU1NcFc0UERBcUkwY3BsOE82aVp5T0pUMFZ6WWNXOVFvd0daMHA1WHgyS1phbDNzRFV0UVpnVkRwSApFTXkwMHowLytPbTlHUXMwV2dBOWxQdkcvWGRDSmVqWGM4V0l0NnByWTFmNTVKNWxRd0tHdytidFU3VjI0MUhuCjlQSUZWbHNpVndpSi80NGN6K3hHUjVGd281WDdBcG90WEpmV3A2SmxNQ0hIZFBnOWFwSFp0M0lxSXpSY3ZwRzYKandoaHhyU2xMSy9HVTJ1K0dqdnljRnVacUtTYU15c2hTRUU1ZU1OaGFaU05PUVhYd0d5Q0lhM2ZtcjBsUzF5bgpTOWowV2xpU1l0WnM1VXlURTQrTmdIRTRKNWU5WnVqb3luL3dzWTFVbCtUSk9RdFpFMFNCQWdNQkFBR2pWakJVCk1BNEdBMVVkRHdFQi93UUVBd0lGb0RBVEJnTlZIU1VFRERBS0JnZ3JCZ0VGQlFjREFqQU1CZ05WSFJNQkFmOEUKQWpBQU1COEdBMVVkSXdRWU1CYUFGR1dQakI5N1BmV3ZROGUxd0FaSmhpbVBHNUpBTUEwR0NTcUdTSWIzRFFFQgpDd1VBQTRJQkFRQXRtS0tXRnJmNkdsdTBaSDRtRDg4Z0hNZHpCUEJ6UGNyVDBYRGgvU0VDbCsyQ21wdGtJZVFOCkNtaXRsQUJ1U0dxVkF1UUdJb0lZazM0NnNwZFFSY2ZBQlEzYWhEZHpBNTRkNm1IUHZrQ0swcFFja0VTMjR4NkoKZEJyZHFBQ1k1dm1wdlBXbENtVmNOamw0T0JrdllkWGpwMExNVTZtS0JwU1dwY3AyMFdHc3hmMnQwcmoxcFBZcgo4TTFVNnQwTXZnbGgrMmJRQ1BoYXhlblZOWHJGWnl6cXhmTFVqdTUxd2Z4V3NaNnBPYkpaUVAvZ3FMRHFNQUdrCnQzbXpWeG8wNG54N2ZPQXlxZjg0ZXhIN2luVXI0K3dkR2JFVE1wWnZxMFRuaElJa3hhVSt0OHVzZ01lSnhmZ3kKMm9ZS2lUV2paNlhsNFZJdFhTR1h5TmhnRWdBU2Vrd20KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFb3dJQkFBS0NBUUVBcXZoYUMvMy9HUkQyeHgzK09RRVBieFZNMEIzOHVjc1FncHpKN2p3S2pES1Z1RHd3CktpTkhLWmZEdW9tY2ppVTlGYzJIRnZVS01CbWRLZVY4ZGltV3BkN0ExTFVHWUZRNlJ4RE10Tk05UC9qcHZSa0wKTkZvQVBaVDd4djEzUWlYbzEzUEZpTGVxYTJOWCtlU2VaVU1DaHNQbTdWTzFkdU5SNS9UeUJWWmJJbGNJaWYrTwpITS9zUmtlUmNLT1Yrd0thTFZ5WDFxZWlaVEFoeDNUNFBXcVIyYmR5S2lNMFhMNlJ1bzhJWWNhMHBTeXZ4bE5yCnZobzc4bkJibWFpa21qTXJJVWhCT1hqRFlXbVVqVGtGMThCc2dpR3QzNXE5SlV0Y3Awdlk5RnBZa21MV2JPVk0Ka3hPUGpZQnhPQ2VYdldibzZNcC84TEdOVkpma3lUa0xXUk5FZ1FJREFRQUJBb0lCQUJWYmdvMkJTY0dIc1NRMwpsc25uM0NzMndIVTJiSENJaHU2aUI4Y0J3TVE1dWlLZEs0WjFYZzdsUFZkTFF5b3Q5RjhKdG9pWXpMc3NmL1JtCkRWeGZjL085aTE0bTk2aHg3U1BIMi9meUhzZk9pdU1MUXE4NVY2Z0VZL0s4T0E1NTJOMDM3UGhZRCtzV3FtZEwKb1dQVW0vZGFJbzlleDhwQVpHWWR0RndUL21kMWFUL29LSXpGUDJaK0JCRGR4NEpDcFZjR1lMcTV0VkVITFV2SwpCM3UvaW1JdFhSNlUyYU5NSTJ6L0ErNG5tVUh1SkFVcjBrbkdtUHR4QVE3ZkdzbXVxaWdVeU5ILy9WanlxbkhwCjd5MW1FNG1BMDRndUdienBSVDQvVUxzYjJqMTJEN2d1UHZuZnRENnhkOTVabm94K1NFcjI4VEhXM3B2aEg2STAKZ2JueERaY0NnWUVBMFZsSjQxb2xUcDZZSDN6RHRNcktHaC92WEpQdGUyY1BoNDQ5NS9aeVN6UEh4c2tNeGpIagprUXRKWXQ5SzNPbWx1bmpDTnQxUmozQ0dFaG9JWEhNLzBQUlZ1OGtKbkp1Mkd3bC80SDRYclZLRU9sOURSQUIxCnc4aE15SEg3MmQ3UkxTUzg2TFFjTmorc3NNRk16RXpzVGRvNDlWelFVL29pQXE5dHIra3VOTzhDZ1lFQTBSR3QKWkcvaGlTZktJY3ZmL2pTV29uTHlqQldlQ01peFhGWXBJb094NDVBeUxtbFpWemROZUF3aWNiOXV5UDQvNE9QRwp1ZGdrTVRoZE1BM1ltL2phOU52MGxUb0tqbXJ2WVdDRnd2M0g0ZzlHcDk5cHcydG1RYWpGMTNIREpYNm9DaDNiCkszdVIyL2UrMEpicFpwdE1NL0ZHN3BjYjVlaFVRend1Yy94RmZZOENnWUFkVHVuSU9YdVZtU0JrOEJ1WitQWDQKV0ZZeldNWmJpMThpTkNpNGk4a09mQzVReHg3UnRIUk9mdzBFR1l5cWhzOWIzc0laMmp3cjM2MzFaTTJjMjhtbwpZRHlNY0tXMjFoblZpU3ZzNnRvM3VxQ21aMlhNWkdBWVM3ZHNMSUQ4ekhQdVpRRkpkc1dvVnB1L2x5QkFUZGliClFaek54UE9wZmhBNjNnSjJLU2Y5NHdLQmdRQ2dsR1JLalloOFVUeDJ3dUh6blM3SjdXSVFhSll1aHY5N1BZNXcKdlJoSUFqd1kyNy9NTm1UaFBPakQxMVpmT0xHVnFUMjlCcCtkMG4zNDU5bWt5dnBhTWd0bEJ1U095T0crT0dYbApCQW1mdnozMHVLdkNkbDVmTmlOblBEQzRQdFVRbUNmNytQaHFMSnE2R2YrQldPeXB4THRIakhiWUdwK0YyTmFSCkxZV3VUd0tCZ0F0WDNVYk9yWHpPekxNdWpTWlRETmh1R1UyZnpYWVkvUHk4M0xLWXdlUXc2Njh3QTN5VVVPYmoKcUd3ZWFmbDhpa0R4aWd0cVdUenJESFdwSTdxMXJxNGF5dlQ4cFZ6Q0VuZkRob3ZkRWI1S3dzcWE3NTBLVWNUTgpvVTgydFlkR1hlNjAwN2RpK3F5TnlxQjRZM2dXVC9UYm5xTkEvQ2dGeXRzU25PTjZzUVFECi0tLS0tRU5EIFJTQSBQUklWQVRFIEtFWS0tLS0tCg==
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:45Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:45Z"
+  name: none-apiserver-etcd-client
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 486a515e-96d3-41a5-9d30-7489ea0c21d2
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURIakNDQWdhZ0F3SUJBZ0lSQU0ySVRtTkpPdUZEYTJZQmZLaFVKbEV3RFFZSktvWklodmNOQVFFTEJRQXcKRlRFVE1CRUdBMVVFQXhNS2EzVmlaWEp1WlhSbGN6QWVGdzB5TmpFeU16RXhNekExTXpoYUZ3MHpOakV5TXpFeApNekExTXpoYU1DZ3hKakFrQmdOVkJBTVRIV3QxWW1VdFlYQnBjMlZ5ZG1WeUxXdDFZbVZzWlhRdFkyeHBaVzUwCk1JSUJJakFOQmdrcWhraUc5dzBCQVFFRkFBT0NBUThBTUlJQkNnS0NBUUVBdGFxaUhKbEtWajM1Um9QTEFGd0UKdld0SmhWd3lhWmt3bnVVTUhWWldPY2Q1S3JBMTk2c29KbWlFMk02TVZyR05hK3A0ZnJkODRCZDRIU1ZIQ2R6MgppRENmZGhqWjV4dDhxbDZKZ0ZmWUMvRWhlU0FoZUdBZzFmRTN4MThHRlRTb2x1d3lBY1A0d2luelFrU0xibnBJCjZvWWxFb2Q4cnhFVGdQLy94SVVqWXltUG43VS9YSWNDckUxVDNEc045MTc1OExGdXkrMXcvVzU3b1NVYjJOZksKZTNJb0cyaU5vV3hJa0tLTUZIbzNhVjBNTXBoU0hGakdkMUFEWWdrc2M3SGw5ZkxGejQ2bVNpb3cwalQraTRhUgpOWi84VHRGSjkvcVd6SktZNFphQlljTnV1RWhqdlE5V1BUK1RScTZVdFpvdHIwWW9YYVZabXVIUjRDYWkralRkCjZRSURBUUFCbzFZd1ZEQU9CZ05WSFE4QkFmOEVCQU1DQmFBd0V3WURWUjBsQkF3d0NnWUlLd1lCQlFVSEF3SXcKREFZRFZSMFRBUUgvQkFJd0FEQWZCZ05WSFNNRUdEQVdnQlMwNG1WenpSMnJOL3FtNzNSQ1BhMlJlcHM0NnpBTgpCZ2txaGtpRzl3MEJBUXNGQUFPQ0FRRUFyN1FXNTBwUEtVUjNlVEFFT2dhKzlqbVM5dStFNndSbXB6Q3lGSjVECm5xZkFibWJxRmNaaXJZeUNxMTgweXB4WGU5RERTaDhZR1ZXYTFHT2FKMW5NNmRqMVBsVHlVdW52ZCtNUDRaVEYKd1JGRW41MVphdmkzVmlFb3BmR200bk4vRmtFWkx1R1NLbGNVd1l6Rll3S1RHWVRVVTZPZS9vcThsRUVVVXZiZQo3QTBkN1dFS1RnelVuRzhEekFVTVU0NHJOakZaVU05bXQwQXM0SGs0U1V6RFlNWUNRTDliNXpWcy90dTNWdWc5ClJXTVRmZms0WGJHVWpONFVQczNqODlYV255RSsvTjFla1ArNG04RkE5c2QrenlwNUxUTHB0eWE5WG92bHl3dU8KNzRocS8vakdFcFc3dGc3RUJHTHNwSW1DaWcwMmwxV29OMll3cWxwTFp2SWdLQT09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFb2dJQkFBS0NBUUVBdGFxaUhKbEtWajM1Um9QTEFGd0V2V3RKaFZ3eWFaa3dudVVNSFZaV09jZDVLckExCjk2c29KbWlFMk02TVZyR05hK3A0ZnJkODRCZDRIU1ZIQ2R6MmlEQ2ZkaGpaNXh0OHFsNkpnRmZZQy9FaGVTQWgKZUdBZzFmRTN4MThHRlRTb2x1d3lBY1A0d2luelFrU0xibnBJNm9ZbEVvZDhyeEVUZ1AvL3hJVWpZeW1QbjdVLwpYSWNDckUxVDNEc045MTc1OExGdXkrMXcvVzU3b1NVYjJOZktlM0lvRzJpTm9XeElrS0tNRkhvM2FWME1NcGhTCkhGakdkMUFEWWdrc2M3SGw5ZkxGejQ2bVNpb3cwalQraTRhUk5aLzhUdEZKOS9xV3pKS1k0WmFCWWNOdXVFaGoKdlE5V1BUK1RScTZVdFpvdHIwWW9YYVZabXVIUjRDYWkralRkNlFJREFRQUJBb0lCQUNNQ2pWZGhtMWZmZmFpLwpRV0lDV2M5L1c1M2QxTUZSQ25PMHhJN3EwcGN6Ly8vZ0VhWjNUN2VITVFMdlcxQmh5MVZlekhYdk9wdWRLa0xECnFsc1dRRlNpdWpoeU5adzZTZDR6ZGVCTURaRFBtWm5VUFY4TGQ0aURnakpqOTdJaWdkTUVGZWNOTTJXSDNCK0wKUWl1NldVOEpKeC9aQ0loY2pCdXlPa0pQUGpDZndLM1VrdDF4WE9kQzJ1clBkOWluelpTSWxzTzlBbWxYai91bAoxVGh4TENhNTJ2QnZYS2tqU1Rwei9tdkR2Ym42NndUN04yWUZGNlZEMW5JZkVlblpHM2dOSm8vWFhVenZJMmZOCjFaaWRZalJyaFA4TmhveVhPLzV1blhDV25zUVdzOEJuMlFZWlFTL3hzeVhoLzdWKzdpWFpWZ0tRaUE0bmQ5VUQKYkphdXh6a0NnWUVBM1Z2WWFKZWNhQ0FZdGNzaExDc3JqcEFhRlZKdUI1RjE4czVCeW5Jd01haTlYRFZFSHE3aQpOTFBjaU9ZOS9lQ1Z3U3dDT3FzY29xS0hQTEpJd2RmMHFCRmZJK1ZEOUVGNHB6aWZLTndyVjYxUGxhU3h2SStMCnVTTHdVY0FJS2g1RDVGL0xPOTlic1Q4dFBvQWJjS0dIUitScDl2Um1kZzFIZmlYYWx5YlBoOThDZ1lFQTBoaWYKa2tKTURRNVd0T1dPRjZGUmZvRXVQMmJheUVaRlNZOHhTOWQzRDNza3BoSWUwUjhOTmo2Ry8zOGJKOTE5blZJYQp4QnhneXlBOG1hWXh3dGVEUHNMZ2NMaldIOWl2NkxsMndRQlZDOW1Fb0ZiT1p3NW0wOUdOU0JSaFBCYXNhMjdWCmExMFJWOTAzcjNmeWs1d2JsSDlFTjZmeWxVSjBUV1RiY0VjYTh6Y0NnWUJyQTFMc3haYmNrOSsrUzFSZktRT20KcVMyaTd6VzRQTzg3a2RFbWtPdVJwbFRkTmZjWHFrNDdVbFNrYmtLNzhJNFZWRFJEcnFOcVVJNTJubTRrSUVYcgoxbkliUldRRHVuOGN3SGZaWmc4aUZPd3JtUEpBQ1Zsd0NGOEw5bjA3OTJPMURVYVFURnZrcFhrM0JQRy9FcWYyCjdvcjMwNUdSTXJ4RVZRS0hIa0VvR3dLQmdDSkxsckMvVmI3RDJtK0pFVnJXSUlGd0FPYWttWTRidW0rNWlpaUIKTVpRN1c4NG9JeE9yNS9JMDNzQ1NOUkthMjBoMUFKMkdyRjQ4RXVoWjhzR0ZnSTBjTHByMzhTd2RxUWxxVFBKUQpaWkdibmtTMkp0YzN5SjFIRmJMd2NMYm9WSmpzN0xXcjZZcllONkRUQ2F3Q3paVzkrSnJGTlpvYjBQUlpSR0RkCm1vNmRBb0dBRE5Ra3IvNzMrZEVDazB4NS9jUzhrUXA5RUFqZDJqdWdCSVQwd005bHpXMUFMV3N2dit3RE1kdEMKUkx2MkJUd2F2ZFBBRGswc2NtMHltSHJwOFJpSjBpdiswYlM2aUxtRXJIeVZpZHNJakVBYjN5RFpmUlBObEVPego3WVVlak5FMHU3V0Z3M1VvWE96eStWSGEzUTlZOXJXRDZ5Ni84bFJRYjR6cmJGaEZ0Ykk9Ci0tLS0tRU5EIFJTQSBQUklWQVRFIEtFWS0tLS0tCg==
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none-apiserver-kubelet-client
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 8a98d49b-17a9-4c0f-aa35-a3fa1ff2aa3e
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUQwakNDQXJxZ0F3SUJBZ0lRWGN5VWQxenhzTGV4NERXRGNkc09ZREFOQmdrcWhraUc5dzBCQVFzRkFEQVYKTVJNd0VRWURWUVFERXdwcmRXSmxjbTVsZEdWek1CNFhEVEkyTVRJek1URXpNRFV6T0ZvWERUTTJNVEl6TVRFegpNRFV6T0Zvd0dURVhNQlVHQTFVRUF4TU9hM1ZpWlMxaGNHbHpaWEoyWlhJd2dnRWlNQTBHQ1NxR1NJYjNEUUVCCkFRVUFBNElCRHdBd2dnRUtBb0lCQVFEQVNUQW1ndytDMWRsdnZWTmlSRjI5QXJ6SkpxSGRnN0YyUmRUS1plYUwKNGZwS1RNa0FRUGNMQVI4ay9Mb04wUFNSejNyQXpTRW5GRFo1S0Z5MVpuOHBWNGpwWVl2WS95K0FlbGhlOU5qSApxS1VPajJ5TDNlL3Y0OWVQTGFacTd4d3BZTWJ6cXYwdzgrYVdnUFdpa1FhVGo5YWc4VUYrWXA0YVhCOHZlT0xXCmxoV2UrZWRRSmMrYUxQa056b01XcTY1RjllRURaNUtKRytGZ3lFMW92dWFtdXo4a3BKa3RNamJwRnQ5RVRoZVgKYTBac3hZdlkxSnlRR0YyYnIyVVNBdUIzYU1KNzdnUXV6YW5NYTduY1BEM0kyTTNpRE9sK2dGbElPOWNDakMzKwpaYVlKVGEzSnFmQjZxNTRLeGdoUnkyYkpIRG5RbTluTXBOaTBwNUkrU2xrUkFnTUJBQUdqZ2dFWU1JSUJGREFPCkJnTlZIUThCQWY4RUJBTUNCYUF3RXdZRFZSMGxCQXd3Q2dZSUt3WUJCUVVIQXdFd0RBWURWUjBUQVFIL0JBSXcKQURBZkJnTlZIU01FR0RBV2dCUzA0bVZ6elIyck4vcW03M1JDUGEyUmVwczQ2ekNCdlFZRFZSMFJCSUcxTUlHeQpnZzV1YjI1bExXRndhWE5sY25abGNvSWJibTl1WlMxaGNHbHpaWEoyWlhJdVkyeDFjM1JsY2kxdWIyNWxnaDl1CmIyNWxMV0Z3YVhObGNuWmxjaTVqYkhWemRHVnlMVzV2Ym1VdWMzWmpnZ3ByZFdKbGNtNWxkR1Z6Z2hKcmRXSmwKY201bGRHVnpMbVJsWm1GMWJIU0NGbXQxWW1WeWJtVjBaWE11WkdWbVlYVnNkQzV6ZG1PQ0pHdDFZbVZ5Ym1WMApaWE11WkdWbVlYVnNkQzV6ZG1NdVkyeDFjM1JsY2k1c2IyTmhiSWNFQ25BUUFUQU5CZ2txaGtpRzl3MEJBUXNGCkFBT0NBUUVBTUVReGl2WitJaGlKazVYZmlDUllROUtNZyt5dXZXT1lsUk8vVFlEZU9JeUlRWCtGNnNZV0pFc2wKQzZJaG1uaE92bDVOM3AxY0Vnd1RIdEZVM2hoQkE3VVZoNUE1d1QrVGlNWHlQSUlGNHU4akdvdlV3QlphcGM0SgpsQUp2Ykd2Q3ZMQTQzdTZEM0dwanAvL1FadWYxS3Q2aThrZFZ0dit3dG1uSTNYMlhkWnpycEFFaUc5dkozTmZtClQzNXpjRFpOdkxoMFVaanFOMTBmV3VGRUZvOUZibkJPeTd6WUNxd1Vybmx1elhSc3BKa09vcTU5Smtyc29ZQTMKUU56bG9oYzVrZUV1TVBiTDZKRTZWUTU2L1AwVHRHcysrcWxzN3RIVGtUR3RSYnoyckFRZmFlM3RGaGNzOS96dgoxVjl5Um1aSnkwZVBzRjVSSUdNWGxVWElWalFDeHc9PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcFFJQkFBS0NBUUVBd0Vrd0pvTVBndFhaYjcxVFlrUmR2UUs4eVNhaDNZT3hka1hVeW1YbWkrSDZTa3pKCkFFRDNDd0VmSlB5NkRkRDBrYzk2d00waEp4UTJlU2hjdFdaL0tWZUk2V0dMMlA4dmdIcFlYdlRZeDZpbERvOXMKaTkzdjcrUFhqeTJtYXU4Y0tXREc4NnI5TVBQbWxvRDFvcEVHazQvV29QRkJmbUtlR2x3ZkwzamkxcFlWbnZubgpVQ1hQbWl6NURjNkRGcXV1UmZYaEEyZVNpUnZoWU1oTmFMN21wcnMvSktTWkxUSTI2UmJmUkU0WGwydEdiTVdMCjJOU2NrQmhkbTY5bEVnTGdkMmpDZSs0RUxzMnB6R3U1M0R3OXlOak40Z3pwZm9CWlNEdlhBb3d0L21XbUNVMnQKeWFud2VxdWVDc1lJVWN0bXlSdzUwSnZaektUWXRLZVNQa3BaRVFJREFRQUJBb0lCQUJYa1gwaUxOR2xqZXBHSAp2eVlaZllpbTlxSjZOUVNZMlV3TGNFb281dUkzTkwxZjE2U2hRTjh1WGdMaWlUWkllNGZjVk8vOWl0QTlzMlFBCjdla3pSYmdKd01zOWNXUWZ6YU0xaXJrbzdFTnpGbk85YlpEUkVGL0NFNGs0RzlIaDdsVmhzTlVPT3l4bklISXoKTllRd09jejBHKzRQK2JKdmZPdW9ZRjZSeDFYQjV4dk96b3NVQ0hReE1QRnlQUWlmSlMyS3RFa3VvZTRyT0JTVgo2UzlPbThRQU44aXpCOWc4SmF2RjdNMURuZWFObytLdTVscUNraVc4b000Yk9FeFIyazNjQ25kU0h4S0hQNzFQClNjYVVnSGhZVHVLejBuQ0dnaFF6bmkvbUFpV0NYejVsclR6NEJZRmNiSGxjRmk2UXRyQ3dHN0hQczlyR3NoSXAKN2VXcDNFY0NnWUVBNTdJQnRwaDAvQ3k4TjE1Z0FMck8vbzB6YXJKYy9rbkp6SUIySGJjRm5rMnZzMnVVL243bQpoK1BBa3lZbWUzWHFjVXdwUTc3R1M3QVVYcHF1UGV4QmltNk5pa3Jiak1ncktBVDJrOEdUZ0JoOVFFc01jWnVXCkFSSnQ3dStvMTEzWmg2VFc3YTJiS2F2c3FVMlZTSWlnUjRJU2loanNJaWVPS0pyZ0ZpMGk0ZjhDZ1lFQTFIVGYKUlFQNXBZZm52TFNvV3d1Rk5FVVczbzEyakEzZ0pnRGRKY0VSTXJaRHMxcG9VN1BmQjJNNHZMY0Y5cngrckZLRgpYSlp1SjJzdXRiN0U3UXNGNGRJNVRWQmIvc2ZvZ1phaVlnZTE5eTM5UTBaMENPcnRyNmhrSW1IVHo5TWViRGJWCnhBelpoM256MllXYlpnKzJWMWV2VWI4bStLbDZmOVVGNkpvT3BPOENnWUVBZ3BvMm1RVExQTExDemJzbkJvSkcKMS9vajk0cmZISC9mZnFVUzc2RVJTN0NpejlKZXhDNG9LSVZiTWhjWkxoTER1bVdpQlF2dW53OThDKy9KTkNLTwp0MGVtQlVRNUNkeHpaeldWQUtqblNoZUQwcy83RGJjVUVUcWdPVVZpdVRPdndPUk1PdUhYU3VBY29UcVlZYkNTCkdIemJrbmlGOHFLMVlYSWJ5cVJhdTJVQ2dZRUFzdURRRjJDNGNkbVNrTHlldjBGYzN0eUkyOHJKbERRZWxJREgKc2dEelJQcFcyQXgzcUhuYWYzTFlFM1FaN2x0WVlDaCtwcXoxZy9UbmVCaHQzNU1YV2NIUmd6bjBxdmlQMTRRSApwbmdOaWxkTFZMaGQvQ0FwRFd1L0czKzRnZE9rV3NKMGkwT3laekdUMFlKL2k1Z1JFMHI5anR0ZHFhR3dSUzhMCmNZTThienNDZ1lFQTExdFovdzJvRjVTL1V0Z3Y4RDlvTUVwZk9ZbmJFZFBseWUrcnRoSWZzK2d1L0UyRm9oWCsKd3dVZlZHb1ZsWlZtS0lEOEQ2R2RYM3hXQkJhQnlZcVI0dC9KSmhxWHdGSkdLMXp1VFhBLzRFeHZSdEUySTd2MApQSndQSGRCaW1vNEpVZTRWNW5PdGNCNTZmN3Rld2djSDN2TCtqQ01GVDlRUEZmSTA1NDd6aW0wPQotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none-apiserver-tls
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: f9c558e8-1a4d-4f6a-8fa1-3aa3cf63ef9c
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUM5akNDQWQ2Z0F3SUJBZ0lRV0FMdXNselB1QStxRExiRHpCaFJ1ekFOQmdrcWhraUc5dzBCQVFzRkFEQVYKTVJNd0VRWURWUVFERXdwcmRXSmxjbTVsZEdWek1CNFhEVEkyTVRJek1URXpNRFV6T0ZvWERUTTJNVEl6TVRFegpNRFV6T0Zvd0ZURVRNQkVHQTFVRUF4TUthM1ZpWlhKdVpYUmxjekNDQVNJd0RRWUpLb1pJaHZjTkFRRUJCUUFECmdnRVBBRENDQVFvQ2dnRUJBTUhvY21BMVFjNnJpQ3NzcktpUmdrS3hnclJnb3gwZFdxOXJpeUJSR2d0bnNUUHUKTWcyQjZSeUZKQmtKYU9scjZXN3l1QmlyZmMzRVU1KzJIV252eUl6ZHhiQUZsWFRoL3hBMThaRnNTU1VmT0haYQo3OVUydFNETzRla1FldEwxOWpXcTY4VnVNaFE3Uk9Ybk92cTRUaVVyai9Lc21mRmxRdHVkRFRtaVBUNkFoV3RICkxmNzNZUWxoY2wweDYzVU0zYm1nd3p0dmorbjFTbGpxeG9XUDNid3J2UnppQ2dKclVSZURvVEx3aGhaWlFQTGoKVmUvS3FNUjFKdWJxaUI3RUk4Sm9SY3RVRFhneGQwdm9FWUsxRGw0bGlSem13OFJDZFVoVEE5QzUzTE5qazNvYQpsN3Z4WHlsOVp0dmovaGtvdnp0VFNsWWJaQy8vaVJjOVBNU0V4OWtDQXdFQUFhTkNNRUF3RGdZRFZSMFBBUUgvCkJBUURBZ0trTUE4R0ExVWRFd0VCL3dRRk1BTUJBZjh3SFFZRFZSME9CQllFRkxUaVpYUE5IYXMzK3FidmRFSTkKclpGNm16anJNQTBHQ1NxR1NJYjNEUUVCQ3dVQUE0SUJBUUFpVDVodVZVejdVZFNuTHFRUW52SklWOFpaaGRrMQpUbjZSbjQ4c2hLazBZWmlLRnl1cFlXMTlsdityS1AwTUY4VnJaTExPUWZCOXhmbDg3dG5WTzhmY2I3ZmRIeWRJClViblFQYXJOdWkrN21iMVFXcUNIMjk0L3VrSmpaTUxFdUdRTE5YOFV6NjBuSVpVMkNqTTUyZ2t4VXJ1dG9tYk0KZmpQUEZiemlnbzBKbnplZm9OUmhYTTl1NGY5dGZMcUdnODFXbWxBcGFOc0hlODJaMXAzZFJoNk1md0M5OTFWUgpUOXhUK2pVWWphV3pTc3g2M1RHT21YK3lteHJwaWZhbVJRKzBvV0oxalF2L1BkQldCcGN1REZoNUVIaVBoRHR0CjBRNUJ2cEt2MmtkUG1iU2ROVHJ1WWw4RG8vcXZVUjc3VmxxaHQrdnRCYVVMZmVLUHFkdjlzVmVRCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcEFJQkFBS0NBUUVBd2VoeVlEVkJ6cXVJS3l5c3FKR0NRckdDdEdDakhSMWFyMnVMSUZFYUMyZXhNKzR5CkRZSHBISVVrR1FsbzZXdnBidks0R0t0OXpjUlRuN1lkYWUvSWpOM0ZzQVdWZE9IL0VEWHhrV3hKSlI4NGRscnYKMVRhMUlNN2g2UkI2MHZYMk5hcnJ4VzR5RkR0RTVlYzYrcmhPSlN1UDhxeVo4V1ZDMjUwTk9hSTlQb0NGYTBjdAovdmRoQ1dGeVhUSHJkUXpkdWFERE8yK1A2ZlZLV09yR2hZL2R2Q3U5SE9JS0FtdFJGNE9oTXZDR0ZsbEE4dU5WCjc4cW94SFVtNXVxSUhzUWp3bWhGeTFRTmVERjNTK2dSZ3JVT1hpV0pIT2JEeEVKMVNGTUQwTG5jczJPVGVocVgKdS9GZktYMW0yK1ArR1NpL08xTktWaHRrTC8rSkZ6MDh4SVRIMlFJREFRQUJBb0lCQUIrcFFYcFZzbnZqMmRVdQozZ3hIZDFlYmMxdUV4MEs2NXgxQWQrbUd4SWxsM01ob0ZWMGc2cWFycUtRUk8yNUM4L2ZDZ3U1b1JmVFhTeU9IClVXWFptZlhzNzRQdVlzNXJFNWR2MmhTT3lVeXZQSUZsYk1hZXdGUVlqa2pjcTM2NXNZSVJlVWpMS3VYUEhhWC8KcTZEWGYzbWw2TUwzalhWSWFFZkNsNFVOdnJ2dkV5bzdmK2Zya3dCcUdnbzkrNTZERy9uVmlrUDhncm5POVpkbwpDVG9hN0lZYXl4ODE2cDZhYUlQNGlBNzhjM3NKTi9oak5haTkrejBpSlBHTG56R2ZVdmwwQUdVTjhuazkveWo0CitWMSt1SnNaV0MvODlyZFg4L2ZMVU15dWQvOUh6UUZaZGpqemkwVFB6UGVtOHVaQXoxZndVbUVLQjBYcTJFYkkKd2psQ3g0Y0NnWUVBMndqTHJzTFpyRUFuY0UvVTRkTW96ditIb0hDc1doR3ZFZXZET1FoOEtPL0pWUHorbzZaSQpUeGZOZ3hnSGIvQ1FJWnRySkFQQ0FkbDJjNjNocldHT0tyUjRBbkxiS2s1KytyRDBraXcyZ3RQYjROT3dkNnFNCjJjeUxpQTdDQW9JYXh0WlNFZUtleTlJcVJMQTVNYjV0ZS9uUlcvVWh3N3EzNEQwQjRpcktibWNDZ1lFQTRxSVcKTThBak8vOUpkYWxoRDJETE83dHQ5ampnRFlmQmVkd3A4eWJNTjFUaU1TWUlIRDZ0cmtjblIwYmRqMnRoeGZncQpuVWlFcDhDbE40UzdCYUxHYTN3NTBLdnJzL0lSYjl2ZE1GTGVMQjlFaU84MmRyMlBmVzhQcUhKVk0zWHAxQ2J3Cm9mVDd5dENjVHZMQ2JPTXFXMGJvQWpIV0dOdVc0WlJsQzA5Y3I3OENnWUVBbFhOcDd3T2FuSkpsbHBlU0RNZ1UKcHpEcHJNcFVmMXhqbFJuRjZldGxORlZ3aldIV3FYanpDNnlWR0diVDVFaERQL3NZM3NrRm5sZHdJRHc3cVI3UQpiMGtXUGExNjUySUorQ20zcHVrdUJKUmtDZ0xHL00vTkxXc0lwYnhVR253Rm96aG5aVGE0M1IrNG9ZZVFidVdkCk5LTmZlNXhGL3BRdmxIeHNCWkxtN3U4Q2dZRUFvZ29XS2NZMDZ3N3FiUkEvNzRqYmhzZktKWVFnM2t1MFQvYlUKbjUrYjMrdjNGZ0VGUjN5aEhieU9IdTVTTjlzbE96RG05eklFZHhUTWpGZUFpTlVMWFlxaW84cG9hbTZuZlAwTQp0eUpvNjg4bloyangzaEJHNmY1Z2lhWEZ1VmVUYWphMVVuY2hHSy96TXBkcjRBTEVKQ01jZTRVNmVPZDRoNjFjCldhdlNyMjBDZ1lCRXVlcnE1b2xFa2tSd3pybE9EUXFsUkdsMWNpRzRMUml0ZmtvV24wcFNmL05OSFk0V05ZNkkKVmJ2TXl2L2xuUkhoTzIzTXRNWjkzN0I1VGsrWFdXTFpJNlY2TWhERHpWRXRQY09pYkpReng3b3BkNFZTRVJ3QgpHK0NmeklsSzdoZnN6QTlaL0pHcjFaNlowcDNSNmJsaGR4K2kvUmp2WXZyOElEY21PZ2pwbVE9PQotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none-ca
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 6867ce13-7a94-4e52-a142-83aa71e770d2
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  value: YXBpVmVyc2lvbjogdjEKY2x1c3RlcnM6Ci0gY2x1c3RlcjoKICAgIGNlcnRpZmljYXRlLWF1dGhvcml0eS1kYXRhOiBMUzB0TFMxQ1JVZEpUaUJEUlZKVVNVWkpRMEZVUlMwdExTMHRDazFKU1VNNWFrTkRRV1EyWjBGM1NVSkJaMGxSVjBGTWRYTnNlbEIxUVN0eFJFeGlSSHBDYUZKMWVrRk9RbWRyY1docmFVYzVkekJDUVZGelJrRkVRVllLVFZKTmQwVlJXVVJXVVZGRVJYZHdjbVJYU214amJUVnNaRWRXZWsxQ05GaEVWRWt5VFZSSmVrMVVSWHBOUkZWNlQwWnZXRVJVVFRKTlZFbDZUVlJGZWdwTlJGVjZUMFp2ZDBaVVJWUk5Ra1ZIUVRGVlJVRjRUVXRoTTFacFdsaEtkVnBZVW14amVrTkRRVk5KZDBSUldVcExiMXBKYUhaalRrRlJSVUpDVVVGRUNtZG5SVkJCUkVORFFWRnZRMmRuUlVKQlRVaHZZMjFCTVZGak5uSnBRM056Y2t0cFVtZHJTM2huY2xKbmIzZ3daRmR4T1hKcGVVSlNSMmQwYm5OVVVIVUtUV2N5UWpaU2VVWktRbXRLWVU5c2NqWlhOM2wxUW1seVptTXpSVlUxS3pKSVYyNTJlVWw2WkhoaVFVWnNXRlJvTDNoQk1UaGFSbk5UVTFWbVQwaGFZUW8zT1ZVeWRGTkVUelJsYTFGbGRFd3hPV3BYY1RZNFZuVk5hRkUzVWs5WWJrOTJjVFJVYVZWeWFpOUxjMjFtUm14UmRIVmtSRlJ0YVZCVU5rRm9WM1JJQ2t4bU56TlpVV3hvWTJ3d2VEWXpWVTB6WW0xbmQzcDBkbW9yYmpGVGJHcHhlRzlYVUROaWQzSjJVbnBwUTJkS2NsVlNaVVJ2VkV4M2FHaGFXbEZRVEdvS1ZtVXZTM0ZOVWpGS2RXSnhhVUkzUlVrNFNtOVNZM1JWUkZobmVHUXdkbTlGV1VzeFJHdzBiR2xTZW0xM09GSkRaRlZvVkVFNVF6VXpURTVxYXpOdllRcHNOM1o0V0hsc09WcDBkbW92YUd0dmRucDBWRk5zV1dKYVF5OHZhVkpqT1ZCTlUwVjRPV3REUVhkRlFVRmhUa05OUlVGM1JHZFpSRlpTTUZCQlVVZ3ZDa0pCVVVSQlowdHJUVUU0UjBFeFZXUkZkMFZDTDNkUlJrMUJUVUpCWmpoM1NGRlpSRlpTTUU5Q1FsbEZSa3hVYVZwWVVFNUlZWE16SzNGaWRtUkZTVGtLY2xwR05tMTZhbkpOUVRCSFExTnhSMU5KWWpORVVVVkNRM2RWUVVFMFNVSkJVVUZwVkRWb2RWWlZlamRWWkZOdVRIRlJVVzUyU2tsV09GcGFhR1JyTVFwVWJqWlNialE0YzJoTGF6QlpXbWxMUm5sMWNGbFhNVGxzZGl0eVMxQXdUVVk0Vm5KYVRFeFBVV1pDT1hobWJEZzNkRzVXVHpobVkySTNabVJJZVdSSkNsVmlibEZRWVhKT2RXa3JOMjFpTVZGWGNVTklNamswTDNWclNtcGFUVXhGZFVkUlRFNVlPRlY2TmpCdVNWcFZNa05xVFRVeVoydDRWWEoxZEc5dFlrMEtabXBRVUVaaWVtbG5iekJLYm5wbFptOU9VbWhZVFRsMU5HWTVkR1pNY1Vkbk9ERlhiV3hCY0dGT2MwaGxPREphTVhBelpGSm9OazFtZDBNNU9URldVZ3BVT1hoVUsycFZXV3BoVjNwVGMzZzJNMVJIVDIxWUszbHRlSEp3YVdaaGJWSlJLekJ2VjBveGFsRjJMMUJrUWxkQ2NHTjFSRVpvTlVWSWFWQm9SSFIwQ2pCUk5VSjJjRXQyTW10a1VHMWlVMlJPVkhKMVdXdzRSRzh2Y1haVlVqYzNWbXh4YUhRcmRuUkNZVlZNWm1WTFVIRmtkamx6Vm1WUkNpMHRMUzB0UlU1RUlFTkZVbFJKUmtsRFFWUkZMUzB0TFMwSwogICAgc2VydmVyOiBodHRwczovL25vbmUtYXBpc2VydmVyLmNsdXN0ZXItbm9uZS5zdmM6NjQ0MwogIG5hbWU6IG5vbmUKY29udGV4dHM6Ci0gY29udGV4dDoKICAgIGNsdXN0ZXI6IG5vbmUKICAgIHVzZXI6IHN5c3RlbTprdWJlLWNvbnRyb2xsZXItbWFuYWdlcgogIG5hbWU6IHN5c3RlbTprdWJlLWNvbnRyb2xsZXItbWFuYWdlckBub25lCmN1cnJlbnQtY29udGV4dDogc3lzdGVtOmt1YmUtY29udHJvbGxlci1tYW5hZ2VyQG5vbmUKa2luZDogQ29uZmlnCnVzZXJzOgotIG5hbWU6IHN5c3RlbTprdWJlLWNvbnRyb2xsZXItbWFuYWdlcgogIHVzZXI6CiAgICBjbGllbnQtY2VydGlmaWNhdGUtZGF0YTogTFMwdExTMUNSVWRKVGlCRFJWSlVTVVpKUTBGVVJTMHRMUzB0Q2sxSlNVUklha05EUVdkaFowRjNTVUpCWjBsUldVVnZURmxFTkdSQlJqQmxhRkYyYkZwWU5EZGtWRUZPUW1kcmNXaHJhVWM1ZHpCQ1FWRnpSa0ZFUVZZS1RWSk5kMFZSV1VSV1VWRkVSWGR3Y21SWFNteGpiVFZzWkVkV2VrMUNORmhFVkVreVRWUkplazFVUlhwTlJGVjZUMVp2V0VSVVRUSk5WRWw2VFZSRmVncE5SRlY2VDFadmQwdFVSVzVOUTFWSFFURlZSVUY0VFdWak0yeDZaRWRXZEU5dGRERlpiVlYwV1RJNWRXUklTblppUjNoc1kya3hkRmxYTldoYU1sWjVDazFKU1VKSmFrRk9RbWRyY1docmFVYzVkekJDUVZGRlJrRkJUME5CVVRoQlRVbEpRa05uUzBOQlVVVkJjbXh5UTJkRFluVjBRV0o0Y2s5dlpIRlRVbFFLV1V0RFRWWXhha1ZPVkRCV0wzSTFPRlpRYlM5dGJUbHpLeXM1UVRZME1FZFZka0V6YmpaWFJEaDJlVTlqTWtOYVpuRm1SRGRPTVZWaVVqSjBkbkJqY1FveFpYcENNR3hhVkZGVGFWRjVPVTAyZDBaWFdrUnhTVVJvVW0xeFpYZDNkMDlOUmpJME5Xb3hOVms0Ukc1WFNtRkdaMWxXVmxaaVRVNXNRalY1VUVKNENubHVRMDUyWVhkc2FXMUtTR1ZDY1dWRVlucGpXbGRpVldGSmJrNU5Oa2hIVlVKMmVUaEpPV1p0ZDBaVVYwZDNhemhQT0M5UWVFbGpRMVZzYzNncmFESUtlalV6TkZrMVVYUndOR1JuY25KeU1FSlVjRzFoY1dweFpVOTVjR1J0YUVwM05HTlRLeTlpVG5aemJXSkJiRzlSYkd3NFFuUkhkMUJaWVdaWU9UTmFaUXBFUlRsb09IcGhhV28zYldaaFJGSjRaMmRUVVRWMlVIZzVhRXMwVGtvelZtTkRabkJ0UmpCUE9IbGFkRFpKTVc4Mk1UWk5TVk5HZG1nM2JucEhka3N2Q205UlNVUkJVVUZDYnpGWmQxWkVRVTlDWjA1V1NGRTRRa0ZtT0VWQ1FVMURRbUZCZDBWM1dVUldVakJzUWtGM2QwTm5XVWxMZDFsQ1FsRlZTRUYzU1hjS1JFRlpSRlpTTUZSQlVVZ3ZRa0ZKZDBGRVFXWkNaMDVXU0ZOTlJVZEVRVmRuUWxNd05HMVdlbnBTTW5KT0wzRnROek5TUTFCaE1sSmxjSE0wTm5wQlRncENaMnR4YUd0cFJ6bDNNRUpCVVhOR1FVRlBRMEZSUlVGU1lqSnNRV2hCVURCdVdFWTFaSFJzUVZWVUt5dG9lbEk0V2tGTE0ycENLelpJTjJWQ2VYRnZDa3BSZDFOVVVVd3dPRUpXVm1wTUsweDBLMWxvVkdkVmQwVmllR1UwWTJkdGRUQldiRkVyWWt0dmVYQnhSbGxzWVU5NmFIaDRkbTF4VjI1d1QwUlZRMmtLTjJGQk5TdGFNVUZETjFGWWRGSkRUa2RSWlhoV2RWcG5WVmxxT1c1QmNYaGFTSFpqVFZrcmJEVk9hRlJyVWxKVFMyMTRTVW8yYTFBdlEyMDFiRXBHYmdwbWRWWnJTbWt6VUVwcmQxVlNTbVZsU1dKSVRXcFVkMnB5ZUZSNWJrcFJTSEIwYkV0UllWVTRlRXhZU2xaQlVFeFdjR2hXVDIxS2JUbHljbk13VG1kdENsQkxNRTlDYzNwdWFVdEthbmg1WkVvd2QyTnFaRFpwY25wSkwxRlFhRkV5Y2pGMGFqaFpVR3RFTUVST04wb3ZVa051Vms5cEsyTjFXbVJ6VWs5RlpXMEtiR2d2ZDFkWE5WWnVXWFV5Y1RKeFZuUXZSVVFyZWsxTGVGVTVZV05DVTB4NGNWQldhbXBVTUVoVGRFeHNVVDA5Q2kwdExTMHRSVTVFSUVORlVsUkpSa2xEUVZSRkxTMHRMUzBLCiAgICBjbGllbnQta2V5LWRhdGE6IExTMHRMUzFDUlVkSlRpQlNVMEVnVUZKSlZrRlVSU0JMUlZrdExTMHRMUXBOU1VsRmIyZEpRa0ZCUzBOQlVVVkJjbXh5UTJkRFluVjBRV0o0Y2s5dlpIRlRVbFJaUzBOTlZqRnFSVTVVTUZZdmNqVTRWbEJ0TDIxdE9YTXJLemxCQ2pZME1FZFZka0V6YmpaWFJEaDJlVTlqTWtOYVpuRm1SRGRPTVZWaVVqSjBkbkJqY1RGbGVrSXdiRnBVVVZOcFVYazVUVFozUmxkYVJIRkpSR2hTYlhFS1pYZDNkMDlOUmpJME5Xb3hOVms0Ukc1WFNtRkdaMWxXVmxaaVRVNXNRalY1VUVKNGVXNURUblpoZDJ4cGJVcElaVUp4WlVSaWVtTmFWMkpWWVVsdVRncE5Oa2hIVlVKMmVUaEpPV1p0ZDBaVVYwZDNhemhQT0M5UWVFbGpRMVZzYzNncmFESjZOVE0wV1RWUmRIQTBaR2R5Y25Jd1FsUndiV0Z4YW5GbFQzbHdDbVJ0YUVwM05HTlRLeTlpVG5aemJXSkJiRzlSYkd3NFFuUkhkMUJaWVdaWU9UTmFaVVJGT1dnNGVtRnBhamR0Wm1GRVVuaG5aMU5STlhaUWVEbG9TelFLVGtvelZtTkRabkJ0UmpCUE9IbGFkRFpKTVc4Mk1UWk5TVk5HZG1nM2JucEhka3N2YjFGSlJFRlJRVUpCYjBsQ1FVVm1WVlpXUVVabFp6ZEtNRFZRYndweFdYRlBNRUpwT1ZjNFVEWmhiVGhEWlZGaVNHaERTbVk1T0hSUlpqSlpNVlphYjFaTlpHUkhXbkYzVEZCT1lVVnlUVEJyY2xkbWMwSnpRVlpIVG5sU0NsQjNlVWhoTlhKU1dFeEthVnBST0hobWNVZDVTbTlEY0ZsNFMxQjBXVXRIY0dWRWJXcDRSVFo0ZEdWVFNYa3ZUa2xRUTJOWVlpczBRblEzZGtWT1pVb0thRkJ4S3poRGJ6RXZNMkl5VEd0ellVaFNZVU5hVERSR1NXZHNWbmw1YTNaV1Ewd3pWbmsyYjJSeFZXWlRPRWwxVlZGMGFETkRlamhYTWpWdlJGZFZWd3AyYm10elpGVXpRbFpRU0hOUWJtSldSbGMyV21OTWRUSXJNazFDV1dOU2FYbHNVMU5hTDBaWVZYVlRUM00wUWxodVJuQmllVkpWWVZsUWFVOUJZbWRNQ21sd2VGWkROelZpSzJwdlRXRk5VM1ZyV1hWUmMzbENUR05STHpOMlFuRjJha3RSUXpNNGJXeGhTR1pDV0d0eU4wZ3dWa0ZZYmpWbFJrbDVjSGxIYzJFS2NIaHJiRUUxT0VObldVVkJlbTFDVDBJMlRqRlFWVGhtY1N0R1NqQTFTekJsWlVkMGNISjBabGxxVHpWV2VYaG1UeTlzUTB0aGFHZDRWRVYzT1U0NVF3cE5kekZuUm01cWJrRklSbGxMZFU5WWVsQlRhRlpqZVdGM1NGb3lkamhVYzB4UldWYzNlRVoyZGpSUU5FMXZjbEJPVGl0T1l6SjZUR3BRUlZnNWVHRjRDaTgzYTNkemNVeHJVMjFoZVdSQ1ptWk5jMHBwZGxaMFJtOU9NVmxOWVcxdVJXOWFOa0ZzVmxWQldIcEJObVZTVlN0R05YTnRhbU5EWjFsRlFUSkZaRlVLVTNkR1YyUXlWamhKYjFaNVdsaHBRMjFWTTI5Vk1WZHhiM0l3TW0wNFUybDJZbE5ZUWxwMEwxRjJVSGs1ZGpCR1dHNUlhVFJIZEhOSlZtMDNWMnhGVXdwcWR6WjBWbFp3WnpSblUyTlNSV0oxVTFWSmMyaGpSbnB1ZVRCMmRHVXdVVnBJY0UxeVFuUlJiVEJ1V0hKeVJHY3hNMVpQYXl0bVVHaFlPVGhMUzA1aUNsUkhhV2x2UlROeFEzcFFXVnBzVDNjMmEzRXlUSGx1Wm5KUlFsZEpOSEpJYUcwMU9VdFBZME5uV1VKWksxbzFTMjV6WkhGRmJGaHRVbUpCVG01dU9XVUtNazVUUlZGT05VUjFWMk5pTVZVMlRucGpOR1p3WVRseE9VOVdWbVpZWms5RFQwMHpZbEpMZVRGNWMyRXJjSEV3ZVROa1VGSllTVzF5YVhoUFV6TnNSQXBvUVN0YVRFcDRVVXB1V2pSWEt6UjJjbTQwVDIxSldUbHJjV2Q0WVVWQ0wzSjJhakl5TVVkMldHY3hjMFJsY1RGMVMySllWM0ZXZGxWR05qUnpjSE5OQ2xkd2RqVnhORFJZVVdoRWRVSm1ielJTYjFaMVEzZExRbWRDUlM5RWRDc3dVMXB5V0hkMVFsWXhPWFI2YTNGYU5qWmxNMHhTVVVsYVMwbFBabGRKVEdNS1NtSmlVM2RaUlhKU2RFdG1UbkJDYW1OSU5Fa3dkVk5PTjFSNU1HWnNRbVZGVlVKbVNuQTJabFV6TmpKVlZWbFRUM00yYm5OSWNXVTVaRVZEUTBjMllRcDFaMW96V0hsUmFUZFZiMGN6VFdOU2JXRlNPWFJpVTJ4b09XTk9kamRuUjBkQlNFVmtUV1JVTmxGMWRqTk5iWGxFTTJ0UVZUaEVUalpDUTBwbWIwOW1DbmdyWXpsQmIwZEJVR2R5UnpsSE0yZEhPRVI1VFhFclQxcGxSVkEwV1hGSFFpOHdhaXRRWWpOMlJGWm5aRGsxUXpGVk5WRmljWEp0YVVSQlYyNWlkMG9LY0VOYUwzWkJMelpYV1ZCeVYwOUNLMFZqUjBGa1pERlhTMHcwUmtoQmJTc3JLMHRUY3l0cWVtUkJUSFZRUmxWTWFHOHhjVkZ1V0ZKTlJWUm1VVmhKV2dwbGIwODBlVzlHVDJwRFNYTmtXRlExVVZOWWJ6a3dkbmRPVUZOaGNtTktVRlpaTHpKRGNWaGFhM0JHYm0xV2VVOWphSGM5Q2kwdExTMHRSVTVFSUZKVFFTQlFVa2xXUVZSRklFdEZXUzB0TFMwdENnPT0K
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:value: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-controller-manager
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 4b755e4e-b2e6-4f6c-b63d-1ebf246581c0
+type: Opaque
+---
+apiVersion: v1
+data:
+  egress-selector-configuration.yaml: YXBpVmVyc2lvbjogYXBpc2VydmVyLms4cy5pby92MWJldGExCmVncmVzc1NlbGVjdGlvbnM6Ci0gY29ubmVjdGlvbjoKICAgIHByb3h5UHJvdG9jb2w6IEdSUEMKICAgIHRyYW5zcG9ydDoKICAgICAgdWRzOgogICAgICAgIHVkc05hbWU6IC9ldGMva3ViZXJuZXRlcy9rb25uZWN0aXZpdHktdWRzL2tvbm5lY3Rpdml0eS1zZXJ2ZXIuc29ja2V0CiAgbmFtZTogY2x1c3RlcgotIGNvbm5lY3Rpb246CiAgICBwcm94eVByb3RvY29sOiBEaXJlY3QKICBuYW1lOiBjb250cm9scGxhbmUKLSBjb25uZWN0aW9uOgogICAgcHJveHlQcm90b2NvbDogRGlyZWN0CiAgbmFtZTogZXRjZApraW5kOiBFZ3Jlc3NTZWxlY3RvckNvbmZpZ3VyYXRpb24K
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:45Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        f:egress-selector-configuration.yaml: {}
+      f:metadata:
+        f:ownerReferences:
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: kubernetesimal-controlplane-reconciler
+    operation: Apply
+    time: "2026-12-31T13:05:45Z"
+  name: none-egress-selector
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 938ecc90-bdad-44e4-94f7-ebda3725d5b3
+type: Opaque
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURGakNDQWY2Z0F3SUJBZ0lRUXhlczI3SFdGb1lYSHZCTlN1ODdMakFOQmdrcWhraUc5dzBCQVFzRkFEQVoKTVJjd0ZRWURWUVFERXc1bWNtOXVkQzF3Y205NGVTMWpZVEFlRncweU5qRXlNekV4TXpBMU16aGFGdzB6TmpFeQpNekV4TXpBMU16aGFNQjB4R3pBWkJnTlZCQU1URW1aeWIyNTBMWEJ5YjNoNUxXTnNhV1Z1ZERDQ0FTSXdEUVlKCktvWklodmNOQVFFQkJRQURnZ0VQQURDQ0FRb0NnZ0VCQUtHNlNtcXRJaWZEZHRJMnpxcFJDNzVWdGxzNlJHMnYKbFAxVk8xOXdPN3BLbHA2a2lHSDMrSVpNZitqbnBCVlRET3BiNHVOMjROTTU2akprNVc0WHFDNmVJRVJGU3BOOQpkWG1Wdlg1dHVPRVptU29SL1RPS01mMUdmQWtDK0tYcmUyUnNLOHF3OFFQcGMvRXZFUENBTkw2VVV3MmpFRjhSCm1URmt2U0pucmFqaGJ4bzkvWmkvdXEwMDhBajU2bVFUNkl1RlZ5Ry9GVEFuZDJhd3NPS3J4SGFBdnNNbDdGcXoKdWthNWVTZ1RIQzl1UDR5RDdiZXpzNmFVYTB1Nkx3OTJpcEpPeFZJckdlZHlnRlNHdXRiODdPM1dvUXFLN0dMeQpRZWhkR1k2Z2xhSGRXcXdXREZZRWJ1dU1CZG1VOXliTkp2aXMxVWx1dzhzY21YdG1WYzBBdDFrQ0F3RUFBYU5XCk1GUXdEZ1lEVlIwUEFRSC9CQVFEQWdXZ01CTUdBMVVkSlFRTU1Bb0dDQ3NHQVFVRkJ3TUNNQXdHQTFVZEV3RUIKL3dRQ01BQXdId1lEVlIwakJCZ3dGb0FVNFZwcU1rb0ZwTS8zMDV2dzQxNFFyVi91b0Vzd0RRWUpLb1pJaHZjTgpBUUVMQlFBRGdnRUJBSnVhMUV4WFNkQzhZVUptUk91SU5WclZqblRBaDNyU3l5VSsrakNYL3dBUktOa1l6Tzk3ClBMaUVEenNVWXFVRG5EMkdOSURCbFNJMFJxMU16MzN5cVFCMU1wbERlOGh3d2ZGT0hFNGQrc0t3ckMwZGRocDYKc2lrMGlMaVNWZVA1VnVWbGRva0s1RFNIVURTenFqMWFTLytkc0RSWlVjSDNtcWRHVWg4Q29udW9JNXNNUjZKdgorUjFGc2k3UU43aWN6WGo0V0F4cURXSXpTVGozS3MyN1ZxeWVuRVZhV1FXcjJaeTVwNERFZUZUYmhFUndkeCtsClZIajh5RFBSbFRsNnVzOHJ2OG5UMDJHNWc5cmYwL2xTV0U5Q2JNbjFVRHptNGVpK0xiS3gxMXFnaWNOcFF3dngKM0ZJUzRVNXFsbFlIQUFaSlZybGhRaGNVUHczVFZJV3NyRHc9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcEFJQkFBS0NBUUVBb2JwS2FxMGlKOE4yMGpiT3FsRUx2bFcyV3pwRWJhK1UvVlU3WDNBN3VrcVducVNJCllmZjRoa3gvNk9la0ZWTU02bHZpNDNiZzB6bnFNbVRsYmhlb0xwNGdSRVZLazMxMWVaVzlmbTI0NFJtWktoSDkKTTRveC9VWjhDUUw0cGV0N1pHd3J5ckR4QStsejhTOFE4SUEwdnBSVERhTVFYeEdaTVdTOUltZXRxT0Z2R2ozOQptTCs2clRUd0NQbnFaQlBvaTRWWEliOFZNQ2QzWnJDdzRxdkVkb0Mrd3lYc1dyTzZScmw1S0JNY0wyNC9qSVB0CnQ3T3pwcFJyUzdvdkQzYUtrazdGVWlzWjUzS0FWSWE2MXZ6czdkYWhDb3JzWXZKQjZGMFpqcUNWb2QxYXJCWU0KVmdSdTY0d0YyWlQzSnMwbStLelZTVzdEeXh5WmUyWlZ6UUMzV1FJREFRQUJBb0lCQUJ1SjVMVVFnU0hqT3o3bApYVUNNSjJORUpoYVhyK0k3aFRPMENUV2huMUlEOUd6VUdITVNMZXYwWjgxcGNEdS9WaElzRGxEc1E3RkVDZGlGCjdMbFg1dWYxUGdwU0FEWm9KUkpNaUtWWUdxU2Qzc0pXcU5aWFlGYS80MHdIaVA1N3dCbWovN3IyY1R2WXkwalUKMmw0UmZxbTdDUDluOWxneDMzT1ZNMDJCK1FTcUJSUW40SWpGMkI3TXJCbTFXcWpLdUdPUURzdFJYaEV6QklzQwp3L0twRUh4enRjYjJ0NEFTWEpZWHpGcFVtUWh3YTBpTko3WFdSUSthdUZobHlaTU9wdkZJRzNEeVJ0dU5zRWoyCkdZeXkwOG0yWWE2NldjbkNaUW5zMWtNeU9WNEE5eDRKSkFBN2VLaERjR3dwWGRidVBmNlRZVWdLZnJ6WklKMjMKTkZBZVlZY0NnWUVBeFM3Q2JnMytFRG9jUzNtcnNtUDl6Rlg5UVBERGlhWTBHYU5QUHZHcnFQZ052REZlSzBFNgpXbDlYSjhqNkpHeDEzdFJzZ1BYaWtGSlZjcnpBU1hVa29lVkNYZ0xYY0lqeTlDak9jWWVZdEo0WmVGOFkyNWVVClBXMVV4QnFyT3RBdkdHTDhzSWhobU5lZU9JWHdrNkpYd3BSY2U1amdJVEpqOE5qdmZOSURKbjhDZ1lFQTBmZ2YKcUlnazVVbWpCUTllb3FzZWQ3dk5HdkZhd3JWUkk4cjlXNytpRDZVZks1SWx3STNGcUlXUjlFY1JwRDlSY0FoRQp2NXI5eFRLQmtUTCtxMGY3bGRjKzRNeWt2M1B2Uis2WlA0ZmlZUndLSFNQSjNsTGIxa3Q3QjZ4K25Zajh4TVRQCkg2VlJ5cG8zMEdNTkh5a2I5ai9JM3BKdU0vTFlOckhjZGNleEppY0NnWUVBdVNqb2tQbjR1bm9tK2NUZU14enMKUmNYMWs5YkNkMjZuKys4N3lncWNQSVg2Tjk5UDQyUlVER3I4NTdJMUdxRHlxblZsRWxCVEdWMEhPai8rZkx4UQowdW42d1ZiL3dZQUlUTGhJNjVqK0Q1VnFxM3I1VjdObUU2eW43YUp4YWovMkNYdGlkODhKZnNIeXBIYzU2eGlHCk9vU2d0N3RkdEM2aVpKY0JoSCtkVDdjQ2dZRUFza1J4eklyYW1IbHVtU3MxYy9MSkNXcy9kcktZRmx3UEtjNTgKVVZ0Z1l0d1VuTStXa2VkTWZBbjdvMlI3aS9IZVdMb01kSWxKRUJZVGY0M0dQdkg4bm5tRGZ5VUFjelFoWWZjbgowWkt6RnpQUk9uQmFRaElqWjh2cUJ0ZmpJQ2xnUWtlK2V1WEhqYlpsME4xb0ZKNjRpTmdhMlMyRnQwRmxaUHFaCmJMNUFuMTBDZ1lBTk9CR2VyUm53K3RhbGtKK3M0UXZDWFNPT012ZWM5ZUVrL1pQd0NWd09GVGJOTmNNLyticGYKcVRLb0tEOHltT3NGU1ZtQ0dnMHN0dXEzNkZ6UUNUVzVWdlpnYkxnT1orV0pyRDBsSHRkQU5rVm5ZbkdodGlNUwpEdVVOd1NJN1hlcWJCQkhCTWtOUkMzT1ZobWxRVDZ1NEttYUNhbnBSVUVqa0hRS2lzUmNHa2c9PQotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none-front-proxy-client
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 260d4515-5c09-4e33-8507-e1d190435893
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  value: YXBpVmVyc2lvbjogdjEKY2x1c3RlcnM6Ci0gY2x1c3RlcjoKICAgIGNlcnRpZmljYXRlLWF1dGhvcml0eS1kYXRhOiBMUzB0TFMxQ1JVZEpUaUJEUlZKVVNVWkpRMEZVUlMwdExTMHRDazFKU1VNNWFrTkRRV1EyWjBGM1NVSkJaMGxSVjBGTWRYTnNlbEIxUVN0eFJFeGlSSHBDYUZKMWVrRk9RbWRyY1docmFVYzVkekJDUVZGelJrRkVRVllLVFZKTmQwVlJXVVJXVVZGRVJYZHdjbVJYU214amJUVnNaRWRXZWsxQ05GaEVWRWt5VFZSSmVrMVVSWHBOUkZWNlQwWnZXRVJVVFRKTlZFbDZUVlJGZWdwTlJGVjZUMFp2ZDBaVVJWUk5Ra1ZIUVRGVlJVRjRUVXRoTTFacFdsaEtkVnBZVW14amVrTkRRVk5KZDBSUldVcExiMXBKYUhaalRrRlJSVUpDVVVGRUNtZG5SVkJCUkVORFFWRnZRMmRuUlVKQlRVaHZZMjFCTVZGak5uSnBRM056Y2t0cFVtZHJTM2huY2xKbmIzZ3daRmR4T1hKcGVVSlNSMmQwYm5OVVVIVUtUV2N5UWpaU2VVWktRbXRLWVU5c2NqWlhOM2wxUW1seVptTXpSVlUxS3pKSVYyNTJlVWw2WkhoaVFVWnNXRlJvTDNoQk1UaGFSbk5UVTFWbVQwaGFZUW8zT1ZVeWRGTkVUelJsYTFGbGRFd3hPV3BYY1RZNFZuVk5hRkUzVWs5WWJrOTJjVFJVYVZWeWFpOUxjMjFtUm14UmRIVmtSRlJ0YVZCVU5rRm9WM1JJQ2t4bU56TlpVV3hvWTJ3d2VEWXpWVTB6WW0xbmQzcDBkbW9yYmpGVGJHcHhlRzlYVUROaWQzSjJVbnBwUTJkS2NsVlNaVVJ2VkV4M2FHaGFXbEZRVEdvS1ZtVXZTM0ZOVWpGS2RXSnhhVUkzUlVrNFNtOVNZM1JWUkZobmVHUXdkbTlGV1VzeFJHdzBiR2xTZW0xM09GSkRaRlZvVkVFNVF6VXpURTVxYXpOdllRcHNOM1o0V0hsc09WcDBkbW92YUd0dmRucDBWRk5zV1dKYVF5OHZhVkpqT1ZCTlUwVjRPV3REUVhkRlFVRmhUa05OUlVGM1JHZFpSRlpTTUZCQlVVZ3ZDa0pCVVVSQlowdHJUVUU0UjBFeFZXUkZkMFZDTDNkUlJrMUJUVUpCWmpoM1NGRlpSRlpTTUU5Q1FsbEZSa3hVYVZwWVVFNUlZWE16SzNGaWRtUkZTVGtLY2xwR05tMTZhbkpOUVRCSFExTnhSMU5KWWpORVVVVkNRM2RWUVVFMFNVSkJVVUZwVkRWb2RWWlZlamRWWkZOdVRIRlJVVzUyU2tsV09GcGFhR1JyTVFwVWJqWlNialE0YzJoTGF6QlpXbWxMUm5sMWNGbFhNVGxzZGl0eVMxQXdUVVk0Vm5KYVRFeFBVV1pDT1hobWJEZzNkRzVXVHpobVkySTNabVJJZVdSSkNsVmlibEZRWVhKT2RXa3JOMjFpTVZGWGNVTklNamswTDNWclNtcGFUVXhGZFVkUlRFNVlPRlY2TmpCdVNWcFZNa05xVFRVeVoydDRWWEoxZEc5dFlrMEtabXBRVUVaaWVtbG5iekJLYm5wbFptOU9VbWhZVFRsMU5HWTVkR1pNY1Vkbk9ERlhiV3hCY0dGT2MwaGxPREphTVhBelpGSm9OazFtZDBNNU9URldVZ3BVT1hoVUsycFZXV3BoVjNwVGMzZzJNMVJIVDIxWUszbHRlSEp3YVdaaGJWSlJLekJ2VjBveGFsRjJMMUJrUWxkQ2NHTjFSRVpvTlVWSWFWQm9SSFIwQ2pCUk5VSjJjRXQyTW10a1VHMWlVMlJPVkhKMVdXdzRSRzh2Y1haVlVqYzNWbXh4YUhRcmRuUkNZVlZNWm1WTFVIRmtkamx6Vm1WUkNpMHRMUzB0UlU1RUlFTkZVbFJKUmtsRFFWUkZMUzB0TFMwSwogICAgc2VydmVyOiBodHRwczovL25vbmUtYXBpc2VydmVyLmNsdXN0ZXItbm9uZS5zdmM6NjQ0MwogIG5hbWU6IG5vbmUKY29udGV4dHM6Ci0gY29udGV4dDoKICAgIGNsdXN0ZXI6IG5vbmUKICAgIHVzZXI6IHN5c3RlbTprb25uZWN0aXZpdHktc2VydmVyCiAgbmFtZTogc3lzdGVtOmtvbm5lY3Rpdml0eS1zZXJ2ZXJAbm9uZQpjdXJyZW50LWNvbnRleHQ6IHN5c3RlbTprb25uZWN0aXZpdHktc2VydmVyQG5vbmUKa2luZDogQ29uZmlnCnVzZXJzOgotIG5hbWU6IHN5c3RlbTprb25uZWN0aXZpdHktc2VydmVyCiAgdXNlcjoKICAgIGNsaWVudC1jZXJ0aWZpY2F0ZS1kYXRhOiBMUzB0TFMxQ1JVZEpUaUJEUlZKVVNVWkpRMEZVUlMwdExTMHRDazFKU1VSSGVrTkRRV2RQWjBGM1NVSkJaMGxTUVVsUlkwNUhPWEVyYmxKUlVEaElUelpUVTJwdlZUUjNSRkZaU2t0dldrbG9kbU5PUVZGRlRFSlJRWGNLUmxSRlZFMUNSVWRCTVZWRlFYaE5TMkV6Vm1sYVdFcDFXbGhTYkdONlFXVkdkekI1VG1wRmVVMTZSWGhOZWtFeFRYcG9ZVVozTUhwT2FrVjVUWHBGZUFwTmVrRXhUWHBvWVUxRFZYaEpla0ZvUW1kT1ZrSkJUVlJIYms0MVl6TlNiR0pVY0hKaU1qVjFXbGRPTUdGWVduQmtTR3QwWXpKV2VXUnRWbmxOU1VsQ0NrbHFRVTVDWjJ0eGFHdHBSemwzTUVKQlVVVkdRVUZQUTBGUk9FRk5TVWxDUTJkTFEwRlJSVUZ6UVRSWFVEVkdWRGczUjJSWVJXOWtUMmsxUkdGT05qRUtTM040U1M5TFowWlNkVzl1U25oYVQyNDVaa0pwZDBneGNrRXdkVkJaUzFsRlRHSm9aM2hEU25CRVkxTmFOemMwYVVJeU5sZFJkRmRZWVZCVmFWcHFlUW9yVjJSSWJFOVZRMlJEYzBneVFqVllOMFUyWlVrM2RUTnZjR0o2Vms1RlFYUmpiVTEwSzJRek5VZHJORGh6V1RsUVNsWkZWakZRWWl0WlltcE5TVmhGQ2xsNldra3JNMVJDYjNncllUZEVhVGx6VkdSU2NXYzVTWE5HUjNwUGJtSTFZMmxIY1ZGWlF6RjBVVXBuVGxSTFExWlZTemgxZG1GRlJFSjZlRTVTU1hRS2RGRlJSa1YyVWtobFNpODRXV3hOYlVacU4ybGtaazA0VXpsT2RFSmtUVmMxVDJ3M05FRk1aRE5TZWpaMlZEbDBiRU5TWWpKS05ISnBURWt4YTFGc2JRb3hSVUp5UWxKbU4yaFFXR0V5WTNrNU1qUXhTaTlrWXpJNVZsTTVOV0ZCTmtkbldVdEJPREV6VHpGUU9XZDRjWFZ4VVdkM2RFZHNNRTkzV0ZsWlVVbEVDa0ZSUVVKdk1WbDNWa1JCVDBKblRsWklVVGhDUVdZNFJVSkJUVU5DWVVGM1JYZFpSRlpTTUd4Q1FYZDNRMmRaU1V0M1dVSkNVVlZJUVhkSmQwUkJXVVFLVmxJd1ZFRlJTQzlDUVVsM1FVUkJaa0puVGxaSVUwMUZSMFJCVjJkQ1V6QTBiVlo2ZWxJeWNrNHZjVzAzTTFKRFVHRXlVbVZ3Y3pRMmVrRk9RbWRyY1Fwb2EybEhPWGN3UWtGUmMwWkJRVTlEUVZGRlFVVmpjVnBWYjBab05EQlZUblZIWlVGNlowTktNemx0YTFWNWIxbEtSRVpXVld0S2QxZFdORVZhT0dWSENuQmliV0ptVTFSNE1qaHhVbEp6WW1aM1ZVaEJhbGRKZFRoeFZrZ3JaRWswT0hSRmMwMDVkRkp3Y1ZSTVpHWlBZMUJYTjJGMVpHTTNSMDlaY1VKYWRXTUtRVzg0WVVZM0x6WkVUWHBJZUhJMVZHeFlZblJRVEhwNlNqUlJNbFFyZDFOTVdGb3lZbUZaYm5sWWIwcHhaM2xRT0hsbVFVWm9RM3BSV0VselNUZHZNZ3BpWVhkR2RVOWxiemh6TDFKV056VXhNSFpWTW5rclVtUXdOQzlMVjBOdUwwOWxkaTlhWmxWNlEzVm5MMFZLZUZseldraG5WamxWTVZoMFNFYzRTMkkxQ2twYWRrd3lXa1JIZVZZNVNFZHpla1YxTjNSTmNpdEtVMDl0ZGpWVVJsY3JaVEIzTm5GSVFuUlNkMGxKUTBWblNIVlFWMjlwVlRWR1dYb3JVR2w0TUhBS1pGRjRWVmczUVhnck1VOVBaMVZ6Y1RJeVpHWnpTbkpLVVVrME9YTktSVzFQZFROUU5YaFVSRUZuUFQwS0xTMHRMUzFGVGtRZ1EwVlNWRWxHU1VOQlZFVXRMUzB0TFFvPQogICAgY2xpZW50LWtleS1kYXRhOiBMUzB0TFMxQ1JVZEpUaUJTVTBFZ1VGSkpWa0ZVUlNCTFJWa3RMUzB0TFFwTlNVbEZiM2RKUWtGQlMwTkJVVVZCYzBFMFYxQTFSbFE0TjBka1dFVnZaRTlwTlVSaFRqWXhTM040U1M5TFowWlNkVzl1U25oYVQyNDVaa0pwZDBneENuSkJNSFZRV1V0WlJVeGlhR2Q0UTBwd1JHTlRXamMzTkdsQ01qWlhVWFJYV0dGUVZXbGFhbmtyVjJSSWJFOVZRMlJEYzBneVFqVllOMFUyWlVrM2RUTUtiM0JpZWxaT1JVRjBZMjFOZEN0a016VkhhelE0YzFrNVVFcFdSVll4VUdJcldXSnFUVWxZUlZsNldra3JNMVJDYjNncllUZEVhVGx6VkdSU2NXYzVTUXB6UmtkNlQyNWlOV05wUjNGUldVTXhkRkZLWjA1VVMwTldWVXM0ZFhaaFJVUkNlbmhPVWtsMGRGRlJSa1YyVWtobFNpODRXV3hOYlVacU4ybGtaazA0Q2xNNVRuUkNaRTFYTlU5c056UkJUR1F6VW5vMmRsUTVkR3hEVW1JeVNqUnlhVXhKTVd0UmJHMHhSVUp5UWxKbU4yaFFXR0V5WTNrNU1qUXhTaTlrWXpJS09WWlRPVFZoUVRaSFoxbExRVGd4TTA4eFVEbG5lSEYxY1ZGbmQzUkhiREJQZDFoWldWRkpSRUZSUVVKQmIwbENRVUp2Y1ZCamR6aDNVV3hoZDBaU1V3b3ZNekJEUjNseFpYcHlXVXB1YkRsUFlWWndZM1Z0ZW05ME9EWjRkR2xZSzNGS1FteGtVbGhZVEhSd2RFVTFOM2tyYTBoYWJsaGhiSFo2U1dKdFVFcGhDalpRT0VwMGFrTnpPVzg1ZVdSblZDczVRbkJ1ZFhOaE16STRSbGN2WkVjMWRVWlZSbk5wZUUwd05XOTNNV2xWVHpGYVlYZDJURWcwU0VkdVFXeFhUMVlLU25kQmVYUTVhMmxUUlcxdFlUZHdWRmtyVUcxamNGQm5OblpDU0ZaU2FtMTZUWGhxVDNORlRGUkdjMDFYS3pWTGFtMXNTSHBRV2xCbVpWQnZOekpqTndwNWJFeERSMFZ2UXpscFpsVTFSMEl5U20xWldEaEJNRWw1VVRkYU5saDZRMFZZV2psbGRHMWpZWEpoYVdoT2VYaHJUMHBXWnpKcldEVklVSGxXYVRKV0NsbHhNSGhDWTFOdE0wNXhSM2xOYzFaNldVSTVTamR0VUZGbFl6aGpZVGRQTlZWc1luSmxTbWt4WW0wcmVtMU5UbmQ0SzBSeWMwaFZjM1pLZDBZMWFua0tVa1ozVG5kVVJVTm5XVVZCTlROVkwyUm5TR3BOWlVGT1JDdExSamRTUTA1R2RHUXZaRzFXUzJKSFJteHdTRGhNTjJ4WGNVczRXbWczVVhRMGQwOVVSUXBRY1daVFduZHJXbVV2UzFoS0wxRlpTR05RVFVneFowcHdMMlUyVGl0UUsyOHlSRzB2V2tWaE9EVXlVVVl3VlRkalRWcHNRVVptZDBWdmJXY3dNakZRQ2xWa1JGaGhRbXd6WW1odlozWnFTVXhhSzJRMlVIZFNOM2hIVVZSTGVrSlNPR2N2YzNwWlYzQlVVWGw1WW14dGNHaHdlbEE0ZWpoRFoxbEZRWGR5YWpNS2JqZGhSM1JYVFZZcmNVeFZUMUJuUTFWb09VVlVUWEphU25OdmIwVnhhRlZvVEdkbGJGcG5SMnRDU0dOb01qUnNkM1ZWSzBndk5UVklSR1kxUmpoMWNnb3llVUpMU1doTFIwazJNRVpXU2pOQmVTdE5kSFpwUlVWUk9VeGtiVVkyUkRGMmFtWnlObXBYTWtkb2FYWk9NamhEUVRKbVkxQTVkM0ZSTW5kalEzQnRDbkYyZVZkRmRIQnNTRk40VVhCV0wxVTNibkpRWVRRcldIWkJlRlF3UkZKMWIwTXpSV0pHT0VObldVVkJhV0kxZWtvck1YcHZaMnAxWmxKbFdVVkVPR0lLVjBFMmFsbHVhR2hXUTB0aFpFMTZUemgxVnpCUmFIcHllR3RDWm1Wd2QzRldaMlJXTldNck5taE9UVmxPWTFSRldGZEtZWEJuVTJ0eGJuUTFURk16V1FwTGNUZFBhVkJVUlVReGMycHNNVmQ1VkVOcmJHcHdSRWMxUzBaWVVISjJPSGx1YmpReE5VUm5WRWgyYzBwSlVuWXlWVkZsYzJ0WlpYbG1LM05yVEZaUENqZDZiV1VyWVdscU1uRkVSbmd6Y0VGek1GYzNWVGd3UTJkWlFsQm5kMjlUV0Vrd1RFOXJaVFpVV1RCT1MycERRV0ZwV1ZGdFdFRnphRGRZZGxWSE9HRUtkSEpuSzJFMVMyRmtPRU4xVTBselFURXlNRlF3VjNsUk1tdGFUSE5wTkdSNk1GTlhVSGwzY0VkNmFXNUJZbVU1VTJGdVprUnJjRmxwTlRGVE16VXhSUXBTWlVoS1REZzVla1pOVkd0NlJVcEJielZrYzI4NVNGVkthbEJoZVZkWFpFRnZSV2hrTmpVNFUwTkZlVTVxZVZSdFVFSnFkMjlITmtaMWNVOW9VM0EzQ2tjNVZYVlVkMHRDWjBnNVJUZDZXVTlYZVZwRlJVUlpSMWg0WW1KMFlVdExWbWRNZVdoWlMzZFVLMWRNU1RGM00wVnVURTUwV0U5V1JVSjFURUZUTkRjS1l6RnJkalp0WW5SU2NFa3JWR3hQVTNGVmJ6Vk5iemRYYlRCWkwwMVZWVTFsYVRKVE5XRktlRXBQYm04dmN5dHhUVWRwYlZGdlNFZEhTWEpWY25WYWFBcEpTMDVhYUdWaVNHOVlaMnM1Y0VwM1pWaDFRbEZ2U3paU2NVRTRMM2xTYldaWFoxaE1TekpZTURSYVdXcHVhRkZpZFRWckNpMHRMUzB0UlU1RUlGSlRRU0JRVWtsV1FWUkZJRXRGV1MwdExTMHRDZz09Cg==
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:value: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-konnectivity-server
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 12f35497-1e00-4cb8-aa00-f5a1e387188b
+type: Opaque
+---
+apiVersion: v1
+data:
+  value: YXBpVmVyc2lvbjogdjEKY2x1c3RlcnM6Ci0gY2x1c3RlcjoKICAgIGNlcnRpZmljYXRlLWF1dGhvcml0eS1kYXRhOiBMUzB0TFMxQ1JVZEpUaUJEUlZKVVNVWkpRMEZVUlMwdExTMHRDazFKU1VNNWFrTkRRV1EyWjBGM1NVSkJaMGxSVjBGTWRYTnNlbEIxUVN0eFJFeGlSSHBDYUZKMWVrRk9RbWRyY1docmFVYzVkekJDUVZGelJrRkVRVllLVFZKTmQwVlJXVVJXVVZGRVJYZHdjbVJYU214amJUVnNaRWRXZWsxQ05GaEVWRWt5VFZSSmVrMVVSWHBOUkZWNlQwWnZXRVJVVFRKTlZFbDZUVlJGZWdwTlJGVjZUMFp2ZDBaVVJWUk5Ra1ZIUVRGVlJVRjRUVXRoTTFacFdsaEtkVnBZVW14amVrTkRRVk5KZDBSUldVcExiMXBKYUhaalRrRlJSVUpDVVVGRUNtZG5SVkJCUkVORFFWRnZRMmRuUlVKQlRVaHZZMjFCTVZGak5uSnBRM056Y2t0cFVtZHJTM2huY2xKbmIzZ3daRmR4T1hKcGVVSlNSMmQwYm5OVVVIVUtUV2N5UWpaU2VVWktRbXRLWVU5c2NqWlhOM2wxUW1seVptTXpSVlUxS3pKSVYyNTJlVWw2WkhoaVFVWnNXRlJvTDNoQk1UaGFSbk5UVTFWbVQwaGFZUW8zT1ZVeWRGTkVUelJsYTFGbGRFd3hPV3BYY1RZNFZuVk5hRkUzVWs5WWJrOTJjVFJVYVZWeWFpOUxjMjFtUm14UmRIVmtSRlJ0YVZCVU5rRm9WM1JJQ2t4bU56TlpVV3hvWTJ3d2VEWXpWVTB6WW0xbmQzcDBkbW9yYmpGVGJHcHhlRzlYVUROaWQzSjJVbnBwUTJkS2NsVlNaVVJ2VkV4M2FHaGFXbEZRVEdvS1ZtVXZTM0ZOVWpGS2RXSnhhVUkzUlVrNFNtOVNZM1JWUkZobmVHUXdkbTlGV1VzeFJHdzBiR2xTZW0xM09GSkRaRlZvVkVFNVF6VXpURTVxYXpOdllRcHNOM1o0V0hsc09WcDBkbW92YUd0dmRucDBWRk5zV1dKYVF5OHZhVkpqT1ZCTlUwVjRPV3REUVhkRlFVRmhUa05OUlVGM1JHZFpSRlpTTUZCQlVVZ3ZDa0pCVVVSQlowdHJUVUU0UjBFeFZXUkZkMFZDTDNkUlJrMUJUVUpCWmpoM1NGRlpSRlpTTUU5Q1FsbEZSa3hVYVZwWVVFNUlZWE16SzNGaWRtUkZTVGtLY2xwR05tMTZhbkpOUVRCSFExTnhSMU5KWWpORVVVVkNRM2RWUVVFMFNVSkJVVUZwVkRWb2RWWlZlamRWWkZOdVRIRlJVVzUyU2tsV09GcGFhR1JyTVFwVWJqWlNialE0YzJoTGF6QlpXbWxMUm5sMWNGbFhNVGxzZGl0eVMxQXdUVVk0Vm5KYVRFeFBVV1pDT1hobWJEZzNkRzVXVHpobVkySTNabVJJZVdSSkNsVmlibEZRWVhKT2RXa3JOMjFpTVZGWGNVTklNamswTDNWclNtcGFUVXhGZFVkUlRFNVlPRlY2TmpCdVNWcFZNa05xVFRVeVoydDRWWEoxZEc5dFlrMEtabXBRVUVaaWVtbG5iekJLYm5wbFptOU9VbWhZVFRsMU5HWTVkR1pNY1Vkbk9ERlhiV3hCY0dGT2MwaGxPREphTVhBelpGSm9OazFtZDBNNU9URldVZ3BVT1hoVUsycFZXV3BoVjNwVGMzZzJNMVJIVDIxWUszbHRlSEp3YVdaaGJWSlJLekJ2VjBveGFsRjJMMUJrUWxkQ2NHTjFSRVpvTlVWSWFWQm9SSFIwQ2pCUk5VSjJjRXQyTW10a1VHMWlVMlJPVkhKMVdXdzRSRzh2Y1haVlVqYzNWbXh4YUhRcmRuUkNZVlZNWm1WTFVIRmtkamx6Vm1WUkNpMHRMUzB0UlU1RUlFTkZVbFJKUmtsRFFWUkZMUzB0TFMwSwogICAgc2VydmVyOiBodHRwczovL25vbmUtYXBpc2VydmVyLmNsdXN0ZXItbm9uZS5zdmM6NjQ0MwogIG5hbWU6IG5vbmUKY29udGV4dHM6Ci0gY29udGV4dDoKICAgIGNsdXN0ZXI6IG5vbmUKICAgIHVzZXI6IGt1YmVybmV0ZXMtYWRtaW4KICBuYW1lOiBrdWJlcm5ldGVzLWFkbWluQG5vbmUKY3VycmVudC1jb250ZXh0OiBrdWJlcm5ldGVzLWFkbWluQG5vbmUKa2luZDogQ29uZmlnCnVzZXJzOgotIG5hbWU6IGt1YmVybmV0ZXMtYWRtaW4KICB1c2VyOgogICAgY2xpZW50LWNlcnRpZmljYXRlLWRhdGE6IExTMHRMUzFDUlVkSlRpQkRSVkpVU1VaSlEwRlVSUzB0TFMwdENrMUpTVVJMVkVORFFXaEhaMEYzU1VKQlowbFJWVTkzTTNGb2FUWlVXRlE0VDFaUVJWQlhTbmdyVkVGT1FtZHJjV2hyYVVjNWR6QkNRVkZ6UmtGRVFWWUtUVkpOZDBWUldVUldVVkZFUlhkd2NtUlhTbXhqYlRWc1pFZFdlazFDTkZoRVZFa3lUVlJKZWsxVVJYcE5SRlY2VDFadldFUlVTVE5OVkVsNlRWUkZlZ3BOUkZWNlQxWnZkMDVFUlZoTlFsVkhRVEZWUlVOb1RVOWpNMng2WkVkV2RFOXRNV2hqTTFKc1kyNU5lRWRVUVZoQ1owNVdRa0ZOVkVWSGRERlpiVlo1Q21KdFZqQmFXRTEwV1ZkU2RHRlhOSGRuWjBWcFRVRXdSME5UY1VkVFNXSXpSRkZGUWtGUlZVRkJORWxDUkhkQmQyZG5SVXRCYjBsQ1FWRkROamRqT0NzS1JIWm1XUzlHVm5kNlRVMXdlVTlpWWtsemNucDRaM2xWTml0UldWWjZOVUlyVWtOUFMydEVNWFF3YWtOTk0yRklWbVpzWnpGTmJuaEhZVmRZZEM5RFpBcGhNamQ2YTFKRGNWVmtVMklyYlU1V2VTdGtPR0ZyU0dGNmIyUklUa2Q1WTJjMmVYbFRhRnBXWkRoU1J6aEVZVkZqTTFwb1FtNWhXRE55ZHpSMmVIbzJDbXBrYVVwV2RHWmlkMk5CTDBReU9UWlRiRzl0VTBSNlZtUk9UVmwzYVZab1dtY3lZbTFLVUZCdE1HNXljazk2T1dGV1l5OTZXWEJhUlZKa1NESlVaR2tLSzBsRVVHNUVNVm8yVkhwWU5rNTZNMXA2TjNVdmRYUmxNbkEyZGt4ellsRXJRVU12Y25aR1VpOVBibTlVVFRkaWExRXpTek12VEc5SmJ6VlZLMG81YkFwT1VFdHhaek5RUml0SlUwbG9aamM1YldOVFIydExRV0ZHUm5wcVZscE9TRXBSTUZCMldsazNWR1ZsTTJscmVUaHJibTlyZUVsSllYWjRNVkZUWlU5WUNuZHBTbVJ6V2taNWEydDBWSGxrWVhCQlowMUNRVUZIYWxacVFsVk5RVFJIUVRGVlpFUjNSVUl2ZDFGRlFYZEpSbTlFUVZSQ1owNVdTRk5WUlVSRVFVc0tRbWRuY2tKblJVWkNVV05FUVdwQlRVSm5UbFpJVWsxQ1FXWTRSVUZxUVVGTlFqaEhRVEZWWkVsM1VWbE5RbUZCUmt4VWFWcFlVRTVJWVhNekszRmlkZ3BrUlVrNWNscEdObTE2YW5KTlFUQkhRMU54UjFOSllqTkVVVVZDUTNkVlFVRTBTVUpCVVVOa1RtdGhkVmhxTUhWdmMwSlVjbFp1UjNaM2VHaEVUQzlWQ2pCTWFrSm1ZM0ozV2k5M1pXZDRRMjFwYTFsdFlVSnhOSHBhTDFwTlptOTVOa1ptWlRWMVFubDVkQ3RTVVVVNFZtWXpWV0l2YTFaUVJrWnFTRWx5U1ZjS2FHVjNjV3M0VUc1ak9GZFRRM05RTTFreWNtRnpORTVSZVdwTWVFWXZTbU5LYldaQ1JtRXpia1kxUW05RVFYQkZWbUp4YWsxUlJYcEdXVUUzVkhOVVRncE1NV1IxVDA0MmVFdEVSME5ZWlV3cllXOURkUzh4YUVaelduTTJWRWhqVldsRGRHMVVibTFSZUVWTVExWkNlbGRuYUhZMGRYZElPR2wzZWpoQlMzcFlDbkl6UkZCUkwxZGxZa3N6V1U1QlVuQk9hM0kzUWpOM2IyRnBOM1l2WkhORVZtSkJSbWhEU25oRFRXZHpWVE5HYlRGWlluSlBSbU55UVdKWGRuVkJNelFLZVVsaE9HczJUMkZhTmtoQmJVaEhSelV2VTA1TFFtcEZUalU0T0RRdmIwOVZUakExWWt4M01VSlhNR0kwYUZCalRrWlphVWxwTDI5T1dFUlRDaTB0TFMwdFJVNUVJRU5GVWxSSlJrbERRVlJGTFMwdExTMEsKICAgIGNsaWVudC1rZXktZGF0YTogTFMwdExTMUNSVWRKVGlCU1UwRWdVRkpKVmtGVVJTQkxSVmt0TFMwdExRcE5TVWxGYjNkSlFrRkJTME5CVVVWQmRYVXpVRkJuTnpNeVVIaFdZMDE2UkV0amFtMHllVXhMT0RoWlRXeFBkbXRIUm1NclVXWnJVV3BwY0VFNVltUkpDbmRxVGpKb01WZzFXVTVVU2poU2JXeHNOMlozYmxkMGRUZzFSVkZ4YkVoVmJTOXdhbFpqZG01bVIzQkNNbk0yU0ZKNlVuTnVTVTl6YzJ0dlYxWllaa1VLVW5aQk1tdElUakpaVVZveWJEazJPRTlNT0dNcmJ6TlphVlppV0RJNFNFRlFkemwyWld0d1lVcHJaemd4V0ZSVVIwMUpiRmxYV1U1dE5XbFVlalYwU2dvMk5ucHpMMWRzV0ZBNE1rdFhVa1ZZVWpsck0xbDJhVUY2TlhjNVYyVnJPREVyYW1NNU1tTXJOM1kzY2xoMGNXVnllVGRITUZCblFYWTJOM2hWWm5wd0NqWkZlazh5TlVWT2VYUXZlVFpEUzA5V1VHbG1XbFJVZVhGdlRucDRabWxGYVVsWUt5OWFia1ZvY0VOblIyaFNZelF4VjFSU2VWVk9SRGN5VjA4d00yNEtkRFJ3VFhaS1NqWktUVk5EUjNJNFpGVkZibXBzT0VscFdHSkhVbU53U2t4Vk9HNVhjVkZKUkVGUlFVSkJiMGxDUVVKYVNqTnphMjFwUjNCSmNuTTBTZ3BaV2pGRFRVUmtUVXg0VDAxRVRtOUJOemxrUmpCdVp5dHhNazkwWm5OWlRuQkdSREpUVlZGaFptVmhNakpLZDB0ck9VcDBjbVpUZURVMk5rZGtaVWh3Q2taS2VIUTJXbTFhY0dwRE56UlhhRkpTZWpST1VUbHZVblJWVGpRclZuSkRNMDFFU0ZOaGNFWnhha0Z2U21sSVp5OXlhMWQ1U21SNloySkRURFF4U0U0S1EweHliVEZsTW05dU1FVnlWRWxvVGpGWFkzTkJZMEpoS3pod2FqTmlhbHBDTTNWYVNYVjVXblp5TjFoMmEyTXZjbGw0UmpKSVdXUjVNRkJtZUhOS1l3cHdiV0ZaTTFwa1NUaFdVa1pIZURSd1YwRXlRVFZXZFhWMWIxY3liVmh2UlZGUldGUlllbXhKTUZSUmNXY3ljWFk1WlUxVFJGQkJNVUYxWWtwNkwzaGFDak5zWkRRNGVUZFVVbEpvU25OeVRWZzFVM2N5VUN0V2MzWjBjR3BETW1OSVdYVllPVkI2UzA5aVoxUnlTMjUxUmk5SFlWWjBTMkpGVDB0elluWk5NbGtLVjBSclFscENWVU5uV1VWQk5sSndWRmx1TTFObU4yUjJWR05WYjJwT05qWlhLekJ0Y0dOU01XeDFSbU15U3pKTFVtWk1lR0V5VUd4eGRISndVekJZZHdwMU0xQk9PU3RFV2tJMWRscENVVEZrYlRaelRrTjBLMEZ6WTFocGJFUTFNVTU2VmtKVGFGYzFSbWhoVTFST0syeExPRmtyZURsVlNtMW9UVFF3TUhoUENsSllLelJHYzJ4blZWcHZWa3h2TVRoclVYVjRXRzU1YlhwRVQweFBNV055ZVZORlVIVnBTRk4xZVdZekwzcFVkVnBVTmpaV2JEaERaMWxGUVhwVmNHZ0tiSEJRTUdaTGFGQTJXVEJuYWtKTGJsbHBkbWhxYTI5M1YzcEhiRXRMWW1rNWNXZDJMMmxMUmt4RlJVdERXa1JpUjBWUVZTOWxkRTVoVDBoQ1JFZExMd3B5Y2xKM2NFY3ZVWG95T1VST1QwMUlUSFI0UjJvMlFsZG5kVmhOVEVWamIzSnNZbkIzUTNSbllXcElZM0JNZG1Rdk1tVjVVbXMwZW1sc1dYUnpLMDVUQ21acVdYRTFkRzkzYzI4clpFbExlVVY1TDB4TGRIVXdWRFJyWlZFMGMySk9hRmhDVmtndlkwTm5XVUZvTlZoM1pYQkhSa3A0VTJwblZFUXdOMVIxUVZjS2IyZFBkWE13VkU5TVprNU5XblF2Yld0Qk9XWkxSMWR5Vmtzek9FUnBNbFprU2l0Tk0yaDBlRXRqTmtSR05VSXpTa2xhTDBGRlZUaHNTMUZCU0hCNk5BbzNSSFZWVWtab2JuZzVlRFphVlUxc1prZDVRWEp2THpRMFltRjJjM3BpYld0Rk16WnphMjVhVlN0cGEyNXNjSGN4VW5oNmRYWnBaVlpTYURSQ2NFMU9DbUZyZEZwTE4xaDZSbFJ5VVRFMlpXRXZWMWx1VkZGTFFtZEhOM1F3TVNzdldWTjJLemgyWkRkd0szVnZjRTFRWVdaRk5HSTNjR1JKWTNwMFRrOXVWVmtLUjNBM1ZGaHRlVEJXUlRCdk9XZHlaR3hJYTBWeVpHRlFjbTVaV0RSbldIZFJURWhMVEdWWU5EbEVUR1YyYlVodE5qQllkVEpRUW5kYVpYaEVTVEIwV2dwaldWQkRja295Vm1obGJVdEViMHBXVFZSTWJWUk9iR2xwWkRKaVdqRmpSbmhDWW5OTVkxa3JOMmxRWVhSUlRsUnNXa0pWSzFKeFltMHdSeTlPVVhveUNucDZhWFpCYjBkQ1FVcE1ORFEzY2xaVGJrRkNkRGgzYzJGSlREbEtjWFV2UkZKcU1FcEZVa0p0YVdoek5XaFJPWGhxU0VONk1WRjFUalJYVnk5MlJsRUtiRXh2UzNoRU1HcFNORkZWVFRGT1IzTTFSbU5EZEM5RE9GSnlORUlyVWpObWJsaGllRVJsYUdSc2NWTm5kU3RFWWt0eVpHRXlRMUJEVVVaWksyWjFWZ3A2Y1dVeksxTlZOMUp3ZURGb0t6TkdXVVJIYkhsTVIxZHRTa2N2Tnl0WWRrNUdVazgxTWt0R056ZFBRbk5aUmtvM1NHZEpDaTB0TFMwdFJVNUVJRkpUUVNCUVVrbFdRVlJGSUV0RldTMHRMUzB0Q2c9PQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:value: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-kubeconfig
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 3bdb3fb2-5fd3-4a1c-9de4-f519f87207aa
+type: Opaque
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUMvekNDQWVlZ0F3SUJBZ0lSQUpjc2hjRVNHRmJ2aUROVExNdDdjaTB3RFFZSktvWklodmNOQVFFTEJRQXcKR1RFWE1CVUdBMVVFQXhNT1puSnZiblF0Y0hKdmVIa3RZMkV3SGhjTk1qWXhNak14TVRNd05UTTRXaGNOTXpZeApNak14TVRNd05UTTRXakFaTVJjd0ZRWURWUVFERXc1bWNtOXVkQzF3Y205NGVTMWpZVENDQVNJd0RRWUpLb1pJCmh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBUEgySlNEM3k3Y2UrNXpITHR0eTBjUHY4ZW1BRzh5NkE2bFgKT1V1RGNaYVhOS0I4bzdxQ3dZNHdINEw1MWVFVWZ4QmZEZkRTS2NMRVJLSTZMRmFJTDZVNHpxMkRMVUE3OUFNbApjN3poYkRoQVBBeXdyalBjNHZ2NGszWTRiV05lTXlsc0NiSXZqVGsxQTZyZHg2TUQ5RXdOcG9FSEkzUUJINVVXCnBTZjJnbi9kSnhNZ0F1dzM5NnRMSU8vbTYwbjBSQW8rS3AyUldSVDYrQU1ubllXRkZhUE9RWGo2RENtd2Q0ZFEKVGlPRGJJVmtLaGlqWklsT0szMnFGc3RHR3pmMEJ5R2J1Z1BWZCtVcDhMMzVwTFZneWNIc2llMG8xb2llVXFnVAptSlhUaElGNlRxY1FoRWtGVlZCTjhoL0gvQzY3anFyak5LQkRpcWxITmhvalJ3NDUraWtDQXdFQUFhTkNNRUF3CkRnWURWUjBQQVFIL0JBUURBZ0trTUE4R0ExVWRFd0VCL3dRRk1BTUJBZjh3SFFZRFZSME9CQllFRk9GYWFqSksKQmFUUDk5T2I4T05lRUsxZjdxQkxNQTBHQ1NxR1NJYjNEUUVCQ3dVQUE0SUJBUUN2NjRNVlBNOXhtWnpxS01JVQpWaWpxOFB1SHVZc0FodGhWWC9hY2didmJTUDZwVDdQYmU4UEY0Q1Q3Ny9TaHYzVURIZFdkUWpmUW03anNGRFdVCmVVVDNoWkxDQk04U2ZKU29aUnZkWXc2MWRjQ0dTRURBT3dUTWVvcGh4Y0pFM00vbDdKY2dHZDB3cVIwZHRvd3IKS3VvNklyQWE0bDFGV3M1Y2E4U1o1V0l1ZXBrS3B1TFhDU3paL0lJbTRTUmx5VU1wTnNuWlZJdzhEc0hTa0FkaQpJdUVIdHNQZzlvVmhyNm5qSkoxV3liWnRWa3U3YjN4bk9kTVJjWS9iNnVsN01wOVhZU015OURyZ1B3eFFhNlJvCmtIOUJiR0ZyOGJ3Z3l5Y05rbnVCZHZ5TGNSVmtDV0Jsa0ZxR1lKc0xaL3lYMzVOaXg1RjZzZGFjZ1pYT0M0VGcKTGozYQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcEFJQkFBS0NBUUVBOGZZbElQZkx0eDc3bk1jdTIzTFJ3Ky94NllBYnpMb0RxVmM1UzROeGxwYzBvSHlqCnVvTEJqakFmZ3ZuVjRSUi9FRjhOOE5JcHdzUkVvam9zVm9ndnBUak9yWU10UUR2MEF5Vnp2T0ZzT0VBOERMQ3UKTTl6aSsvaVRkamh0WTE0ektXd0pzaStOT1RVRHF0M0hvd1AwVEEybWdRY2pkQUVmbFJhbEovYUNmOTBuRXlBQwo3RGYzcTBzZzcrYnJTZlJFQ2o0cW5aRlpGUHI0QXllZGhZVVZvODVCZVBvTUtiQjNoMUJPSTROc2hXUXFHS05rCmlVNHJmYW9XeTBZYk4vUUhJWnU2QTlWMzVTbnd2Zm1rdFdESndleUo3U2pXaUo1U3FCT1lsZE9FZ1hwT3B4Q0UKU1FWVlVFM3lIOGY4THJ1T3F1TTBvRU9LcVVjMkdpTkhEam42S1FJREFRQUJBb0lCQUFjZVBxbGhvTlNhVEx5bgovM0RsUjlhRDBKSVYrcnRqSFloMTBIR3dSRDh4NDVKMUdEdjhiTVZLRlNNOVJsV0F6TndtYjdxTjlEeU9tWlpNCkw5RzczK3IwYU9BaDQ4cm4rSjIvRkZDU01TVFdmdTNBcE45UnVEdkJiRlVtQTlIUWk2REVWT1N4RVc2RmFMNDIKR0JGcnBGdzRhcFdSS0RIWmRweGtOaWVlME9nQ0F1WlNpc20vRVZzL3lNcVZpUENyU0NJSkhCTTlVY3lIbm5sbwp6OGN0SFM4bE1jUjBmSkYrWUNTajdZR3FUZmsxNWovamNJbWhaNjc4VXZYWk5KOGhMbFN4VE9EaTd4NWs1ZmkvCnQrZ0RlZkdaazh1cFZqVVUvMlpFMDY2TFJXL3NKb2V0dldRRSthdEsxbmNVTkRzTm1UdVdwYWl0ZjVMOEc5L0QKOWxDYnJLRUNnWUVBOHNDS1RGUDNsWGRKMUVlRW9KdGlIenNuQ0ZMQ0ptUFpCdFZCQjlnbk81SmsrTjRhRG96VQowWFc3Z3NubEtEcjVVTmhWaEtwbUw3TTlHTGxuSFE4bytuZmVGbVlsUzZtb01LWUtINE9DUXFMR1hsNjBkajA0CjgzNzlPNTFTR3cwSnhuY3NGV0szUU5YOFpaTkM5aURwUTZjQjhsRkE5Vk1CNEp6T2ZYSlJPdWNDZ1lFQS95cVAKTVQ3RzRFMVk3YzNJM0hLR1drYjFaS0xLUjdEeHZnNGcyYW1Id3pJR1g4Rlk4MEl0T1ZIV1hrSkdKaFRLaGFDKwphbG5lUDdqbDFGcWN6bEJqU1g0ODVqOHNkRW5ZUmorTGxTbjhBcnJVdVRON2tFNG9PcHhQZHhSRFJmb1NNck1MCkVDQnFBVkpxenpjdm10M0hHZjZWcko5U044dXd4WktaQnB5MUVHOENnWUJKWW5Oc2g2VzlCWWJJS2FhcWRzNisKNmo3dWdUWTRMTThiQmJUWERqMHVBUitOTEhkc0ZwN3ZnMHZnU2ZDQXJQTlp3VXg1QXBwSnFVRzdDN0ZrVTRUcgowdmpNaEt5WnB2dzFXTHlPc2s3YW5pS2h2TGVKVnhDMGE1dGFQa0RuOUpVVDdrcmhYQ3BSNjE2VnhtTGp6U2MzClVIR0NNNVlUazdocGtuM0o1cGt2MlFLQmdRREJaWGh5VXFwWmgwWkh0eGp1UEw4bjNYQlFmakhpZEhKRkltQXoKbVJLVkYyMU5WalljNmFOdE5tSEx2MTk3clhaeUlZc3hBRHc2LytEeU9sdHU0KzdjM1JrN1NkWmZyVGlHeGRMOQprM3kyZFBTV0NqYzFBSWZ0SkZ2MlhSMUFCSEdXaTYxdTQ2SjByZ3JXVTNWNVkyNXNmVkRrTFQwYm5QNjJRSTVMClBLcmZjUUtCZ1FDUFN2TjRMR2ptbStZVWZkTDJ4Nlowa20zamgzcFM5WnZVVElkQmdIQVQ3USswbDFPVGQ2cm4KNEpjbllvTHEyZGNZLysvbVd4bWczRVYxYWQxNUphMlRsREdKUmxOK0VqR2tFWEd2alFUV01GVGZHSklyb2lMRQpaME1NSVRRdmV3UXRxdm9EbzhkZFNXZTd4RnNpTWI3OW1CeDAxRU0yVWk2cmJ5ZHVROThKcWc9PQotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none-proxy
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: f18e4eb4-6a39-477b-b3ff-c86da5971544
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0R0VqaGgxZU50cVMrU1NUY3BmVgppeEx3NGxJcldPY25XVlRZamtQR2JxN1NZZ2ZTb2hOTmxMakJ5RXM3WTdJcFA3Tzg1NFFFcmhPVEpPSnJ3OEZmCmpCRzYwb21YNmtLZjVxZlBUTFIzQXdLeWNVQXQrZUNUbWFqYVBqNU5TSHYwQldTQnIzTW5ZOXpRalBiYTM2WHoKSmk4b0haSFJLN0UwQlZEd1JaeE15WTZ6L05Od2wyK2ZvU3hUZmZpa3FJNmlZV01iM1lycWtjYUxmRjNaZnIzLwpMZ3h4dExrcU5NV2NEN0pXclQrcHpQM3dtRW93cEZmdkJMSjVzTlpKbUNwYlR3UXdEcVdRMUg3SVNzYzVQVFJ3CjVYaiswNktyR0xSVGxidnFFVnl3a1lJNkZnSDZ2cm4vTTlSTUhyWmZYVG9iellIcVYvSVZlcFZ4RFlZekFvb0wKNFFJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcEFJQkFBS0NBUUVBNEdFamhoMWVOdHFTK1NTVGNwZlZpeEx3NGxJcldPY25XVlRZamtQR2JxN1NZZ2ZTCm9oTk5sTGpCeUVzN1k3SXBQN084NTRRRXJoT1RKT0pydzhGZmpCRzYwb21YNmtLZjVxZlBUTFIzQXdLeWNVQXQKK2VDVG1hamFQajVOU0h2MEJXU0JyM01uWTl6UWpQYmEzNlh6Smk4b0haSFJLN0UwQlZEd1JaeE15WTZ6L05OdwpsMitmb1N4VGZmaWtxSTZpWVdNYjNZcnFrY2FMZkYzWmZyMy9MZ3h4dExrcU5NV2NEN0pXclQrcHpQM3dtRW93CnBGZnZCTEo1c05aSm1DcGJUd1F3RHFXUTFIN0lTc2M1UFRSdzVYaiswNktyR0xSVGxidnFFVnl3a1lJNkZnSDYKdnJuL005Uk1IclpmWFRvYnpZSHFWL0lWZXBWeERZWXpBb29MNFFJREFRQUJBb0lCQUNHaWJoRE1sakxpME9WSAo5bEpYTUV1SXExTkJ2ZjIxcU5CYlI1c0x6ZE1Kb2IvUUxHTGZRZUhwVUNNV0kvRHQ1QUVJa0dpa0FZK1duNWdICjJOK2ZQUk5pRlA4NllPdGMwVnRpREZFVFBFUFhRNmgyVm0zK25DR01qaXFHYkU5UlJXTUpqZWNlKytpY1VTYlEKV2o3c1FXYVg2d3VEc0RjOGVPL1RFakZkSEtXWjFzUkxaWnNJdFNVUnA5TXZsalZTSGJiUmcvSXNBUkVIM0l1ZQpYL3N1YktwSTlGWlNHamsyKzhWNU94bUZKUkZhcmlQNW9sTndiME9MZUJnL0lURTVrME5NbU1HM20xZC9WbHZqCnVmeWk0MXU0LzJjdVZ0ZEdWYkh6R3M3aFpObmpnYmRFUUNIY2Z6akcxOUp4MzVvMVJleitzdHFicXFEZkx5amEKYzR6SkFZRUNnWUVBODM4MmdxVUsrR3FnYTNNaEtUM3NGcmdXdFB3TXZzMURjSkhiMjVTdlM0Vk50dTRERTRSNgpTcGR4TDFVN1poNmVETFVsN0hTRVVMOUtvUG5FOW9XSER2RVlTWVgwRG0wUmVOeUJydjI3SFBSS0xOSXRnTSsvClU2eFdPRnMwcjZyZmZVa2lUbkxZVHVnWW1GWVRhR003VTNWQkJEZXJmZTZ2S2JMTy9XVW0yWjhDZ1lFQTYrYWcKQWNyVCtKTHQ5OEtFcnYwdUpBY2hMVDlPSTRHUnd0bjJicWZPU2ZKbGltNG5FSTU5bzBndElDOG1mWGRZWmdISwo0SjFvejhoMkl0VlEzcnppamxNVnNuWHI5UlhZaE94WFVMTjIwNCsyM29KWnN1VDNLYzU3NEZ0YzIzL1o0MHQzCnFhS3hTNjBqZ1JlYUo5eEQvYWRaNjAzQ3MvME5EWnVCNzJGd0tuOENnWUVBaGx0UmRyRWU1b2ZmVUtyTVIzZDEKaCt1NEM5RndMdkFRSUZNN1gyUWhmYWhtZzJPOXFzMVV0VWZ2R2xFTFg0UFJiZTJlcVdSNWhoeW5Uei9Db014NQpBNU9nOVNERzFCYjJweHYxS3R1eW5YMW1XR2o0MXJUTE81NUNUUUoyaGQvaFJiNVBBYjU1QU1Fc29SSU56M0hCCjBJRklpTTAzQVZ2c3B6T1U1MWtqSUwwQ2dZRUFsbzluYUQxdjlLS3lSd05iYytRYll0czZEWXJ0OEROdU9KS3MKZWd1WDJoSmZSRzd4ZDl1NXpGRHduQzM3dnZCQTl6b0ZwajVRK3V6U21ZRFVVSlQxZENrTEhBK3ZQWWxuMjg2TQpHL0d1MFhCVUlzZkhRQ3BxcGNBbnlCWUh1Z0JyckdvcVFaYVkyZGZ6WlIwUFFvbU95NEhZSGhwUFBsa3Z6NU9FCjVxZWwwemtDZ1lBL204MVNvWTN1ckNPUUtsR2VvNUIvaVFXY0FDZXJZUlByWGY1dDZpRCtRNkVleFRiWVlsMHcKN0JZcFBqMTBRQXpFZnRmOE9OOGZycWRiMXpEK3lydHk1Z0ZnS1NZQ3Jmbmg4SFpEd3VrUnNkQURWK0x4a0NUMQptcU1QZitKbFFSc2hoaTJkdUFWSXZ5aVdtUDJVU0Q4eUYvQlowNDJtQTNPQUt1KzlNWFlxcWc9PQotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none-sa
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 96718622-7853-4e14-a23a-8c0009d5c31b
+type: Opaque
+---
+apiVersion: v1
+data:
+  value: YXBpVmVyc2lvbjogdjEKY2x1c3RlcnM6Ci0gY2x1c3RlcjoKICAgIGNlcnRpZmljYXRlLWF1dGhvcml0eS1kYXRhOiBMUzB0TFMxQ1JVZEpUaUJEUlZKVVNVWkpRMEZVUlMwdExTMHRDazFKU1VNNWFrTkRRV1EyWjBGM1NVSkJaMGxSVjBGTWRYTnNlbEIxUVN0eFJFeGlSSHBDYUZKMWVrRk9RbWRyY1docmFVYzVkekJDUVZGelJrRkVRVllLVFZKTmQwVlJXVVJXVVZGRVJYZHdjbVJYU214amJUVnNaRWRXZWsxQ05GaEVWRWt5VFZSSmVrMVVSWHBOUkZWNlQwWnZXRVJVVFRKTlZFbDZUVlJGZWdwTlJGVjZUMFp2ZDBaVVJWUk5Ra1ZIUVRGVlJVRjRUVXRoTTFacFdsaEtkVnBZVW14amVrTkRRVk5KZDBSUldVcExiMXBKYUhaalRrRlJSVUpDVVVGRUNtZG5SVkJCUkVORFFWRnZRMmRuUlVKQlRVaHZZMjFCTVZGak5uSnBRM056Y2t0cFVtZHJTM2huY2xKbmIzZ3daRmR4T1hKcGVVSlNSMmQwYm5OVVVIVUtUV2N5UWpaU2VVWktRbXRLWVU5c2NqWlhOM2wxUW1seVptTXpSVlUxS3pKSVYyNTJlVWw2WkhoaVFVWnNXRlJvTDNoQk1UaGFSbk5UVTFWbVQwaGFZUW8zT1ZVeWRGTkVUelJsYTFGbGRFd3hPV3BYY1RZNFZuVk5hRkUzVWs5WWJrOTJjVFJVYVZWeWFpOUxjMjFtUm14UmRIVmtSRlJ0YVZCVU5rRm9WM1JJQ2t4bU56TlpVV3hvWTJ3d2VEWXpWVTB6WW0xbmQzcDBkbW9yYmpGVGJHcHhlRzlYVUROaWQzSjJVbnBwUTJkS2NsVlNaVVJ2VkV4M2FHaGFXbEZRVEdvS1ZtVXZTM0ZOVWpGS2RXSnhhVUkzUlVrNFNtOVNZM1JWUkZobmVHUXdkbTlGV1VzeFJHdzBiR2xTZW0xM09GSkRaRlZvVkVFNVF6VXpURTVxYXpOdllRcHNOM1o0V0hsc09WcDBkbW92YUd0dmRucDBWRk5zV1dKYVF5OHZhVkpqT1ZCTlUwVjRPV3REUVhkRlFVRmhUa05OUlVGM1JHZFpSRlpTTUZCQlVVZ3ZDa0pCVVVSQlowdHJUVUU0UjBFeFZXUkZkMFZDTDNkUlJrMUJUVUpCWmpoM1NGRlpSRlpTTUU5Q1FsbEZSa3hVYVZwWVVFNUlZWE16SzNGaWRtUkZTVGtLY2xwR05tMTZhbkpOUVRCSFExTnhSMU5KWWpORVVVVkNRM2RWUVVFMFNVSkJVVUZwVkRWb2RWWlZlamRWWkZOdVRIRlJVVzUyU2tsV09GcGFhR1JyTVFwVWJqWlNialE0YzJoTGF6QlpXbWxMUm5sMWNGbFhNVGxzZGl0eVMxQXdUVVk0Vm5KYVRFeFBVV1pDT1hobWJEZzNkRzVXVHpobVkySTNabVJJZVdSSkNsVmlibEZRWVhKT2RXa3JOMjFpTVZGWGNVTklNamswTDNWclNtcGFUVXhGZFVkUlRFNVlPRlY2TmpCdVNWcFZNa05xVFRVeVoydDRWWEoxZEc5dFlrMEtabXBRVUVaaWVtbG5iekJLYm5wbFptOU9VbWhZVFRsMU5HWTVkR1pNY1Vkbk9ERlhiV3hCY0dGT2MwaGxPREphTVhBelpGSm9OazFtZDBNNU9URldVZ3BVT1hoVUsycFZXV3BoVjNwVGMzZzJNMVJIVDIxWUszbHRlSEp3YVdaaGJWSlJLekJ2VjBveGFsRjJMMUJrUWxkQ2NHTjFSRVpvTlVWSWFWQm9SSFIwQ2pCUk5VSjJjRXQyTW10a1VHMWlVMlJPVkhKMVdXdzRSRzh2Y1haVlVqYzNWbXh4YUhRcmRuUkNZVlZNWm1WTFVIRmtkamx6Vm1WUkNpMHRMUzB0UlU1RUlFTkZVbFJKUmtsRFFWUkZMUzB0TFMwSwogICAgc2VydmVyOiBodHRwczovL25vbmUtYXBpc2VydmVyLmNsdXN0ZXItbm9uZS5zdmM6NjQ0MwogIG5hbWU6IG5vbmUKY29udGV4dHM6Ci0gY29udGV4dDoKICAgIGNsdXN0ZXI6IG5vbmUKICAgIHVzZXI6IHN5c3RlbTprdWJlLXNjaGVkdWxlcgogIG5hbWU6IHN5c3RlbTprdWJlLXNjaGVkdWxlckBub25lCmN1cnJlbnQtY29udGV4dDogc3lzdGVtOmt1YmUtc2NoZWR1bGVyQG5vbmUKa2luZDogQ29uZmlnCnVzZXJzOgotIG5hbWU6IHN5c3RlbTprdWJlLXNjaGVkdWxlcgogIHVzZXI6CiAgICBjbGllbnQtY2VydGlmaWNhdGUtZGF0YTogTFMwdExTMUNSVWRKVGlCRFJWSlVTVVpKUTBGVVJTMHRMUzB0Q2sxSlNVUkdha05EUVdZMlowRjNTVUpCWjBsU1FVeEVXRU52VFc1cFVsaFVjbXB2YjJ4SVVYaGFZalIzUkZGWlNrdHZXa2xvZG1OT1FWRkZURUpSUVhjS1JsUkZWRTFDUlVkQk1WVkZRWGhOUzJFelZtbGFXRXAxV2xoU2JHTjZRV1ZHZHpCNVRtcEZlVTE2UlhoTmVrRXhUWHBzWVVaM01IcE9ha1Y1VFhwRmVBcE5la0V4VFhwc1lVMURRWGhJYWtGalFtZE9Wa0pCVFZSR1dFNDFZek5TYkdKVWNISmtWMHBzVEZoT2FtRkhWbXRrVjNoc1kycERRMEZUU1hkRVVWbEtDa3R2V2tsb2RtTk9RVkZGUWtKUlFVUm5aMFZRUVVSRFEwRlJiME5uWjBWQ1FVNHJibU5RY1RkTFZEQXpXa3RhU1VoalJXTXlSR2N5UmtaR1MycHVla3dLWWswM1ltWjZLMFpCYzI1YVEzcFZNMHBNUWxCUlVIZEdNR0ZVWkRZMWVTdExkVWROV0RaeFF6VTFXbVZRTjJGQmVFNHdXbFpUVEVwWVUwWnlZME14T1FwT1pXWjFSbUZaYkdkS2VUWXhSV3AzYkRWQ1VsbEZVbEIyYTI1cldVdzRTbTVWWkVvMlRtbEdNMXBRWW1wTVpXRlFRVU5GTUdNd1JHbHBkamxoVGtWRUNrbFlNV3BLWmtKUE0xQkxTbTFaSzNZMGF6RmlRM1J3YTJaemNVUmpkV3RXUkdkWFlVTk1VR1YyVFRKWWExRjJkRWhQVjNrekwwMXZZWFZSTTJRclVrRUtlRUpEY21JeFZtaDVaVEZuYzFoa05IaGpRMkpCVVVvM1VISlBWR3hhTlVnd1JVUldRMVp6WTNWUVlVZzJhVEZJUmpWMFpWaFZZbEpLU1dNMFJHOWpWZ28xU0doa1dtVm1NM1ZVWWt4RWIybElNM28xYTNoU1dUaHlPWEZvV2tSYVlVeHJSSEUzWW01NFJrNVBlVk5qV1hoc2EyaE5jR1pyUTBGM1JVRkJZVTVYQ2sxR1VYZEVaMWxFVmxJd1VFRlJTQzlDUVZGRVFXZFhaMDFDVFVkQk1WVmtTbEZSVFUxQmIwZERRM05IUVZGVlJrSjNUVU5OUVhkSFFURlZaRVYzUlVJS0wzZFJRMDFCUVhkSWQxbEVWbEl3YWtKQ1ozZEdiMEZWZEU5S2JHTTRNR1J4ZW1ZMmNIVTVNRkZxTW5ScldIRmlUMDl6ZDBSUldVcExiMXBKYUhaalRncEJVVVZNUWxGQlJHZG5SVUpCUm1KbVZtUlhTelVyZW1aNFZFOHdZekZEU25rMU5sUTJNSE5NYldjd2RsTjJaRkpyYkc1NVZraFpLME5ZT1RsalRVbFlDbHAyYWt0T1RHSlpUMFJxYmtWb1ZEQlJVbFo2TUVGNE1FUnZNM1JFTDJ0TlNVdHVibmR6YkV3MFNUTnVhemxaYW1KQk5GbE9aRFZEZDFaelVUWlpMMk1LT0hCWVR5OUtLMnhKUzFWRVdsb3pNa1JsUjA0MGNYQXJNMFp2ZWtrNFJFZDJlblZLVFRWRmVsSkhLMnc1TVVwdVUyWllaVXR3YjJOTGRtOVVMM3BuT1FwaFNuSXlWVFo0U1VaQlRrSjRTU3RWV2pkYVRIUlJhRWxXUzJsMVJHdEtMMEpzT1ZkNlRUSm1WR2wzTW01UVIzWnZkMFpITDJNMU5FaEdXbEZDZVRkRUNrUnVNM2hKTVZjMUwyZHVla1ZFZEZwbmRrcDZhM2QzYzI4MWJUYzFPWFJuT0VoMFVWRnFORlpMVlVwNlQyUklkVkY1VkVoMU5GUnhRMXBtVG5ZMlRWQUtlRzUyUzJwV1dGQTBWMDFCTUZWWWREbExVbkY2VkdjeU4xWlRjV1kxUkVVM1EwVTlDaTB0TFMwdFJVNUVJRU5GVWxSSlJrbERRVlJGTFMwdExTMEsKICAgIGNsaWVudC1rZXktZGF0YTogTFMwdExTMUNSVWRKVGlCU1UwRWdVRkpKVmtGVVJTQkxSVmt0TFMwdExRcE5TVWxGYjNkSlFrRkJTME5CVVVWQk16WmtkeXR5YzNCUVZHUnJjR3RuWkhkU2VsbFBSRmxWVlZWeFQyWk5kSE42ZEhRdlVEUlZRM2xrYTB4T1ZHTnJDbk5GT1VFdlFWaFNjRTR6Y201TU5IRTBXWGhtY1c5TWJteHNOQzkwYjBSRk0xSnNWa2x6YkdSSlYzUjNURmd3TVRVck5GWndhVmRCYmt4eVZWTlFRMWdLYTBaR1oxSkZLeXRUWlZKbmRuZHRaRkl3Ym04eVNWaGthemwxVFhRMWJ6aEJTVlJTZWxGUFMwc3ZNVzh3VVUxb1psZE5iRGhGTjJNNGIyMWFhall2YVFwVVZuTkxNbTFTSzNsdlRuazJVbFZQUWxwdlNYTTVOamg2V21WU1F5c3dZelZpVEdZNGVXaHhOVVJrTXpWRlJFVkZTM1IyVmxkSVNqZFhRM2hrTTJwR0NuZEtjMEpCYm5NcmN6VlBWbTVyWmxGUlRsVktWM2g1TkRsdlpuRk1WV05ZYlRFMVpGSjBSV3RvZW1kUGFIaFlhMlZHTVd3MUwyVTFUbk56VDJsSlptWUtVRzFVUmtacWVYWXljVVpyVG14dmRWRlBjblIxWmtWVk1EZEtTbmhxUjFkVFJYbHNLMUZKUkVGUlFVSkJiMGxDUVVORE9VOUpPR3BtWVZwME5rOW9hd3BpZVV0YVREbGxUM0IzZFRsVU56RmFOQ3QzYkN0dGMxbGpLeXRNVHpWYVNFazNTa0ppT0VKVmN6ZHpaMFl3UkdwSU5VUlVlRkk1U0U5V1NuTkxiMUo2Q2s1b05IUmxjVm93WkhCTlVsVkxUVUZFVEdWUFVsSkpSWFJHTlRsQ1RqRkhhSFJHUkRoRlZXWnlWRzVSTW1jMmRFRkNOWGsxWTJodlZrTmhNRkZXVjFJS1IwMDFNRzkxWlZKaFNsVkhOaXRUU1hkcmNrTkVSV2QzY1hsM0wycFVSRmxCTkZKbE1FZFdRM0I0VWxsalUxaFNURTQyV0ZOQ1JUSjJjVXR0TUhkSE5ncHNNbFpuWTNCU1VUUndhVmRvV2xOSk16UkJlR1IwVFVoa2MwSjBjVmxYYmtaSU5rRTJlbEk1ZEVwbVFtdHVSRlJwUjNOeloyaERURVozWjBWaWJpOVZDa1o2UTB0R2VqZHNSQzkxWVRaaVltcHdRWGhzTmtSb2IzUm1MemhJU2xaT2RuQnZkM1JLWm1sWE1UWkNibUpTUzFKU05pdEVjRk5CV20xcFMxWndOVTBLZDJveFp6SnJPRU5uV1VWQk9ISmxSalprVDBVcmJEUXpWbGRFUjFWWFZXb3JiSGRwVWtsS1ZtMDBiRGd2WVdseVVURkRVVUl3SzFsaWJqZEtUVEZEYWdwQ00wUXhZbXBZVVVSQk5FdGhWbE0xZERkbGFsZGxiRTEwZDFORmEwTlZkMll3YkdkamNXTldTSFV6Y0RkWlFXeExjVGxYY2xJd00xUnRaM0IwT0hKMENuWjBhR2RtV0V4SFMwa3JjM1puWVhoTmJVeEVUVGhTWVhWemVUQnJXRmN5ZVhwbE5tVkVSVVkyVFZkRlMwUmxVekJDVFV4eFdXTkRaMWxGUVRZclZGa0tNbXQ0ZG5oc1QwSTRXVmRqVWs1T2FrTjBXRzlSUjNsc2RXZGhURVExTXpWalFWUkVUbHBoVWxrMlVHbEhhRVEzWkRCMVVIYzRUVkJIVmpCdllWaDFNUW8wYm5VMlQwRnVNVFEzUjJSemQzWnpjbXN6YmtReFJXVllTakp4WVM5SVdEUXlSREJtYjFGVmNFcEJlblZ3ZFdWWlFtTldVa28xVWtScVRVTnRZamRzQ2pKU1luaGlXRU5hU0ZVdlpFUkJWVGRhYUhGNkwya3JVWFZuUjJ4S00wNXJVamMzVkVaSU9FTm5XVVZCTmxkQ2NsRTJlV1JXVkhSWlUzbERNVXczYUc0S1VYRm9jVlJ4VG1abGVVWlZOMGhZVFhwMmJtTnplSEp0WmpSQmNrbzRjMjFLZEdGSVRuTlNTbGRtTXpaS2RFNVFhVFJZYjJKSFFqRTBhR2hYSzJ3Mk13bzFabmRCTXprd2JEUnpjSGxRYlc5VU1IQnZjbHB0VFUxT1ltcFZVRU5RUlU4NVprUXhNM1ZRWVRWeVUxSjRhMkZOYXpscFZVSnNRMEZDUlhGdmFEWnJDbVF6ZDB4TlRuYzJVMVp1TlhVNE0weDJXVkpEYkRKelEyZFpRa2t4U1RCSVUxSlplR1V4VEdoVFRXdHZhbk5PUkdONWRWUjVTR1ZoWVdFM1FtdGFjVlFLZEZWVE16Vk9ZbUZzY0hsWFVUWjJMemwyY0dGRVNEQTJOMWxKZFc1NE1WYzBZa0p4TkU1b2EwSnNRMVZIVW1odU9FaEdiMVI2YXpacGQzTXdOMHRSYXdvNVlXaEhOeko1V1V0c1ZuVlNaVWQwT1ZSTFFucDNaR3BvVDJoSGJ6WlBMMVpPUVZKWkwxSkRSVzlvUTNvNVN6VkJXVWRWT1hkaFQwSjZaMEZoUTFsTUNqWkxVM1UzVVV0Q1owRlhLM1ZzZFZwSmEycFFWMDltVlRCSmJ6VlViMUJoVG5jdlFqRnFiVFZZVlRWVVZXeHlha05LYkc1RlN6Rm1SMmtyVVhOUFFuSUtSVll3YjNwVFJVNTROM0F4YkhGU1JpOWhSVU12TTB0c1lWWnlVRlJwTTFsdGRYTmxSbmRoTWs5NlNGQTJlVmR2T1RCTlpsaEZhR3Q2UWxWcmFrZzBUd3BWY2xkU2JYQkJiblZ5YjNsMksza3pNbTA0UldaclpFZFpjbU5SVmtkcVVuUm5aMWM0U1hReWNDOHpiblpzTkZKeU1VVjJDaTB0TFMwdFJVNUVJRkpUUVNCUVVrbFdRVlJGSUV0RldTMHRMUzB0Q2c9PQo=
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:value: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-scheduler
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: 798108d3-60b6-4fab-aa12-8d02066efb1e
+type: Opaque
+---
+apiVersion: v1
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURBekNDQWV1Z0F3SUJBZ0lRU3FyTnQ2U3lLZXV6OUVubGtUTE1pakFOQmdrcWhraUc5dzBCQVFzRkFEQVAKTVEwd0N3WURWUVFERXdSdWIyNWxNQjRYRFRJMk1USXpNVEV6TURVek9Gb1hEVE0yTVRJek1URXpNRFV6T0ZvdwpGREVTTUJBR0ExVUVBeE1KY0dWbGNpMXViMjVsTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCCkNnS0NBUUVBei80USsyV0V0NkViK0JqMVRLb1NLdGwxcEkxVXB1ZkNkdnd4RDhBOWxIZk12Um5OS0Q4OStMMnoKcTlFYzlaeTV4dUF4OTJITlJiRlVEMUw0cHlKdGpyd3BSODU5RU8vVVcza2RkdnFJU28vZG5Oak8zUXJVeGZmLwpmOXZ4N0YzcHh0amdBTkUwQmJKVjhKUzVYNCtlekpram9LWGlDeGtqYVFIa0YyMTRnRzlWYjgvZEpSTkgrMHQvCkNBNnYvb1pBdVRYM3l5b2pSQittWDhrcVRoRUYwSWErNW1Hd25Oa2hZd3FibzlnWDZtTkRiSUtpWW9uOVpGNnQKSE5zMVVzV3NUNXRhNktuZE92bk9QcTR4UTFheVZBRDNnVnpEb3YxaG5jTkZhTjB0bkJiYXRsZTBDdjJnNnFMNwpxRkh0VWVRTWQvZFNCTTZrZUlJRjhEOTFFNkJBQVFJREFRQUJvMVl3VkRBT0JnTlZIUThCQWY4RUJBTUNCYUF3CkV3WURWUjBsQkF3d0NnWUlLd1lCQlFVSEF3SXdEQVlEVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUmwKajR3ZmV6MzFyMFBIdGNBR1NZWXBqeHVTUURBTkJna3Foa2lHOXcwQkFRc0ZBQU9DQVFFQWhvMXdYc0dKcnpkawpBRXBkTWRObmFiYWJNSHFaMEp6TU1vdFJlV3FROGtLcnBJQ09XVk1lQVpabkF4elpadWxFV0pud09pdlZFTzA3CndFSlQ0VlU4WE5CSjZHL1VmN0J3eVpKNE1IT3J3ZmFWbkJTbUNLWlVqbWZWTTFQb3NVdlhFRElrd3cyTk9UaVEKdHJBdkNvVVJIQkw5OXNoc3k1OFJYUXE5a01QL0N5ME5PcTZTMHo5QTFza0ZjTFdUaUR4MDkzbm5iSmZQVU02WApjcnlSbU9FaUFUd3VUazV6bkFJZ29tNVduQ0YyN3ZUVXc4VDJCbzNHaDNDd1VvZG9OZ3VWUHBjN3RYWGRwRGVWCmVHU1h1dm9Vd2M2RW9YVFJYeEtpZGYzSGEycFY3MWRjZ2o4TGN5VThnQmRySytCdTlEWUZnV20zZDUzamV2SUUKeStPVXVENjdSdz09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+  tls.key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFb3dJQkFBS0NBUUVBei80USsyV0V0NkViK0JqMVRLb1NLdGwxcEkxVXB1ZkNkdnd4RDhBOWxIZk12Um5OCktEODkrTDJ6cTlFYzlaeTV4dUF4OTJITlJiRlVEMUw0cHlKdGpyd3BSODU5RU8vVVcza2RkdnFJU28vZG5Oak8KM1FyVXhmZi9mOXZ4N0YzcHh0amdBTkUwQmJKVjhKUzVYNCtlekpram9LWGlDeGtqYVFIa0YyMTRnRzlWYjgvZApKUk5IKzB0L0NBNnYvb1pBdVRYM3l5b2pSQittWDhrcVRoRUYwSWErNW1Hd25Oa2hZd3FibzlnWDZtTkRiSUtpCllvbjlaRjZ0SE5zMVVzV3NUNXRhNktuZE92bk9QcTR4UTFheVZBRDNnVnpEb3YxaG5jTkZhTjB0bkJiYXRsZTAKQ3YyZzZxTDdxRkh0VWVRTWQvZFNCTTZrZUlJRjhEOTFFNkJBQVFJREFRQUJBb0lCQUJvTEIvbFNkdEcvWEk4dQpJTmplbXJPKzB0b3QwQ0d0OTAyS3VtSHNna2xxenJvRzF3ZHBFOHRuaFczSUcwWXR2NTFGU1R4ZWhLTnJWc2tzCmJISVEvNExWMEoxckg0SFZaZE9tVUtncktwR2JmZlk3dDNzNTlmWnIzUlFYYUMxZWZQMG0vclZiZkpZU0JHekIKVW96Q29QR2hZektrVXE5dEVGLy9tcDNNV1VCTGRxTjQ4b3FnbmE1M3hHSWtnMHd0d1FmNlU3ZkswaTRtdmNTaApqcy9LaWprK1hjOVFzSDlGaDZFNlpqYm5WL013eVBYWHZPYXNuTmgrS21Dd0M5VktuRnhVUGJPWk1oTmVFcFB5CjgrUjhSMkJDL2YwTURXOXQ3cGRGRFJZb3ovcWwxSGtxVnBjWmwwVis2azJUYnBmQ1QwSUl5YkxyQ1htZWNPTmkKcXI1TUU3a0NnWUVBOEdWeWR2YXhiV0ZwbXllUkxQNnVXYmttYjV1Nnlzc3dock92N2dKSFVUeWJ3OHIzc1g3bgpZaDZnMjJqd3JWakMxRkhReFZLYTVObEpCUXRheHgrdGJrZXZmUTZMSFFsZ1NPajNpUld0V2dTTnhXR2NWZVBRCk5QY2VZTG9lSU9pWEM5MWc1aFNxaENReDlQNGlpQ0pvNDl1Znl4WnZIZHNWQkIySGI4a0x5cWNDZ1lFQTNYNHUKQ3NuRW5Pd3lTZVNValdYQzVvSnJvbE1MZEdUd2Y3Y1owSUFuK3phL0Jlazc5TUxKYWJQSXl4dTRtRGxoS1pRWApLc3FoVG1xcnYzQnpmN0M5dUdyYnhLWnVNQXdvdHgvQ0JIbkdySlpCUmZiQ0NTOVJMTHo5K3R0Y1ZzZG9vQVY4CjFVZWVHUDltbk5TTytnVFdtSGlteG1UMXdiNVBTc1F4N3V5bS9SY0NnWUFZR0lNTnE1S0RQVFZocU9palV1L1UKN0hzT3l0UkJTWGFXdWVJVGdFVDN2cFI2WHBqUFFNSWVrcVZhK0x6UEUwdU1EcHRYZS8wc25SNzFrM3JJNU1MMApmOWoyTndQNHFCenZrZkpsMmpkakEzdldZZjlTbUtBZy92Z2JoK3hITGlrZHRsWGxHZ014ZFpOUVZEelAybXNiCkU4T0RqcjhhaGdBb1JuRng0ZnY5bHdLQmdRQzNmUlIvYzI4aDRMbzRaTmg3MnRWL1NJUUtVV21uM3djdGhtNG8KUUVMZTVoZVJ1Z29sVmtpcy9IZFhhM3VjLzh2eU9mQ0hUcDRhN0Z1am1IRFdVNENZQ2s1TnR1S0pnMGtuaTNPYgphWmFnMjBqdndPQTE0N0VIc3Zsa205ei9OdXNCeGdvSVZmQXZIVVhRbm5aandTWlY0WDJuMVhPU01TcFc4Zm03CnlPajl1UUtCZ0hTaitsMndQQVJtM2RQQVRRT0xWRjVMQU9IUFJyUnJSb0JOQm00eEJaVDNreVA3b1pucDkvU2YKSHRpZFRVcEt3Q1BLUG1jQWNMVHJvc1FEYXdwMGdvUTcxbjhkMUhyVWxVN3ZjZ2VZVDZFYm5wdW8xNVEvWHB1WQpadlJuOGxEUDYvR3c2Kzh5ajV6Y1BIT2VpLzNiQU5SSnIwanRXbmNyQ3dKYnVBbGFtYS8vCi0tLS0tRU5EIFJTQSBQUklWQVRFIEtFWS0tLS0tCg==
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:tls.crt: {}
+        f:tls.key: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"3a19854b-a131-42d4-b00d-dd575815671f"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: peer-none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Etcd
+    name: none
+    uid: 3a19854b-a131-42d4-b00d-dd575815671f
+  uid: 0e361a86-4fa4-4902-9fb4-174eb61e189d
+type: kubernetes.io/tls
+---
+apiVersion: v1
+data:
+  ssh-privatekey: LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuTnphQzFyWlhrdGRqRUFBQUFBQkc1dmJtVUFBQUFFYm05dVpRQUFBQUFBQUFBQkFBQUFNd0FBQUF0egpjMmd0WldReU5UVXhPUUFBQUNERE51Mk5UNDl3aXlrS3cyVDljcFlmVU8vL3p3RTZIaWV4MlY5dEhCWW9QZ0FBCkFJaVVRNzVnbEVPK1lBQUFBQXR6YzJndFpXUXlOVFV4T1FBQUFDREROdTJOVDQ5d2l5a0t3MlQ5Y3BZZlVPLy8KendFNkhpZXgyVjl0SEJZb1BnQUFBRURIOW0yOEtUZnF4QUZNNHF5b0NWNHZVZEN3MUNmY29heWtUYU1iL2NxcQozc00yN1kxUGozQ0xLUXJEWlAxeWxoOVE3Ly9QQVRvZUo3SFpYMjBjRmlnK0FBQUFBQUVDQXdRRgotLS0tLUVORCBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K
+  ssh-publickey: c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSU1NMjdZMVBqM0NMS1FyRFpQMXlsaDlRNy8vUEFUb2VKN0haWDIwY0ZpZysK
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:ssh-privatekey: {}
+        f:ssh-publickey: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"af23575a-73c3-4f42-9cc9-f10a9206e447"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: ssh-host-keypair-none-877c678bc-l8qvr
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EtcdNode
+    name: none-877c678bc-l8qvr
+    uid: af23575a-73c3-4f42-9cc9-f10a9206e447
+  uid: d8b95fd9-4204-493d-b7f3-417055b4f4ca
+type: kubernetes.io/ssh-auth
+---
+apiVersion: v1
+data:
+  ssh-privatekey: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFb2dJQkFBS0NBUUVBdU9GRHJGNUJneEtFckIwTWZxa2pFekNzSGs5WFZXQVJRZElXTzhVbmYySWtkWXd5CnZHc3ZhUFZJQkdKY0VqZUdwZUIzSHAwQTRCRk44Q3NjSHU3WFU3aEJ1VjM0MkZXeDd3a3BUYTVCS0tPVkoybFEKaFFpdU5mMkp6V1o1ejkwSkszendvby9DSnNNSHdTWnBvRkk1Si8ycjNRZE9qWjl0a1JTbzIxNjRqWFJ2Z3RGOApRckZtOXhYQlY1bW5RTUpPYmo3eWw3aEo0RXdNOWh1RmFLYXp2TllxRC9SNGsxREo1MkN0d3BXMlF4K1ppRE1HCk9VUFcrZGJGMFF0MWp2K21QdERJVkF0Yk1MTnlqWHR3S0hFKytma1BJMlFWazdNMnF0NTdyWkV3WnUvZkVrNUQKUTl0VjZOTGVLcGxsdkxydXdUbUo1c0dWTDBoWmQzSDQ0bFJhOFFJREFRQUJBb0lCQUNScGZXWVg1RWczMy9oegoraStDQ1Yzd3NwMS9tK0E5UFBqZE16TFBhREdPOTBaTmQvcWpFNkhVMlR1LzBZbG05VFo3U0lxM2VtSW5GbFlNCmI0dnFGMit1TlFlWXFmZVZuU2RLZ3grQkIrVkVubzQyRUQwN1VmQmhRSUE3UkJkNzNaLzZpZnhDV3djK1Z5c2oKOFI2NXd2Y00zNG4zTS9IeHFlY3VqZmt5cFI5NnJ0cDZZdEM4WU5GbWxHbTMydXdleGZxc08xTjFHM05mS0dhLwpvby9OYUJkZUhxZS9ZMXBSa1ZySkxqd0JWUGJ3ODMvVW1aNFhYTnBYbXhrWEx3RExYamtqV0FmRmVVek1XcGRkCnpnQ093Z0EwK3UySWpHaW1lbEs4R200WHBKWVd1ZWg4cXA5cTg4eGI3RmJMUm81Rm1DUC9NSHBzSVQzNFI5ZU4KV2dmZkVEOENnWUVBNXBsaDZJMmNFOVlUcjV0VUIxZytzdDVxTzVxMk9IUDFsbkdwL1R4dzNkR04vMjVUa09DWgo1OHlqd3NWTnZTc1dxU3ZIL0NIT0dVVDdqUUh6dnlHN2RwRkhRczN2WHpOMllpR2J1Z1NmdVNhcVoyVFdFUy9vClpwdGU3d3QxSE1kOFN6aU1GUGFTY0E5UnQwMGYzTkxHNk1Bc3R1bmlKTDd0Vmt6cHpBL2hQdThDZ1lFQXpUNm4KeE9sajM3dUZ2ME1hcnJiakVHRytadmR5TlVYRS9UOXBtakZPNEorcHFzNjZtT2ZjRVVWd1NvTnU0d1lXVzM3ZwpjY2Jxc0tIV1BySVNHNWo3Vm5POXdtNFhTRXIrRU1FU0NCQ0xqSnZ4VG5sTUFMSms5V3dwVnc4c0dUaWc5Mlo1CnFHS0k1KzBMdzRQaWhxdjRoSGhjaVFSTVhIUnBONEtIYmdBT0JCOENnWUFwNE9VMUZMS3ByNUUzclIvZmpaa2wKWnRzb0kvcS8yZDlhQ1I1MERRdjZYTnBLNzBCaDZVaEtIcElIQjBvTTlzeFF3TkM2NjNEQWloU2RFU094TEhFZApJVmt0dXJTa04zWmliL1FXSGt6YmxUZ1JPdkRkZ2pQVW5wYnBGczJZQW1xQ1JxeTZDZVdpVUVYbzRpck5NY0pKCjlzeW9FMldzZ3JnYm1qQkRqUWE5SlFLQmdIRDViZ3VibEZnUXRud2pDY3JsN0hLVit1SmVqa1Q0bElmNW9iMDQKS3Z6RnBmVFpPaWowWjFReWJxNzFUZEkxQlpWemIwUHhoRG1adTM1ak1raHltdFpwZXloTXhSQU1CM0ZkZFBsdgpjZ0VCelgrdWtNRkpjUDBPZm1ybmRSU2s4U1Y5Q0xaQkZxN2k4amk2bmJRWGNRSXA1bldkSWhNNkdMaHZadkNMCm95dHRBb0dBRHZNb2IzVkdWeU5Hdy8wM3BqbEVyR3dzRU1OaFBTZVNjUTNMVjdER29CMW1LaFkwSDdoZk1WWVoKcnhweC80S1JwZFdNVjdtYSt5WTd2Rld5K2o4Vm5sYlpNUkVjWmpUK0U3cEw1UlVPQ0lqWVFvRklnSnNXZk5IcgpSZlM5TjNrYUQwYkhJRmZkR2lhZkRNQlN1Vmx0YUFSamdFL3RBbU1kYmNOMm5paFBhNVU9Ci0tLS0tRU5EIFJTQSBQUklWQVRFIEtFWS0tLS0tCg==
+  ssh-publickey: c3NoLXJzYSBBQUFBQjNOemFDMXljMkVBQUFBREFRQUJBQUFCQVFDNDRVT3NYa0dERW9Tc0hReCtxU01UTUt3ZVQxZFZZQkZCMGhZN3hTZC9ZaVIxakRLOGF5OW85VWdFWWx3U040YWw0SGNlblFEZ0VVM3dLeHdlN3RkVHVFRzVYZmpZVmJIdkNTbE5ya0VvbzVVbmFWQ0ZDSzQxL1luTlpublAzUWtyZlBDaWo4SW13d2ZCSm1tZ1Vqa24vYXZkQjA2Tm4yMlJGS2piWHJpTmRHK0MwWHhDc1diM0ZjRlhtYWRBd2s1dVB2S1h1RW5nVEF6Mkc0Vm9wck84MWlvUDlIaVRVTW5uWUszQ2xiWkRINW1JTXdZNVE5YjUxc1hSQzNXTy82WSswTWhVQzFzd3MzS05lM0FvY1Q3NStROGpaQldUc3phcTNudXRrVEJtNzk4U1RrTkQyMVhvMHQ0cW1XVzh1dTdCT1lubXdaVXZTRmwzY2ZqaVZGcngK
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:ssh-privatekey: {}
+        f:ssh-publickey: {}
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"3a19854b-a131-42d4-b00d-dd575815671f"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: ssh-keypair-none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Etcd
+    name: none
+    uid: 3a19854b-a131-42d4-b00d-dd575815671f
+  uid: 8e806da0-f926-41ee-bf62-eee5e2e4604b
+type: kubernetes.io/ssh-auth
+---
+apiVersion: v1
+data:
+  userdata: I2Nsb3VkLWNvbmZpZwp1c2VyczoKLSBuYW1lOiBrdWJlcm5ldGVzaW1hbAogIHNoZWxsOiAvYmluL2Jhc2gKICBzdWRvOiBBTEw9KEFMTCkgTk9QQVNTV0Q6QUxMCiAgbG9ja19wYXNzd2Q6IHRydWUKICBzc2hfYXV0aG9yaXplZF9rZXlzOgogIC0gc3NoLXJzYSBBQUFBQjNOemFDMXljMkVBQUFBREFRQUJBQUFCQVFDNDRVT3NYa0dERW9Tc0hReCtxU01UTUt3ZVQxZFZZQkZCMGhZN3hTZC9ZaVIxakRLOGF5OW85VWdFWWx3U040YWw0SGNlblFEZ0VVM3dLeHdlN3RkVHVFRzVYZmpZVmJIdkNTbE5ya0VvbzVVbmFWQ0ZDSzQxL1luTlpublAzUWtyZlBDaWo4SW13d2ZCSm1tZ1Vqa24vYXZkQjA2Tm4yMlJGS2piWHJpTmRHK0MwWHhDc1diM0ZjRlhtYWRBd2s1dVB2S1h1RW5nVEF6Mkc0Vm9wck84MWlvUDlIaVRVTW5uWUszQ2xiWkRINW1JTXdZNVE5YjUxc1hSQzNXTy82WSswTWhVQzFzd3MzS05lM0FvY1Q3NStROGpaQldUc3phcTNudXRrVEJtNzk4U1RrTkQyMVhvMHQ0cW1XVzh1dTdCT1lubXdaVXZTRmwzY2ZqaVZGcngKY2hwYXNzd2Q6CiAgZXhwaXJlOiBmYWxzZQpzc2hfcHdhdXRoOiBmYWxzZQpzc2hfZGVsZXRla2V5czogdHJ1ZQpzc2hfa2V5czoKICBlZDI1NTE5X3ByaXZhdGU6IHwKICAgIC0tLS0tQkVHSU4gT1BFTlNTSCBQUklWQVRFIEtFWS0tLS0tCiAgICBiM0JsYm5OemFDMXJaWGt0ZGpFQUFBQUFCRzV2Ym1VQUFBQUVibTl1WlFBQUFBQUFBQUFCQUFBQU13QUFBQXR6CiAgICBjMmd0WldReU5UVXhPUUFBQUNERE51Mk5UNDl3aXlrS3cyVDljcFlmVU8vL3p3RTZIaWV4MlY5dEhCWW9QZ0FBCiAgICBBSWlVUTc1Z2xFTytZQUFBQUF0emMyZ3RaV1F5TlRVeE9RQUFBQ0RETnUyTlQ0OXdpeWtLdzJUOWNwWWZVTy8vCiAgICB6d0U2SGlleDJWOXRIQllvUGdBQUFFREg5bTI4S1RmcXhBRk00cXlvQ1Y0dlVkQ3cxQ2Zjb2F5a1RhTWIvY3FxCiAgICAzc00yN1kxUGozQ0xLUXJEWlAxeWxoOVE3Ly9QQVRvZUo3SFpYMjBjRmlnK0FBQUFBQUVDQXdRRgogICAgLS0tLS1FTkQgT1BFTlNTSCBQUklWQVRFIEtFWS0tLS0tCiAgZWQyNTUxOV9wdWJsaWM6IHNzaC1lZDI1NTE5IEFBQUFDM056YUMxbFpESTFOVEU1QUFBQUlNTTI3WTFQajNDTEtRckRaUDF5bGg5UTcvL1BBVG9lSjdIWlgyMGNGaWcrCg==
+kind: Secret
+metadata:
+  annotations:
+    kubernetesimal.kkohtaka.org/login-user: kubernetesimal
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:data:
+        .: {}
+        f:userdata: {}
+      f:metadata:
+        f:annotations:
+          .: {}
+          f:kubernetesimal.kkohtaka.org/login-user: {}
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"af23575a-73c3-4f42-9cc9-f10a9206e447"}: {}
+      f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: userdata-none-877c678bc-l8qvr
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EtcdNode
+    name: none-877c678bc-l8qvr
+    uid: af23575a-73c3-4f42-9cc9-f10a9206e447
+  uid: 9422c77f-e944-409b-b2f1-cfdde43c4377
+type: Opaque
+---
+apiVersion: v1
+kind: Service
+metadata:
+  creationTimestamp: "2026-12-31T13:05:38Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"3a19854b-a131-42d4-b00d-dd575815671f"}: {}
+      f:spec:
+        f:externalTrafficPolicy: {}
+        f:internalTrafficPolicy: {}
+        f:ports:
+          .: {}
+          k:{"port":2379,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+        f:sessionAffinity: {}
+        f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:38Z"
+  name: none
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: Etcd
+    name: none
+    uid: 3a19854b-a131-42d4-b00d-dd575815671f
+  uid: 91210fbf-ca9a-4fe6-97e0-76338287a003
+spec:
+  clusterIP: 10.0.250.23
+  clusterIPs:
+  - 10.0.250.23
+  externalTrafficPolicy: Cluster
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: etcd
+    nodePort: 31998
+    port: 2379
+    protocol: TCP
+    targetPort: 2379
+  sessionAffinity: None
+  type: NodePort
+status:
+  loadBalancer: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"af23575a-73c3-4f42-9cc9-f10a9206e447"}: {}
+      f:spec:
+        f:externalTrafficPolicy: {}
+        f:internalTrafficPolicy: {}
+        f:ports:
+          .: {}
+          k:{"port":22,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+          k:{"port":2379,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+          k:{"port":2380,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+        f:selector: {}
+        f:sessionAffinity: {}
+        f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-877c678bc-l8qvr
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EtcdNode
+    name: none-877c678bc-l8qvr
+    uid: af23575a-73c3-4f42-9cc9-f10a9206e447
+  uid: 02a7c21e-6190-4ec7-a2ca-50f89a3fdb6b
+spec:
+  clusterIP: 10.0.205.170
+  clusterIPs:
+  - 10.0.205.170
+  externalTrafficPolicy: Cluster
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: etcd
+    nodePort: 30840
+    port: 2379
+    protocol: TCP
+    targetPort: 2379
+  - name: peer
+    nodePort: 30954
+    port: 2380
+    protocol: TCP
+    targetPort: 2380
+  - name: ssh
+    nodePort: 30654
+    port: 22
+    protocol: TCP
+    targetPort: 22
+  selector:
+    app.kubernetes.io/instance: none-877c678bc-l8qvr
+    app.kubernetes.io/name: virtualmachineinstance
+    app.kubernetes.io/part-of: etcd
+  sessionAffinity: None
+  type: NodePort
+status:
+  loadBalancer: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"18052708-d2b6-4c49-bf06-85fbcdc8c178"}: {}
+      f:spec:
+        f:internalTrafficPolicy: {}
+        f:ports:
+          .: {}
+          k:{"port":6443,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+          k:{"port":8132,"protocol":"TCP"}:
+            .: {}
+            f:name: {}
+            f:port: {}
+            f:protocol: {}
+            f:targetPort: {}
+        f:selector: {}
+        f:sessionAffinity: {}
+        f:type: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-apiserver
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ControlPlane
+    name: none
+    uid: 18052708-d2b6-4c49-bf06-85fbcdc8c178
+  uid: d9678d3f-204e-4209-90a1-25aaeb3615bd
+spec:
+  clusterIP: 10.0.50.213
+  clusterIPs:
+  - 10.0.50.213
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: https
+    port: 6443
+    protocol: TCP
+    targetPort: 6443
+  - name: konnectivity
+    port: 8132
+    protocol: TCP
+    targetPort: 8132
+  selector:
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/instance: none
+    app.kubernetes.io/managed-by: kubernetesimal
+  sessionAffinity: None
+  type: ClusterIP
+status:
+  loadBalancer: {}
+---
+apiVersion: kubevirt.io/v1
+kind: VirtualMachineInstance
+metadata:
+  creationTimestamp: "2026-12-31T13:05:39Z"
+  generation: 2
+  labels:
+    app.kubernetes.io/instance: none-877c678bc-l8qvr
+    app.kubernetes.io/name: virtualmachineinstance
+    app.kubernetes.io/part-of: etcd
+  managedFields:
+  - apiVersion: kubevirt.io/v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:app.kubernetes.io/instance: {}
+          f:app.kubernetes.io/name: {}
+          f:app.kubernetes.io/part-of: {}
+        f:ownerReferences:
+          .: {}
+          k:{"uid":"af23575a-73c3-4f42-9cc9-f10a9206e447"}: {}
+      f:spec:
+        .: {}
+        f:domain:
+          .: {}
+          f:devices:
+            .: {}
+            f:disks: {}
+            f:interfaces: {}
+          f:resources:
+            .: {}
+            f:requests:
+              .: {}
+              f:memory: {}
+        f:networks: {}
+        f:readinessProbe:
+          .: {}
+          f:tcpSocket:
+            .: {}
+            f:port: {}
+        f:volumes: {}
+      f:status:
+        .: {}
+        f:guestOSInfo: {}
+        f:interfaces: {}
+        f:phase: {}
+        f:runtimeUser: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:05:39Z"
+  name: none-877c678bc-l8qvr
+  namespace: cluster-none
+  ownerReferences:
+  - apiVersion: kubernetesimal.kkohtaka.org/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EtcdNode
+    name: none-877c678bc-l8qvr
+    uid: af23575a-73c3-4f42-9cc9-f10a9206e447
+  uid: b7ac449f-ba91-4813-ac74-a37a793051c6
+spec:
+  domain:
+    devices:
+      disks:
+      - disk:
+          bus: virtio
+        name: boot
+      - disk:
+          bus: virtio
+        name: cloud-init
+      interfaces:
+      - bridge: {}
+        name: default
+    resources:
+      requests:
+        memory: 2Gi
+  networks:
+  - name: default
+    pod: {}
+  readinessProbe:
+    tcpSocket:
+      port: 22
+  volumes:
+  - containerDisk:
+      image: quay.io/containerdisks/ubuntu:26.04@sha256:9218bebaff7846a2453ff0d897e0b2b9c36568289dbfaa284b920cacee814e5a
+    name: boot
+  - cloudInitNoCloud:
+      secretRef:
+        name: userdata-none-877c678bc-l8qvr
+    name: cloud-init
+status:
+  guestOSInfo: {}
+  interfaces:
+  - ipAddress: 10.244.0.2
+    ipAddresses:
+    - 10.244.0.2
+    name: default
+  phase: Running
+  runtimeUser: 0

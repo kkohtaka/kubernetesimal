@@ -1,0 +1,629 @@
+---
+apiVersion: v1
+kind: Node
+metadata:
+  creationTimestamp: "2026-12-31T13:07:35Z"
+  labels:
+    kubernetes.io/hostname: workers-cf5ccb7f6-t94j6
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:kubernetes.io/hostname: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:07:35Z"
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          .: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastHeartbeatTime: {}
+            f:lastTransitionTime: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:07:35Z"
+  name: workers-cf5ccb7f6-t94j6
+  uid: 030dcbe1-85a2-4be0-b3b7-5539dc73174d
+spec:
+  taints:
+  - effect: NoSchedule
+    key: node.kubernetes.io/not-ready
+status:
+  conditions:
+  - lastHeartbeatTime: "2026-12-31T13:07:35Z"
+    lastTransitionTime: "2026-12-31T13:07:35Z"
+    reason: KubeletReady
+    status: "True"
+    type: Ready
+  daemonEndpoints:
+    kubeletEndpoint:
+      Port: 0
+  nodeInfo:
+    architecture: ""
+    bootID: ""
+    containerRuntimeVersion: ""
+    kernelVersion: ""
+    kubeProxyVersion: ""
+    kubeletVersion: ""
+    machineID: ""
+    operatingSystem: ""
+    osImage: ""
+    systemUUID: ""
+---
+apiVersion: v1
+kind: Node
+metadata:
+  creationTimestamp: "2026-12-31T13:07:35Z"
+  labels:
+    kubernetes.io/hostname: workers-cf5ccb7f6-wpr5b
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:kubernetes.io/hostname: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:07:35Z"
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          .: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastHeartbeatTime: {}
+            f:lastTransitionTime: {}
+            f:reason: {}
+            f:status: {}
+            f:type: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:07:35Z"
+  name: workers-cf5ccb7f6-wpr5b
+  uid: b309b926-1745-4c59-b426-bf5b26e16bb4
+spec:
+  taints:
+  - effect: NoSchedule
+    key: node.kubernetes.io/not-ready
+status:
+  conditions:
+  - lastHeartbeatTime: "2026-12-31T13:07:35Z"
+    lastTransitionTime: "2026-12-31T13:07:35Z"
+    reason: KubeletReady
+    status: "True"
+    type: Ready
+  daemonEndpoints:
+    kubeletEndpoint:
+      Port: 0
+  nodeInfo:
+    architecture: ""
+    bootID: ""
+    containerRuntimeVersion: ""
+    kernelVersion: ""
+    kubeProxyVersion: ""
+    kubeletVersion: ""
+    machineID: ""
+    operatingSystem: ""
+    osImage: ""
+    systemUUID: ""
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: "2026-12-31T13:07:35Z"
+  generation: 1
+  labels:
+    k8s-app: kube-dns
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:k8s-app: {}
+      f:spec:
+        f:containers:
+          k:{"name":"coredns"}:
+            .: {}
+            f:image: {}
+            f:imagePullPolicy: {}
+            f:name: {}
+            f:resources: {}
+            f:terminationMessagePath: {}
+            f:terminationMessagePolicy: {}
+        f:dnsPolicy: {}
+        f:enableServiceLinks: {}
+        f:nodeName: {}
+        f:restartPolicy: {}
+        f:schedulerName: {}
+        f:securityContext: {}
+        f:terminationGracePeriodSeconds: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:07:35Z"
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          .: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastProbeTime: {}
+            f:lastTransitionTime: {}
+            f:status: {}
+            f:type: {}
+        f:containerStatuses: {}
+        f:phase: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:07:35Z"
+  name: coredns-workers-cf5ccb7f6-t94j6
+  namespace: kube-system
+  uid: 956e07ef-f3e7-41b7-b97d-28c1e004a7a5
+spec:
+  containers:
+  - image: registry.k8s.io/pause:3.10
+    imagePullPolicy: IfNotPresent
+    name: coredns
+    resources: {}
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: true
+  nodeName: workers-cf5ccb7f6-t94j6
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Always
+  schedulerName: default-scheduler
+  securityContext: {}
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - effect: NoExecute
+    key: node.kubernetes.io/not-ready
+    operator: Exists
+    tolerationSeconds: 300
+  - effect: NoExecute
+    key: node.kubernetes.io/unreachable
+    operator: Exists
+    tolerationSeconds: 300
+status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: null
+    status: "True"
+    type: Ready
+  containerStatuses:
+  - image: registry.k8s.io/pause:3.10
+    imageID: ""
+    lastState: {}
+    name: coredns
+    ready: true
+    restartCount: 0
+    state:
+      running:
+        startedAt: "2026-12-31T13:07:35Z"
+  phase: Running
+  qosClass: BestEffort
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: "2026-12-31T13:07:35Z"
+  generation: 1
+  labels:
+    k8s-app: konnectivity-agent
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:k8s-app: {}
+      f:spec:
+        f:containers:
+          k:{"name":"konnectivity-agent"}:
+            .: {}
+            f:image: {}
+            f:imagePullPolicy: {}
+            f:name: {}
+            f:resources: {}
+            f:terminationMessagePath: {}
+            f:terminationMessagePolicy: {}
+        f:dnsPolicy: {}
+        f:enableServiceLinks: {}
+        f:nodeName: {}
+        f:restartPolicy: {}
+        f:schedulerName: {}
+        f:securityContext: {}
+        f:terminationGracePeriodSeconds: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:07:35Z"
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          .: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastProbeTime: {}
+            f:lastTransitionTime: {}
+            f:status: {}
+            f:type: {}
+        f:containerStatuses: {}
+        f:phase: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:07:35Z"
+  name: konnectivity-agent-workers-cf5ccb7f6-t94j6
+  namespace: kube-system
+  uid: fee7f3f3-5b7d-4f8e-ac03-626c3c3d3e9d
+spec:
+  containers:
+  - image: registry.k8s.io/pause:3.10
+    imagePullPolicy: IfNotPresent
+    name: konnectivity-agent
+    resources: {}
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: true
+  nodeName: workers-cf5ccb7f6-t94j6
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Always
+  schedulerName: default-scheduler
+  securityContext: {}
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - effect: NoExecute
+    key: node.kubernetes.io/not-ready
+    operator: Exists
+    tolerationSeconds: 300
+  - effect: NoExecute
+    key: node.kubernetes.io/unreachable
+    operator: Exists
+    tolerationSeconds: 300
+status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: null
+    status: "True"
+    type: Ready
+  containerStatuses:
+  - image: registry.k8s.io/pause:3.10
+    imageID: ""
+    lastState: {}
+    name: konnectivity-agent
+    ready: true
+    restartCount: 0
+    state:
+      running:
+        startedAt: "2026-12-31T13:07:35Z"
+  phase: Running
+  qosClass: BestEffort
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: "2026-12-31T13:07:35Z"
+  generation: 1
+  labels:
+    k8s-app: konnectivity-agent
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:k8s-app: {}
+      f:spec:
+        f:containers:
+          k:{"name":"konnectivity-agent"}:
+            .: {}
+            f:image: {}
+            f:imagePullPolicy: {}
+            f:name: {}
+            f:resources: {}
+            f:terminationMessagePath: {}
+            f:terminationMessagePolicy: {}
+        f:dnsPolicy: {}
+        f:enableServiceLinks: {}
+        f:nodeName: {}
+        f:restartPolicy: {}
+        f:schedulerName: {}
+        f:securityContext: {}
+        f:terminationGracePeriodSeconds: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:07:35Z"
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          .: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastProbeTime: {}
+            f:lastTransitionTime: {}
+            f:status: {}
+            f:type: {}
+        f:containerStatuses: {}
+        f:phase: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:07:35Z"
+  name: konnectivity-agent-workers-cf5ccb7f6-wpr5b
+  namespace: kube-system
+  uid: a663f0ef-9818-431c-9f6b-c1a0697e66ac
+spec:
+  containers:
+  - image: registry.k8s.io/pause:3.10
+    imagePullPolicy: IfNotPresent
+    name: konnectivity-agent
+    resources: {}
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: true
+  nodeName: workers-cf5ccb7f6-wpr5b
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Always
+  schedulerName: default-scheduler
+  securityContext: {}
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - effect: NoExecute
+    key: node.kubernetes.io/not-ready
+    operator: Exists
+    tolerationSeconds: 300
+  - effect: NoExecute
+    key: node.kubernetes.io/unreachable
+    operator: Exists
+    tolerationSeconds: 300
+status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: null
+    status: "True"
+    type: Ready
+  containerStatuses:
+  - image: registry.k8s.io/pause:3.10
+    imageID: ""
+    lastState: {}
+    name: konnectivity-agent
+    ready: true
+    restartCount: 0
+    state:
+      running:
+        startedAt: "2026-12-31T13:07:35Z"
+  phase: Running
+  qosClass: BestEffort
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: "2026-12-31T13:07:35Z"
+  generation: 1
+  labels:
+    k8s-app: kube-proxy
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:k8s-app: {}
+      f:spec:
+        f:containers:
+          k:{"name":"kube-proxy"}:
+            .: {}
+            f:image: {}
+            f:imagePullPolicy: {}
+            f:name: {}
+            f:resources: {}
+            f:terminationMessagePath: {}
+            f:terminationMessagePolicy: {}
+        f:dnsPolicy: {}
+        f:enableServiceLinks: {}
+        f:nodeName: {}
+        f:restartPolicy: {}
+        f:schedulerName: {}
+        f:securityContext: {}
+        f:terminationGracePeriodSeconds: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:07:35Z"
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          .: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastProbeTime: {}
+            f:lastTransitionTime: {}
+            f:status: {}
+            f:type: {}
+        f:containerStatuses: {}
+        f:phase: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:07:35Z"
+  name: kube-proxy-workers-cf5ccb7f6-t94j6
+  namespace: kube-system
+  uid: 4d8ece80-28ee-4270-9edc-2098acbeca8f
+spec:
+  containers:
+  - image: registry.k8s.io/pause:3.10
+    imagePullPolicy: IfNotPresent
+    name: kube-proxy
+    resources: {}
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: true
+  nodeName: workers-cf5ccb7f6-t94j6
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Always
+  schedulerName: default-scheduler
+  securityContext: {}
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - effect: NoExecute
+    key: node.kubernetes.io/not-ready
+    operator: Exists
+    tolerationSeconds: 300
+  - effect: NoExecute
+    key: node.kubernetes.io/unreachable
+    operator: Exists
+    tolerationSeconds: 300
+status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: null
+    status: "True"
+    type: Ready
+  containerStatuses:
+  - image: registry.k8s.io/pause:3.10
+    imageID: ""
+    lastState: {}
+    name: kube-proxy
+    ready: true
+    restartCount: 0
+    state:
+      running:
+        startedAt: "2026-12-31T13:07:35Z"
+  phase: Running
+  qosClass: BestEffort
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: "2026-12-31T13:07:35Z"
+  generation: 1
+  labels:
+    k8s-app: kube-proxy
+  managedFields:
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:metadata:
+        f:labels:
+          .: {}
+          f:k8s-app: {}
+      f:spec:
+        f:containers:
+          k:{"name":"kube-proxy"}:
+            .: {}
+            f:image: {}
+            f:imagePullPolicy: {}
+            f:name: {}
+            f:resources: {}
+            f:terminationMessagePath: {}
+            f:terminationMessagePolicy: {}
+        f:dnsPolicy: {}
+        f:enableServiceLinks: {}
+        f:nodeName: {}
+        f:restartPolicy: {}
+        f:schedulerName: {}
+        f:securityContext: {}
+        f:terminationGracePeriodSeconds: {}
+    manager: generate.test
+    operation: Update
+    time: "2026-12-31T13:07:35Z"
+  - apiVersion: v1
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:status:
+        f:conditions:
+          .: {}
+          k:{"type":"Ready"}:
+            .: {}
+            f:lastProbeTime: {}
+            f:lastTransitionTime: {}
+            f:status: {}
+            f:type: {}
+        f:containerStatuses: {}
+        f:phase: {}
+    manager: generate.test
+    operation: Update
+    subresource: status
+    time: "2026-12-31T13:07:35Z"
+  name: kube-proxy-workers-cf5ccb7f6-wpr5b
+  namespace: kube-system
+  uid: e31a3b45-1630-488e-80b9-eee6522aea17
+spec:
+  containers:
+  - image: registry.k8s.io/pause:3.10
+    imagePullPolicy: IfNotPresent
+    name: kube-proxy
+    resources: {}
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: true
+  nodeName: workers-cf5ccb7f6-wpr5b
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Always
+  schedulerName: default-scheduler
+  securityContext: {}
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - effect: NoExecute
+    key: node.kubernetes.io/not-ready
+    operator: Exists
+    tolerationSeconds: 300
+  - effect: NoExecute
+    key: node.kubernetes.io/unreachable
+    operator: Exists
+    tolerationSeconds: 300
+status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: null
+    status: "True"
+    type: Ready
+  containerStatuses:
+  - image: registry.k8s.io/pause:3.10
+    imageID: ""
+    lastState: {}
+    name: kube-proxy
+    ready: true
+    restartCount: 0
+    state:
+      running:
+        startedAt: "2026-12-31T13:07:35Z"
+  phase: Running
+  qosClass: BestEffort
