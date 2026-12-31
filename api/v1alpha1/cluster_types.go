@@ -132,6 +132,12 @@ type ClusterControlPlaneSpec struct {
 	//+kubebuilder:validation:Minimum=1
 	//+optional
 	Replicas *int32 `json:"replicas,omitempty"`
+
+	// Encryption holds the settings of the encryption of the data of the cluster in etcd, which become
+	// spec.encryption of the ControlPlane object: how often the encryption key is rotated, and a time before which
+	// every key is rotated at once. The data is encrypted with or without this field.
+	//+optional
+	Encryption *ControlPlaneEncryption `json:"encryption,omitempty"`
 }
 
 // ClusterNodePoolSpec holds the settings of one node pool of a Cluster object, which become the spec of its NodePool

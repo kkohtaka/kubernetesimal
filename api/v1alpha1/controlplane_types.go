@@ -115,6 +115,31 @@ type ControlPlaneSpec struct {
 	// it once it has created the Service. Do not set it: the operator writes its own value back within one minute.
 	//+optional
 	ControlPlaneEndpoint *APIEndpoint `json:"controlPlaneEndpoint,omitempty"`
+
+	// Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
+	// encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
+	// data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
+	//+optional
+	Encryption *ControlPlaneEncryption `json:"encryption,omitempty"`
+}
+
+// ControlPlaneEncryption holds the settings of the encryption of the data of a control plane in etcd (CP-230). Both
+// fields can be changed and removed.
+type ControlPlaneEncryption struct {
+	// RotationInterval is how long the operator writes with an encryption key before it rotates it: a duration in
+	// hours, minutes, and seconds, such as 2160h, from 168h (7 days) to 8760h (365 days). The operator rotates a key
+	// at a time between the interval and eleven tenths of the interval after the key was created. Default 2160h (90
+	// days).
+	//+kubebuilder:default="2160h"
+	//+kubebuilder:validation:XValidation:rule="self.matches('^([0-9]+h)?([0-9]+m)?([0-9]+s)?$') && self != '' && duration(self) >= duration('168h') && duration(self) <= duration('8760h')",message="must be a duration in hours, minutes, and seconds, such as 2160h, from 168h to 8760h"
+	//+optional
+	RotationInterval *metav1.Duration `json:"rotationInterval,omitempty"`
+
+	// RotateKeysOlderThan asks for a rotation of the encryption key: a key that was created before this time, in the
+	// form of RFC 3339, is rotated once the time has come. Set it to the present time to rotate the key at once.
+	// Applying the same value again asks for nothing, because the new key is created after it.
+	//+optional
+	RotateKeysOlderThan *metav1.Time `json:"rotateKeysOlderThan,omitempty"`
 }
 
 // ControlPlaneStatus is the state of the control plane as the operator last saw it. The operator writes it.
@@ -150,10 +175,57 @@ type ControlPlaneStatus struct {
 	// False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
 	// API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
 	// certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.
+	// DataEncrypted says whether the data in etcd is encrypted: True with the reason Encrypted once no replica serves
+	// plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
+	// WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
+	// KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
+	// RewritingPlainData.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
+	// due, and what the last check of the values found.
+	//+optional
+	Encryption *ControlPlaneEncryptionStatus `json:"encryption,omitempty"`
+}
+
+// ControlPlaneEncryptionStatus is the state of the encryption of the data of a control plane in etcd, as the operator
+// last saw it (CP-242). It holds the names of keys, never a key.
+type ControlPlaneEncryptionStatus struct {
+	// WriteKey is the name of the key that every replica of the API server writes with. It is absent while a replica
+	// writes plain data.
+	//+optional
+	WriteKey *string `json:"writeKey,omitempty"`
+
+	// ReadKeys are the names of the other keys that every replica has loaded, in the order of the configuration.
+	//+listType=atomic
+	//+optional
+	ReadKeys []string `json:"readKeys,omitempty"`
+
+	// KeysInUse are the names of the keys that values in etcd or backups may still need: the write key, and every
+	// read key that is not retired.
+	//+listType=set
+	//+optional
+	KeysInUse []string `json:"keysInUse,omitempty"`
+
+	// NextRotationTime is when the next rotation of the write key is due. It is absent while there is no write key.
+	//+optional
+	NextRotationTime *metav1.Time `json:"nextRotationTime,omitempty"`
+
+	// PlainDataServed is true while a replica of the API server serves plain data, and false otherwise.
+	//+optional
+	PlainDataServed *bool `json:"plainDataServed,omitempty"`
+
+	// LastCheckTime is when the last check of the values in etcd ended. It is absent until the first check has ended.
+	//+optional
+	LastCheckTime *metav1.Time `json:"lastCheckTime,omitempty"`
+
+	// StaleValues is the number of values that the last check found that were not written with the write key. It is
+	// absent until the first check has ended.
+	//+optional
+	StaleValues *int64 `json:"staleValues,omitempty"`
 }
 
 // ControlPlaneInitializationStatus records what has happened to a control plane at least once. A field of it, once
@@ -178,6 +250,8 @@ const (
 	// the workload cluster names it, and status.version shows it (CP-267). It is there once status.version has been
 	// written for the first time.
 	ControlPlaneConditionTypeVersionUpToDate = "VersionUpToDate"
+	// ControlPlaneConditionTypeDataEncrypted says whether the data of the control plane in etcd is encrypted (CP-240).
+	ControlPlaneConditionTypeDataEncrypted = "DataEncrypted"
 )
 
 // The reasons of the conditions of a control plane (CP-064).
@@ -213,6 +287,42 @@ const (
 	ControlPlaneReasonUpdatingWorkloadCluster = "UpdatingWorkloadCluster"
 )
 
+// The reasons of the condition DataEncrypted of a control plane (CP-240). It is also False with the reason
+// ControlPlaneReasonDeleting while the object is being deleted.
+const (
+	// ControlPlaneReasonKeysMissing is the reason of DataEncrypted while keys that values in etcd need are missing
+	// (CP-236).
+	ControlPlaneReasonKeysMissing = "KeysMissing"
+	// ControlPlaneReasonConfigurationInvalid is the reason of DataEncrypted while the Secret of the keys holds a
+	// configuration that cannot be used (CP-237).
+	ControlPlaneReasonConfigurationInvalid = "ConfigurationInvalid"
+	// ControlPlaneReasonWaitingForAPIServer is the reason of DataEncrypted while the control plane has no replica yet.
+	ControlPlaneReasonWaitingForAPIServer = "WaitingForAPIServer"
+	// ControlPlaneReasonLoadingConfiguration is the reason of DataEncrypted while a replica has not loaded a
+	// configuration that serves plain data, or has loaded one that does, or none.
+	ControlPlaneReasonLoadingConfiguration = "LoadingConfiguration"
+	// ControlPlaneReasonPlainDataLeft is the reason of DataEncrypted while the check after the last rewrite found a
+	// plain value.
+	ControlPlaneReasonPlainDataLeft = "PlainDataLeft"
+	// ControlPlaneReasonRewritingPlainData is the reason of DataEncrypted while the operator checks or rewrites plain
+	// values.
+	ControlPlaneReasonRewritingPlainData = "RewritingPlainData"
+	// ControlPlaneReasonRotatingKey is the reason of DataEncrypted, True, while a replica has not loaded the
+	// configuration of a rotation.
+	ControlPlaneReasonRotatingKey = "RotatingKey"
+	// ControlPlaneReasonWaitingForBackup is the reason of DataEncrypted, True, while the key of a rotation waits for a
+	// backup (CP-248).
+	ControlPlaneReasonWaitingForBackup = "WaitingForBackup"
+	// ControlPlaneReasonOldKeysLeft is the reason of DataEncrypted, True, while the check after the last rewrite found
+	// a value that was not written with the write key.
+	ControlPlaneReasonOldKeysLeft = "OldKeysLeft"
+	// ControlPlaneReasonRewritingOldKeys is the reason of DataEncrypted, True, while the operator checks or rewrites
+	// values that were written with an earlier key.
+	ControlPlaneReasonRewritingOldKeys = "RewritingOldKeys"
+	// ControlPlaneReasonEncrypted is the reason of DataEncrypted, True, once every value is written with the write key.
+	ControlPlaneReasonEncrypted = "Encrypted"
+)
+
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
 //+kubebuilder:ac:generate=true
@@ -223,6 +333,7 @@ const (
 //+kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
 //+kubebuilder:printcolumn:name="Available",type=string,JSONPath=`.status.conditions[?(@.type=="Available")].status`
 //+kubebuilder:printcolumn:name="Initialized",type=boolean,JSONPath=`.status.initialization.controlPlaneInitialized`
+//+kubebuilder:printcolumn:name="Encrypted",type=string,JSONPath=`.status.conditions[?(@.type=="DataEncrypted")].status`
 
 // ControlPlane is the control plane of a Kubernetes cluster, the workload cluster. Its API server, controller manager,
 // and scheduler run as Pods in this cluster, and store their data in the etcd cluster of an Etcd object. Where NAME

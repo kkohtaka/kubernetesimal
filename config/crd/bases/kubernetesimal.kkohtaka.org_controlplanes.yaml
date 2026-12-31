@@ -30,6 +30,9 @@ spec:
     - jsonPath: .status.initialization.controlPlaneInitialized
       name: Initialized
       type: boolean
+    - jsonPath: .status.conditions[?(@.type=="DataEncrypted")].status
+      name: Encrypted
+      type: string
     name: v1alpha1
     schema:
       openAPIV3Schema:
@@ -80,6 +83,34 @@ spec:
                 required:
                 - host
                 - port
+                type: object
+              encryption:
+                description: |-
+                  Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
+                  encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
+                  data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
+                properties:
+                  rotateKeysOlderThan:
+                    description: |-
+                      RotateKeysOlderThan asks for a rotation of the encryption key: a key that was created before this time, in the
+                      form of RFC 3339, is rotated once the time has come. Set it to the present time to rotate the key at once.
+                      Applying the same value again asks for nothing, because the new key is created after it.
+                    format: date-time
+                    type: string
+                  rotationInterval:
+                    default: 2160h
+                    description: |-
+                      RotationInterval is how long the operator writes with an encryption key before it rotates it: a duration in
+                      hours, minutes, and seconds, such as 2160h, from 168h (7 days) to 8760h (365 days). The operator rotates a key
+                      at a time between the interval and eleven tenths of the interval after the key was created. Default 2160h (90
+                      days).
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration in hours, minutes, and seconds,
+                        such as 2160h, from 168h to 8760h
+                      rule: self.matches('^([0-9]+h)?([0-9]+m)?([0-9]+s)?$') && self
+                        != '' && duration(self) >= duration('168h') && duration(self)
+                        <= duration('8760h')
                 type: object
               etcdRef:
                 description: |-
@@ -194,6 +225,11 @@ spec:
                   False with the reason NoConflict. EtcdClientCertificateUpToDate exists once the etcd client certificate of the
                   API server does: True with the reason UpToDate, and False with the reason CertificateOverdue while the
                   certificate is still in use an hour after it became due, or a twelfth of its validity when that is less.
+                  DataEncrypted says whether the data in etcd is encrypted: True with the reason Encrypted once no replica serves
+                  plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
+                  WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
+                  KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
+                  RewritingPlainData.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -252,6 +288,52 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              encryption:
+                description: |-
+                  Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
+                  due, and what the last check of the values found.
+                properties:
+                  keysInUse:
+                    description: |-
+                      KeysInUse are the names of the keys that values in etcd or backups may still need: the write key, and every
+                      read key that is not retired.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                  lastCheckTime:
+                    description: LastCheckTime is when the last check of the values
+                      in etcd ended. It is absent until the first check has ended.
+                    format: date-time
+                    type: string
+                  nextRotationTime:
+                    description: NextRotationTime is when the next rotation of the
+                      write key is due. It is absent while there is no write key.
+                    format: date-time
+                    type: string
+                  plainDataServed:
+                    description: PlainDataServed is true while a replica of the API
+                      server serves plain data, and false otherwise.
+                    type: boolean
+                  readKeys:
+                    description: ReadKeys are the names of the other keys that every
+                      replica has loaded, in the order of the configuration.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  staleValues:
+                    description: |-
+                      StaleValues is the number of values that the last check found that were not written with the write key. It is
+                      absent until the first check has ended.
+                    format: int64
+                    type: integer
+                  writeKey:
+                    description: |-
+                      WriteKey is the name of the key that every replica of the API server writes with. It is absent while a replica
+                      writes plain data.
+                    type: string
+                type: object
               etcdClientCertificateExpirationTime:
                 description: |-
                   EtcdClientCertificateExpirationTime is the end of the validity of the etcd client certificate of the API server,

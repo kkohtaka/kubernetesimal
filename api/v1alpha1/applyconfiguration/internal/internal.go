@@ -85,6 +85,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ClusterControlPlaneSpec
   map:
     fields:
+    - name: encryption
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneEncryption
     - name: replicas
       type:
         scalar: numeric
@@ -216,6 +219,46 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: status
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneStatus
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneEncryption
+  map:
+    fields:
+    - name: rotateKeysOlderThan
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+    - name: rotationInterval
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Duration
+      default: 2160h
+- name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneEncryptionStatus
+  map:
+    fields:
+    - name: keysInUse
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: lastCheckTime
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+    - name: nextRotationTime
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+    - name: plainDataServed
+      type:
+        scalar: boolean
+    - name: readKeys
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
+    - name: staleValues
+      type:
+        scalar: numeric
+    - name: writeKey
+      type:
+        scalar: string
 - name: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneInitializationStatus
   map:
     fields:
@@ -240,6 +283,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: controlPlaneEndpoint
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.APIEndpoint
+    - name: encryption
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneEncryption
     - name: etcdRef
       type:
         namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.LocalEtcdReference
@@ -264,6 +310,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - type
+    - name: encryption
+      type:
+        namedType: com.github.kkohtaka.kubernetesimal.api.v1alpha1.ControlPlaneEncryptionStatus
     - name: etcdClientCertificateExpirationTime
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
@@ -912,6 +961,8 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
 - name: io.k8s.apimachinery.pkg.apis.meta.v1.ConditionStatus
+  scalar: string
+- name: io.k8s.apimachinery.pkg.apis.meta.v1.Duration
   scalar: string
 - name: io.k8s.apimachinery.pkg.apis.meta.v1.FieldsV1
   map:

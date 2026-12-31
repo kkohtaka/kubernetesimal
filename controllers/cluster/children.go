@@ -25,7 +25,10 @@ SOFTWARE.
 package cluster
 
 import (
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
@@ -76,8 +79,26 @@ func ControlPlane(cluster *kubernetesimalv1alpha1.Cluster) *kubernetesimalv1alph
 				PodCIDR:     cluster.Spec.Network.PodCIDR,
 				Plugin:      cluster.Spec.Network.Plugin,
 			},
+			Encryption: controlPlaneEncryption(cluster.Spec.ControlPlane.Encryption),
 		},
 	}
+}
+
+// controlPlaneEncryption returns spec.encryption of the ControlPlane object for spec.controlPlane.encryption of a
+// Cluster object (CLUSTER-140). spec.encryption.rotateKeysOlderThan is cut to the second, which is all that a client
+// of Go writes of a time: a fraction of a second that the Cluster object has would otherwise make the child differ
+// from the table on every round, and the controller write it on every round (CLUSTER-031).
+func controlPlaneEncryption(
+	encryption *kubernetesimalv1alpha1.ControlPlaneEncryption,
+) *kubernetesimalv1alpha1.ControlPlaneEncryption {
+	if encryption == nil {
+		return nil
+	}
+	encryption = encryption.DeepCopy()
+	if encryption.RotateKeysOlderThan != nil {
+		encryption.RotateKeysOlderThan = ptr.To(metav1.NewTime(encryption.RotateKeysOlderThan.Truncate(time.Second)))
+	}
+	return encryption
 }
 
 // NodePool returns the NodePool object of an entry of spec.nodePools of a Cluster object. Its spec.controlPlaneRef

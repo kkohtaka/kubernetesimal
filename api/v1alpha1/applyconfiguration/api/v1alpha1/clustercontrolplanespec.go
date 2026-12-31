@@ -34,6 +34,10 @@ type ClusterControlPlaneSpecApplyConfiguration struct {
 	// Replicas is the number of replicas of each component of the control plane: the API server, the controller
 	// manager, and the scheduler.
 	Replicas *int32 `json:"replicas,omitempty"`
+	// Encryption holds the settings of the encryption of the data of the cluster in etcd, which become
+	// spec.encryption of the ControlPlane object: how often the encryption key is rotated, and a time before which
+	// every key is rotated at once. The data is encrypted with or without this field.
+	Encryption *ControlPlaneEncryptionApplyConfiguration `json:"encryption,omitempty"`
 }
 
 // ClusterControlPlaneSpecApplyConfiguration constructs a declarative configuration of the ClusterControlPlaneSpec type for use with
@@ -47,5 +51,13 @@ func ClusterControlPlaneSpec() *ClusterControlPlaneSpecApplyConfiguration {
 // If called multiple times, the Replicas field is set to the value of the last call.
 func (b *ClusterControlPlaneSpecApplyConfiguration) WithReplicas(value int32) *ClusterControlPlaneSpecApplyConfiguration {
 	b.Replicas = &value
+	return b
+}
+
+// WithEncryption sets the Encryption field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Encryption field is set to the value of the last call.
+func (b *ClusterControlPlaneSpecApplyConfiguration) WithEncryption(value *ControlPlaneEncryptionApplyConfiguration) *ClusterControlPlaneSpecApplyConfiguration {
+	b.Encryption = value
 	return b
 }
