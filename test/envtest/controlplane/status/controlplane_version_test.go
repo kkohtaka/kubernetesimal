@@ -212,8 +212,13 @@ var _ = Describe("The version of a control plane", func() {
 			Eventually(cptest.StatusOf(ctx, namespace, "first"), time.Minute, harness.Interval).Should(
 				cptest.HaveVersionUpToDate(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonUpToDate))
 
-			By("replacing the replicas of the scheduler")
+			By("replacing the replicas of the scheduler with replicas of the same version")
 			cptest.SetRollingReplicas(ctx, namespace, "first-scheduler", 3, 1, 2)
+			Consistently(cptest.StatusOf(ctx, namespace, "first"), "3s", harness.Interval).Should(
+				cptest.HaveVersionUpToDate(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonUpToDate))
+
+			By("replacing them while replicas of an earlier Pod template may run another version")
+			cptest.RecordEarlierVersions(ctx, namespace, "first-scheduler", "v1.36.9")
 			Eventually(cptest.StatusOf(ctx, namespace, "first"), time.Minute, harness.Interval).Should(
 				cptest.HaveVersionUpToDate(metav1.ConditionFalse,
 					kubernetesimalv1alpha1.ControlPlaneReasonUpdatingControllerManagerAndScheduler))
