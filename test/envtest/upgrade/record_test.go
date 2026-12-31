@@ -80,7 +80,9 @@ const (
 	// has reported on every object, and observeSinceStart how long at least after it started. The certificates that
 	// are due are replaced within one minute (ETCD-192, ETCD-193, CP-024), and the retired add-on objects are deleted
 	// within one minute after a release starts (CP-208), the only deletion of UPG-034 that the operator has; the other
-	// changes come before it reports.
+	// changes come before it reports. UPG-034 allows ten minutes for a deletion; the owner accepted the shorter
+	// observation while the record names no object as left behind. When the record first names one, lengthen the
+	// observation, so that a build that deletes such an object later than this fails the record.
 	observeFor        = 30 * time.Second
 	observeSinceStart = time.Minute + 10*time.Second
 	// writtenAfter is how long a build of a scenario waits after its cluster is ready, as the package generate waits,
