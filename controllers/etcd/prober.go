@@ -68,6 +68,10 @@ type Prober struct {
 	// CertificateValidity is the validity of the certificates of the etcd clusters (ETCD-190), from which the prober
 	// tells when a certificate is overdue (ETCD-217). Zero means pki.DefaultEtcdCertificateValidity.
 	CertificateValidity time.Duration
+
+	// unschedulable holds when the event of each member whose virtual machine cannot be scheduled was last recorded
+	// (ETCD-230).
+	unschedulable unschedulableRecord
 }
 
 // defaultMaxConcurrentProbes is how many etcd clusters are probed at the same time, unless the prober is told
@@ -107,6 +111,9 @@ func (r *Prober) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 	var nextOverdue time.Time
 	if e.DeletionTimestamp.IsZero() {
 		notify, nextOverdue = r.reportCertificates(ctx, &e, status)
+		// A member whose virtual machine cannot be scheduled is missing from the member list, so the cluster is
+		// probed every few seconds meanwhile, within the minute of ETCD-230 (getProbeInterval).
+		r.reportUnschedulable(ctx, &e, time.Now())
 	}
 	status, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), status)
 	if statusUpdateErr := r.updateStatus(ctx, &e, status); statusUpdateErr != nil {
