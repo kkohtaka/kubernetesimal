@@ -38,6 +38,11 @@ conformance TestConformance TestCluster
 # pull request (D5 of #716). Run it alone with 'E2E_GROUPS="first upgrade last" make e2e-local'.
 upgrade TestOperatorUpgrade
 
+# TestControlPlaneVersionChange creates an etcd cluster of one member and a control plane of two replicas at v1.36.8,
+# and changes its version to one whose images do not exist, back, and to v1.37.0 (the plan of docs/specs/controlplane,
+# issue #740). It is extra until the owner decides where it runs (D5 of #716).
+extra controlplane-version TestControlPlaneVersionChange
+
 # TestEtcdMinorUpgrade creates a Cluster object of three etcd members at the latest 3.6, one replica of the control
 # plane, and no node, updates its etcd to the latest 3.7 with a change back in the middle, while a client sends
 # requests to its API server, then scales its node pool to two nodes and runs the smoke subset of the conformance tests

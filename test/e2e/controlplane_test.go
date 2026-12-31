@@ -180,15 +180,15 @@ func checkManagementRanges(t *testing.T) {
 	}
 }
 
-// createControlPlane creates the ControlPlane object of the test on the Etcd object controlPlaneEtcd, with the network
-// plugin plugin.
-func createControlPlane(t *testing.T, plugin string) {
+// createControlPlaneAt creates the ControlPlane object of the test on the Etcd object controlPlaneEtcd, with the
+// network plugin plugin and spec.version version.
+func createControlPlaneAt(t *testing.T, plugin, version string) {
 	t.Helper()
 	object := fmt.Sprintf(`{"apiVersion": "kubernetesimal.kkohtaka.org/v1alpha1", "kind": "ControlPlane",
 		"metadata": {"name": %q, "namespace": %q},
 		"spec": {"version": %q, "replicas": %d, "etcdRef": {"name": %q},
 		"network": {"serviceCIDR": %q, "podCIDR": %q, "plugin": %q}}}`,
-		controlPlaneName, etcdNamespace, controlPlaneVersion, controlPlaneReplicas, controlPlaneEtcd,
+		controlPlaneName, etcdNamespace, version, controlPlaneReplicas, controlPlaneEtcd,
 		controlPlaneServiceCIDR, controlPlanePodCIDR, plugin)
 	apply := kubectl("apply", "-f", "-")
 	apply.Stdin = strings.NewReader(object)
@@ -677,6 +677,12 @@ func setUpControlPlane(t *testing.T) (time.Time, []machine, *machineRecord) {
 // a test registers before it runs after the objects are deleted, and one that it registers after it runs before.
 func startControlPlane(t *testing.T, etcdReplicas int, plugin string) {
 	t.Helper()
+	startControlPlaneAt(t, etcdReplicas, plugin, controlPlaneVersion)
+}
+
+// startControlPlaneAt is startControlPlane with spec.version of the ControlPlane object set to version.
+func startControlPlaneAt(t *testing.T, etcdReplicas int, plugin, version string) {
+	t.Helper()
 	t.Cleanup(func() {
 		// The control plane goes first, so that its API server does not lose the etcd cluster while it runs.
 		if out, err := output(kubectl("-n", etcdNamespace, "delete", "controlplane", controlPlaneName,
@@ -699,7 +705,7 @@ func startControlPlane(t *testing.T, etcdReplicas int, plugin string) {
 	// operator waits for it (CP-020).
 	checkManagementRanges(t)
 	createEtcdOfVersion(t, controlPlaneEtcd, controlPlaneEtcdVersion, etcdReplicas)
-	createControlPlane(t, plugin)
+	createControlPlaneAt(t, plugin, version)
 }
 
 // TestControlPlane creates an etcd cluster of three members and a control plane of two replicas on it, and verifies
