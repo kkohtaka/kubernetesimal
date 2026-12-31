@@ -270,18 +270,22 @@ that #729 adds, so that they move to the next release by running it again; #729 
 [#732](https://github.com/kkohtaka/kubernetesimal/issues/732). The script lives with the tests, not under `hack/`.
 
 The tests load the data into envtest with the current definitions, start the current controllers, and check
-UPG-002, UPG-003, UPG-012 to UPG-016, UPG-020, UPG-031, UPG-034, UPG-043, UPG-045, and UPG-050.
+UPG-002, UPG-003, UPG-012 to UPG-016, UPG-020, UPG-031, UPG-034, UPG-043, UPG-045, and UPG-050. #729 has the tests
+of UPG-002, UPG-003, UPG-004, UPG-012 to UPG-015, and UPG-042; the tests of UPG-016, UPG-020, UPG-025, UPG-031,
+UPG-034, UPG-043, UPG-045, and UPG-050 on the same data are
+[#873](https://github.com/kkohtaka/kubernetesimal/issues/873).
 
 The test data cannot exist before the release that closes M5. Until then #729 can be developed against data of the
 head of `main`, which shows the mechanism and nothing about a release.
 
 ### The record of what an upgrade does (UPG-050)
 
-`docs/upgrade-effects.md`, created by #729, with one section for the build under development: the Deployments of the
-control plane whose Pod template changes, the add-ons that are replaced, the objects that are deleted and those left
-behind, and the certificates that become due. The test of #729 computes the same four lists from the stored objects
-and what the current controllers write over them, and compares. When a release is made, its section gets the version,
-and a new empty section starts; `docs/releasing.md` gets the step with #732.
+`docs/upgrade-effects.md`, created by #873 (the plan gave it to #729 first), with one section for the build under
+development: the Deployments of the control plane whose Pod template changes, the add-ons that are replaced, the
+objects that are deleted and those left behind, and the certificates that become due. The test of #873 computes the
+same four lists from the stored objects and what the current controllers write over them, and compares. When a
+release is made, its section gets the version, and a new empty section starts; `docs/releasing.md` gets the step with
+#732.
 
 ### The end-to-end test (#731)
 
@@ -296,9 +300,9 @@ A cluster of three members and two nodes does not fit a virtual machine of the e
 
 ## How each requirement is tested
 
-"Stored objects" is the test of #729 in envtest. "Roll" is a subtest of `TestControlPlane`, added by #730, that
-changes the Deployments of the API server, the controller manager, and the scheduler without an upgrade, once with
-two replicas and once with one.
+"Stored objects" is the test of #729 in envtest, and of #873 for the requirements that #729 left out. "Roll" is a
+subtest of `TestControlPlane`, added by #730, that changes the Deployments of the API server, the controller manager,
+and the scheduler without an upgrade, once with two replicas and once with one.
 "Upgrade" is `TestOperatorUpgrade` of #731.
 
 | Requirement | Test | Notes |
