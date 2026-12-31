@@ -60,6 +60,9 @@ const (
 	// controlPlaneEtcdVersion is the etcd version of that Etcd object. Kubernetes v1.37.0 supports it, while the
 	// default of spec.version is older than what Kubernetes supports: see the plan of docs/specs/controlplane.
 	controlPlaneEtcdVersion = "3.7.5"
+	// controlPlaneEtcdOtherVersion is the version that the test changes that Etcd object to while the client of
+	// ETCD-210 runs, which replaces every member.
+	controlPlaneEtcdOtherVersion = "3.7.4"
 	// controlPlaneEtcdReplicas is the number of members of that etcd cluster (decision D12 of the plan).
 	controlPlaneEtcdReplicas = 3
 	// controlPlaneVersion is spec.version of the ControlPlane object, the Kubernetes version that the operator is
@@ -871,6 +874,13 @@ func TestControlPlane(t *testing.T) {
 			verifyRoll(t, c)
 		})
 
+	t.Run("[ETCD-210] [ETCD-239] [ETCD-240] [ETCD-243] while every member of the etcd cluster is replaced, a client "+
+		"that lists ConfigMaps and patches a ConfigMap once a second gets an answer to every request but at most one "+
+		"request to patch, in the moment in which the leadership moves once, and every write that succeeded is kept",
+		func(t *testing.T) {
+			verifyRequestsDuringReplacement(t, c)
+		})
+
 	t.Run("[CP-022] an object created through the API server is in the etcd cluster under /registry/, and is still "+
 		"served after every replica of every component was replaced", func(t *testing.T) {
 		verifyStateInEtcd(t, c)
@@ -1552,4 +1562,34 @@ kubectl -n e2e-cp022 create configmap kept --from-literal=key=before-the-loss
 		t.Errorf("the API server serves the ConfigMap with %q after every replica was replaced, want "+
 			"before-the-loss", out)
 	}
+}
+
+// verifyRequestsDuringReplacement changes spec.version of the Etcd object of the control plane by a patch version,
+// which replaces every member, while the client of ETCD-210 runs against the API server, and checks ETCD-239,
+// ETCD-240, and ETCD-243 against what the client and the members saw.
+func verifyRequestsDuringReplacement(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	probe := startWriteProbe(t, c.admin)
+	var old []string
+	for _, n := range etcdNodes(t, controlPlaneEtcd) {
+		old = append(old, n.Name)
+	}
+
+	from := time.Now()
+	patchEtcd(t, controlPlaneEtcd, fmt.Sprintf(`{"version": %q}`, controlPlaneEtcdOtherVersion))
+	record := followChange(t, controlPlaneEtcd, c.other,
+		change{replicas: controlPlaneEtcdReplicas, replaced: old, checkReplacement: true})
+	until := time.Now()
+	waitUntilSettledFor(t, controlPlaneEtcd, controlPlaneEtcdReplicas, changeSettleTime)
+	probe.stop(t)
+
+	results := probe.results(t)
+	check := checkWriteProbe(t, probe, results, from, until, record)
+	for requirement, problems := range check.problems {
+		for _, problem := range problems {
+			t.Errorf("%s: %s", requirement, problem)
+		}
+	}
+	checkOneMove(t, record)
+	checkWritesKept(t, probe, results)
 }

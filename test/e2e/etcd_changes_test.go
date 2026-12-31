@@ -356,6 +356,34 @@ type changeRecord struct {
 	// observations is how many times the members were looked at, and unreadable how many of those times the member
 	// list could not be read.
 	observations, unreadable int
+	// leaders holds the leader that a healthy member named, each time one was asked, in order (ETCD-239).
+	leaders []leaderSeen
+	// leaderMoves holds every change of the leader that the healthy members named, in order (ETCD-243).
+	leaderMoves []leaderMove
+}
+
+// leaderSeen is the ID of the leader that a healthy member named when it was asked at a time.
+type leaderSeen struct {
+	at time.Time
+	id string
+}
+
+// leaderMove is a change of the leader from one member to another, which was first seen at a time.
+type leaderMove struct {
+	at       time.Time
+	from, to string
+}
+
+// leaderAt returns the ID of the leader that a healthy member named last at or before a time, or nothing.
+func (r changeRecord) leaderAt(at time.Time) string {
+	id := ""
+	for _, seen := range r.leaders {
+		if seen.at.After(at) {
+			break
+		}
+		id = seen.id
+	}
+	return id
 }
 
 // changeFollower holds what followChange has seen so far.
@@ -667,7 +695,13 @@ func (f *changeFollower) followLeader(members []listedMember, r memberReadiness)
 		}
 		said[i] = fmt.Sprintf("%s takes %s to be the leader in raft term %s", m.Name, leader, term)
 		if r.healthy[i] && r.leaders[i] != "" {
+			if f.leader != "" && f.leader != r.leaders[i] {
+				f.record.leaderMoves = append(f.record.leaderMoves, leaderMove{
+					at: r.asked, from: names[f.leader], to: names[r.leaders[i]],
+				})
+			}
 			f.leader = r.leaders[i]
+			f.record.leaders = append(f.record.leaders, leaderSeen{at: r.asked, id: r.leaders[i]})
 		}
 	}
 	if leaders := strings.Join(said, ", "); leaders != f.leaders {
