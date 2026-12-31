@@ -54,16 +54,7 @@ import (
 // runOnImage makes the machines of the nodes of a NodePool object run every command on an image, from now on. The
 // commands of other machines succeed.
 func runOnImage(ctx context.Context, pool *kubernetesimalv1alpha1.NodePool, image fakeimage.Image) {
-	harness.Machines.Answer(func(call harness.CommandCall) error {
-		addresses, err := nptest.NodeAddresses(ctx, pool)
-		if err != nil {
-			return err
-		}
-		if _, ok := addresses[call.Address]; !ok {
-			return nil
-		}
-		return image.Answer(ctx, call.Stdin)
-	})
+	nptest.RunImages(ctx, pool, func(string, int) *fakeimage.Image { return &image })
 }
 
 // cloudConfigOf returns the cloud-config that the virtual machine of a node gets: the user data of the Secret that its
@@ -143,9 +134,9 @@ var _ = Describe("Checking the image of a node", func() {
 			"the node became ready without a check of its image")
 	})
 
-	It("[NP-020] does not make a node ready whose kubelet and kubeadm report another version than the control plane, "+
-		"even when its Node object is ready", func() {
-		pool, name := failingPool(fakeimage.Good("v1.36.0"))
+	It("[NP-020] does not make a node ready whose kubelet and kubeadm report a version two minor versions behind the "+
+		"control plane, even when its Node object is ready", func() {
+		pool, name := failingPool(fakeimage.Good("v1.35.0"))
 
 		node, err := nptest.WorkerNode(ctx, namespace, name)()
 		Expect(err).NotTo(HaveOccurred())

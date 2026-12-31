@@ -351,6 +351,71 @@ func resetAnswers() {
 	answering.Unlock()
 }
 
+// versions holds what the API servers of the control planes answer /version with, by URL, where it is not
+// harness.ControlPlaneVersion. An empty version means that the server does not answer.
+var versions = struct {
+	sync.Mutex
+	servers map[string]string
+}{servers: map[string]string{}}
+
+// answerVersions makes the fake API server answer /version as versions says.
+func answerVersions() {
+	harness.APIServers.AnswerVersion(func(server string) (string, error) {
+		versions.Lock()
+		defer versions.Unlock()
+		version, ok := versions.servers[server]
+		switch {
+		case !ok:
+			return harness.ControlPlaneVersion, nil
+		case version == "":
+			return harness.NoVersion(server)
+		default:
+			return version, nil
+		}
+	})
+}
+
+// resetVersions makes every API server answer /version with harness.ControlPlaneVersion.
+func resetVersions() {
+	versions.Lock()
+	versions.servers = map[string]string{}
+	versions.Unlock()
+}
+
+// AnswerVersion makes the API server of the control plane of a namespace answer /version with a version from now on,
+// or not answer when the version is empty. Until a spec calls it, the server answers with harness.ControlPlaneVersion.
+// The operator writes what the server answers into status.version of the ControlPlane object, which is the version
+// that the control plane is at.
+func AnswerVersion(namespace, version string) {
+	versions.Lock()
+	versions.servers[serverOf(namespace)] = version
+	versions.Unlock()
+}
+
+// ControlPlaneVersion returns a function that reads status.version of the control plane of a namespace, or "" while it
+// has none.
+func ControlPlaneVersion(ctx context.Context, namespace string) func() (string, error) {
+	return func() (string, error) {
+		var cp kubernetesimalv1alpha1.ControlPlane
+		if err := harness.K8sClient.Get(
+			ctx, types.NamespacedName{Namespace: namespace, Name: ControlPlaneName}, &cp,
+		); err != nil {
+			return "", err
+		}
+		return ptr.Deref(cp.Status.Version, ""), nil
+	}
+}
+
+// ControlPlaneAt makes the control plane of a namespace come to be at a version: its API server answers the version,
+// and the spec waits until status.version of the ControlPlane object shows it. It returns the moment at which the spec
+// saw it.
+func ControlPlaneAt(ctx context.Context, namespace, version string) time.Time {
+	AnswerVersion(namespace, version)
+	gomega.EventuallyWithOffset(1, ControlPlaneVersion(ctx, namespace), harness.Timeout, harness.Interval).
+		Should(gomega.Equal(version))
+	return time.Now()
+}
+
 // Available returns a function that reads the status of the condition Available of the control plane of a
 // namespace, or "" while it has none.
 func Available(ctx context.Context, namespace string) func() (metav1.ConditionStatus, error) {
@@ -392,11 +457,23 @@ func ServedControlPlane(ctx context.Context, namespace string) {
 }
 
 // MakeAvailable makes the API server of the control plane of a namespace answer, and waits until the control plane
-// is available.
+// is available and, unless its API server answers no version, until status.version shows the version that it
+// answers.
 func MakeAvailable(ctx context.Context, namespace string) {
 	answer(ctx, namespace)
 	gomega.EventuallyWithOffset(1, Available(ctx, namespace), harness.Timeout, harness.Interval).
 		Should(gomega.Equal(metav1.ConditionTrue))
+	// The control plane is at the version that its API server answers, unless it answers none.
+	versions.Lock()
+	version, ok := versions.servers[serverOf(namespace)]
+	versions.Unlock()
+	if !ok {
+		version = harness.ControlPlaneVersion
+	}
+	if version != "" {
+		gomega.EventuallyWithOffset(1, ControlPlaneVersion(ctx, namespace), harness.Timeout, harness.Interval).
+			Should(gomega.Equal(version))
+	}
 }
 
 // MakeUnavailable makes the API server of the control plane of a namespace answer that it is not ready, and waits
@@ -435,9 +512,12 @@ func ReadyPool(
 func SetUp(ctx context.Context) string {
 	harness.ResetFakes()
 	resetAnswers()
+	resetVersions()
+	answerVersions()
 	ginkgo.DeferCleanup(func() {
 		harness.ResetFakes()
 		resetAnswers()
+		resetVersions()
 	})
 	return harness.NewNamespace(ctx)
 }

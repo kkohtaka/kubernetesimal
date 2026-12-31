@@ -185,15 +185,23 @@ func readFileIn(dir, name string) ([]byte, error) {
 // Answer runs a script on the image and returns what the command runner of the operator returns for it: nothing when
 // the script succeeds, and an ssh.CommandError with its standard error when it fails.
 func (img Image) Answer(ctx context.Context, script []byte) error {
+	_, err := img.Output(ctx, script)
+	return err
+}
+
+// Output runs a script on the image and returns what the command runner of the operator returns for it when it asks
+// for the standard output: what the script printed there, and an ssh.CommandError with its standard error when it
+// fails.
+func (img Image) Output(ctx context.Context, script []byte) (string, error) {
 	result, err := img.Run(ctx, script)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if result.ExitCode != 0 {
-		return &ssh.CommandError{
+		return result.Stdout, &ssh.CommandError{
 			Err:    fmt.Errorf("unable to complete a command: Process exited with status %d", result.ExitCode),
 			Stderr: result.Stderr,
 		}
 	}
-	return nil
+	return result.Stdout, nil
 }

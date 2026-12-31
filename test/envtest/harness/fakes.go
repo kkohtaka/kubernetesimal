@@ -48,6 +48,7 @@ import (
 
 	"github.com/kkohtaka/kubernetesimal/controllers/etcdnode"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
+	"github.com/kkohtaka/kubernetesimal/test/fakeimage"
 )
 
 // FakeKubeVirt plays the part of KubeVirt in envtest. It reports every VirtualMachineInstance as running, as soon as
@@ -212,11 +213,15 @@ type CommandCall struct {
 }
 
 // FakeCommandRunner stands in for SSH. It records every command, and answers it with what the test decides. Until a
-// test decides otherwise, every command succeeds.
+// test decides otherwise, every command succeeds, and a command whose standard output the operator reads, which is
+// the check of the image of a worker node, prints what it prints on an image that meets the contract of a node image
+// for ControlPlaneVersion.
 type FakeCommandRunner struct {
 	mu     sync.Mutex
 	calls  []CommandCall
 	answer func(CommandCall) error
+	// output answers the commands instead of answer when it is set, with the standard output of each.
+	output func(CommandCall) (string, error)
 	hang   func(CommandCall) bool
 }
 
@@ -235,11 +240,39 @@ func (r *FakeCommandRunner) Run(
 	command string,
 	stdin io.Reader,
 ) error {
+	_, err := r.run(ctx, false, user, privateKey, hostKey, address, port, command, stdin)
+	return err
+}
+
+// Output runs a command as Run does, and returns what it printed on its standard output.
+func (r *FakeCommandRunner) Output(
+	ctx context.Context,
+	user string,
+	privateKey, hostKey []byte,
+	address string,
+	port int,
+	command string,
+	stdin io.Reader,
+) (string, error) {
+	return r.run(ctx, true, user, privateKey, hostKey, address, port, command, stdin)
+}
+
+// run records a command and answers it. wantOutput says whether the operator reads its standard output.
+func (r *FakeCommandRunner) run(
+	ctx context.Context,
+	wantOutput bool,
+	user string,
+	privateKey, hostKey []byte,
+	address string,
+	port int,
+	command string,
+	stdin io.Reader,
+) (string, error) {
 	var input []byte
 	if stdin != nil {
 		var err error
 		if input, err = io.ReadAll(stdin); err != nil {
-			return fmt.Errorf("unable to read the standard input of a command: %w", err)
+			return "", fmt.Errorf("unable to read the standard input of a command: %w", err)
 		}
 	}
 	call := CommandCall{
@@ -255,26 +288,43 @@ func (r *FakeCommandRunner) Run(
 
 	r.mu.Lock()
 	r.calls = append(r.calls, call)
-	answer, hang := r.answer, r.hang
+	answer, output, hang := r.answer, r.output, r.hang
 	r.mu.Unlock()
 
 	if hang != nil && hang(call) {
 		// Like a machine that accepted the connection and never finishes the command, it gives up only when the
 		// operator does.
 		<-ctx.Done()
-		return fmt.Errorf("unable to complete a command: %w", ctx.Err())
+		return "", fmt.Errorf("unable to complete a command: %w", ctx.Err())
+	}
+	if output != nil {
+		return output(call)
 	}
 	if answer != nil {
-		return answer(call)
+		if err := answer(call); err != nil {
+			return "", err
+		}
 	}
-	return nil
+	if !wantOutput {
+		return "", nil
+	}
+	// A command that succeeds prints what it prints on a good image.
+	return fakeimage.Good(ControlPlaneVersion).Output(ctx, call.Stdin)
 }
 
-// Answer decides what the commands return from now on. A nil function makes every command succeed.
+// Answer decides what the commands return from now on. A nil function makes every command succeed. A command that
+// succeeds prints what it would print on an image that meets the contract of a node image for ControlPlaneVersion.
 func (r *FakeCommandRunner) Answer(answer func(CommandCall) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.answer = answer
+	r.answer, r.output = answer, nil
+}
+
+// AnswerOutput decides what the commands return from now on, and what they print on their standard output.
+func (r *FakeCommandRunner) AnswerOutput(output func(CommandCall) (string, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.answer, r.output = nil, output
 }
 
 // Hang makes the commands that hang accepts never finish, from now on. A nil function lets every command finish.

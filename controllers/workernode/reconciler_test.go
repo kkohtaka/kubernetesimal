@@ -216,6 +216,13 @@ func (r *recordingRunner) Run(
 	return nil
 }
 
+func (r *recordingRunner) Output(
+	ctx context.Context, user string, privateKey, hostKey []byte, address string, port int, command string,
+	stdin io.Reader,
+) (string, error) {
+	return "", r.Run(ctx, user, privateKey, hostKey, address, port, command, stdin)
+}
+
 // fixedWorkload gives one client for every workload cluster.
 type fixedWorkload struct {
 	client client.Client
