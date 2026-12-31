@@ -611,6 +611,7 @@ func finalizeEtcdMember(
 	ctx context.Context,
 	c client.Client,
 	etcd etcdclient.Interface,
+	_ CommandRunner,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
@@ -644,7 +645,7 @@ func finalizeEtcdMember(
 	}
 	if !remain {
 		logger.Info("Skip removing an etcd member through its cluster since no other member remains.")
-	} else if err := removeEtcdMember(ctx, c, etcd, obj, spec); err != nil {
+	} else if err := removeEtcdMember(ctx, c, etcd, nil, obj, spec, status); err != nil {
 		return status.WithMemberFinalized(obj.GetGeneration(), false, err.Error()), err
 	}
 
@@ -685,8 +686,10 @@ func removeEtcdMember(
 	ctx context.Context,
 	c client.Client,
 	etcd etcdclient.Interface,
+	_ CommandRunner,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	_ *kubernetesimalv1alpha1.EtcdNodeStatus,
 ) error {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "removeEtcdMember")
@@ -790,7 +793,7 @@ func removeMemberNotSetUp(
 	name := newPeerServiceName(obj)
 	for _, member := range members {
 		if member.Name == name {
-			return removeEtcdMember(ctx, c, etcd, obj, spec)
+			return removeEtcdMember(ctx, c, etcd, nil, obj, spec, nil)
 		}
 	}
 

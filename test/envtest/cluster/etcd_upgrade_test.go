@@ -110,6 +110,11 @@ func noCommandSince(m *harness.MemberModel, counts map[string]int) func() error 
 	}
 }
 
+// isStop reports whether a command is the one that stops the etcd of a member before its removal (ETCD-244).
+func isStop(call harness.CommandCall) bool {
+	return call.Command == harness.SetupCommand && harness.IsStopScript(call.Stdin)
+}
+
 // upgradeFromEtcdadm stops the operator, makes every member of a namespace an etcdadm member, and starts the operator
 // again. It returns what commandCounts returned while the operator was stopped.
 func upgradeFromEtcdadm(ctx context.Context, namespace string, m *harness.MemberModel) map[string]int {
@@ -258,7 +263,7 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 	// from v0.1.0 in real virtual machines that docs/specs/etcd/plan.md asks for, which the pull request of #501
 	// that added this test describes.
 	It("[ETCD-162] [ETCD-163] [ETCD-154] sets up the members that it adds to a cluster of etcdadm members as new "+
-		"members, and removes the etcdadm members without running a command in them", func() {
+		"members, and removes the etcdadm members running no command in them but the one that stops etcd", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		etcdadmMembers := m.Members()
@@ -295,8 +300,10 @@ var _ = Describe("Upgrading from a version that set up members with etcdadm", fu
 			expectSetUpAsNewMember(ctx, namespace, m, member)
 		}
 		for _, member := range etcdadmMembers {
-			Expect(m.CallsOf(member)[counts[member]:]).To(BeEmpty(), "a command ran on the etcdadm member %s",
-				member)
+			Expect(m.CallsOf(member)[counts[member]:]).To(SatisfyAll(
+				Not(BeEmpty()),
+				HaveEach(WithTransform(isStop, BeTrue())),
+			), "the etcdadm member %s was not stopped, or a command other than the stop ran on it", member)
 		}
 		Expect(m.CallsOf(added[0])).To(HaveEach(HaveField("Command", harness.SetupCommand)),
 			"a command other than the setup ran on %s", added[0])
@@ -320,8 +327,8 @@ var _ = Describe("Removing etcd members", func() {
 		harness.ResetFakes()
 	})
 
-	It("[ETCD-154] runs no command in the virtual machine of a member that is removed, or of any member when the "+
-		"Etcd object is deleted", func() {
+	It("[ETCD-154] runs no command in the virtual machine of a member that is removed but the one that stops its "+
+		"etcd, and none in that of any member when the Etcd object is deleted", func() {
 		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		counts := commandCounts(m)
@@ -329,12 +336,117 @@ var _ = Describe("Removing etcd members", func() {
 		By("decreasing spec.replicas")
 		harness.ChangeEtcd(ctx, e, harness.WithReplicas(2))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 2, "3.5.1"))
-		Expect(m.LeftMembers()).NotTo(BeEmpty())
-		Expect(noCommandSince(m, counts)()).To(Succeed())
+		Expect(m.LeftMembers()).To(HaveLen(1))
+		removed := m.LeftMembers()[0]
+		for _, name := range m.CalledMembers() {
+			calls := m.CallsOf(name)[counts[name]:]
+			if name == removed {
+				Expect(calls).To(SatisfyAll(Not(BeEmpty()), HaveEach(WithTransform(isStop, BeTrue()))),
+					"%s was not stopped, or a command other than the stop ran on it", name)
+			} else {
+				Expect(calls).To(BeEmpty(), "a command ran on %s", name)
+			}
+		}
+		counts = commandCounts(m)
 
 		By("deleting the Etcd object")
 		Expect(harness.K8sClient.Delete(ctx, e)).To(Succeed())
 		Expect(harness.GoneAfterTheMachines(ctx, e, harness.BuildWithin)).To(Succeed())
 		Expect(noCommandSince(m, counts)()).To(Succeed())
+	})
+})
+
+var _ = Describe("Upgrading the operator while etcd members are being removed", func() {
+	var (
+		ctx       context.Context
+		namespace string
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		harness.ResetFakes()
+		namespace = harness.NewNamespace(ctx)
+	})
+
+	AfterEach(func() {
+		harness.ResetFakes()
+	})
+
+	// envtest cannot run an earlier version, so the test stops the operator and leaves two EtcdNode objects being
+	// deleted as an earlier version leaves them: one whose member it took out of the member list and recorded as
+	// finalized, and one whose member it had not done anything for yet, which leads. Every member is an etcdadm
+	// member, as v0.1.0 set it up.
+	It("[ETCD-249] [ETCD-163] carries on the removals that an earlier version began, with the steps of ETCD-241 "+
+		"to ETCD-247 for a member that is still in the member list", func() {
+		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(4))
+		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 4, "3.5.1"))
+		cluster := harness.GetClusterAddress(ctx, e)
+		members := m.Members()
+		slices.Sort(members)
+		finalized, removing := members[3], members[2]
+		kept := members[:2]
+		Expect(m.MakeLeader(removing)).To(Succeed())
+
+		harness.StopManager()
+		started := false
+		DeferCleanup(func() {
+			if !started {
+				harness.StartManager()
+			}
+		})
+		harness.MakeEtcdadmMembers(ctx, namespace)
+		Expect(m.RemoveMember(cluster, m.IDs()[finalized])).To(Succeed())
+		for _, name := range []string{finalized, removing} {
+			node, err := harness.GetNodeOf(ctx, namespace, name)
+			Expect(err).NotTo(HaveOccurred())
+			if name == finalized {
+				node.Status.WithMemberFinalized(node.Generation, true, "").DeepCopyInto(&node.Status)
+				Expect(harness.K8sClient.Status().Update(ctx, node)).To(Succeed())
+			}
+			Expect(harness.K8sClient.Delete(ctx, node)).To(Succeed())
+		}
+		uids, err := uidsOf(ctx, namespace)()
+		Expect(err).NotTo(HaveOccurred())
+		counts := commandCounts(m)
+		moves := len(m.EventsOf(harness.EventMove))
+		removals := m.RemovedThroughTheCluster()
+		harness.StartManager()
+		started = true
+
+		for _, name := range []string{finalized, removing} {
+			Eventually(func() bool {
+				_, err := harness.GetNodeOf(ctx, namespace, name)
+				return apierrors.IsNotFound(err)
+			}, harness.BuildWithin, harness.Interval).Should(BeTrue(), "the EtcdNode %s is still there", name)
+		}
+		Expect(m.CallsOf(finalized)[counts[finalized]:]).To(BeEmpty())
+		Expect(m.DeletedMachines()).To(ContainElements(finalized, removing))
+		Expect(m.CallsOf(removing)[counts[removing]:]).To(SatisfyAll(
+			HaveLen(1), HaveEach(WithTransform(isStop, BeTrue()))))
+		Expect(m.EventsOf(harness.EventMove)[moves:]).To(HaveExactElements(SatisfyAll(
+			HaveField("Name", removing), HaveField("To", BeElementOf(kept)))))
+		Expect(m.RemovedThroughTheCluster() - removals).To(Equal(1))
+		stop, _ := m.EventOf(harness.EventStop, removing)
+		remove, _ := m.EventOf(harness.EventRemove, removing)
+		Expect(remove.At).To(BeTemporally(">=", stop.At))
+		for _, name := range kept {
+			Expect(m.CallsOf(name)[counts[name]:]).To(BeEmpty(), "a command ran on %s", name)
+		}
+		now, err := uidsOf(ctx, namespace)()
+		Expect(err).NotTo(HaveOccurred())
+		for key, uid := range uids {
+			for _, name := range kept {
+				if key == "EtcdNode/"+name {
+					Expect(now).To(HaveKeyWithValue(key, uid))
+				}
+			}
+		}
+		for _, name := range kept {
+			node, err := harness.GetNodeOf(ctx, namespace, name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(now).To(HaveKeyWithValue("VirtualMachineInstance/"+node.Status.VirtualMachineInstanceRef.Name,
+				uids["VirtualMachineInstance/"+node.Status.VirtualMachineInstanceRef.Name]))
+		}
+		Expect(m.RecordedViolations()).To(BeEmpty())
 	})
 })

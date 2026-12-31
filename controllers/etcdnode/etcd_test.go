@@ -226,6 +226,12 @@ func (c *fakeCluster) Leader(context.Context, string, *tls.Config) (uint64, erro
 	return c.leader, c.leaderErr
 }
 
+// MemberStatus answers for every member: the clusters of these tests have fewer than three voting members, so the
+// operator stops none of them before their removal (ETCD-245).
+func (c *fakeCluster) MemberStatus(context.Context, string, *tls.Config) error {
+	return nil
+}
+
 func (c *fakeCluster) MoveLeader(_ context.Context, _ string, _ *tls.Config, transfereeID uint64) error {
 	if c.moveErr != nil {
 		return c.moveErr
@@ -417,10 +423,10 @@ func TestRemoveEtcdMember(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			node, spec, _ := removalNode()
+			node, spec, status := removalNode()
 			c := removalClient(t, removalObjects(t), tc.missing, tc.failing, false)
 
-			err := removeEtcdMember(context.Background(), c, tc.cluster, node, spec)
+			err := removeEtcdMember(context.Background(), c, tc.cluster, nil, node, spec, status)
 			checkError(t, err, tc.want, tc.wantRequeue)
 			if len(tc.cluster.removed) != len(tc.wantRemoved) {
 				t.Fatalf("removed %v, want %v", tc.cluster.removed, tc.wantRemoved)
@@ -443,7 +449,7 @@ func TestFinalizeEtcdMember(t *testing.T) {
 		c := removalClient(t, removalObjects(t), "", "", false)
 		cluster := &fakeCluster{listErr: stderrors.New("unable to list etcd members: timeout")}
 
-		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, nil, node, spec, status)
 		checkError(t, err, "unable to list etcd members: timeout", true)
 		if newStatus.IsMemberFinalized() {
 			t.Error("the member is finalized, want it not to be")
@@ -454,7 +460,7 @@ func TestFinalizeEtcdMember(t *testing.T) {
 		node, spec, status := removalNode()
 		c := removalClient(t, removalObjects(t), "", "", true)
 
-		_, err := finalizeEtcdMember(context.Background(), c, &fakeCluster{}, node, spec, status)
+		_, err := finalizeEtcdMember(context.Background(), c, &fakeCluster{}, nil, node, spec, status)
 		checkError(t, err, "unable to list the EtcdNodes of the Etcd object test/etcd", false)
 	})
 
@@ -465,7 +471,7 @@ func TestFinalizeEtcdMember(t *testing.T) {
 		c := removalClient(t, objects[:len(objects)-1], "", "", false)
 		cluster := &fakeCluster{members: []etcdclient.Member{{ID: 9, Name: "node"}}}
 
-		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, node, spec, status)
+		newStatus, err := finalizeEtcdMember(context.Background(), c, cluster, nil, node, spec, status)
 		checkError(t, err, "", false)
 		if !newStatus.IsMemberFinalized() || len(cluster.removed) != 1 {
 			t.Errorf("finalized %t and removed %v, want the member removed", newStatus.IsMemberFinalized(), cluster.removed)
