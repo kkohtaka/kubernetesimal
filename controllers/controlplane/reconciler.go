@@ -220,6 +220,11 @@ func (r *Reconciler) doReconcile(
 		if replicasErr := r.observeReplicas(ctx, obj, status); err == nil {
 			err = replicasErr
 		}
+		// The condition VersionUpToDate is there once status.version has been written (CP-267).
+		if status.Version != nil {
+			conditionStatus, reason, message := versionUpToDate("", "", 0, true, &versionObservation{})
+			setVersionUpToDate(status, obj.GetGeneration(), conditionStatus, reason, message)
+		}
 		return status, err
 	}
 
@@ -238,43 +243,70 @@ func (r *Reconciler) doReconcile(
 	}
 	// While the control plane waits for the etcd cluster, the condition Available says so, whatever the API server
 	// answers (CP-062).
+	var answered string
 	if !waiting {
-		r.observeAPIServer(ctx, obj, spec, status)
+		answered = r.observeAPIServer(ctx, obj, spec, status)
 	}
-	r.reconcileWorkloadCluster(ctx, obj, spec, status)
+	workload := r.reconcileWorkloadCluster(ctx, obj, spec, status)
+	if versionErr := r.reportVersion(ctx, obj, spec, status, answered, workload); err == nil {
+		err = versionErr
+	}
 	return status, err
 }
 
 // reconcileWorkloadCluster writes the objects of the control plane into the workload cluster while the control plane
-// is Available, and sets the conditions AddonsReady and TunnelReady. Nothing else waits for them, and a failure is retried on the next
-// pass (CP-154, CP-182, CP-190).
+// is Available, and sets the conditions AddonsReady and TunnelReady. Nothing else waits for them, and a failure is
+// retried on the next pass (CP-154, CP-182, CP-190). It returns the version in the workload cluster: the version that
+// it wrote, when every write that carries it succeeded, the version that it reads back otherwise, or "" when it is not
+// known (CP-061).
 func (r *Reconciler) reconcileWorkloadCluster(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
-) {
+) string {
 	if !meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
 		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonWorkloadUnreachable, "the condition Available is False")
 		setTunnelReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonWorkloadUnreachable, "the condition Available is False")
-		return
+		return ""
 	}
 	logger := log.FromContext(ctx)
 	if err := r.writeObjectsForJoining(ctx, obj, spec); err != nil {
 		logger.Error(err, "The objects for joining could not be written to the workload cluster.")
+		// The workload cluster is not reached, so it is not asked what it has either.
+		r.reconcileAddons(ctx, obj, spec, status)
+		return ""
 	}
+	if r.reconcileAddons(ctx, obj, spec, status) {
+		return spec.Version
+	}
+	return r.readWorkloadVersion(ctx, obj)
+}
+
+// reconcileAddons writes the add-on objects and the objects of the tunnel into the workload cluster of a control plane
+// that is Available, and sets the conditions AddonsReady and TunnelReady. It returns whether the add-on objects were
+// all written.
+func (r *Reconciler) reconcileAddons(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+) bool {
+	logger := log.FromContext(ctx)
 	// No add-on is installed while a range contains a management address (CP-163).
 	if overlap := managementAddressInRanges(r.ManagementAddresses.Addresses(), spec); overlap != "" {
 		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap, overlap)
 		setTunnelReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap, overlap)
-		return
+		return false
 	}
+	written := true
 	if err := r.writeAddonObjects(ctx, obj, spec); err != nil {
 		logger.Error(err, "The add-on objects could not be written to the workload cluster.")
+		written = false
 	}
 	if err := r.writeTunnelObjects(ctx, obj, spec); err != nil {
 		logger.Error(err, "The objects of the tunnel could not be written to the workload cluster.")
@@ -282,6 +314,7 @@ func (r *Reconciler) reconcileWorkloadCluster(
 	if err := r.observeAddons(ctx, obj, spec.Network.Plugin, status); err != nil {
 		logger.V(2).Info("The add-ons of the workload cluster could not be read.", "reason", err)
 	}
+	return written
 }
 
 // reconcileParts creates or updates the objects of a control plane in order, and stops at the first one that cannot

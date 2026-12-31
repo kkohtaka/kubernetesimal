@@ -37,8 +37,9 @@ import (
 type ControlPlaneStatusApplyConfiguration struct {
 	// Initialization records what has happened to the control plane at least once. Its fields are never cleared.
 	Initialization *ControlPlaneInitializationStatusApplyConfiguration `json:"initialization,omitempty"`
-	// Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
-	// API server has answered.
+	// Version is the version that the control plane is at, such as v1.37.0: the last version that the API server
+	// answered with at /version while every replica of the three components ran it and the workload cluster was told
+	// it. It is absent until that has happened for the first time.
 	Version *string `json:"version,omitempty"`
 	// ReadyReplicas is the smallest of the numbers of ready replicas of the API server, of the controller manager,
 	// and of the scheduler.

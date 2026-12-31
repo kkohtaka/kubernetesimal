@@ -50,7 +50,7 @@ const ReconcilerFieldManager = "kubernetesimal-controlplane-reconciler"
 
 // ownedStatus returns the fields of a status that the reconciler writes: the number of ready replicas, the version,
 // the initialization, the end of the etcd client certificate, and the conditions Available, NameConflict,
-// AddonsReady, TunnelReady, and EtcdClientCertificateUpToDate. Every field that has been set once is sent again on
+// AddonsReady, TunnelReady, EtcdClientCertificateUpToDate, and VersionUpToDate. Every field that has been set once is sent again on
 // every write, so that a write never removes it (CP-063, CP-180), except the end of the etcd client certificate, which
 // is absent while the Secret holds no certificate (CP-251).
 func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
@@ -70,6 +70,7 @@ func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlP
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeTunnelReady,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeEtcdClientCertificateUpToDate,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeVersionUpToDate,
 	)...)
 	return owned
 }
@@ -128,14 +129,14 @@ func (r *Reconciler) observeReplicas(
 }
 
 // observeAPIServer asks the API server of a control plane at its endpoint, with the credentials of the
-// administrator's kubeconfig, whether it is ready and for its version, and sets the condition Available and
-// status.version from the answers (CP-061, CP-062).
+// administrator's kubeconfig, whether it is ready and for its version, sets the condition Available from the answer
+// (CP-062), and returns the version that the API server answered with, or "" when it did not answer.
 func (r *Reconciler) observeAPIServer(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
-) {
+) string {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "observeAPIServer")
 	defer span.End()
@@ -146,19 +147,19 @@ func (r *Reconciler) observeAPIServer(
 	endpoint := spec.ControlPlaneEndpoint
 	if endpoint == nil {
 		notReady("spec.controlPlaneEndpoint has not been written")
-		return
+		return ""
 	}
 	tlsConfig, err := r.adminTLSConfig(ctx, obj, endpoint)
 	if err != nil {
 		notReady(fmt.Sprintf("the API server cannot be asked: %v", err))
-		return
+		return ""
 	}
 	server := endpointURL(endpoint)
 
-	if version, err := r.APIServerClient.Version(ctx, server, tlsConfig); err == nil {
-		status.Version = &version
-	} else {
+	version, err := r.APIServerClient.Version(ctx, server, tlsConfig)
+	if err != nil {
 		log.FromContext(ctx).V(2).Info("The API server did not answer with its version.", "reason", err)
+		version = ""
 	}
 
 	ready, err := r.APIServerClient.Ready(ctx, server, tlsConfig)
@@ -172,6 +173,7 @@ func (r *Reconciler) observeAPIServer(
 			kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady,
 			fmt.Sprintf("%s answers /readyz with the HTTP status 200", server))
 	}
+	return version
 }
 
 // updateStatus writes the fields of a status that the reconciler owns.

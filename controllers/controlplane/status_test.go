@@ -168,7 +168,9 @@ func TestObserveAPIServer(t *testing.T) {
 		r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
 		r.APIServerClient = &fakeAPIServer{readyErr: errInjected}
 		status := &kubernetesimalv1alpha1.ControlPlaneStatus{Version: ptr.To("v1.37.0")}
-		r.observeAPIServer(ctx, newControlPlane(), spec(endpoint), status)
+		if answered := r.observeAPIServer(ctx, newControlPlane(), spec(endpoint), status); answered != "" {
+			t.Errorf("the answered version is %q", answered)
+		}
 		condition := availableOf(status)
 		if condition == nil || condition.Status != metav1.ConditionFalse ||
 			condition.Reason != kubernetesimalv1alpha1.ControlPlaneReasonAPIServerNotReady {
@@ -182,18 +184,19 @@ func TestObserveAPIServer(t *testing.T) {
 		}
 	})
 
-	t.Run("is available, initialized, and has the version when the API server answers", func(t *testing.T) {
+	t.Run("is available, initialized, and returns the version when the API server answers", func(t *testing.T) {
 		r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
 		r.APIServerClient = &fakeAPIServer{ready: true, version: "v1.37.1"}
 		status := &kubernetesimalv1alpha1.ControlPlaneStatus{}
-		r.observeAPIServer(ctx, newControlPlane(), spec(endpoint), status)
+		answered := r.observeAPIServer(ctx, newControlPlane(), spec(endpoint), status)
 		condition := availableOf(status)
 		if condition == nil || condition.Status != metav1.ConditionTrue ||
 			condition.Reason != kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady {
 			t.Errorf("the condition Available is %v", condition)
 		}
-		if ptr.Deref(status.Version, "") != "v1.37.1" {
-			t.Errorf("the version is %v", status.Version)
+		// The answer is returned, and status.version is written only from what else holds (CP-061).
+		if answered != "v1.37.1" || status.Version != nil {
+			t.Errorf("the answered version is %q, and status.version is %v", answered, status.Version)
 		}
 		if status.Initialization == nil || !ptr.Deref(status.Initialization.ControlPlaneInitialized, false) {
 			t.Errorf("the initialization is %v", status.Initialization)

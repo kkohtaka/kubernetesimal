@@ -123,8 +123,9 @@ type ControlPlaneStatus struct {
 	//+optional
 	Initialization *ControlPlaneInitializationStatus `json:"initialization,omitempty"`
 
-	// Version is the version that the API server last reported at /version, such as v1.37.0. It is absent until the
-	// API server has answered.
+	// Version is the version that the control plane is at, such as v1.37.0: the last version that the API server
+	// answered with at /version while every replica of the three components ran it and the workload cluster was told
+	// it. It is absent until that has happened for the first time.
 	//+optional
 	Version *string `json:"version,omitempty"`
 
@@ -173,6 +174,10 @@ const (
 	// ControlPlaneConditionTypeEtcdClientCertificateUpToDate is False while the etcd client certificate of the API
 	// server is overdue: still in use after it should have been replaced (CP-250).
 	ControlPlaneConditionTypeEtcdClientCertificateUpToDate = "EtcdClientCertificateUpToDate"
+	// ControlPlaneConditionTypeVersionUpToDate is True while every replica of the control plane runs spec.version,
+	// the workload cluster names it, and status.version shows it (CP-267). It is there once status.version has been
+	// written for the first time.
+	ControlPlaneConditionTypeVersionUpToDate = "VersionUpToDate"
 )
 
 // The reasons of the conditions of a control plane (CP-064).
@@ -192,10 +197,20 @@ const (
 	ControlPlaneReasonObjectNotOwned = "ObjectNotOwned"
 	// ControlPlaneReasonNoConflict is the reason of NameConflict when it is False.
 	ControlPlaneReasonNoConflict = "NoConflict"
-	// ControlPlaneReasonUpToDate is the reason of EtcdClientCertificateUpToDate when it is True.
+	// ControlPlaneReasonUpToDate is the reason of EtcdClientCertificateUpToDate and of VersionUpToDate when they are
+	// True.
 	ControlPlaneReasonUpToDate = "UpToDate"
 	// ControlPlaneReasonCertificateOverdue is the reason of EtcdClientCertificateUpToDate when it is False.
 	ControlPlaneReasonCertificateOverdue = "CertificateOverdue"
+	// ControlPlaneReasonUpdatingAPIServer is the reason of VersionUpToDate while a change of the version is at the
+	// API server.
+	ControlPlaneReasonUpdatingAPIServer = "UpdatingAPIServer"
+	// ControlPlaneReasonUpdatingControllerManagerAndScheduler is the reason of VersionUpToDate while a change of the
+	// version is at the controller manager and the scheduler.
+	ControlPlaneReasonUpdatingControllerManagerAndScheduler = "UpdatingControllerManagerAndScheduler"
+	// ControlPlaneReasonUpdatingWorkloadCluster is the reason of VersionUpToDate while a change of the version is at
+	// the version in the workload cluster, or every part is done and status.version does not show spec.version yet.
+	ControlPlaneReasonUpdatingWorkloadCluster = "UpdatingWorkloadCluster"
 )
 
 //+kubebuilder:object:root=true
