@@ -45,8 +45,9 @@ import (
 // These specs claim NP-020 and NP-140 to NP-145, and the reason WaitingForControlPlaneVersion of NP-050 and NP-121.
 // The machines run the scripts of the operator on fake images (package fakeimage) whose kubelet and kubeadm report the
 // versions that a spec chooses. The version that the control plane is at is status.version of the ControlPlane
-// object, which the operator writes from what the fake API server answers, and which a spec changes with
-// nptest.ControlPlaneAt: spec.version of a ControlPlane object cannot be changed.
+// object, which a spec changes with nptest.ControlPlaneAt: the fake API server answers the version, and the spec
+// writes status.version, which the operator keeps while the replicas do not run the version that the API server
+// answers (CP-061).
 
 const (
 	// currentVersion is the version that the control plane of a spec is at first.

@@ -36,6 +36,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	gomegatypes "github.com/onsi/gomega/types"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -406,14 +407,70 @@ func ControlPlaneVersion(ctx context.Context, namespace string) func() (string, 
 	}
 }
 
-// ControlPlaneAt makes the control plane of a namespace come to be at a version: its API server answers the version,
-// and the spec waits until status.version of the ControlPlane object shows it. It returns the moment at which the spec
-// saw it.
+// ControlPlaneAt makes the control plane of a namespace come to be at a version, which node pools read from
+// status.version of the ControlPlane object: its API server answers the version, and the spec writes status.version.
+// The operator writes status.version only when every replica of the control plane runs the version that the API server
+// answers and the workload cluster names it (CP-061), which a spec of node pools cannot play for another version than
+// spec.version, and it keeps the value that status.version has otherwise. The spec writes it again until it has held
+// for a while, in case a pass of the operator that read it before wrote it back. It returns the moment at which the
+// spec saw it hold.
 func ControlPlaneAt(ctx context.Context, namespace, version string) time.Time {
 	AnswerVersion(namespace, version)
-	gomega.EventuallyWithOffset(1, ControlPlaneVersion(ctx, namespace), harness.Timeout, harness.Interval).
-		Should(gomega.Equal(version))
+	gomega.EventuallyWithOffset(1, func() error {
+		current, err := ControlPlaneVersion(ctx, namespace)()
+		if err != nil {
+			return err
+		}
+		if current != version {
+			cp := &kubernetesimalv1alpha1.ControlPlane{}
+			if err := harness.K8sClient.Get(
+				ctx, types.NamespacedName{Namespace: namespace, Name: ControlPlaneName}, cp,
+			); err != nil {
+				return err
+			}
+			cp.Status.Version = ptr.To(version)
+			if err := harness.K8sClient.Status().Update(ctx, cp); err != nil {
+				return err
+			}
+		}
+		time.Sleep(versionHeldFor)
+		if current, err = ControlPlaneVersion(ctx, namespace)(); err != nil {
+			return err
+		}
+		if current != version {
+			return fmt.Errorf("status.version is %q, not %q", current, version)
+		}
+		return nil
+	}, harness.Timeout, harness.Interval).Should(gomega.Succeed())
 	return time.Now()
+}
+
+// versionHeldFor is how long status.version that ControlPlaneAt writes has to hold.
+const versionHeldFor = 2 * time.Second
+
+// rollOutControlPlane plays the management cluster for the control plane of a namespace: the Deployment of each
+// component reports that its replicas are of its Pod template and ready, as CP-061 needs before the operator writes
+// status.version.
+func rollOutControlPlane(ctx context.Context, namespace string) {
+	for _, component := range []string{"apiserver", "controller-manager", "scheduler"} {
+		gomega.EventuallyWithOffset(2, func() error {
+			var deployment appsv1.Deployment
+			if err := harness.K8sClient.Get(ctx, types.NamespacedName{
+				Namespace: namespace, Name: ControlPlaneName + "-" + component,
+			}, &deployment); err != nil {
+				return err
+			}
+			replicas := ptr.Deref(deployment.Spec.Replicas, 1)
+			deployment.Status = appsv1.DeploymentStatus{
+				ObservedGeneration: deployment.Generation,
+				Replicas:           replicas,
+				UpdatedReplicas:    replicas,
+				ReadyReplicas:      replicas,
+				AvailableReplicas:  replicas,
+			}
+			return harness.K8sClient.Status().Update(ctx, &deployment)
+		}, harness.Timeout, harness.Interval).Should(gomega.Succeed())
+	}
 }
 
 // Available returns a function that reads the status of the condition Available of the control plane of a
@@ -456,11 +513,12 @@ func ServedControlPlane(ctx context.Context, namespace string) {
 	harness.WorkloadClusters.Serve(namespace, ControlPlaneName)
 }
 
-// MakeAvailable makes the API server of the control plane of a namespace answer, and waits until the control plane
-// is available and, unless its API server answers no version, until status.version shows the version that it
-// answers.
+// MakeAvailable makes the API server of the control plane of a namespace answer and its replicas ready, and waits until
+// the control plane is available and, unless its API server answers no version, until status.version shows the version
+// that it answers.
 func MakeAvailable(ctx context.Context, namespace string) {
 	answer(ctx, namespace)
+	rollOutControlPlane(ctx, namespace)
 	gomega.EventuallyWithOffset(1, Available(ctx, namespace), harness.Timeout, harness.Interval).
 		Should(gomega.Equal(metav1.ConditionTrue))
 	// The control plane is at the version that its API server answers, unless it answers none.
