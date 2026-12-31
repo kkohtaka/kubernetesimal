@@ -12,8 +12,9 @@
 #  1. It reuses the kind cluster of the virtual machine, which must have the pinned versions, and loads the operator
 #     image built from this checkout: see hack/e2e/cluster.sh. When the versions differ, it fails and says to build
 #     the golden image again (e2e-vm golden build kubernetesimal --checkout .).
-#  2. It runs every group of end-to-end tests of hack/e2e/shards on that one cluster: first, the shards in the order
-#     of the file, and last. CI runs each shard on a cluster of its own, between first and last. E2E_GROUPS runs only
+#  2. It runs every group of end-to-end tests of hack/e2e/shards on that one cluster, in the order of
+#     'go run ./hack/testshard e2e-groups': first, the shards in the order of the file, the extra groups, and last.
+#     CI runs each shard on a cluster of its own, between first and last, and no extra group. E2E_GROUPS runs only
 #     the groups it names, in its order.
 #
 # A failed run removes the virtual machine, unless E2E_KEEP=1: then e2e-vm keeps it to be looked at, and prints how

@@ -3,8 +3,9 @@
 #
 # CI runs each group that is not "first", "last", or extra as a shard: a job of its own, with a cluster of its own,
 # which runs the group "first", then the shard's own group, then the group "last". A line that begins with "extra"
-# defines an extra group, whose name follows: CI does not run it on a pull request. 'make e2e-local' runs every group
-# on one cluster: first, the shards in the order of this file, the extra groups, and last.
+# defines an extra group, whose name follows: CI does not run it on a pull request. No group is extra today.
+# 'make e2e-local' runs every group on one cluster: first, the shards in the order of this file, the extra groups, and
+# last.
 #
 # Every test function of test/e2e is in exactly one group. A new test function fails the check of hack/testshard,
 # which 'make test' runs, until it is added here. A new shard also needs an entry in the matrix of the e2e-shard job
@@ -32,9 +33,9 @@ conformance TestConformance TestCluster
 
 # TestOperatorUpgrade replaces the operator with the previous release that test/previous-release names, creates a
 # cluster of one etcd member and two nodes from the sample of that release, upgrades the operator to this checkout,
-# and adds a third node (#731). Where it runs in CI is D5 of #716, which the owner has not decided, so it is an extra
-# group until then: run it alone with 'E2E_GROUPS="first upgrade last" make e2e-local'.
-extra upgrade TestOperatorUpgrade
+# and adds a third node (#731). It needs a cluster of the previous release, so it has a shard of its own, on every
+# pull request (D5 of #716). Run it alone with 'E2E_GROUPS="first upgrade last" make e2e-local'.
+upgrade TestOperatorUpgrade
 
 # These read what the operator did during the whole run, so they come after everything else.
 last TestMetricsAreNotExposed TestNoTraces TestEtcdNoRefusedRequests
