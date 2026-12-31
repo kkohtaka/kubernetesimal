@@ -24,9 +24,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// The check of this file replaces the Pods of kube-proxy in TestNodePool the way a release of the operator that writes
-// another configuration does (CP-193, CP-194, CP-195, CP-197), without a second build of the operator: it stops the
-// operator, gives the workload cluster the state that such a release would have left, and starts the operator again.
+// The check of this file replaces the Pods of kube-proxy and of CoreDNS in TestNodePool the way a release of the
+// operator that writes another configuration or another Pod template does (CP-193, CP-194, CP-195, CP-197, and UPG-032
+// of docs/specs/upgrade/spec.md), without a second build of the operator: it stops the operator, gives the workload
+// cluster the state that such a release would have left, and starts the operator again.
 package e2e
 
 import (
@@ -35,6 +36,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -114,9 +116,14 @@ type kubeProxyPod struct {
 	} `json:"status"`
 }
 
-// revision is the hash of the Pod template that the Pod was created from.
+// revision is the hash of the Pod template of a DaemonSet that the Pod was created from.
 func (p kubeProxyPod) revision() string {
 	return p.Metadata.Labels["controller-revision-hash"]
+}
+
+// templateHash is the hash of the Pod template of a Deployment that the Pod was created from.
+func (p kubeProxyPod) templateHash() string {
+	return p.Metadata.Labels["pod-template-hash"]
 }
 
 // ready reports whether the Pod has the condition Ready True and is not being deleted.
@@ -206,15 +213,16 @@ func scaleOperator(t *testing.T, replicas string) {
 	})
 }
 
-// podEvent is an event of the watch of the Pods of kube-proxy, with the time at which the test read it.
+// podEvent is an event of the watch of the Pods of an add-on, with the time at which the test read it.
 type podEvent struct {
 	at   time.Time
 	kind string
 	pod  kubeProxyPod
 }
 
-// podWatch watches the Pods of kube-proxy through the client with the administrator's kubeconfig.
+// podWatch watches the Pods of an add-on through the client with the administrator's kubeconfig.
 type podWatch struct {
+	app    string
 	cmd    *exec.Cmd
 	mu     sync.Mutex
 	events []podEvent
@@ -222,18 +230,18 @@ type podWatch struct {
 	done   chan struct{}
 }
 
-// startPodWatch starts a watch of the Pods of kube-proxy. It stops when the test ends.
-func startPodWatch(t *testing.T, s *nodePoolSuite) *podWatch {
+// startPodWatch starts a watch of the Pods of kube-system with the label k8s-app=app. It stops when the test ends.
+func startPodWatch(t *testing.T, s *nodePoolSuite, app string) *podWatch {
 	t.Helper()
-	w := &podWatch{done: make(chan struct{})}
+	w := &podWatch{app: app, done: make(chan struct{})}
 	w.cmd = kubectl("-n", etcdNamespace, "exec", s.admin.name, "--", "sh", "-c",
-		"exec kubectl -n kube-system get pods -l k8s-app=kube-proxy --watch --output-watch-events -o json")
+		"exec kubectl -n kube-system get pods -l k8s-app="+app+" --watch --output-watch-events -o json")
 	stdout, err := w.cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := w.cmd.Start(); err != nil {
-		t.Fatalf("the watch of the Pods of kube-proxy could not be started: %v", err)
+		t.Fatalf("the watch of the Pods of %s could not be started: %v", app, err)
 	}
 	go func() {
 		defer close(w.done)
@@ -323,6 +331,96 @@ func checkOneNodeAtATime(t *testing.T, events []podEvent, nodes []string, oldRev
 	}
 }
 
+// coreDNSDeployment is what the test reads of the Deployment coredns of the workload cluster.
+type coreDNSDeployment struct {
+	Metadata struct {
+		Generation int64 `json:"generation"`
+	} `json:"metadata"`
+	Spec struct {
+		Replicas int `json:"replicas"`
+		Template struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		} `json:"template"`
+	} `json:"spec"`
+	Status struct {
+		ObservedGeneration int64 `json:"observedGeneration"`
+		Replicas           int   `json:"replicas"`
+		UpdatedReplicas    int   `json:"updatedReplicas"`
+		ReadyReplicas      int   `json:"readyReplicas"`
+		AvailableReplicas  int   `json:"availableReplicas"`
+	} `json:"status"`
+}
+
+// readCoreDNSDeployment reads the Deployment coredns of the workload cluster.
+func readCoreDNSDeployment(t *testing.T, s *nodePoolSuite) coreDNSDeployment {
+	t.Helper()
+	var d coreDNSDeployment
+	raw := runWorkload(t, s.admin, "kubectl -n kube-system get deployment coredns -o json")
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		t.Fatalf("the Deployment coredns cannot be read: %v", err)
+	}
+	return d
+}
+
+// readCoreDNSPods reads the Pods of CoreDNS of the workload cluster.
+func readCoreDNSPods(t *testing.T, s *nodePoolSuite) []kubeProxyPod {
+	t.Helper()
+	var list struct {
+		Items []kubeProxyPod `json:"items"`
+	}
+	raw := runWorkload(t, s.admin, "kubectl -n kube-system get pods -l k8s-app=kube-dns -o json")
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		t.Fatalf("the Pods of CoreDNS cannot be read: %v", err)
+	}
+	return list.Items
+}
+
+// checkReadyAtEveryMoment checks the events of the watch of the Pods of a Deployment against UPG-032: after every
+// event, at least one Pod is ready. It also checks that the watch saw the replacement: every Pod of a hash of oldHashes
+// was deleted, and a Pod of another hash became ready.
+func checkReadyAtEveryMoment(t *testing.T, events []podEvent, oldHashes map[string]bool) {
+	t.Helper()
+	pods := map[string]kubeProxyPod{}
+	deleted := map[string]bool{}
+	newReady := false
+	for _, e := range events {
+		if e.kind == "DELETED" {
+			delete(pods, e.pod.Metadata.Name)
+			deleted[e.pod.Metadata.Name] = true
+		} else {
+			pods[e.pod.Metadata.Name] = e.pod
+			if !oldHashes[e.pod.templateHash()] && e.pod.ready() {
+				newReady = true
+			}
+		}
+		var ready []string
+		for name, p := range pods {
+			if p.ready() {
+				ready = append(ready, name)
+			}
+		}
+		if len(ready) == 0 {
+			var all []string
+			for name := range pods {
+				all = append(all, name)
+			}
+			sort.Strings(all)
+			t.Errorf("at %v no Pod of CoreDNS was ready; its Pods were %v", e.at.Format(time.RFC3339Nano), all)
+		}
+	}
+	for _, e := range events {
+		if oldHashes[e.pod.templateHash()] && !deleted[e.pod.Metadata.Name] {
+			t.Errorf("the watch did not see the old Pod %s of CoreDNS deleted", e.pod.Metadata.Name)
+			deleted[e.pod.Metadata.Name] = true
+		}
+	}
+	if !newReady {
+		t.Errorf("the watch did not see a Pod of the new Pod template of CoreDNS become ready")
+	}
+}
+
 // verifyAddonReplacement verifies CP-193, CP-194, CP-195, and CP-197 for kube-proxy on the two nodes of the node pool
 // nodePoolName. It restarts kube-proxy as a user does with `kubectl rollout restart`, stops the operator, and writes
 // into the workload cluster what a release of the operator with another configuration of kube-proxy would have
@@ -333,6 +431,11 @@ func checkOneNodeAtATime(t *testing.T, events []podEvent, nodes []string, oldRev
 // operator in /configz, with nothing else done by the test. A watch of the Pods sees one node at a time without a
 // ready Pod, and the new Pod of a node created only after the old one is gone. The annotation of the restart is still
 // there. The time of the replacement is logged.
+//
+// It verifies UPG-032 for both kinds of add-on: kube-proxy, which runs one Pod on every node, by the check of CP-195
+// above, and CoreDNS, a Deployment of two replicas, whose Pod template the test writes with another checksum next to
+// that of kube-proxy, as a release with another Pod template would have left it. Once the operator puts its own back,
+// the Pods of CoreDNS are replaced, and a watch of them sees at least one ready Pod at every moment.
 func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 	t.Helper()
 	machines := poolMachines(t, nodePoolName)
@@ -355,6 +458,12 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 	operatorChecksum := readKubeProxyDaemonSet(t, s).Spec.Template.Metadata.Annotations[configChecksumAnnotation]
 	if operatorChecksum == "" || operatorChecksum == otherConfigChecksum {
 		t.Fatalf("the Pod template of kube-proxy has the checksum %q", operatorChecksum)
+	}
+	operatorDNS := readCoreDNSDeployment(t, s)
+	operatorDNSChecksum := operatorDNS.Spec.Template.Metadata.Annotations[configChecksumAnnotation]
+	if operatorDNSChecksum == "" || operatorDNSChecksum == otherConfigChecksum || operatorDNS.Spec.Replicas < 2 {
+		t.Fatalf("the Deployment coredns has the checksum %q and %d replicas, want another checksum and at least two",
+			operatorDNSChecksum, operatorDNS.Spec.Replicas)
 	}
 
 	By := func(format string, args ...any) { t.Logf("--- "+format, args...) }
@@ -387,7 +496,9 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 		configChecksumAnnotation, otherConfigChecksum)
 	runWorkload(t, s.admin, fmt.Sprintf("kubectl -n kube-system patch configmap kube-proxy --type=merge -p '%s'\n"+
 		"kubectl -n kube-system patch daemonset kube-proxy --type=merge -p '%s'\n"+
-		"kubectl -n kube-system rollout status daemonset kube-proxy --timeout=%s",
+		"kubectl -n kube-system patch deployment coredns --type=merge -p '%[2]s'\n"+
+		"kubectl -n kube-system rollout status daemonset kube-proxy --timeout=%[3]s\n"+
+		"kubectl -n kube-system rollout status deployment coredns --timeout=%[3]s",
 		configPatch, templatePatch, otherAddonReplacementTimeout))
 	waitForConfigSyncPeriod(t, machines, otherConfigSyncPeriod, 2*time.Minute)
 	oldPods := readKubeProxyPods(t, s)
@@ -398,8 +509,29 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 	t.Logf("both Pods of kube-proxy run with configSyncPeriod %s, of the revision %s", otherConfigSyncPeriod,
 		oldRevision)
 
+	// The Pods of the Pod template that the operator wrote may still be stopping after the rollout. The operator puts
+	// that Pod template back, and the Deployment then uses its ReplicaSet again, so the old hash is the one of the
+	// Pods that are left once they are gone.
+	oldDNSHashes := map[string]bool{}
+	wait.Poll{What: "the Pods of CoreDNS of the other Pod template to be the only ones", Within: 2 * time.Minute,
+		Every: 2 * time.Second}.Until(t, func() (bool, string) {
+		pods := readCoreDNSPods(t, s)
+		clear(oldDNSHashes)
+		var seen []string
+		for _, p := range pods {
+			oldDNSHashes[p.templateHash()] = true
+			seen = append(seen, fmt.Sprintf("%s(ready=%t deleting=%t)", p.Metadata.Name, p.ready(),
+				p.Metadata.DeletionTimestamp != ""))
+		}
+		return len(pods) == operatorDNS.Spec.Replicas && len(oldDNSHashes) == 1 &&
+			!slices.ContainsFunc(pods, func(p kubeProxyPod) bool { return !p.ready() }), fmt.Sprint(seen)
+	})
+	t.Logf("CoreDNS runs with the checksum %s, of the hash %v", otherConfigChecksum,
+		slices.Sorted(mapKeys(oldDNSHashes)))
+
 	By("starting the operator again")
-	watch := startPodWatch(t, s)
+	watch := startPodWatch(t, s, "kube-proxy")
+	dnsWatch := startPodWatch(t, s, "kube-dns")
 	before := readKubeProxyDaemonSet(t, s).Metadata.Generation
 	scaleOperator(t, replicas)
 	started = true
@@ -474,6 +606,9 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 	}
 	checkOneNodeAtATime(t, events, nodes, oldRevision)
 
+	By("waiting for the replacement of CoreDNS")
+	verifyCoreDNSReplacement(t, s, dnsWatch, operatorDNSChecksum, oldDNSHashes, written)
+
 	By("finding what the test and the user wrote as the operator leaves it")
 	ds := readKubeProxyDaemonSet(t, s)
 	if got := ds.Spec.Template.Metadata.Annotations[restartedAtAnnotation]; got != restartedAt {
@@ -484,4 +619,43 @@ func verifyAddonReplacement(t *testing.T, s *nodePoolSuite) {
 	if config != operatorConfig {
 		t.Errorf("the ConfigMap kube-proxy has config.conf\n%s\nwant\n%s", config, operatorConfig)
 	}
+}
+
+// verifyCoreDNSReplacement waits until the Pods of CoreDNS of a hash of oldHashes are replaced by Pods of the Pod
+// template with the checksum of the operator, within addonReplacementTimeout after written, and checks the events of
+// the watch of its Pods against UPG-032.
+func verifyCoreDNSReplacement(t *testing.T, s *nodePoolSuite, dnsWatch *podWatch, checksum string,
+	oldHashes map[string]bool, written time.Time) {
+	t.Helper()
+	wait.Poll{What: "the Pods of CoreDNS to be replaced after the write", Within: addonReplacementTimeout,
+		Every: 2 * time.Second, Since: written}.Until(t, func() (bool, string) {
+		d := readCoreDNSDeployment(t, s)
+		pods := readCoreDNSPods(t, s)
+		var problems []string
+		if got := d.Spec.Template.Metadata.Annotations[configChecksumAnnotation]; got != checksum {
+			problems = append(problems, fmt.Sprintf("the Pod template has the checksum %q", got))
+		}
+		if d.Status.ObservedGeneration < d.Metadata.Generation || d.Status.Replicas != d.Spec.Replicas ||
+			d.Status.UpdatedReplicas != d.Spec.Replicas || d.Status.AvailableReplicas != d.Spec.Replicas {
+			problems = append(problems, fmt.Sprintf("the Deployment has the status %+v", d.Status))
+		}
+		for _, p := range pods {
+			if oldHashes[p.templateHash()] || !p.ready() {
+				problems = append(problems, fmt.Sprintf("the Pod %s of the hash %s is ready: %t", p.Metadata.Name,
+					p.templateHash(), p.ready()))
+			}
+		}
+		if len(pods) != d.Spec.Replicas {
+			problems = append(problems, fmt.Sprintf("CoreDNS has %d Pods", len(pods)))
+		}
+		if err := dnsWatch.running(); err != nil && len(problems) > 0 {
+			t.Fatalf("the watch of the Pods of CoreDNS ended before the replacement did: %v", err)
+		}
+		return len(problems) == 0, fmt.Sprint(problems)
+	})
+	events, err := dnsWatch.stop()
+	if err != nil && !strings.Contains(err.Error(), "the watch ended") && !strings.Contains(err.Error(), "signal") {
+		t.Logf("the watch of the Pods of CoreDNS ended with %v", err)
+	}
+	checkReadyAtEveryMoment(t, events, oldHashes)
 }

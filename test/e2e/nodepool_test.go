@@ -535,9 +535,11 @@ func TestNodePool(t *testing.T) {
 		verifyTunnelToNodes(t, s)
 	})
 
-	t.Run("[CP-193] [CP-194] [CP-195] [CP-197] when the operator starts with another configuration of kube-proxy "+
-		"than the running Pods have, they are replaced one node at a time within 15 minutes, also while the "+
-		"operator restarts, and run with its configuration, and the annotation of a restart by a user stays",
+	t.Run("[CP-193] [CP-194] [CP-195] [CP-197] [UPG-032] when the operator starts with another configuration of "+
+		"kube-proxy than the running Pods have, they are replaced one node at a time within 15 minutes, also while "+
+		"the operator restarts, and run with its configuration, and the annotation of a restart by a user stays; "+
+		"when it starts with another Pod template of CoreDNS, its Pods are replaced with one of them ready at every "+
+		"moment",
 		func(t *testing.T) {
 			verifyAddonReplacement(t, s)
 		})

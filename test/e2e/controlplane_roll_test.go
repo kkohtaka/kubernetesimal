@@ -33,17 +33,18 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
-// This file verifies UPG-021, UPG-022, and UPG-023 of docs/specs/upgrade/spec.md on the control plane of
+// This file verifies UPG-021, UPG-022, UPG-023, and UPG-024 of docs/specs/upgrade/spec.md on the control plane of
 // TestControlPlane: the Pods of the API server, the controller manager, and the scheduler are replaced by a change of
 // their Deployments, once with two replicas and once with one, while a client opens new connections five times a
-// second and more, while a watch is open, and while a slow request to a Pod of the API server that is being stopped is
-// in flight.
+// second and more, while a watch is open, while a slow request to a Pod of the API server that is being stopped is
+// in flight, and while the holders of the Leases of the controller manager and the scheduler are read.
 
 const (
 	// rollProbeInterval is the time between two requests of the probe of UPG-022, each on a new connection: ten a
@@ -420,18 +421,185 @@ func (r *slowRequest) verify(t *testing.T) {
 	}
 }
 
+// leaseSample is the holder of a Lease of CP-042 as the client read it, at a time by the clock of the client.
+type leaseSample struct {
+	at    int64
+	lease lease
+}
+
+// leaseRecorder reads the Leases of CP-042 of the controller manager and the scheduler in the background, about once a
+// second, for UPG-024.
+type leaseRecorder struct {
+	mu      sync.Mutex
+	samples map[string][]leaseSample
+	stop    chan struct{}
+	done    chan struct{}
+}
+
+// startLeaseRecorder starts a leaseRecorder. It stops when the test ends, if it was not stopped before.
+func startLeaseRecorder(t *testing.T, admin clientPod, clock func() int64) *leaseRecorder {
+	t.Helper()
+	r := &leaseRecorder{samples: map[string][]leaseSample{}, stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		for {
+			for component, name := range componentLeases {
+				if l, ok := tryReadLease(admin, name); ok {
+					at := clock()
+					r.mu.Lock()
+					r.samples[component] = append(r.samples[component], leaseSample{at: at, lease: l})
+					r.mu.Unlock()
+				}
+			}
+			select {
+			case <-r.stop:
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}()
+	t.Cleanup(r.halt)
+	return r
+}
+
+// read returns the samples of a component read so far, in the order they were read.
+func (r *leaseRecorder) read(component string) []leaseSample {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.samples[component])
+}
+
+// halt stops the recorder and waits until it has stopped. It may be called more than once.
+func (r *leaseRecorder) halt() {
+	select {
+	case <-r.stop:
+	default:
+		close(r.stop)
+	}
+	<-r.done
+}
+
+// stoppedAt returns the first time by the clock of the client at which the Pod name was seen not running or gone in
+// states, and whether it was.
+func stoppedAt(states []podState, name string) (int64, bool) {
+	for _, s := range states {
+		running := slices.ContainsFunc(s.pods, func(p componentPod) bool { return p.Name == name && p.Running })
+		if !running {
+			return s.at, true
+		}
+	}
+	return 0, false
+}
+
+// leaseHandover is what verifyLeaseHandovers found for one Pod that held a Lease of CP-042 and stopped.
+type leaseHandover struct {
+	component string
+	pod       string
+	stopped   int64
+	next      string
+	moved     int64
+	found     bool
+}
+
+// findLeaseHandovers finds, for every Pod of old that the samples show holding the Lease of its component, when it
+// stopped by states and which other Pod held the Lease next, if one did yet.
+func findLeaseHandovers(t *testing.T, r *leaseRecorder, states []podState, old map[string]string) []leaseHandover {
+	t.Helper()
+	var handovers []leaseHandover
+	for _, component := range slices.Sorted(mapKeysOf(componentLeases)) {
+		samples := r.read(component)
+		seen := map[string]bool{}
+		for i, s := range samples {
+			holder := holderPod(s.lease)
+			if old[holder] != component || seen[holder] {
+				continue
+			}
+			seen[holder] = true
+			h := leaseHandover{component: component, pod: holder}
+			var ok bool
+			if h.stopped, ok = stoppedAt(states, holder); !ok {
+				t.Errorf("the Pod %s, which held the Lease %s, was not seen stopping during the roll", holder,
+					componentLeases[component])
+				continue
+			}
+			for _, n := range samples[i+1:] {
+				if next := holderPod(n.lease); next != "" && next != holder {
+					h.next, h.moved, h.found = next, n.lease.AcquireTime.Unix()-h.stopped, true
+					break
+				}
+			}
+			handovers = append(handovers, h)
+		}
+		if len(seen) == 0 {
+			t.Errorf("the Lease %s was never read held by a Pod of the %s from before the roll, so UPG-024 was not "+
+				"seen: %v", componentLeases[component], component, samples)
+		}
+	}
+	return handovers
+}
+
+// verifyLeaseHandovers checks UPG-024 for a roll: every Pod from before the roll that held the Lease of the controller
+// manager or the scheduler stopped, and another Pod of the same component acquired the Lease within leaseMoveBound
+// after it stopped, by the acquire time of the Lease. The time at which a Pod stopped is the first time the roll saw it
+// not running or gone, so it is up to the interval of the roll later than the real stop. It waits for a handover
+// that is still due once the roll is over, and stops the recorder.
+func verifyLeaseHandovers(t *testing.T, r *leaseRecorder, states []podState, old map[string]string,
+	clock func() int64) {
+	t.Helper()
+	defer r.halt()
+	var handovers []leaseHandover
+	for {
+		handovers = findLeaseHandovers(t, r, states, old)
+		pending := false
+		for _, h := range handovers {
+			if !h.found && clock() <= h.stopped+int64((leaseMoveBound+30*time.Second).Seconds()) {
+				pending = true
+			}
+		}
+		if !pending {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	for _, h := range handovers {
+		lease := componentLeases[h.component]
+		if !h.found {
+			t.Errorf("no other Pod of the %s held the Lease %s within %v after %s, which held it, stopped",
+				h.component, lease, leaseMoveBound+30*time.Second, h.pod)
+			continue
+		}
+		t.Logf("the Lease %s moved from %s to %s %ds after %s stopped, by its acquire time", lease, h.pod, h.next,
+			h.moved, h.pod)
+		if !slices.ContainsFunc(states, func(s podState) bool {
+			return slices.ContainsFunc(s.pods, func(p componentPod) bool {
+				return p.Name == h.next && p.Component == h.component
+			})
+		}) {
+			t.Errorf("the Lease %s moved from %s to %q, which is no Pod of the %s", lease, h.pod, h.next, h.component)
+		}
+		if time.Duration(h.moved)*time.Second > leaseMoveBound {
+			t.Errorf("another Pod of the %s acquired the Lease %s %ds after %s, which held it, stopped, later than %v",
+				h.component, lease, h.moved, h.pod, leaseMoveBound)
+		}
+	}
+}
+
 // rollControlPlane changes the Deployments of the API server, the controller manager, and the scheduler so that every
 // Pod is replaced, the way that kubectl rollout restart does, and waits until every Pod that was there before is gone
 // and replicas new ones of each component are ready. It fails when fewer ready Pods of a component than replicas were
-// seen at any time (UPG-021), looking once a second. When the first Pod of the API server is being deleted, it sends
-// the slow request to it. It returns the state of the Pods as it was seen, by the clock of the client, and the slow
-// request.
+// seen at any time (UPG-021), looking once a second, and when the Lease of the controller manager or the scheduler
+// does not move to another Pod of the component within a minute after the Pod that held it stopped (UPG-024). When
+// the first Pod of the API server is being deleted, it sends the slow request to it. It returns the state of the Pods
+// as it was seen, by the clock of the client, and the slow request.
 func rollControlPlane(t *testing.T, admin clientPod, replicas int, clock func() int64) ([]podState, *slowRequest) {
 	t.Helper()
 	before := map[string]bool{}
+	old := map[string]string{}
 	for _, p := range componentPods(t, "") {
 		before[p.Name] = true
+		old[p.Name] = p.Component
 	}
+	leases := startLeaseRecorder(t, admin, clock)
 	began := clock()
 	for _, component := range strings.Fields(rollComponents) {
 		mustOutput(t, kubectl("-n", etcdNamespace, "rollout", "restart", "deployment",
@@ -470,6 +638,7 @@ func rollControlPlane(t *testing.T, admin clientPod, replicas int, clock func() 
 		return done, fmt.Sprint(states[len(states)-1])
 	})
 	t.Logf("the Pods of the control plane, %d of each component, were replaced in %ds", replicas, clock()-began)
+	verifyLeaseHandovers(t, leases, states, old, clock)
 	if slow == nil {
 		t.Errorf("no Pod of the API server was seen being deleted, so no slow request was sent")
 	}
@@ -509,7 +678,7 @@ func verifyRollProbe(t *testing.T, p *rollProbe, began, ended int64, states []po
 	}
 }
 
-// verifyRoll verifies UPG-021, UPG-022, and UPG-023: the Pods of the control plane are replaced by a change of their
+// verifyRoll verifies UPG-021, UPG-022, UPG-023, and UPG-024: the Pods of the control plane are replaced by a change of their
 // Deployments with two replicas, and then with one, while the probe of UPG-022 runs, a watch is open, and a slow
 // request is in flight to a Pod of the API server that is being stopped. The probe counts every request from before
 // the first change until the control plane is available again after the last, and spec.replicas is set back to two in
