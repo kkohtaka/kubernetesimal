@@ -37,6 +37,7 @@ package generate
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -74,9 +75,16 @@ const (
 	ScaleUp       = "scale-up"
 	RollingUpdate = "rolling-update"
 	Deletion      = "deletion"
+	// ScaleDown is LayersNone with three members of etcd while etcd is being scaled down to one member, with the
+	// removal of the first member from the cluster failing (UPG-045).
+	ScaleDown = "scale-down"
 	// LongCertificates is a cluster whose leaf certificates of the etcd layer are valid for longer than the validity
 	// of a release (UPG-043): three members of etcd and a control plane, built with longCertificateValidity.
 	LongCertificates = "long-certificates"
+	// ShortCertificates is the cluster of LongCertificates built with shortCertificateValidity, so that its leaf
+	// certificates of the etcd layer have expired by the time the tests load them: they became due while no
+	// operator acted (UPG-043).
+	ShortCertificates = "short-certificates"
 )
 
 const (
@@ -102,6 +110,9 @@ const (
 
 	// longCertificateValidity is the validity of the leaf certificates of the etcd layer in LongCertificates.
 	longCertificateValidity = 2 * 365 * 24 * time.Hour
+	// shortCertificateValidity is the validity of the leaf certificates of the etcd layer in ShortCertificates, long
+	// enough that the previous release replaces none of them while the scenario is built.
+	shortCertificateValidity = 10 * time.Minute
 
 	// etcdImageClaim and nodeImageClaim are the PersistentVolumeClaims that the scenarios with every field name as
 	// boot images.
@@ -125,12 +136,18 @@ var builds = map[string]func(context.Context, string){
 	ScaleUp:          buildScaleUp,
 	RollingUpdate:    buildRollingUpdate,
 	Deletion:         buildDeletion,
+	ScaleDown:        buildScaleDown,
 	LongCertificates: buildLongCertificates,
+
+	ShortCertificates: buildShortCertificates,
 }
 
 // Scenarios returns the names of the scenarios.
 func Scenarios() []string {
-	return []string{ClusterNone, ClusterAll, LayersNone, LayersAll, ScaleUp, RollingUpdate, Deletion, LongCertificates}
+	return []string{
+		ClusterNone, ClusterAll, LayersNone, LayersAll, ScaleUp, RollingUpdate, Deletion, ScaleDown, LongCertificates,
+		ShortCertificates,
+	}
 }
 
 // Build builds a scenario with the controllers that the operator of the harness runs, in the namespace of the name of
@@ -346,10 +363,67 @@ func buildDeletion(ctx context.Context, namespace string) {
 	}, settleWithin, harness.Interval).Should(gomega.BeTrue(), "the node is not cordoned")
 }
 
+// buildScaleDown builds LayersNone with three members of etcd, and then scales etcd down to one member while the
+// removal of a member from the etcd cluster fails, so that the first member is being removed.
+func buildScaleDown(ctx context.Context, namespace string) {
+	m := harness.NewMemberModel(ctx, namespace)
+	gomega.Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.Etcd{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd"},
+		Spec: kubernetesimalv1alpha1.EtcdSpec{
+			Version:   ptr.To(etcdVersion),
+			Replicas:  ptr.To[int32](3),
+			BootImage: ptr.To(containerDisk(etcdImage)),
+		},
+	})).To(gomega.Succeed())
+	gomega.Expect(harness.K8sClient.Create(ctx, controlPlane(namespace, nil))).To(gomega.Succeed())
+	harness.WorkloadClusters.Serve(namespace, "cp")
+	gomega.Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.NodePool{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workers"},
+		Spec: kubernetesimalv1alpha1.NodePoolSpec{
+			ControlPlaneRef: kubernetesimalv1alpha1.LocalControlPlaneReference{Name: "cp"},
+			BootImage:       containerDisk(nodeImage),
+		},
+	})).To(gomega.Succeed())
+	settle(ctx, m, namespace, "etcd", "cp", []string{"workers"})
+
+	harness.EtcdCluster.AnswerMemberRemove(func(string, uint64) error {
+		return errors.New("the removal of the member is held")
+	})
+	var e kubernetesimalv1alpha1.Etcd
+	gomega.Expect(harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "etcd"}, &e)).
+		To(gomega.Succeed())
+	harness.ChangeEtcd(ctx, &e, func(e *kubernetesimalv1alpha1.Etcd) { e.Spec.Replicas = ptr.To[int32](1) })
+	ginkgo.By("waiting until a member is being removed")
+	gomega.Eventually(func() (int, error) {
+		var nodes kubernetesimalv1alpha1.EtcdNodeList
+		if err := harness.K8sClient.List(ctx, &nodes, client.InNamespace(namespace)); err != nil {
+			return 0, err
+		}
+		deleting := 0
+		for _, node := range nodes.Items {
+			if node.DeletionTimestamp != nil {
+				deleting++
+			}
+		}
+		return deleting, nil
+	}, settleWithin, harness.Interval).Should(gomega.Equal(1), "no member is being removed")
+}
+
 // buildLongCertificates builds three members of etcd and a control plane without a node pool, with an operator that
 // gives the leaf certificates of the etcd layer a validity of longCertificateValidity.
 func buildLongCertificates(ctx context.Context, namespace string) {
-	harness.RestartManagerWithValidity(longCertificateValidity)
+	buildCertificates(ctx, namespace, longCertificateValidity)
+}
+
+// buildShortCertificates builds the cluster of buildLongCertificates with shortCertificateValidity.
+func buildShortCertificates(ctx context.Context, namespace string) {
+	buildCertificates(ctx, namespace, shortCertificateValidity)
+}
+
+// buildCertificates builds three members of etcd and a control plane without a node pool, with an operator that gives
+// the leaf certificates of the etcd layer a validity.
+func buildCertificates(ctx context.Context, namespace string, validity time.Duration) {
+	harness.RestartManagerWithValidity(validity)
 	m := harness.NewMemberModel(ctx, namespace)
 	gomega.Expect(harness.K8sClient.Create(ctx, &kubernetesimalv1alpha1.Etcd{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "etcd"},

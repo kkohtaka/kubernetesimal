@@ -22,7 +22,9 @@ pins, the same pin that `TestOperatorUpgrade` in `test/e2e` uses.
   | `scale-up` | `layers-none` while etcd is scaled from one member to three and the node pool from one node to two: a member and a node are being added, their virtual machines have not started (UPG-045). |
   | `rolling-update` | `layers-none` while the boot images of etcd and of the node pool are changed: the first new member and the first new node are being added, their virtual machines have not started (UPG-045). |
   | `deletion` | `layers-none` while the `NodePool` object is being deleted: a PodDisruptionBudget refuses the eviction of a Pod of `kube-system` on its node, so the drain waits. The PodDisruptionBudget is not stored (UPG-045). |
+  | `scale-down` | `layers-none` with three members of etcd while etcd is scaled down to one: the removal of a member from the etcd cluster fails, so the first member is being removed (UPG-045). |
   | `long-certificates` | Three members of etcd and a control plane without a node pool, whose leaf certificates of the etcd layer the operator issued for two years, longer than the validity of a release (UPG-043). |
+  | `short-certificates` | As `long-certificates`, with leaf certificates issued for ten minutes: they have expired when the tests load them, as certificates that became due while no operator acted (UPG-043). |
 
   Each directory has `management.yaml`, every object of the namespace in the management cluster but events;
   `workload.yaml`, the `Node` objects and the Pods of `kube-system` of the workload cluster; and `written.yaml`, every
@@ -57,5 +59,7 @@ When a release is made and `test/previous-release` moves to it, the test data mo
    `test/previous-release`.
 
 Until both are done, the specs fail and say which is missing. The package `generate` is compiled and vetted on every
-pull request, so it compiles against the harness of a release made from `main`. A scenario that the release cannot
+pull request, so it compiles against the harness of a release made from `main`, and the specs of `generator_test.go`
+build the scenarios of a change and of certificates with the harness and the operator of this checkout, as
+`generate.sh` will build them for the next release, and check that each is in the state that its tests need. A scenario that the release cannot
 build any more, because a requirement changed, is changed in the package `generate` before the release is made.
