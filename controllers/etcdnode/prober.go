@@ -92,6 +92,11 @@ func (r *Prober) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 	}
 
 	status, err := r.doReconcile(ctx, &en, en.Spec.DeepCopy(), en.Status.DeepCopy())
+	if stderrors.Is(err, errProbeCancelled) {
+		// Nothing is written: the first failure of a ready member is not a result (ETCD-251).
+		logger.V(2).Info("Probing an etcd member was cancelled before its second health check.")
+		return ctrl.Result{RequeueAfter: r.secondTryDelay()}, nil
+	}
 	if statusUpdateErr := r.updateStatus(ctx, &en, status); statusUpdateErr != nil {
 		logger.Error(statusUpdateErr, "unable to update a status of an object")
 		return ctrl.Result{}, statusUpdateErr
@@ -145,16 +150,20 @@ func (r *Prober) doReconcile(
 	}
 
 	// The message of a member that is not ready says why (ETCD-115).
-	if probed, why, err := probeEtcdMember(ctx, r.Client, r.EtcdClient, obj, spec, status); stderrors.Is(err, errMemberIsLearner) {
+	probed, why, err := r.probe(ctx, obj, spec, status)
+	switch {
+	case stderrors.Is(err, errProbeCancelled):
+		return status, err
+	case stderrors.Is(err, errMemberIsLearner):
 		// A learner is not ready (the term "ready"). That is a state of the member, not an error of the operator.
 		status.WithReady(obj.GetGeneration(), false, why).DeepCopyInto(status)
-	} else if err != nil {
+	case err != nil:
 		if why == "" {
 			why = err.Error()
 		}
 		status.WithReady(obj.GetGeneration(), false, why).DeepCopyInto(status)
 		return status, fmt.Errorf("unable to probe an etcd member: %w", err)
-	} else {
+	default:
 		if probed {
 			logger.V(4).Info("Probing an etcd member was succeeded.")
 			why = ""
@@ -164,6 +173,64 @@ func (r *Prober) doReconcile(
 		status.WithReady(obj.GetGeneration(), probed, why).DeepCopyInto(status)
 	}
 	return status, nil
+}
+
+// defaultSecondTryDelay is how long the prober waits after a health check of a ready member failed before it makes the
+// second one, unless SecondTryDelay says otherwise (ETCD-251, decision 145).
+const defaultSecondTryDelay = time.Second
+
+// errProbeCancelled is returned when the context of a probe is cancelled while the prober waits for the second health
+// check of a ready member. The probe then has no result, and nothing is written.
+var errProbeCancelled = stderrors.New("probing an etcd member was cancelled before its second health check")
+
+func (r *Prober) secondTryDelay() time.Duration {
+	if r.SecondTryDelay > 0 {
+		return r.SecondTryDelay
+	}
+	return defaultSecondTryDelay
+}
+
+// probe makes the health check of a member, and reports whether the member is ready as probeEtcdMember does. When the
+// member was ready and the health check fails, it makes the whole health check a second time, after a wait, with what
+// the Service and the Secrets hold then, and the second one is the result (ETCD-251, ETCD-252). A member that was not
+// ready, and a member whose Service or Secrets cannot be read, get one health check or none (ETCD-253).
+func (r *Prober) probe(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
+) (bool, string, error) {
+	wasReady := status.IsReady()
+	target, why, err := memberHealthTarget(ctx, r.Client, obj, spec, status)
+	if err != nil {
+		return false, why, err
+	}
+	ready, why, err := checkMemberHealth(ctx, r.EtcdClient, target)
+	if ready || !wasReady {
+		return ready, why, err
+	}
+
+	reason := why
+	if err != nil {
+		reason = err.Error()
+	}
+	log.FromContext(ctx).Info("The health check of a ready etcd member failed, and is made a second time.",
+		"reason", reason)
+	timer := time.NewTimer(r.secondTryDelay())
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false, "", fmt.Errorf("%w: %w", errProbeCancelled, ctx.Err())
+	case <-timer.C:
+	}
+
+	// The TLS configuration is built again, so that a client certificate that was replaced in the meantime is the one
+	// that the second health check presents.
+	target, why, err = memberHealthTarget(ctx, r.Client, obj, spec, status)
+	if err != nil {
+		return false, why, err
+	}
+	return checkMemberHealth(ctx, r.EtcdClient, target)
 }
 
 // notSetUpInItsMachine returns why a member that was set up is not set up in its current virtual machine, or nothing

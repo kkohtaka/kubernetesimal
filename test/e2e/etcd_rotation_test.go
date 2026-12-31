@@ -213,6 +213,7 @@ func startMemberRotation(t *testing.T, name string, replicas int) *memberRotatio
 	// Registered before the cleanups that stop the watcher and the client, so that they run after them.
 	t.Cleanup(r.logOperatorIfFailed)
 	t.Cleanup(r.logEtcdJournalIfNeeded)
+	t.Cleanup(r.logSecondHealthChecks)
 
 	r.client = startEtcdctlClient(t, r.pod, name, r.clientSecret)
 	r.beforeKey = fmt.Sprintf("before-rotation-%d", time.Now().Unix())
@@ -471,7 +472,38 @@ func (r *memberRotation) logEtcdJournalIfNeeded() {
 func aboutProbeOrCertificate(logged string) bool {
 	lower := strings.ToLower(logged)
 	return strings.Contains(lower, "certificate") ||
-		strings.Contains(lower, "prob") && containsAny(lower, []string{"fail", "unable", "error"})
+		strings.Contains(lower, "prob") && containsAny(lower, []string{"fail", "unable", "error"}) ||
+		aboutSecondHealthCheck(logged)
+}
+
+// aboutSecondHealthCheck reports whether a line of the log of the operator says that a health check of a ready member
+// failed, and that the member is asked a second time (ETCD-251).
+func aboutSecondHealthCheck(logged string) bool {
+	return strings.Contains(logged, "The health check of a ready etcd member failed, and is made a second time.")
+}
+
+// logSecondHealthChecks logs, whether the test failed or not, the lines in which the operator said that it asked a
+// ready member a second time while the test followed the replacement, so that the runs in which the second health
+// check of ETCD-251 was needed can be counted (issue #627). It runs before the cleanup of
+// TestControlPlaneCertificateRotation restarts the operator, which loses that log.
+func (r *memberRotation) logSecondHealthChecks() {
+	since := r.started.Add(-time.Minute)
+	r.mu.Lock()
+	until := r.ended
+	r.mu.Unlock()
+	if until.IsZero() {
+		until = time.Now()
+	}
+	logged := operatorLogBetween(since, until, aboutSecondHealthCheck)
+	// operatorLogBetween returns why it cannot read the log in place of the lines, so only the lines are counted.
+	count := 0
+	for _, line := range strings.Split(logged, "\n") {
+		if aboutSecondHealthCheck(line) {
+			count++
+		}
+	}
+	r.t.Logf("the operator asked a ready etcd member a second time %d times from %s to %s:\n%s", count,
+		timeOf(since), timeOf(until), logged)
 }
 
 // logOperatorIfFailed logs, when the test failed, what the operator logged about failed probes and certificates while
