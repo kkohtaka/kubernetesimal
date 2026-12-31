@@ -77,9 +77,12 @@ const (
 	listCertificates = "Certificates that become due"
 
 	// observeFor is how long the tests let the operator of this checkout go on acting on the stored objects after it
-	// has reported on every object. It replaces a certificate that is due, and deletes a retired object, as soon as it
-	// reconciles the object that holds it or the add-ons; the other changes come before it reports.
-	observeFor = 30 * time.Second
+	// has reported on every object, and observeSinceStart how long at least after it started. The certificates that
+	// are due are replaced within one minute (ETCD-192, ETCD-193, CP-024), and the retired add-on objects are deleted
+	// within one minute after a release starts (CP-208), the only deletion of UPG-034 that the operator has; the other
+	// changes come before it reports.
+	observeFor        = 30 * time.Second
+	observeSinceStart = time.Minute + 10*time.Second
 	// writtenAfter is how long a build of a scenario waits after its cluster is ready, as the package generate waits,
 	// so that the operator writes what it writes once everything is ready.
 	writtenAfter = 15 * time.Second
@@ -458,9 +461,10 @@ func observeUpgrade(ctx context.Context, scenario string, written entries) effec
 	Expect(before).NotTo(BeEmpty())
 
 	By("starting the operator of this checkout over the stored objects of " + scenario)
+	started := time.Now()
 	harness.StartManager()
 	Eventually(conditionsObserved(ctx, scenario), settleWithin, harness.Interval).Should(Succeed())
-	time.Sleep(observeFor)
+	time.Sleep(max(observeFor, time.Until(started.Add(observeSinceStart))))
 	return effectsOf(before, stateOf(ctx, scenario), written)
 }
 
@@ -492,6 +496,10 @@ var _ = Describe("What an upgrade from the objects that the previous release sto
 				"checkout does to the stored objects of %v, on the left", recordFile, scenarios)
 		})
 
+		// envtest runs no controller of Deployments, so no ReplicaSet and no Pod: a Deployment replaces its Pods only
+		// when its Pod template changes, and this spec shows the template and the generation of every Deployment of
+		// the control plane. That no Pod of a Deployment whose template stays is replaced or restarted is shown on a
+		// running cluster by the spec of UPG-020 in TestOperatorUpgrade.
 		It("[UPG-020] changes a Deployment of the control plane only when its Pod template changes, at most once, and "+
 			"only as the record names it", func() {
 			for _, scenario := range scenarios {
@@ -505,6 +513,8 @@ var _ = Describe("What an upgrade from the objects that the previous release sto
 			}
 		})
 
+		// That a kubeconfig and a service account token from before the upgrade are accepted after it needs a running
+		// API server: the spec of UPG-025 in TestOperatorUpgrade shows it, as #873 leaves it there.
 		It("[UPG-025] keeps the endpoint and the contents of the Secrets of the control plane, but certificates that "+
 			"the record names as due", func() {
 			for _, scenario := range scenarios {
@@ -518,6 +528,9 @@ var _ = Describe("What an upgrade from the objects that the previous release sto
 			}
 		})
 
+		// envtest runs no Pods, so this spec shows the Pod template, which carries the checksum of the configuration
+		// of the add-on (CP-193); that the Pods of an add-on whose template stays keep their UIDs is shown on a
+		// running cluster by the spec of UPG-031 in TestOperatorUpgrade.
 		It("[UPG-031] replaces an add-on only when its Pod template changes, as the record names it", func() {
 			for _, scenario := range scenarios {
 				for _, entry := range upgrades[scenario].lists[listAddons].sorted() {
