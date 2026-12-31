@@ -366,6 +366,9 @@ and `kube-scheduler` from `registry.k8s.io`, with the tag of `spec.version`. Whe
 `ControlPlane` object stays `False` with the reason `APIServerNotReady`, and a message that says that the request for
 `/readyz` failed, `status.readyReplicas` stays `0`, and the Pods of the control plane wait with `ErrImagePull` or
 `ImagePullBackOff`.
+During a change of `spec.version`, `Available` stays `True` instead: the replicas of the old version keep serving, and
+`VersionUpToDate` has the reason `NotProgressing` after ten minutes, with a message that names the component and how
+many of its replicas run the new version.
 
 **The images of the add-ons.** The nodes of the workload cluster pull the images of kube-proxy, CoreDNS, and the
 konnectivity agent, and with `spec.network.plugin: Cilium` those of Cilium from `quay.io`. When they cannot,
@@ -390,8 +393,12 @@ management cluster have; you cannot set a pull Secret.
    - for an `Etcd` or a `NodePool` object, set `spec.bootImage` ([`Etcd`](api-reference.md#etcdspecbootimage),
      [`NodePool`](api-reference.md#nodepoolspecbootimage)) to a correct image. The operator then replaces the
      members or the nodes that boot from the wrong one;
-   - for a `ControlPlane` object, [`spec.version`](api-reference.md#controlplanespec) cannot be changed. Delete the
-     object and create it again with a version that exists.
+   - for a `ControlPlane` object, change [`spec.version`](api-reference.md#controlplanespec) to a version that
+     exists. While a change of the version is held because a new replica does not start, the condition
+     `VersionUpToDate` has the reason `NotProgressing`, and the replicas of the old version keep serving. A change
+     back to `status.version`, the version that the control plane is at, is always accepted then. A new control
+     plane, which has no `status.version` yet, accepts only another patch version: if no patch version of its minor
+     version exists, delete the object and create it again with a version that exists.
 
 ### An etcd member is not set up: `ProvisioningFailed`
 

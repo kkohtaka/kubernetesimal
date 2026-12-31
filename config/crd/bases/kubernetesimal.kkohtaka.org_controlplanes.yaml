@@ -198,13 +198,16 @@ spec:
                 minimum: 1
                 type: integer
               version:
-                description: Version is the Kubernetes version of the control plane,
-                  in the form vMAJOR.MINOR.PATCH. It cannot be changed.
+                description: |-
+                  Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. A change is judged
+                  against status.version, the version that the control plane is at: it may change the patch version, in either
+                  direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+                  major version, or skip a minor version. While status.version is not set, only the patch version can change.
+                  While a change is in progress, a change back to the version of status.version is accepted. The operator changes
+                  the API server first, then the controller manager and the scheduler, then the workload cluster, and the condition
+                  VersionUpToDate shows the progress.
                 pattern: ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
                 type: string
-                x-kubernetes-validations:
-                - message: spec.version cannot be changed
-                  rule: self == oldSelf
             required:
             - etcdRef
             - network
@@ -368,6 +371,31 @@ spec:
             type: object
         type: object
         x-kubernetes-validations:
+        - fieldPath: .spec.version
+          message: changes the major or the minor version, but the operator has not
+            reported the version of the control plane in status.version yet
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'') || !oldSelf.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'')
+            || (has(self.status) && has(self.status.version) && self.status.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$''))
+            || (self.spec.version.split(''.'')[0] == oldSelf.spec.version.split(''.'')[0]
+            && int(self.spec.version.split(''.'')[1]) == int(oldSelf.spec.version.split(''.'')[1]))'
+        - fieldPath: .spec.version
+          messageExpression: '''lowers the minor version: the control plane is at
+            '' + self.status.version'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'') || !(has(self.status)
+            && has(self.status.version) && self.status.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$''))
+            || (self.spec.version.split(''.'')[0] == self.status.version.split(''.'')[0]
+            && int(self.spec.version.split(''.'')[1]) >= int(self.status.version.split(''.'')[1]))'
+        - fieldPath: .spec.version
+          messageExpression: '''skips a minor version: the control plane is at ''
+            + self.status.version'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'') || !(has(self.status)
+            && has(self.status.version) && self.status.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$''))
+            || self.spec.version.split(''.'')[0] != self.status.version.split(''.'')[0]
+            || int(self.spec.version.split(''.'')[1]) <= int(self.status.version.split(''.'')[1])
+            + 1'
         - message: the name of a ControlPlane must be at most 53 characters long
           rule: self.metadata.name.size() <= 53
         - message: the name of a ControlPlane must consist of lower-case letters,

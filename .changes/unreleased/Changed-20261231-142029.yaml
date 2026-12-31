@@ -1,0 +1,3 @@
+kind: Changed
+body: 'The Kubernetes version of a ControlPlane object can now be changed with spec.version: to another patch version, up or down, and to any version of the next minor version. The operator changes the API server first, then the controller manager and the scheduler, then the version in the workload cluster, one replica at a time, and the condition VersionUpToDate shows how far the change is, with the reason NotProgressing and an event when a part makes no progress for ten minutes. A change that lowers the minor version of status.version, skips a minor version, or changes the major version is rejected. The version of a Cluster object still cannot be changed.'
+time: 2026-12-31T14:20:29.164998296Z
