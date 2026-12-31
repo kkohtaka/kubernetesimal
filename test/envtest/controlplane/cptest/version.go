@@ -69,6 +69,25 @@ func SetRollingReplicas(ctx context.Context, namespace, name string, replicas, u
 	}, harness.Timeout, harness.Interval).Should(gomega.Succeed())
 }
 
+// EarlierVersionsAnnotation is the annotation of the Deployment of a component in which the operator records the
+// versions that replicas of earlier Pod templates may run when it changes the version of the Pod template.
+const EarlierVersionsAnnotation = "kubernetesimal.kkohtaka.org/earlier-versions"
+
+// RecordEarlierVersions plays a Deployment whose earlier Pod templates named other versions: it records them in the
+// Deployment as the operator does when it changes the version of the Pod template, so that replicas of an earlier Pod
+// template may run one of them.
+func RecordEarlierVersions(ctx context.Context, namespace, name string, versions string) {
+	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+	harness.Change(ctx, harness.K8sClient, deployment, func() {
+		annotations := deployment.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[EarlierVersionsAnnotation] = versions
+		deployment.SetAnnotations(annotations)
+	})
+}
+
 // WorkloadVersions returns a function that reads the version in the workload cluster, as the operator writes it: the
 // tag of the image of the DaemonSet kube-proxy, and kubernetesVersion of the ClusterConfiguration in the ConfigMap
 // kubeadm-config, keyed by the name of the object.
