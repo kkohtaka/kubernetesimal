@@ -2,7 +2,7 @@
 status: approved
 ---
 
-# Upgrading the operator
+# Upgrades: the operator, and the Kubernetes version of a cluster
 
 ## Purpose
 
@@ -11,6 +11,13 @@ clusters that the old release created have to go on running: a cluster must neve
 a newer kubernetesimal is installed ([#543](https://github.com/kkohtaka/kubernetesimal/issues/543)). This
 specification says what holds while and after the operator is replaced by the next release, so that a user knows what
 an upgrade does to their clusters before they apply it.
+
+The same user upgrades the Kubernetes version of a cluster from time to time, by one minor version
+([#739](https://github.com/kkohtaka/kubernetesimal/issues/739)). That is a change of the cluster and not of the
+operator, and it touches every layer: the control plane first, then the nodes, which are replaced by nodes of the
+new version ([ADR 0009](../../adr/0009-os-images-of-the-virtual-machines.md)). This specification says what the
+user does, in which order the layers move, and what holds for the cluster while they do. The specifications of the
+layers say how each layer carries its part out.
 
 ## Scope
 
@@ -24,10 +31,25 @@ A **supported upgrade** of the operator, and the clusters that exist when it hap
 - What happens while no operator runs, and when it starts again.
 - What a release has to record about its upgrade.
 
+And a **supported Kubernetes upgrade** of one cluster:
+
+- What a user changes, with a `Cluster` object and with the layers alone.
+- The order across the layers, and that it holds whichever object is changed first.
+- What happens to the workloads, and that the API server keeps answering.
+- What the status shows while an upgrade runs, and when it does not go on.
+- That an upgrade of Kubernetes, an update of etcd, and an upgrade of the operator with its add-ons are separate
+  steps.
+
 ### Out of scope
 
-- **Upgrades of the Kubernetes version of a cluster.**
-  [#739](https://github.com/kkohtaka/kubernetesimal/issues/739) adds them to this specification.
+- **A Kubernetes upgrade that skips a minor version, and going back to an earlier minor version.** Both are
+  rejected (CP-260, CP-261). The [version skew policy](https://kubernetes.io/releases/version-skew-policy/) of
+  Kubernetes says that the API server does "not skip minor versions when upgrading", and documents no downgrade.
+- **Upgrading nodes in place.** A node is never upgraded: it is replaced by a node of another image (ADR 0009,
+  NP-030). The version skew policy says that "in-place minor version `kubelet` upgrades are not supported".
+- **Nodes that the operator does not create,** such as the physical machines of M7.
+- **A network plugin that the user installed** (`spec.network.plugin` `None`). The user upgrades it, and checks that
+  it supports the new Kubernetes version.
 - **Updates of the etcd version of a cluster.** The [specification of etcd clusters](../etcd/spec.md) has them
   (ETCD-060), and [#734](https://github.com/kkohtaka/kubernetesimal/issues/734) revises it for minor versions.
 - **How the operator replaces the Pods of an add-on whose configuration changed.** The
@@ -84,15 +106,28 @@ once. The [plan](plan.md#what-the-experiment-found) says what this specification
   and `status.readyReplicas` of the `ControlPlane` object equals its `spec.replicas`.
 - Something happens **because of the upgrade** when it would not have happened had the operator of the previous
   release kept running and no object changed.
+- A **Kubernetes upgrade** of a cluster is a change of the Kubernetes version of its control plane to a version of
+  the next minor version (a change of `spec.version` that CP-263 accepts), together with a change of the image of
+  every node pool of the cluster to a node image whose kubelet and kubeadm are of that minor version. It **begins**
+  with the first of these changes. It is **complete** when the control plane is at the new version (CP-061), every
+  pool has the condition `BootImageUpToDate` `True` for its new image, and the cluster is settled.
+- A **supported Kubernetes upgrade** is a Kubernetes upgrade of a settled cluster for which all of these hold: the
+  two versions are the ones that the running release of the operator is tested with, which the Background of the
+  [specification of control planes](../controlplane/spec.md#background) names; the preconditions of the
+  specifications of the layers hold for both versions, among them that the images exist and that the etcd cluster
+  runs a version of etcd that both Kubernetes versions support; with `Cilium`, the Cilium of the running release has
+  passed the conformance run of this project with the new version (ADR 0017); and nothing else of the cluster is
+  being changed when it begins: no update of the version of etcd, no replacement of members or nodes, and no
+  upgrade of the operator that has not settled.
 - The **machines** of a cluster are the virtual machines of its members of etcd and of its nodes.
 - The **add-ons** are the objects of the control plane in the workload cluster that run Pods there: kube-proxy,
   CoreDNS, the agents of the tunnel, and Cilium where the operator installs it.
 
 ## Requirements
 
-Unless a requirement says otherwise, it holds for every supported upgrade, for every cluster that exists when the
-upgrade begins, and for every form of a `Cluster`, `Etcd`, `ControlPlane`, and `NodePool` object that the previous
-release accepts.
+Unless a requirement says otherwise, it holds for every supported upgrade of the operator, for every cluster that
+exists when the upgrade begins, and for every form of a `Cluster`, `Etcd`, `ControlPlane`, and `NodePool` object that
+the previous release accepts.
 
 ### Applying the new release
 
@@ -216,11 +251,12 @@ release accepts.
 
 ### An upgrade during a change
 
-- **UPG-045**: When the upgrade begins while a change of a cluster is in progress (a member of etcd or a node is
-  being added, set up, replaced, or removed; a rolling update of members or nodes is under way; an object is being
-  deleted), the new operator carries the change on to the end that the specifications of the layers give it. No
-  machine is deleted or created beyond those that the change itself deletes or creates, and UPG-012 holds for every
-  set that the change does not itself create.
+- **UPG-045**: When the upgrade begins while a change of a cluster is in progress (a member of etcd or a node is being
+  added, set up, replaced, or removed; a rolling update of members or nodes is under way; the Kubernetes version of a
+  control plane is being changed (CP-264 holds throughout, as UPG-069 says); an object is being deleted), the new
+  operator carries the change on to the end that the specifications of the layers give it. No machine is deleted or
+  created beyond those that the change itself deletes or creates, and UPG-012 holds for every set that the change does
+  not itself create.
 
 ### What a release records
 
@@ -251,9 +287,88 @@ For a release that replaces the Cilium agents, the record and the notes also say
   limitation of the [specification of control planes](../controlplane/spec.md#known-limitations)), and do what the
   upgrade notes of that version of Cilium ask of objects that users may have created.
 
+### Upgrading the Kubernetes version of a cluster
+
+These requirements are about another upgrade than the ones above: not a new release of the operator, but a new
+Kubernetes version of one cluster, which its user asks for. They hold for every supported Kubernetes upgrade, as the
+[Terms](#terms) define it. The requirements of the layers say how each part is carried out: CP-260 to CP-274 for
+the control plane, NP-020 and NP-140 to NP-145 for the nodes, and CLUSTER-170 to CLUSTER-178 for a `Cluster` object.
+The requirements here say what holds for the cluster as a whole.
+
+**What a user does.** With a `Cluster` object, one update: `spec.version` becomes the new version, and the
+`bootImage` of every entry of `spec.nodePools` becomes a node image of the new version. With the layers alone, two
+changes: `spec.version` of the `ControlPlane` object, and `spec.bootImage` of every `NodePool` object that names it.
+The user does not have to keep an order, and does not have to wait between the two.
+
+- **UPG-060**: After one update of a `Cluster` object that changes `spec.version` to a version of the next minor
+  version and the `bootImage` of every entry of `spec.nodePools` to a node image of that minor version, the upgrade
+  becomes complete without anything else done by the user: the control plane is at `spec.version`, every pool has its
+  desired number of nodes, all of them from the new image and ready, every `Node` object of the workload cluster
+  reports a version of the new minor version as `status.nodeInfo.kubeletVersion`, every node has a ready Pod of
+  kube-proxy of `spec.version`, and the cluster is settled.
+- **UPG-061**: The same holds without a `Cluster` object, after `spec.version` of the `ControlPlane` object and
+  `spec.bootImage` of each of its `NodePool` objects are changed in the same way: in either order, at the same time,
+  or any time apart.
+- **UPG-062**: From the time the upgrade begins until it is complete, no node of the cluster runs a kubelet of a
+  higher minor version than a replica of the API server of its control plane that counts (CP-264): no `Node` object
+  of the new minor version exists in the workload cluster before the control plane is at the new version. This holds
+  whichever object was changed first, and with a `Cluster` object, which passes both changes on at once
+  (CLUSTER-175).
+- **UPG-063**: The nodes are replaced after the control plane, one at a time: no node of a pool is made
+  unschedulable, drained, or removed because of the upgrade before the control plane is at the new version and a
+  new node of that pool is ready (NP-031, NP-141). At every moment of the upgrade each pool has at least its desired
+  number of ready nodes.
+- **UPG-064**: While the control plane is upgraded, no Pod of the workload cluster other than the Pods of kube-proxy
+  is deleted, evicted, or restarted because of the upgrade, as UPG-030 says of an upgrade of the operator. While the
+  nodes are replaced, a Pod is removed from an old node only by the drain of NP-040, through the Eviction API. So a
+  Deployment of the workload cluster with a PodDisruptionBudget that had the available Pods that its budget asks for
+  when the upgrade began, and whose Pods can run on the new nodes, never has fewer available Pods than its budget
+  allows, from the time the upgrade begins until it is complete.
+- **UPG-065**: From the time the upgrade begins until it is complete, the condition `Available` of the
+  `ControlPlane` object, and of the `Cluster` object where there is one, stays `True`, and UPG-022 holds: no request
+  of its client on a new connection fails.
+- **UPG-066**: A cluster whose control plane is at the next minor version after that of its nodes, as between the
+  two changes of UPG-061 or after an update of a `Cluster` object that changed only `spec.version`, is settled, and
+  stays so without a time limit: its nodes stay `Ready`, its Pods keep running, and its pools change their size and
+  replace a lost virtual machine with nodes of their image (NP-142, NP-143).
+- **UPG-067**: An upgrade that does not go on takes nothing away that works, and the operator does not undo it.
+  While the control plane does not come to be at the new version (CP-269), no node of the new minor version joins,
+  no old node is removed, and the workload cluster runs as before the upgrade began. While a new node does not
+  become ready, the old nodes stay (NP-032), and the control plane stays at the new version. In both cases the
+  conditions of the table below say where the upgrade is, and the user ends the state by a change of the object that
+  the condition is about.
+- **UPG-068**: A Kubernetes upgrade changes the version of nothing else. No member of etcd is replaced, removed, or
+  added because of it, and the `Etcd` object is not changed. CoreDNS, the agents of the tunnel, and Cilium keep their
+  versions and their configuration, and none of their Pods is replaced because of it (CP-266). The konnectivity
+  servers keep their version too, and are replaced only together with the replicas of the API server that they run
+  next to. The versions of all of them change with a release of the operator only. In the other direction, an upgrade
+  of the operator changes the Kubernetes version of no cluster: `spec.version` (UPG-003), `status.version`, and the
+  version that each node runs are the same after it has settled as before it began.
+- **UPG-069**: When the operator restarts, or is replaced by a supported upgrade of the operator, during a
+  Kubernetes upgrade, UPG-062 to UPG-064 hold throughout, and the new operator carries the Kubernetes upgrade on to
+  its end (UPG-045).
+
+Where a user looks while a Kubernetes upgrade runs, and when it does not go on:
+
+| What happens | What shows it | What the user can do |
+|---|---|---|
+| The change is rejected: it lowers the minor version or skips one | The answer of the API server names `spec.version` (CP-260, CP-261, CLUSTER-170, CLUSTER-171) | Change the version by one minor version. |
+| The control plane is being upgraded | `VersionUpToDate` of the `ControlPlane` object is `False` with `UpdatingAPIServer`, `UpdatingControllerManagerAndScheduler`, or `UpdatingWorkloadCluster`, and `status.version` is the old version; `KubernetesVersionUpToDate` of the `Cluster` object says the same (CLUSTER-176) | Wait. |
+| A part of the control plane has not gone on for ten minutes, such as when the image of the new version cannot be pulled | The reason `NotProgressing`, a message that names the part and the cause, and an event (CP-268) | Remove the cause, or change `spec.version` to a version that works, or back (CP-269). |
+| A new node has booted and the control plane is not at its version yet | `BootImageUpToDate` and `Ready` of the `NodePool` object are `False` with `WaitingForControlPlaneVersion` (NP-050, NP-121); `Ready` of the `Cluster` object is `False` with `NodePoolNotReady` | Wait for the control plane, or look at its condition. |
+| The nodes are being replaced | `BootImageUpToDate` is `False` with `Replacing` or `NewNodeNotReady` | Wait. |
+| A new node does not pass the check of its image, such as an image of the wrong version | `BootImageUpToDate` is `False` with `ImageCheckFailed`, and the message names the versions (NP-144) | Change the image. |
+| A drain is blocked by a PodDisruptionBudget | `DrainBlocked` (NP-050) | Change what blocks the eviction. |
+| The upgrade is complete | `VersionUpToDate` is `True` with the generation of the change, `BootImageUpToDate` of every pool is `True`, and every `Node` reports the new version | |
+
 ## API changes
 
-None. No kind, field, default, or validation changes.
+None by this specification itself. The Kubernetes upgrade changes the `ControlPlane`, `NodePool`, and `Cluster`
+kinds, and each specification lists its changes: `spec.version` of a `ControlPlane` and of a `Cluster` object can
+change, both get a condition, and the conditions of a `NodePool` object get a reason
+([control planes](../controlplane/spec.md#the-revision-of-issue-739-specversion-can-change-and-a-condition),
+[clusters](../cluster/spec.md#the-kubernetes-version-cluster-170-to-cluster-178),
+[node pools](../nodepool/spec.md#api-changes)).
 
 The flags of `kube-apiserver` and the fields of the Pod template of its Deployment that UPG-022 and UPG-023 need are
 not part of the API of the operator. They change the Deployment `<name>-apiserver` of every control plane once, with
@@ -266,6 +381,34 @@ None.
 ## Known limitations
 
 These are true of an upgrade, are not requirements, and nobody should rely on them staying this way.
+
+Of a Kubernetes upgrade:
+
+- One pair of versions is tested, from `v1.36.8` to `v1.37.0` today, on the small cluster of the end-to-end test
+  ([#743](https://github.com/kkohtaka/kubernetesimal/issues/743)). The schema accepts every change by one minor
+  version, and any other pair is taken as it is.
+- The full conformance suite is run on an upgraded cluster once by hand
+  ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)), and the end-to-end test runs the smoke subset.
+- A call that the API server makes into the workload cluster through the tunnel can fail while the Pods of the API
+  server are replaced, as in every roll, and while an old node is drained and removed: in the experiment of #738, 3
+  to 8 requests through the tunnel ran into a time limit of five seconds per upgrade of two nodes. The cause was not
+  found, and it is not specific to an upgrade: any replacement of nodes does it.
+- Connections that are open are cut when the Pods of the API server are replaced, as the first limitation below
+  says, and the Pods of a node are evicted when the node is replaced: a workload without a second replica and
+  without a PodDisruptionBudget is unavailable while its Pod starts on another node.
+- The operator does not move the cluster back when an upgrade does not go on (UPG-067), and a control plane that is
+  at the new minor version cannot be taken back (CP-260).
+- UPG-062 can be broken by a user in one way: in the minute in which `status.version` is behind, a change of
+  `spec.version` back to the earlier minor version is still accepted, and the operator carries it out although
+  nodes of the new minor version may have joined in that minute (see the known limitations of the
+  [specification of control planes](../controlplane/spec.md#known-limitations)).
+- An update of the version of etcd and a Kubernetes upgrade at the same time are not supported, and nothing stops
+  or orders them. Neither is a Kubernetes upgrade during an upgrade of the operator that replaces add-ons: both
+  replace Pods of `kube-system` on the nodes, each one node at a time for itself.
+- How long an upgrade takes depends on the nodes: in the experiment of #738 the control plane took 59 to 81 seconds,
+  and two nodes 380 to 604 seconds in all. There is no bound for the nodes, because a drain has none (NP-042).
+
+Of an upgrade of the operator:
 
 - A connection to the API server that is open while its Pods are replaced is closed: a watch, `kubectl exec`,
   `kubectl logs -f`, and a port forward end, and the client has to start them again. kubelets, controllers, and
@@ -292,7 +435,20 @@ These are true of an upgrade, are not requirements, and nobody should rely on th
 
 ## Open questions
 
-None. The owner answered the four questions of the draft on 2026-12-29, and the [plan](plan.md#decisions) records
-the answers with the options that were not taken, and the decisions that were taken while drafting. UPG-026 and
-UPG-033, the paragraph about a release that replaces the Cilium agents, and two known limitations were revised on
-2026-12-30 for [#728](https://github.com/kkohtaka/kubernetesimal/issues/728) (decisions 21 to 24 of the plan).
+The requirements of a Kubernetes upgrade (UPG-060 to UPG-069, added on 2026-12-31 for
+[#739](https://github.com/kkohtaka/kubernetesimal/issues/739)) rest on three questions that are the owner's. Each
+is listed in the specification of the layer that it changes, with the answer that the draft has, and the
+[plan](plan.md#open-until-the-owner-merges-the-revision-of-739) has the options and what each means for a user.
+Merging the revision answers them as drafted.
+
+1. Whether the patch version of a node has to be that of the control plane (NP-020). Drafted: no.
+2. Whether a pool may add nodes of the minor version before that of the control plane (NP-143, UPG-066). Drafted:
+   yes.
+3. Whether `spec.version` may be changed back while an upgrade is in progress, and a patch version lowered (CP-263,
+   CP-271). Drafted: yes.
+
+For an upgrade of the operator there is none: the owner answered the four questions of the draft on 2026-12-29, and
+the [plan](plan.md#decisions) records the answers with the options that were not taken, and the decisions that were
+taken while drafting. UPG-026 and UPG-033, the paragraph about a release that replaces the Cilium agents, and two
+known limitations were revised on 2026-12-30 for [#728](https://github.com/kkohtaka/kubernetesimal/issues/728)
+(decisions 21 to 24 of the plan).

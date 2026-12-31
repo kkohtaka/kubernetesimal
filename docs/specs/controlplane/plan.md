@@ -1442,6 +1442,66 @@ The owner decided 169, 171, and 173 on 2026-12-30, on the measurements of
      of the test's own and not through the conformance test, whose result claims no requirement. The conformance
      test of host ports is the second evidence, in the smoke subset (decision 173) and in the full run.
 
+### Decided for the revision of issue #739, and open until the owner merges it
+
+The revision of [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739) lets `spec.version` change. It
+was written from the experiment of
+[#738](https://github.com/kkohtaka/kubernetesimal/issues/738#issuecomment-8184019683) and from the documentation of
+Kubernetes, and the [plan of upgrades](../upgrade/plan.md#upgrades-of-the-kubernetes-version-739) has the facts,
+sorted into documented, seen, and inferred, and the decisions that cross the layers.
+
+175. **Whether `spec.version` may be changed back while a change is in progress, and a patch version lowered
+     (CP-263, CP-271), is the owner's question.** It is decision 30 of the
+     [plan of upgrades](../upgrade/plan.md#open-until-the-owner-merges-the-revision-of-739), with its options. The
+     draft says yes to both. With "forward only", CP-260 would reject every lower version, compared with the
+     `spec.version` before, CP-262 would go, and CP-271 would lose the order of a change that lowers the version.
+
+### Decided while drafting the revision of issue #739
+
+Each of these is a choice that the owner may overrule.
+
+176. **The rules compare with `status.version`, and there is no minimum patch version** (CP-260 to CP-263). As
+     ETCD-201 to ETCD-204, without ETCD-203: Kubernetes advises to be "on the most recent patch version" before an
+     upgrade and requires none.
+177. **`status.version` is the version that every replica runs, and is raised last** (CP-061, decision 32 of the plan
+     of upgrades). It is raised only after the workload cluster names the new version, so that whoever waits for it,
+     a node pool today, finds everything ready. It is not written for a `gitVersion` with a suffix, which no rule
+     could compare.
+178. **Which replicas count** (the Terms, CP-264). A replica of the API server counts while it exists, also while it
+     stops, as in CP-214, and the operator finds it through the EndpointSlices of the Service. A replica of the
+     controller manager or of the scheduler counts until it is asked to stop, because that is what the objects that
+     run them report, and the operator has no permission on Pods. A stopping replica of those two has given up its
+     Lease. Not taken: a permission on Pods (decision 185).
+179. **The order is a rule about versions** (CP-264, decision 34 of the plan of upgrades), and it compares whole
+     versions, the patch version too. A change of the patch version then takes the same path as a change of the
+     minor version, so there is one path to test.
+180. **The controller manager and the scheduler move together** (CP-265). Kubernetes requires no order between
+     them.
+181. **kube-proxy and `kubeadm-config` change in one write, after the controller manager and the scheduler, and
+     nothing waits for the Pods of kube-proxy** (CP-266). kubeadm upgrades the add-ons last too. If `status.version`
+     waited for kube-proxy on every node, a node that is not ready would hold back the replacement of the nodes that
+     may be what repairs it.
+182. **One condition, `VersionUpToDate`, with a reason for each part** (CP-267). The name is that of the `Etcd`
+     kind. `Available`, `AddonsReady`, and `TunnelReady` keep their tables.
+183. **A change that does not go on is reported after ten minutes, with the reason `NotProgressing` and an event**
+     (CP-268). Ten minutes is the time that a Deployment of Kubernetes waits by default before it reports the same,
+     and several times what a part took in the experiment. A reason of its own, not only a message, so that an alert
+     can tell "is being changed" from "is stuck".
+184. **The operator does not go back by itself** (CP-269). The old replicas serve, so nothing is lost by waiting,
+     and a version that the user asked for is not the operator's to change.
+185. **The message names no cause inside a Pod** (CP-268, decision 40 of the plan of upgrades).
+186. **A part that is not done holds the later ones without a time limit** (CP-269). The experiment showed what the
+     alternative does: with the scheduler changed although the API server had not rolled, nothing was scheduled for
+     more than four minutes.
+187. **Ten minutes for a change of up to three replicas** (CP-273). Inferred, not measured for three; a known
+     limitation says so.
+188. **CP-030, CP-061, CP-065, CP-151, and the row of kube-proxy are revised in place,** and CP-006 loses
+     `spec.version`. Their numbers stay, and the tests that claim them change with #740.
+189. **No printer column changes.** `Version` stays `spec.version`. The condition is not a column either: five
+     columns are there.
+190. **The release that brings the revision replaces no replica** (CP-274). It writes the Pod templates of the
+     components as before, so UPG-020 holds, and it keeps the `status.version` that it finds.
+
 ## Design
 
 ### The API (CP-001 to CP-008)
@@ -2234,6 +2294,45 @@ Secret by hand, and that without one the cluster is lost with the Secret.
   check of NetworkPolicies, on the two nodes it has. See
   [the tests](#how-each-requirement-of-the-revision-of-issue-850-is-tested).
 
+### The revision of issue #739
+
+In `api/v1alpha1/controlplane_types.go` and `controllers/controlplane`. No new package, no new client, no new
+permission, and no new watch: the controller owns the objects that run the components and reads the EndpointSlices
+of the Service of the API server already (CP-214).
+
+- **The rules.** The marker `self == oldSelf` of `spec.version` goes. Three `XValidation` markers on the
+  `ControlPlane` type take its place, in the shape of the rules of the `Etcd` type in `api/v1alpha1/etcd_types.go`,
+  with the leading `v` cut off before the numbers are compared, `fieldPath=".spec.version"`, and a
+  `messageExpression` that names `status.version`. Each begins with the clause that accepts an update which leaves
+  `spec.version` as it is, so a write of the status is never rejected (CP-263). A `status.version` that is not of
+  the form of CP-002 is treated as not set.
+- **The types.** The condition type `VersionUpToDate` and its reasons are constants. No field is added.
+- **What is observed.** One function reads, for each component, the version in the Pod template of the object that
+  runs it and whether that object reports every replica as updated, ready, and of the right number; for the API
+  server also whether the EndpointSlices still list an endpoint that is terminating; and the version in the workload
+  cluster. It reads no Pod.
+- **The plan of a change** is a pure function of `spec.version`, `status.version`, and what is observed. It returns
+  the version that each of the three objects gets in this pass and the version for the workload cluster, by CP-264:
+  a part is given `spec.version` when the parts before it, in the direction of the change, are done; otherwise it
+  keeps the version that its Pod template has. Everything else of a Pod template is written as today, so a release
+  that changes a template still reaches a component whose version is held back. `componentDeployment`,
+  `apiServerDeployment`, the add-on writer (`addons.go`), and the writer of the objects for joining (`joining.go`)
+  take the version from the plan in the place of `spec.Version`.
+- **The version in the workload cluster** is `spec.version` when the plan allows it, and `status.version`
+  otherwise, which is what the workload cluster was last told (CP-061), so an object that was deleted during a
+  change is written again with the version that it had (CP-266). On a new control plane, before `status.version`
+  exists, the plan allows `spec.version` as soon as every replica that counts runs it.
+- **`status.version` and the condition** are computed in the status function of the reconciler, from the same
+  observation. The time of `NotProgressing` is not kept by the operator: for a component it is the condition with
+  which the object that runs it reports that it has not progressed within its deadline, which is ten minutes by
+  default and is stored in the management cluster; for the version in the workload cluster and for an API server
+  that is still stopping it is counted from the time at which the part before reported that it was complete, which
+  that object stores too. So a restart of the operator changes nothing (CP-268).
+- **Requeue.** While a change is in progress the reconciler returns a `RequeueError`, as it does while it waits for
+  etcd, so that the time of CP-268 is noticed without an event of an object.
+- **The upgrade of the operator.** The plan gives every component the version that its Pod template has when
+  nothing changes, so the first pass of the new operator writes what the release before wrote (CP-274, UPG-020).
+
 ## How each requirement is tested
 
 "envtest" is a test that runs the reconciler against the API server of envtest with the seams above. "end-to-end" is
@@ -2989,3 +3088,59 @@ After this revision is merged, one pull request, in these commits:
 
 Then the rows of CP-203, CP-252, and CP-253 leave the table of the differences, and one focused run and the next
 scheduled full run close issue #850.
+
+## How each requirement of the revision of issue #739 is tested
+
+"Schema" is a test in `api/v1alpha1` against the API server of envtest, with no manager running. "envtest" runs the
+reconciler with its seams, and plays the management cluster for the objects that run the components: the test sets
+their status, and writes the EndpointSlices of the Service, as the tests of CP-060 and CP-214 do. "Version change"
+is an end-to-end test, `TestControlPlaneVersionChange`, with an `Etcd` object of one member and a `ControlPlane`
+object of two replicas at `v1.36.8`, which it changes first to a version whose image does not exist and then to
+`v1.37.0`, while it watches the replicas of the three components and runs the probe of UPG-022. Where it runs is D5
+of #716.
+
+| Requirements | Test | Notes |
+|---|---|---|
+| CP-260 to CP-263, CP-007 | Schema | In the shape of `api/v1alpha1/etcd_version_update_schema_test.go`: the test writes `status.version` through the status subresource and then updates `spec.version`. One table of changes, with the status set and not set, with the field and the text of each error. Every write of the status and every update that leaves the version are accepted. No manager runs, which is CP-007. |
+| CP-006, as revised | Schema | The existing test loses `spec.version`. |
+| CP-061 | unit, envtest, Version change | Unit: the function for every combination of replicas. envtest: `status.version` stays while replicas of two versions exist, also when the fake API server answers `/version` with either; it stays while the writes into the workload cluster are refused; it is not written for a `gitVersion` with a suffix. Version change: it is `v1.36.8` in every sample until it is `v1.37.0`. |
+| CP-264, CP-265 | unit, envtest, Version change | Unit: the plan, for a change that raises, one that lowers, and one in the middle of another. envtest: the test makes one replica ready at a time and reads the version of every object and of the workload cluster after each step, also with the manager stopped and started in between. Version change: in no sample does a replica of the controller manager or of the scheduler run a higher version than a replica of the API server, and the image of kube-proxy is never ahead. |
+| CP-266 | envtest, Version change | The DaemonSet and the ConfigMap name the same version in every sample; a ConfigMap that is deleted during a change comes back with the old version; `metadata.generation` of the other add-on objects does not change. |
+| CP-267, CP-268 | unit, envtest | Unit: every row, its order, and its message. envtest: the rows of the table of the specification in their order; `NotProgressing` and the event with the clock of the test, and across a restart of the manager; the reason of the part again after progress. |
+| CP-269 | envtest, Version change | envtest: a new replica of the API server that never becomes ready. Version change: with the version whose image does not exist, the control plane stays available, the controller manager and the scheduler keep `v1.36.8`, and the workload cluster is as before, for as long as the test waits; the ten minutes are not waited for end to end. |
+| CP-270 | Version change | The probe of UPG-022, the conditions, a Namespace and a Pod created every ten seconds. The Secrets are compared before and after. |
+| CP-271 | envtest, Version change | envtest: a change back at each part, and a change to another patch version in the middle. Version change: from the version that does not exist to `v1.37.0`. |
+| CP-272 | envtest | A restart of the manager, a lost replica, and a change of `spec.replicas` at each part; the same manifest applied again. |
+| CP-273 | Version change | The time from the change to the condition. |
+| CP-274 | envtest | The status of an object of the release before, a restart of the manager, and the generations of the objects that run the components. |
+| CP-030, CP-151, CP-160, as revised | Their existing tests, and Version change | |
+
+Every requirement can be verified automatically. A change that lowers the version is verified in envtest only.
+
+## Not verified by the revision of issue #739
+
+- **The order.** The experiment of #738 ran without one. Nothing here was run.
+- **How the objects that run the components report a roll that does not progress,** and that the times they store
+  are enough for CP-268 after a restart of the operator.
+- **That the EndpointSlices list a replica of the API server for as long as it stops.** CP-214 relies on the same.
+- **A change that lowers the version, a change back, and a change of the patch version alone.**
+- **Three replicas, and one.** The experiment had two.
+- **A release of Kubernetes whose components do not accept the arguments of the tested version.**
+
+## Order of work for issue #740
+
+Each step is one pull request, writes its tests first, and leaves the tests passing. The rule of the schema is
+loosened in the same pull request that brings the order, never before: until then no user can start a change that
+the operator would carry out without an order.
+
+1. **What a control plane reports without a change:** the observation, the plan as a pure function with its unit
+   tests, `status.version` by CP-061, and the condition `VersionUpToDate` for a control plane whose version does not
+   change (CP-267 in its rows `UpToDate` and `Deleting`, CP-274). Nothing that a user can do changes yet. A change
+   file for the condition.
+2. **The change:** the tests of CP-260 to CP-272 first, in the schema and in envtest; then the rules, the writers
+   that take the version from the plan, and the rest of the condition. Changes under `api/` and `config/crd/`, and a
+   change file: the Kubernetes version of a control plane can be raised by one minor version.
+3. **`TestControlPlaneVersionChange`** (CP-270, CP-273, and the end-to-end half of the table above), in the same
+   pull request as step 2 when D5 is decided by then, otherwise after it.
+
+The rows of the table of the differences go with steps 1 and 2.

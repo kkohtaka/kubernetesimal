@@ -61,7 +61,8 @@ the owner's to overrule before the specification is approved.
 8. **The kubelet and kubeadm match the version of the control plane exactly.** The issue says "of the Kubernetes
    version of the cluster". `spec.version` of a control plane cannot change before M6 (CP-006), so an exact match
    cannot strand a running node pool. M6, which upgrades the control plane first and the node image afterwards, has
-   to relax the check to the version skew that Kubernetes allows. That is a revision of NP-020 in M6.
+   to relax the check to the version skew that Kubernetes allows. That is a revision of NP-020 in M6. The revision of
+   issue #739 is that revision: see [below](#the-revision-of-issue-739).
 9. **A failed node is kept, and no second one is made from the same image (NP-021, NP-022).** It can be inspected,
    and a broken image does not fill the management cluster with virtual machines.
 10. **Replacement adds before it removes, one node at a time (NP-031).** Surge one, unavailable zero, as ETCD-061
@@ -485,3 +486,105 @@ users, and the pull requests get the label `skip-changelog`.
 - **The end-to-end job of node pools needs more memory than the others.** Two nodes of 2 GiB, one etcd member, and a
   control plane of two replicas left about 7.4 GiB free in #508, so the job fits on a hosted runner, with little room
   for a third node during the scale-up test. If it does not fit, the test scales from one to two instead.
+
+## The revision of issue #739
+
+The revision of [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739) replaces the exact match of
+versions of NP-020, which decision 8 had foreseen, and adds NP-140 to NP-145. It was written from the experiment of
+[#738](https://github.com/kkohtaka/kubernetesimal/issues/738#issuecomment-8184019683), which ran the check as it is
+and, in one run, a check that accepts the minor version before. The
+[plan of upgrades](../upgrade/plan.md#upgrades-of-the-kubernetes-version-739) has the facts, sorted into documented,
+seen, and inferred, and the decisions that cross the layers. Nothing was run for this revision.
+
+### Decisions of the revision of issue #739
+
+Open until the owner merges the revision, with the options in the
+[plan of upgrades](../upgrade/plan.md#open-until-the-owner-merges-the-revision-of-739):
+
+35. **Whether the patch version of a node has to be that of the control plane** (NP-020) is the owner's question,
+    decision 28 there. It replaces D16 of #495 (decisions 8 and 18). The draft compares the minor version only. With
+    the exact patch version, NP-020 would compare the whole version for a node of the minor version of the control
+    plane, and a node of a higher patch version would have to wait as NP-140 says, for the reason that a node of a
+    higher minor version waits.
+36. **Whether a pool may add nodes of the minor version before that of the control plane** (NP-143) is the owner's
+    question, decision 29 there. The draft says yes. With "no", NP-143 would say that such a pool creates no node,
+    NP-090 and NP-100 would get that exception, and the conditions a reason for it.
+
+Decided while drafting, for the owner to overrule:
+
+37. **A node whose version is ahead waits, and so does a node that is checked before the control plane has reported
+    a version** (NP-140, decision 33 of the plan of upgrades). It is not failed, so NP-021 and NP-022 leave it
+    alone, and it is checked again by itself.
+38. **The check compares with `status.version` of the control plane at the time of the check, and a node is checked
+    until it passes or fails, and then never again** (NP-142, NP-144). A node that has joined is not judged a second
+    time when the control plane moves: Kubernetes lets its kubelet stay behind.
+39. **A node that has failed stays failed,** also when the control plane changes and when the operator is upgraded
+    (NP-144, NP-145). The user changes the image, as today. Not taken: judging failed nodes again whenever the
+    version of the control plane changes, which would make a failure something that comes and goes.
+40. **The kubelet and kubeadm are each compared with the control plane, not with each other** (NP-020). The contract
+    asks for one version in an image; an image with two is outside it, and joins when both are accepted.
+41. **One reason, `WaitingForControlPlaneVersion`, in both conditions** (NP-050, NP-121). In `Ready` too, because
+    the `Ready` of a `Cluster` object names the reason of the `Ready` of its pool (CLUSTER-073).
+42. **Two minutes from the control plane to the join** (NP-140): up to a minute until the pool notices, as for
+    NP-070, and the time of one check in the virtual machine.
+43. **The specification is `approved` again** until #741 has implemented the revision, because `make spec-check`
+    asks for a test of every requirement of an `implemented` one.
+
+### Design of the revision of issue #739
+
+In `controllers/workernode` and `controllers/nodepool`. The public API gets two reasons and no field.
+
+- **The script** (`templates/check-image.sh.tmpl`) no longer gets the expected version. It checks the cgroup and
+  containerd as today, and prints what `kubelet --version` and `kubeadm version -o short` report, one line each in
+  a fixed form, on its standard output. It still writes to nothing and can run again.
+- **The judgment** is a pure function in `imagecheck.go`: from the `status.version` of the `ControlPlane` object and
+  the two reported versions to one of pass, wait, and fail with the message of NP-144. The reconciler reads
+  `cp.Status.Version` where it reads `cp.Spec.Version` today.
+- **The internal kind.** The condition `ImageChecked` of a `WorkerNode` object gets a third state: `False` with the
+  reason `WaitingForControlPlaneVersion`, next to `ImageCheckPassed` and `ImageCheckFailed`.
+  `HasFailedImageCheck` stays true for `ImageCheckFailed` only, so the set controller, which holds back further
+  nodes after a failure (NP-022), treats a node that waits as a node that is not ready yet. Nothing of the template
+  of a node changes, so the release creates no new set (UPG-012).
+- **Checking again.** A node that waits is reconciled again as a node that waits for an available control plane is
+  (NP-070): with a `RequeueError`, and on a change of the `ControlPlane` object.
+- **The conditions of the `NodePool` object** get the new rows, from the condition of the `WorkerNode` objects.
+- **The ported controllers.** The WorkerNodeDeployment and WorkerNodeSet controllers do not change. The etcd side
+  has no check of an image, so there is no other copy to compare with.
+
+### How the requirements of the revision of issue #739 are tested
+
+"envtest" is the harness of the node pool tests, with the fake `CommandRunner`, which here answers the check with
+versions that the test chooses, and a `ControlPlane` object whose status the test writes.
+
+| Requirement | Kind of test | How |
+|---|---|---|
+| NP-020, NP-144 | unit, envtest, end-to-end | Unit: the judgment for a table of versions of the control plane, of the kubelet, and of kubeadm, with the text of each failure; the script against stub binaries. envtest: a node of the same minor version with another patch passes and joins; a node two minor versions behind fails, with the versions in the message of `ImageCheckFailed`, and stays failed after the status of the control plane changes. End to end, the existing tests of node pools. |
+| NP-140 | envtest | A node of the next minor version does not join and is not failed; a second node is created from the same image; after the test raises `status.version`, the fake records `kubeadm join` within two minutes. The same for a control plane without `status.version`. |
+| NP-141 | envtest, end-to-end | envtest: the image is changed before the version, at the same time, and after it; no old node is removed while the new one waits, and the pool ends with new nodes only. End to end, `TestClusterUpgrade` (#743). |
+| NP-142 | envtest | The status of the control plane is raised by a minor version: the fake records no check and no drain, and the nodes stay. |
+| NP-143 | envtest, end-to-end | envtest: with the control plane one minor version ahead, a scale-up and a lost virtual machine. End to end, a node of the `v1.36.8` image on a control plane at `v1.37.0`, as the plan of upgrades says for UPG-066. Only if decision 36 stays. |
+| NP-145 | envtest | `WorkerNode` objects with the conditions that the release before wrote, passed and failed; a restart of the manager; the fake records no check. |
+| NP-050, NP-121 | unit, envtest | A unit test of each new row and its place in the order; the envtest of NP-140 reads both conditions. |
+
+Every requirement can be verified automatically.
+
+### Order of work for issue #741
+
+One pull request, or two in this order. Each writes its tests first.
+
+1. **The check reports, and the operator judges** (NP-020, NP-142 to NP-144): the script, the judgment with its
+   unit tests, and the envtests. A node whose version is ahead still fails after this step, with the new message.
+2. **The node that waits** (NP-140, NP-141, NP-145, NP-050, NP-121): the third state of `ImageChecked`, the rows of
+   the conditions, and the envtests of the three orders. A change file: a node pool accepts nodes of the minor
+   version before that of its control plane, and waits for a control plane that is behind its image.
+
+The specification is `implemented` again with the step that claims the last of NP-140 to NP-145. Until #740 is
+merged, `spec.version` of a control plane cannot change, so the second step is seen only with an image that is
+ahead of a control plane.
+
+### Not verified by the revision of issue #739
+
+- **That `kubeadm join` of the version before reads the `kubeadm-config` and the `kubelet-config` of every later
+  control plane.** Seen once, for `v1.36.8` on `v1.37.0`.
+- **The output of `kubelet --version` and `kubeadm version -o short` for versions other than those two.**
+- **A node of a later patch version than its control plane.** Kubernetes has no rule about it; nothing here ran it.

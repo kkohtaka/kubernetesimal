@@ -1,8 +1,12 @@
-# Plan for the specification of upgrades of the operator
+# Plan for the specification of upgrades
 
 This plan belongs to the [specification of upgrades](spec.md). It is step A2 of the breakdown of M6
 ([#716](https://github.com/kkohtaka/kubernetesimal/issues/716)), part of M6a, and its issue is
 [#726](https://github.com/kkohtaka/kubernetesimal/issues/726).
+
+It has two parts. The first, up to "Risks", is about upgrades of the operator. The second,
+[Upgrades of the Kubernetes version](#upgrades-of-the-kubernetes-version-739), was added for
+[#739](https://github.com/kkohtaka/kubernetesimal/issues/739) and is about UPG-060 to UPG-069.
 
 The specification changes no code by itself. Its requirements are met by four later steps: the fixes of
 [#730](https://github.com/kkohtaka/kubernetesimal/issues/730), the test with the stored objects of the previous
@@ -373,3 +377,295 @@ Each step is a pull request of its own and leaves the tests passing.
 | The shutdown delay makes every roll of the API server slower, also a scale-down | The value is as small as the test of UPG-022 allows |
 | The test of UPG-022 is flaky on a hosted runner | The probe waits five seconds for an answer, so only a refused or reset connection fails it; #730 reports the failure rate over repeated runs before the test gates pull requests |
 | The stored objects go stale | They are produced by a script from the release, and the release process moves them (#732) |
+
+## Upgrades of the Kubernetes version (#739)
+
+This part of the plan belongs to the requirements UPG-060 to UPG-069, and to the revisions of the specifications of
+[control planes](../controlplane/spec.md), [node pools](../nodepool/spec.md), and [clusters](../cluster/spec.md)
+that were written with them. It is step C2 of the breakdown of M6
+([#716](https://github.com/kkohtaka/kubernetesimal/issues/716)), part of M6c, and its issue is
+[#739](https://github.com/kkohtaka/kubernetesimal/issues/739). Each of the three plans has the design and the tests
+of its layer; this one has what crosses the layers: the facts, the decisions, the order, the check against a
+management cluster that runs on itself, and the steps of the implementation.
+
+Nothing was run for this revision. It was written from the experiment of
+[#738](https://github.com/kkohtaka/kubernetesimal/issues/738#issuecomment-8184019683), the documentation of
+Kubernetes as read on 2026-12-31, the specifications, and the code of `main` at `6f136fcb`.
+
+### Documented, seen, and inferred
+
+**Documented by Kubernetes.** Read on 2026-12-31. The pages document v1.38 then; the rules are the same for every
+pair of consecutive minor versions.
+
+| Fact | Page |
+|---|---|
+| In a cluster with several API servers, "the newest and oldest `kube-apiserver` instances must be within one minor version" | [Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/), "Supported version skew" |
+| The controller manager and the scheduler "must not be newer than the `kube-apiserver` instances they communicate with. They are expected to match the `kube-apiserver` minor version, but may be up to one minor version older (to allow live upgrades)" | the same |
+| Where they "can communicate with any `kube-apiserver` instance in the cluster (for example, via a load balancer)", "all `kube-apiserver` instances must be upgraded before upgrading these components" | the same, "Supported component upgrade order" |
+| "There is no required upgrade order between `kube-controller-manager`, `kube-scheduler`, and `cloud-controller-manager`" | the same |
+| "`kubelet` must not be newer than `kube-apiserver`", and "may be up to three minor versions older" | the same, "Supported version skew" |
+| "`kube-proxy` must not be newer than `kube-apiserver`", may be up to three minor versions older than it, and "up to three minor versions older or newer than the `kubelet` instance it runs alongside" | the same |
+| "If version skew exists between `kube-apiserver` instances in an HA cluster, this narrows the allowed `kubelet` versions", and the same for kube-proxy | the same |
+| The order: `kube-apiserver`; then `kube-controller-manager` and `kube-scheduler`; then, "optionally", the kubelets; then kube-proxy, once "the `kube-apiserver` instances `kube-proxy` communicates with" are upgraded | the same, "Supported component upgrade order" |
+| "Before performing a minor version `kubelet` upgrade, drain pods from that node. In-place minor version `kubelet` upgrades are not supported." | the same |
+| Project policies "require `kube-apiserver` to not skip minor versions when upgrading, even in single-instance clusters" | the same |
+| Before the API server is upgraded, admission webhooks have to "handle any new versions of REST resources that will be sent to them" | the same |
+| Every rule is stated in minor versions. The page has no rule about patch versions, apart from the advice to be "on the most recent patch version" before and after an upgrade, and says nothing about a downgrade | the same, the whole page |
+| "kubeadm can be used with Kubernetes components that are the same version as kubeadm or one version older", and with a kubelet "that is the same version as kubeadm or three versions older" | [Creating a cluster with kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/#version-skew-policy), "Version skew policy" |
+| "If new nodes are joined to the cluster, the kubeadm binary used for `kubeadm join` must match the last version of kubeadm used to either create the cluster with `kubeadm init` or to upgrade the same node with `kubeadm upgrade`." | the same |
+| kubeadm upgrades the add-ons, CoreDNS and kube-proxy among them, only after "all the control plane instances have been upgraded"; "Skipping MINOR versions when upgrading is unsupported" | [Upgrading kubeadm clusters](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/) |
+
+**Seen in the experiment of #738,** with the number of runs next to each in its comment: the components of v1.36.8
+start with the arguments of today (5 of 5 runs); without an order, a change of `spec.version` changes the three
+components, kube-proxy, and `kubeadm-config` in the same second, and the workload cluster has no scheduler for 8
+to 41 seconds, and for as long as the API server does not roll (4 runs, and 1 with the roll held); the scheduler of
+v1.37.0 does not take its Lease against an API server of v1.36.8; `status.version` changes back and forth while
+replicas of both versions answer; a node of v1.36.8 joined a control plane of v1.37.0 and became ready (once, with a
+relaxed check); a pool whose image was changed before the version stays stuck (once); a Deployment of four Pods
+with a PodDisruptionBudget of three never had fewer than three available Pods while two nodes were replaced (5 of 5
+replacements); the control plane took 59 to 81 seconds, and the control plane with two nodes 380 and 604 seconds.
+
+**Inferred,** and marked so where the specifications use it:
+
+- kubernetesimal never runs `kubeadm init`: the operator writes the ConfigMaps that `kubeadm join` reads (CP-150
+  to CP-153). So the sentence of kubeadm about `kubeadm join` does not map onto it directly. What can be said is
+  that a kubeadm of version N-1 joining a control plane of version N is not among the combinations that the page
+  names, and that it worked once.
+- Because the policy supports API servers of two consecutive minor versions serving together, the state from which
+  a change back starts is a supported one. That the cluster is sound after the newer API servers are removed again
+  is not documented and was not tried.
+- A replica of the API server that is stopping gets no new connection (UPG-023), so a new replica of the controller
+  manager cannot reach it. CP-264 counts it all the same, which costs about 70 seconds and needs no argument.
+- The ten minutes of CP-273 and of `NotProgressing`: from 59 to 81 seconds for two replicas, plus the about 71
+  seconds that a replica of the API server now takes to stop (UPG-022), for up to three replicas.
+
+### Decisions
+
+Numbered after those of the upgrade of the operator above.
+
+#### Decided by the owner
+
+25. **D4 of #716 (2026-12-29): the end-to-end test of the Kubernetes upgrade goes from v1.36 to v1.37.** The node
+    image of v1.36.8 is published ([#722](https://github.com/kkohtaka/kubernetesimal/issues/722)). When the project
+    moves to Kubernetes 1.38, the test becomes v1.37 to v1.38.
+26. **ADR 0009: a Kubernetes upgrade is "the control plane, then the node image of the new version",** and nodes are
+    replaced, not upgraded in place. ADR 0017: an upgrade of Kubernetes and one of Cilium are two steps.
+27. **S1 to S3 of #716,** smaller choices of the breakdown that the owner can overrule here: an upgrade of a
+    `Cluster` is one change of the object and the operator keeps the order (S1); Kubernetes moves one minor version
+    at a time, and a change that lowers the version or skips a minor version is rejected (S2); upgrades are
+    specified in this specification, and the specifications of the layers are revised only for the requirements that
+    change (S3).
+
+#### Open until the owner merges the revision of #739
+
+Three questions are the owner's. The first two were known before the draft, from the experiment of #738; the third
+came up while drafting. None has been answered yet. The draft has the recommended answer to each, so that the
+specifications are whole, and **merging the revision decides them as drafted**. An answer the other way changes the
+requirements that each question names, and nothing else.
+
+28. **Does the patch version of a node have to be that of the control plane?** (NP-020, replacing D16 of #495.)
+
+    | Option | What it means for a user |
+    |---|---|
+    | **(a) No: only the minor version is compared. Drafted.** | The control plane goes from `v1.37.0` to `v1.37.4` without a change of the pools, and a pool takes a newer node image of the same minor version at any time. The two never have to be changed together. |
+    | (b) Yes, within the minor version of the control plane; any patch for a node of the minor version before | Every change of the patch version of the control plane leaves each pool unable to add or to replace a node until its image has the same patch, and the two changes get an order. The control plane can only move to patch versions for which a node image exists. |
+    | (c) The patch version of a node is not higher than that of the control plane | A newer node image cannot be rolled out before the control plane is moved, although Kubernetes has no such rule. |
+
+    Why (a): Kubernetes has no rule about patch versions, and (b) brings back, for every patch release, the stuck
+    pool that the experiment found for minor versions.
+29. **May a pool add nodes of the minor version before that of the control plane?** (NP-143, UPG-066.)
+
+    | Option | What it means for a user |
+    |---|---|
+    | **(a) Yes, for as long as the control plane is one minor version ahead. Drafted.** | A pool keeps replacing lost virtual machines and can grow between the two steps of an upgrade, however far apart they are. |
+    | (b) No: the nodes that exist keep running, and the pool creates none from an image of the minor version before | For a user of a `Cluster` who changes the version and the images in one update nothing is lost: new nodes come from the new image anyway. A user who upgrades the control plane first and the pools later runs without repair and cannot grow in between, and a condition says so. |
+
+    Why (a): the kubelet side is inside the documented policy, and the loss of repair in (b) comes exactly while a
+    cluster is in the middle of an upgrade. What (a) costs: it relies on a kubeadm of version N-1 joining a control
+    plane of version N, which the page of kubeadm does not name and which was seen once. A test joins such a node
+    for every pair of versions that the project moves to (the table of tests below), and a known limitation of the
+    specification of node pools says it.
+30. **May `spec.version` be changed back while an upgrade is in progress, and may a patch version be lowered?**
+    (CP-263, CP-271, CLUSTER-173.) S2 says "a change that lowers the version ... is rejected"; for etcd, the
+    revision of #734 read that as the minor version, compared with the version that the cluster is at.
+
+    | Option | What it means for a user |
+    |---|---|
+    | **(a) As for etcd: the rules compare with the version that the control plane is at. Drafted.** | Until the upgrade is complete, a change back to the old minor version, or to another patch version of the new one, is accepted and carried out. Once it is complete, a lower minor version is rejected. A lower patch version of the same minor version is always accepted. A mistyped version such as `v1.37.99` is corrected in either direction, and a patch release that turns out bad can be left again. |
+    | (b) Forward only: every lower version is rejected, compared with the `spec.version` before | A control plane whose new API server never starts is repaired only by a higher version that works. Nobody returns to `v1.36` after asking for `v1.37`. |
+    | (c) Back only while no API server of the new version has become ready | The safest for the data. It needs one more field of the status that the rule can read, and a user whose new API server served for a minute before the scheduler failed cannot go back. |
+
+    Why (a): the case that matters is a version that does not start, and (a) lets the user leave it both ways. What
+    it costs: going back after an API server of the new version has served is a downgrade, about which Kubernetes
+    documents nothing (inferred above). It is a known limitation of the specification of control planes, and it was
+    not tried.
+
+#### Decided while drafting, for the owner to look at
+
+Each of these is a choice that the owner may overrule.
+
+31. **The layers keep the order, and a `Cluster` object passes both changes on at once (UPG-062, CLUSTER-175).** The
+    experiment proposed it (its answer 5), and #742 leaves it to this specification. A user of the layers alone gets
+    the same order whichever object is changed first, the `Cluster` controller needs no state and no new rule, and
+    the order also holds after a direct change of a child. Not taken: a `Cluster` controller that holds the images
+    back until the control plane is done, which would be a second mechanism next to the one that the pools need
+    anyway, and an exception to CLUSTER-030.
+32. **A node pool compares with the version that its control plane is at, `status.version`, and that field changes
+    its meaning (CP-061, NP-144).** `spec.version` is ahead during the roll, and the old `status.version` changed
+    five times in ten seconds in the experiment. The field now says what every replica runs, and is raised only
+    after the workload cluster names the new version, so that a node of the new version never reads a
+    `kubeadm-config` of the old one. Not taken: a second field next to it, which would leave two fields that mean
+    nearly the same outside of an upgrade.
+33. **A node whose version is ahead waits, and the pool boots it while the control plane rolls (NP-140).** A pool
+    cannot know the version of an image before a node has booted from it. Booting the first new node at once costs a
+    virtual machine that idles if the control plane never arrives, and saves the two to five minutes that a node
+    takes to boot. Not taken: failing such a node, which is what leaves a pool stuck today; and reading the version
+    from the tag of a containerDisk, which a PersistentVolumeClaim does not have and nothing verifies.
+34. **The order inside the control plane is a rule about versions, not a list of steps (CP-264).** "No controller
+    manager or scheduler newer than an API server, and nothing in the workload cluster newer than a component"
+    gives the documented order for a change that raises the version, the reverse for one that lowers it, and an
+    answer for a change in the middle of a change. kube-proxy follows the controller manager and the scheduler, as
+    kubeadm upgrades the add-ons last, although the policy would let it follow the API server alone.
+35. **A Kubernetes upgrade is complete for the control plane first, and the `Cluster` object says so apart from
+    `Ready` (CLUSTER-176, CLUSTER-177).** As for the version of etcd (CLUSTER-157). `Ready` stays what it is and is
+    `False` while nodes are replaced. Nothing in a `Cluster` object says which version its nodes run, because the
+    operator does not know the version of an image; the `Node` objects say it.
+36. **The operator is upgraded first, then Kubernetes.** A release is tested with one Kubernetes version, and CoreDNS,
+    the tunnel, and Cilium follow the release (CP-266, UPG-068). So the release that brings a new tested version has
+    to run the control planes and the nodes of the version before it, until their users upgrade them. The experiment
+    saw that for v1.36.8 with the arguments of v1.37.0. It becomes a step of `docs/upgrading-kubernetes.md` with
+    [#745](https://github.com/kkohtaka/kubernetesimal/issues/745): the move of the project to a new minor version
+    ([#553](https://github.com/kkohtaka/kubernetesimal/issues/553)) keeps the arguments that the version before
+    accepts, and the end-to-end test of the upgrade is what fails otherwise.
+37. **Nothing orders a Kubernetes upgrade against an update of etcd or an upgrade of the operator.** "Supported" asks
+    for one at a time (the Terms), the user documentation says so, and no requirement holds one change back for
+    another. Not taken: holding back, which needs each layer to read the others.
+38. **Nothing stops a second upgrade of the control plane while nodes are two minor versions behind.** Kubernetes
+    allows three. Such a pool keeps its nodes and can add none until its image is changed, which is a known
+    limitation of the specification of node pools. Not taken: a control plane that reads the `Node` objects and
+    refuses, which would also refuse for the nodes of M7 that the operator does not create.
+39. **No bound on the time of the whole upgrade.** The control plane has ten minutes (CP-273). The nodes have none,
+    because a drain has none (NP-042).
+40. **The message of a part that does not go on names no cause inside a Pod (CP-268).** The operator has no
+    permission on the Pods of the management cluster, and the specification of control planes has kept it so. Not
+    taken: `get`, `list`, and `watch` on Pods, with which the condition could say `ErrImagePull`. The owner can ask
+    for it; it is a permission change and nothing else.
+41. **No new decision record.** ADR 0009 decided the mechanism, ADR 0017 that Cilium is a step of its own, and
+    ADR 0019 what an upgrade of the operator does. What this revision adds can be changed by a revision: the rules
+    can be loosened, and the three open questions are about rules.
+
+### Who keeps the order
+
+| Rule | Kept by | Requirement |
+|---|---|---|
+| The API server before the controller manager and the scheduler | `controllers/controlplane` | CP-264, CP-265 |
+| kube-proxy and `kubeadm-config` after all three | `controllers/controlplane` | CP-264, CP-266 |
+| `status.version` only after all of that | `controllers/controlplane` | CP-061 |
+| No node of the new minor version before `status.version` | `controllers/workernode`, in the check of the image | NP-020, NP-140 |
+| No old node away before a new one is ready | `controllers/workernodedeployment`, as today | NP-031, NP-141 |
+| Nothing | `controllers/cluster` | CLUSTER-175 |
+
+The one thing that connects the layers is `status.version` of the `ControlPlane` object. A `NodePool` object reads
+it as it reads the condition `Available` today (NP-070), and nothing else of the control plane.
+
+### A management cluster that runs on itself (#403)
+
+The roadmap ends with a cluster that hosts the operator and its own control plane (M8). The order has to hold
+there too. What follows is reasoned from the requirements; nothing was tried on such a cluster.
+
+| What happens in an upgrade | What it needs on a cluster that runs on itself | Does the order give it? |
+|---|---|---|
+| A new replica of the API server is created | The scheduler of the same cluster places its Pod, and its controller manager creates it. Both have to work while the API servers are of two versions | Yes, and only because of the order: the controller manager and the scheduler stay at the old version until the last API server is new (CP-264), which is the combination that the policy supports. Without the order the experiment saw no scheduler until the API server had rolled; here the API server could then never roll, because nothing would place its new Pod. That is a deadlock, not a delay. |
+| A new API server does not start | The cluster stays whole at the old version, so that the user can still change `spec.version` | Yes: CP-269, and the change back or forward is written through the old API servers. |
+| The controller manager is replaced | The Deployment controller that replaces it is the controller manager itself | Yes: a new replica is ready before an old one stops (UPG-021), and another replica takes the Lease within a minute (UPG-024). With one replica, the new one is created by the old one and takes over when it stops. |
+| The scheduler is replaced | The new scheduler Pod is placed by the old scheduler | Yes, for the same reason. |
+| The operator writes the status and the workload cluster | Its API server is the one being replaced | Yes: no request on a new connection fails (UPG-022), and a write that fails is tried again (CP-066). |
+| The operator is evicted when a node is drained | It is placed again, and carries the upgrade on | Yes: the scheduler works throughout (CP-270), and NP-036 and CP-272 continue after a restart. |
+| kube-proxy is replaced on the nodes that carry the control plane | The Service of the API server keeps working | One node at a time (CP-195). |
+| The nodes are replaced | The Pods of the control plane, of the operator, and of KubeVirt are on nodes | **Not settled here.** The virtual machines of a pool cannot be the nodes that run KubeVirt (#403), so those are the physical machines of M7, which the operator does not replace and which this specification leaves out. If Pods of the control plane run on the nodes of a pool, the drain evicts them, and they have no PodDisruptionBudget today. M8 has to say where they run. |
+
+So the order inside the control plane is not only what Kubernetes supports: on a cluster that runs on itself it is
+what keeps the upgrade from locking itself. What M7 and M8 have to add is outside this revision: the upgrade of
+nodes that the operator does not create, within the three minor versions that Kubernetes allows them, and the
+placement of the control plane during a replacement of nodes.
+
+### How each requirement is tested
+
+"Layers" is an envtest in `test/envtest/clusters`, on the harness that runs every controller with fakes: the test
+plays the controllers of the management cluster for the objects that run the components (it makes replicas ready
+and takes them away), the fake `CommandRunner` reports the versions of a node, and the fake workload cluster holds
+the `Node` objects. "Upgrade" is `TestClusterUpgrade` of
+[#743](https://github.com/kkohtaka/kubernetesimal/issues/743): a `Cluster` at `v1.36.8` with two nodes and a
+Deployment of four Pods with a PodDisruptionBudget of three, one update to `v1.37.0` and the node image of
+`v1.37.0`, then the smoke subset.
+
+| Requirement | Test | Notes |
+|---|---|---|
+| UPG-060 | Upgrade | Waits for the conditions with the generation of the update, and reads `kubeletVersion` of every `Node` and the image of every Pod of kube-proxy. |
+| UPG-061 | Layers | Three cases: the version first, the image first, and both in one moment. Not run end to end: `TestClusterUpgrade` uses a `Cluster`, and D5 of #716 is open. |
+| UPG-062 | Layers, Upgrade | Layers: the fake `CommandRunner` records no `kubeadm join` of a node of the new version before `status.version` is the new version, in each of the three cases and with a `Cluster`. Upgrade: watches the `Node` objects and the replicas of the API server for the whole time. |
+| UPG-063 | Layers, Upgrade | The `Node` objects: none is unschedulable before the control plane is at the new version, and the ready nodes of the pool never fall below two. |
+| UPG-064 | Upgrade | The available Pods of the Deployment, sampled once a second: never fewer than three. The UIDs and restart counts of its Pods from the update until the control plane is at the new version. |
+| UPG-065 | Upgrade | The probe of UPG-022, and the conditions watched. |
+| UPG-066 | Layers, and an end-to-end test of a node of the minor version before | Layers: with the control plane at the new version and the image unchanged, the pool is scaled up and a virtual machine is lost. End to end, a node of the `v1.36.8` image joins a control plane at `v1.37.0` and becomes `Ready`, in the test of node pools or in `TestClusterUpgrade` with an update of the version alone before the images; which of the two is decided with D5, by the memory and the time of the shard. Only if decision 29 stays (a). |
+| UPG-067 | Layers | A replica of the new API server that never becomes ready; a new node that fails its check. In both, the nodes and the fake workload are as before. Not run end to end. |
+| UPG-068 | Layers, Upgrade | Layers: `metadata.generation` of the `Etcd` object and of the add-on objects other than kube-proxy. Upgrade: the UIDs of the `EtcdNode` objects, and of the Pods of CoreDNS, the agents, and Cilium. The second half is UPG-003 and `TestOperatorUpgrade`. |
+| UPG-069 | Layers | The manager is restarted at each part of an upgrade. An upgrade of the operator during a Kubernetes upgrade is not run: the test with the stored objects of a release (#729) gets a cluster in the middle of a Kubernetes upgrade once a release has the revision. |
+
+Not verified automatically: UPG-061 and UPG-067 end to end, and UPG-069 across two releases. The full conformance
+suite on an upgraded cluster is run once by hand ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)).
+
+### Order of work for the Kubernetes upgrade
+
+Each step is one pull request, writes its tests first, and leaves the tests passing. #740 and #741 do not depend on
+each other: until #740 is merged `spec.version` cannot change, and `status.version` is the version of the control
+plane as before.
+
+1. **This revision** is merged as `approved`. The specification of node pools goes from `implemented` back to
+   `approved`.
+2. **[#740](https://github.com/kkohtaka/kubernetesimal/issues/740), the control plane,** in the order of the
+   [plan of control planes](../controlplane/plan.md#order-of-work-for-issue-740): the rules of the schema
+   (CP-260 to CP-263), the order and `status.version` (CP-061, CP-264 to CP-266, CP-269 to CP-272), the condition
+   (CP-267, CP-268, CP-274), and the end-to-end subtest of a change from `v1.36.8` to `v1.37.0` (CP-270, CP-273).
+   Changes under `api/` and `config/crd/`.
+3. **[#741](https://github.com/kkohtaka/kubernetesimal/issues/741), the node pools,** in the order of the
+   [plan of node pools](../nodepool/plan.md#order-of-work-for-issue-741): the check that reports versions (NP-020,
+   NP-144), the node that waits (NP-140, NP-141), the reasons (NP-050, NP-121), and NP-142, NP-143, and NP-145. No
+   change of the public API beyond two reasons. The specification of node pools is `implemented` again with it.
+4. **[#742](https://github.com/kkohtaka/kubernetesimal/issues/742), the `Cluster`,** after steps 2 and 3: the rules
+   (CLUSTER-170 to CLUSTER-174), the condition (CLUSTER-176 to CLUSTER-178), and the tests "Layers" of the table
+   above, which need all three controllers (UPG-061 to UPG-063, UPG-066 to UPG-069, CLUSTER-175).
+5. **[#743](https://github.com/kkohtaka/kubernetesimal/issues/743), `TestClusterUpgrade`,** which claims UPG-060,
+   UPG-062 to UPG-065, and UPG-068. Where it runs is D5.
+6. **[#744](https://github.com/kkohtaka/kubernetesimal/issues/744)** runs the full suite once,
+   **[#745](https://github.com/kkohtaka/kubernetesimal/issues/745)** writes the user documentation with the step of
+   decision 36, and **[#746](https://github.com/kkohtaka/kubernetesimal/issues/746)** closes M6c.
+
+### Not verified for the Kubernetes upgrade
+
+- **Everything that the experiment of #738 lists as not verified:** Cilium, three members of etcd, one and three
+  replicas, more than two nodes, a hosted runner, long-lived connections, traffic inside the workload cluster
+  during the upgrade, and patch versions other than `v1.36.8` and `v1.37.0`.
+- **A change back in the middle,** a change of the patch version alone, and a lowered patch version (decision 30).
+- **The order itself.** The experiment ran without one. That the scheduler of `v1.36.8` works against API servers
+  of `v1.37.0` is what the policy says, and was not seen.
+- **A kubeadm of the new version with a `kubeadm-config` of the old one.** CP-061 and NP-140 keep it from
+  happening.
+- **A new replica of the API server that really fails to start.** The experiment paused the roll instead.
+- **Whether a rule of the schema can read `status.version` of a `ControlPlane` and of a `Cluster` object as the
+  rules of the `Etcd` kind read theirs.** The rules of #735 do the same on two kinds, with versions without the
+  leading `v`.
+- **The time of `TestClusterUpgrade` on a hosted runner,** and whether four virtual machines and two node images
+  fit there.
+- **Anything about a management cluster that runs on itself.**
+
+### Risks of the Kubernetes upgrade
+
+| Risk | What is done about it |
+|---|---|
+| The owner answers one of the three questions the other way after the implementation has begun | The questions are at the top of the description of the pull request, and each names the requirements that it changes |
+| A kubeadm of version N-1 stops joining a control plane of version N with some later version | The end-to-end test of UPG-066 fails when the project moves to that version, before a release has it; the answer is then option (b) of decision 29 |
+| The release that moves to a new Kubernetes version gives the components an argument that the version before does not accept | Decision 36, and `TestClusterUpgrade`, which starts at the version before |
+| `status.version` appears later on a new control plane than before, and something waits for it | CP-061 bounds it with one minute; node pools wait for it and say so (NP-140) |
+| A virtual machine waits for a control plane that never arrives | It is one per pool in a replacement; the conditions of the pool and of the `Cluster` name it |
+| The requests through the tunnel that fail while a node is removed make `TestClusterUpgrade` flaky | UPG-065 is about requests to the API server only, as UPG-022 is; the limitation is written down |
