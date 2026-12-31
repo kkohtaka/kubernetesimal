@@ -84,7 +84,6 @@ var _ = Describe("The conditions of a Cluster object", Serial, func() {
 
 			By("an API server that answers, and a node that has not joined")
 			answerAPIServer(ctx, cluster, apiServerVersion)
-			rollOutControlPlane(ctx, cluster)
 			Eventually(status, within, harness.Interval).Should(SatisfyAll(
 				available(metav1.ConditionTrue, "ControlPlaneAvailable", Not(BeEmpty())),
 				ready(metav1.ConditionFalse, "NodePoolNotReady",

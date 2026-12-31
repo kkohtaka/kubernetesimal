@@ -311,7 +311,8 @@ func serverOf(cluster *kubernetesimalv1alpha1.Cluster) string {
 }
 
 // answerAPIServer makes the API server of a cluster present its serving certificate, answer that it is ready, and
-// answer with a version.
+// answer with a version, and makes the replicas of the control plane ready, so that the control plane reports the
+// version in status.version (CP-061), which its nodes wait for (NP-140).
 func answerAPIServer(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) {
 	secret := harness.WaitForSecret(ctx, cluster.Namespace, cluster.Name+"-apiserver-tls")
 	certificate, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
@@ -339,6 +340,25 @@ func answerAPIServer(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluste
 		defer answering.Unlock()
 		answering.versions = map[string]string{}
 	})
+	for _, component := range []string{"apiserver", "controller-manager", "scheduler"} {
+		EventuallyWithOffset(1, func() error {
+			var deployment appsv1.Deployment
+			if err := harness.K8sClient.Get(ctx, types.NamespacedName{
+				Namespace: cluster.Namespace, Name: cluster.Name + "-" + component,
+			}, &deployment); err != nil {
+				return err
+			}
+			replicas := ptr.Deref(deployment.Spec.Replicas, 1)
+			deployment.Status = appsv1.DeploymentStatus{
+				ObservedGeneration: deployment.Generation,
+				Replicas:           replicas,
+				UpdatedReplicas:    replicas,
+				ReadyReplicas:      replicas,
+				AvailableReplicas:  replicas,
+			}
+			return harness.K8sClient.Status().Update(ctx, &deployment)
+		}, within, harness.Interval).Should(Succeed())
+	}
 }
 
 func workload() client.Client {
