@@ -712,9 +712,6 @@ and it holds since this revision only with the exception of ETCD-239 and with wh
 operator do before it removes a member. A request to patch that fails as ETCD-239 allows may have been applied all
 the same: a client that needs to know reads the object again before it sends the request again.
 
-The revision for issue #838 is not implemented yet. See
-[Differences from the current behavior](#differences-from-the-current-behavior).
-
 A change that skips a minor version or lowers it and that a version before ETCD-201 to ETCD-203 accepted is not
 undone by the upgrade (ETCD-211). The operator carries a skip out as before, and ETCD-209 holds for a lowered
 version.
@@ -1777,48 +1774,33 @@ this specification in these points:
 
 - ETCD-207 and ETCD-208 are what the experiment of #719 saw the code do, in five updates and one change back. No test
   claims them: the end-to-end tests change the version by a patch version only.
-- ETCD-210 is what the experiment measured. No test claims it.
+- ETCD-210, ETCD-239, and ETCD-240 are claimed by the end-to-end test of a replacement by a patch version under the
+  API server of a `ControlPlane` object, and not by one of an update to the next minor version.
 
-Until issue #838 is fixed, which the owner decided on 2026-12-30 to do in M6 (part M6b) and not for the release that
-closes M5, the revision of 2026-12-30 for it is not implemented, and the code differs from this specification in
-these points:
+The revision of 2026-12-30 for issue #838 (ETCD-239 to ETCD-250, and ETCD-154, ETCD-163, and ETCD-210 as it
+revised them) is implemented. The releases up to and including v0.2.0 do not have it, and their operator differs from
+this specification in these points:
 
-- The operator does not stop the etcd of a member before it removes it, and runs no command in its virtual machine
-  (ETCD-244 to ETCD-247, and ETCD-154 and ETCD-163 as they were before the revision). The steps of ETCD-241 to
-  ETCD-247 were tried on 2026-12-30 with an experiment that is not in the code.
-- The operator moves the leadership to the first other member of the member list that has started, which can be a
-  member that the change removes next, so the leadership can move once for each member that is removed, and it
-  does not wait for a member of the present specification that is not ready (ETCD-241, ETCD-243, ETCD-250).
-  ETCD-242 is what the code does, and no test claims it.
-- No test claims ETCD-239, ETCD-240, ETCD-248, and ETCD-249.
-- ETCD-210 does not hold, with or without the exception of ETCD-239.
-  When the operator removes a member, a request to the API server that writes to etcd, such
-  as a patch or a creation, can fail. The client gets a server error with a text of etcd: `raft: stopped`,
-  `raft proposal dropped`, `etcdserver: request timed out`, or `error reading from server` with `EOF` or
-  `connection reset by peer`. Three things cause it. When the member is the leader, the operator moves the leadership
-  away first (ETCD-061), and etcd drops the writes that are in flight during the move. A member that has been
-  removed takes no write any more, and its etcd listens for about one more second. And its etcd ends with requests
-  in flight. The etcd client of the API server tries a read again and does not try a write again, and the API server
-  passes the error on. The API server has one connection to etcd for each resource, which ends at one member, so the
-  last two hit the resources whose connection ends at the removed member, and the first hits every resource.
+- It does not stop the etcd of a member before it removes it, and runs no command in its virtual machine (ETCD-244
+  to ETCD-247, and ETCD-154 and ETCD-163 as they were before the revision).
+- It moves the leadership to the first other member of the member list that has started, which can be a member that
+  the change removes next, so the leadership can move once for each member that is removed, and it does not wait for
+  a member of the present specification that is not ready (ETCD-241, ETCD-243, ETCD-250).
+- ETCD-210 does not hold for it, with or without the exception of ETCD-239. When it removes a member, a request to
+  the API server that writes to etcd, such as a patch or a creation, can fail. The client gets a server error with a
+  text of etcd: `raft: stopped`, `raft proposal dropped`, `etcdserver: request timed out`, or
+  `error reading from server` with `EOF` or `connection reset by peer`. Three things cause it. When the member is the
+  leader, the operator moves the leadership away first (ETCD-061), and etcd drops the writes that are in flight
+  during the move. A member that has been removed takes no write any more, and its etcd listens for about one more
+  second. And its etcd ends with requests in flight. The etcd client of the API server tries a read again and does
+  not try a write again, and the API server passes the error on.
 
   The investigation of #838 measured it with three members, one replica of the API server, a database of at most
   62 MB, a client that sent 20 to 100 patches and five lists a second, and a machine that was busy throughout:
-  - Patches failed at 9 of 20 removals, 176 of about 288,000, and in each of the seven changes that removed a
-    member. No list failed, of 27,558.
-  - The failed requests of one removal were sent within 0 to 2.9 seconds, 0.9 seconds in the middle. They were
-    answered within that time, except those that were answered `etcdserver: request timed out`, which were answered
-    seven seconds after they were sent.
-  - Of 158 failed writes that were checked afterwards, 23 had been applied all the same: 23 of the 48 that ended
-    with `error reading from server`, and none of the others.
-  - No write that was answered with success was missing afterwards, of 274,837 that were checked, as ETCD-062 says.
-
-  The same was seen for every change that removes a member, and not only for an update to the next minor version: a
-  change of the patch version, of the boot image, and of `spec.dataDisk`, and a decrease of `spec.replicas`. An
-  increase of `spec.replicas` removes no member, and no request failed during one. ETCD-210 is the only requirement
-  that promises something about requests during such a change, so no other requirement differs from the code
-  because of this. The note under ETCD-210 says that the etcd client of the API server tries a request again when a
-  member goes away: that is so for reads, and not for writes.
+  patches failed at 9 of 20 removals, 176 of about 288,000, and in each of the seven changes that removed a member,
+  and no list failed, of 27,558. The failed requests of one removal were sent within 0 to 2.9 seconds. Of 158 failed
+  writes that were checked afterwards, 23 had been applied all the same, and no write that was answered with success
+  was missing, of 274,837.
 
 Until the revision of 2026-12-30 for issue #840 is implemented, the code differs from this specification in these
 points as well:

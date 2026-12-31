@@ -24,11 +24,30 @@ SOFTWARE.
 
 // Package membership holds the labels that tie an EtcdNode to the Etcd object that it is a member of. The EtcdNode
 // is owned by an EtcdNodeSet, two levels below the Etcd object, so its owner references do not say which one it is.
+// It also holds the label that says from which template an EtcdNode was built, which the EtcdNodeDeployment
+// controller sets and the EtcdNode controller reads (ETCD-241).
 package membership
 
 import (
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 )
+
+// TemplateHashLabel is the key of the label that the EtcdNodeDeployment controller adds to each EtcdNodeSet and to
+// the template of its EtcdNodes. Its value is the hash of the template, which also makes the name of the EtcdNodeSet
+// unique.
+const TemplateHashLabel = "etcd-node-template-hash"
+
+// EqualIgnoreHash reports whether two templates of EtcdNodes are the same, apart from the label TemplateHashLabel.
+func EqualIgnoreHash(template1, template2 *kubernetesimalv1alpha1.EtcdNodeTemplateSpec) bool {
+	t1Copy := template1.DeepCopy()
+	t2Copy := template2.DeepCopy()
+	delete(t1Copy.Labels, TemplateHashLabel)
+	delete(t2Copy.Labels, TemplateHashLabel)
+	return apiequality.Semantic.DeepEqual(t1Copy, t2Copy)
+}
 
 // The labels that the members of an Etcd object have.
 const (

@@ -830,38 +830,54 @@ deleted even though its members do not answer.
 of its control plane that writes, such as `kubectl create`, `apply`, or `patch`, fails with a server error. The
 message is one of etcd:
 
+- `rpc error: code = Unknown desc = raft proposal dropped`, at once
+- `etcdserver: request timed out`, about seven seconds after the request was sent
+
+It happens in the moment in which the leadership of the etcd cluster moves, which the operator asks for before it
+removes the member that leads. That is once in a change of an `Etcd` object of three or more members, when the change
+removes the member that leads, as a replacement of every member always does, and not at all when it does not. When
+you change the object again while its members are being replaced, it can be twice. The requests that fail in one move
+were sent within less than a second, so a client that writes once a second has at most one failed request. A request
+that reads, such as `kubectl get`, does not fail.
+
+In a cluster of one or two members, before or after the change, and when a member is removed while another member
+does not answer, writes can fail at every removal of a member, with the messages of the next paragraph.
+
+**In v0.2.0 and earlier**, writes fail at the removal of any member, not only in the moment of the move, and with more
+messages:
+
 - `rpc error: code = Unknown desc = raft: stopped`
 - `rpc error: code = Unknown desc = raft proposal dropped`
 - `rpc error: code = Unavailable desc = error reading from server: EOF`, or the same with
   `connection reset by peer`
 - `etcdserver: request timed out`, about seven seconds after the request was sent
 
-It happens when a member is removed, which is once for each member in a replacement of all of them. In a measurement
-with three members and one replica of the API server, on a busy machine, the requests that failed at one removal were
-sent within about one second, and within three seconds at the longest, and writes failed at about half of the
-removals: 9 of 20. A request that reads, such as `kubectl get`, was not seen to fail. No write that was answered
-with success was lost.
+In a measurement with three members and one replica of the API server, on a busy machine, the requests that failed at
+one removal were sent within about one second, and within three seconds at the longest, and writes failed at about
+half of the removals: 9 of 20. A request that reads was not seen to fail. This holds for every change that removes a
+member: a change of `spec.version`, `spec.bootImage`, `spec.dataDisk`, `spec.loginPasswordSecretKeySelector`, and a
+decrease of `spec.replicas`, and the same fields of `spec.etcd` of a `Cluster` object. An increase of `spec.replicas`
+removes no member, and no request failed during one.
 
-**Why.** The API server keeps connections to single members of the etcd cluster. A member that is removed stops
-taking writes while its connections are still open, and when it is the leader, the leadership moves to another
-member first, which fails the writes that are in flight. The API server does not try a write again by itself. The
-operator does not end the connections of a member before it removes it yet.
+**Why.** etcd drops the writes that are in flight while its leadership moves, and the API server does not try a write
+again by itself. The operator moves the leadership once in a change, to a member that the change keeps, and waits for
+such a member to be ready when it is not. Before it takes a member out of the cluster, it stops etcd in its virtual
+machine, so that the API server connects to another member first. It stops etcd only when the members that are left
+are three or more voting members of which more than half answer, since otherwise the cluster could not remove the
+member any more. An etcd that was stopped and not removed, because the operator stopped running in between, starts
+again by itself after about two minutes.
 
-This was seen for these changes of an `Etcd` object: a change of `spec.version`, by a patch version or a minor
-version, of `spec.bootImage`, and of `spec.dataDisk`, and a decrease of `spec.replicas`. The operator removes a
-member in the same way for every other change that replaces the members, such as a change of
-`spec.loginPasswordSecretKeySelector`, and a `Cluster` object passes its `spec.etcd` on to its `Etcd` object, so the
-same holds for these fields there. An increase of `spec.replicas` removes no member, and no request failed during
-one.
+The operator of v0.2.0 and earlier does neither: it removes the member while the API server still has connections
+to it, and it can move the leadership once for each member that it removes.
 
 **What to do.** Run the request again. Before you do, know that a write that failed can have been applied: in the
-measurement, 23 of 158 failed writes were, all of them among those that failed with `error reading from server`. So a
-creation that you run again can answer `AlreadyExists`, and an update that names a `resourceVersion` can answer with
-a conflict: read the object to see what is there. `kubectl apply` can be run again as it is. A controller that tries
-again by itself needs nothing.
+measurement of v0.2.0, 23 of 158 failed writes were, all of them among those that failed with
+`error reading from server`. So a creation that you run again can answer `AlreadyExists`, and an update that names a
+`resourceVersion` can answer with a conflict: read the object to see what is there. `kubectl apply` can be run again
+as it is. A controller that tries again by itself needs nothing.
 
 To keep a change away from writes that must not fail, make it at another time: the operator starts to replace the
-members as soon as you change the object.
+members as soon as you change the object. With v0.2.0, upgrade the operator first: an upgrade removes no member.
 
 ### Requests time out every few minutes: a large etcd database
 

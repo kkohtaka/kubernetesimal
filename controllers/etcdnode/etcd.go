@@ -611,7 +611,7 @@ func finalizeEtcdMember(
 	ctx context.Context,
 	c client.Client,
 	etcd etcdclient.Interface,
-	_ CommandRunner,
+	runner CommandRunner,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
 	status *kubernetesimalv1alpha1.EtcdNodeStatus,
@@ -628,7 +628,7 @@ func finalizeEtcdMember(
 
 	if !status.IsProvisioned() {
 		// The member may have been added as a learner, whose etcd may or may not have started.
-		if err := removeMemberNotSetUp(ctx, c, etcd, obj, spec); err != nil {
+		if err := removeMemberNotSetUp(ctx, c, etcd, runner, obj, spec, status); err != nil {
 			return status.WithMemberFinalized(obj.GetGeneration(), false, err.Error()), err
 		}
 		logger.V(4).Info("Skip finalizing an etcd member since an etcd member was not provisioned")
@@ -645,7 +645,7 @@ func finalizeEtcdMember(
 	}
 	if !remain {
 		logger.Info("Skip removing an etcd member through its cluster since no other member remains.")
-	} else if err := removeEtcdMember(ctx, c, etcd, nil, obj, spec, status); err != nil {
+	} else if err := removeEtcdMember(ctx, c, etcd, runner, obj, spec, status); err != nil {
 		return status.WithMemberFinalized(obj.GetGeneration(), false, err.Error()), err
 	}
 
@@ -680,16 +680,19 @@ func otherMembersExist(ctx context.Context, c client.Reader, obj client.Object) 
 }
 
 // removeEtcdMember removes the member of an EtcdNode from its cluster, through the cluster Service. A member that the
-// cluster does not list counts as removed. It returns a RequeueError while the cluster cannot be reached or does not
-// remove the member.
+// cluster does not list counts as removed. Before that, it moves the leadership away from the member when it leads
+// (ETCD-241), and stops etcd in its virtual machine when the cluster can do without it (ETCD-244 to ETCD-246). Each
+// step reads what it depends on again when it is run again, so a restart of the operator neither repeats nor skips one
+// (ETCD-248). It returns a RequeueError while it waits, and while the cluster cannot be reached or does not remove the
+// member.
 func removeEtcdMember(
 	ctx context.Context,
 	c client.Client,
 	etcd etcdclient.Interface,
-	_ CommandRunner,
+	runner CommandRunner,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
-	_ *kubernetesimalv1alpha1.EtcdNodeStatus,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 ) error {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "removeEtcdMember")
@@ -724,9 +727,18 @@ func removeEtcdMember(
 		// own name, which is the name of its Service.
 		memberTLSConfig := tlsConfig.Clone()
 		memberTLSConfig.ServerName = serviceServerName(obj, member.Name)
-		if err := handOverLeadership(ctx, etcd, members, member, memberTLSConfig); err != nil {
+		answers, err := handOverLeadership(ctx, c, etcd, obj, members, member, memberTLSConfig)
+		if err != nil {
 			return err
 		}
+		if answers {
+			if err := stopBeforeRemoval(
+				ctx, c, etcd, runner, obj, spec, status, members, member, memberTLSConfig,
+			); err != nil {
+				return err
+			}
+		}
+		// The member is not asked about the leadership again once it may have been stopped: it would not answer.
 		if err := etcd.MemberRemove(ctx, address, tlsConfig, member.ID); err != nil {
 			if etcdclient.IsRefusedForNow(err) {
 				return newRefusedForNowError(err)
@@ -754,8 +766,10 @@ func removeMemberNotSetUp(
 	ctx context.Context,
 	c client.Client,
 	etcd etcdclient.Interface,
+	runner CommandRunner,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.EtcdNodeSpec,
+	status *kubernetesimalv1alpha1.EtcdNodeStatus,
 ) error {
 	logger := log.FromContext(ctx)
 
@@ -793,7 +807,7 @@ func removeMemberNotSetUp(
 	name := newPeerServiceName(obj)
 	for _, member := range members {
 		if member.Name == name {
-			return removeEtcdMember(ctx, c, etcd, nil, obj, spec, nil)
+			return removeEtcdMember(ctx, c, etcd, runner, obj, spec, status)
 		}
 	}
 
@@ -845,60 +859,6 @@ func addressOfAnotherMember(ctx context.Context, c client.Client, obj client.Obj
 		}
 	}
 	return false, nil
-}
-
-// handOverLeadership asks a member that is about to be removed, when it is the leader of its cluster, to hand the
-// leadership to another member that has started. Removing the leader would leave the cluster without a leader until
-// it elects another one, and no member answers a health check as ready in the meantime (ETCD-061).
-//
-// A member that does not answer is not asked, so that it can still be removed (ETCD-053): its cluster elects another
-// leader without it. Nor is a member asked that has no other started member to hand the leadership to. It returns a
-// RequeueError while the leader does not hand over the leadership, so that the member is kept and the removal is
-// tried again.
-func handOverLeadership(
-	ctx context.Context,
-	etcd etcdclient.Interface,
-	members []etcdclient.Member,
-	leaving etcdclient.Member,
-	tlsConfig *tls.Config,
-) error {
-	logger := log.FromContext(ctx)
-
-	if len(leaving.ClientURLs) == 0 {
-		logger.Info("Skip handing over the leadership since the etcd member has not started.", "member", leaving.Name)
-		return nil
-	}
-	clientURL := leaving.ClientURLs[0]
-	leader, err := etcd.Leader(ctx, clientURL, tlsConfig)
-	if err != nil {
-		logger.Info("Skip handing over the leadership since the etcd member does not answer.",
-			"member", leaving.Name, "reason", err.Error())
-		return nil
-	}
-	if leader != leaving.ID {
-		return nil
-	}
-
-	var errs []error
-	for _, transferee := range members {
-		if transferee.ID == leaving.ID || transferee.Name == "" {
-			continue
-		}
-		if err := etcd.MoveLeader(ctx, clientURL, tlsConfig, transferee.ID); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		logger.Info("An etcd member handed the leadership to another member.",
-			"member", leaving.Name, "leader", transferee.Name)
-		return nil
-	}
-	if len(errs) == 0 {
-		logger.Info("Skip handing over the leadership since no other etcd member has started.", "member", leaving.Name)
-		return nil
-	}
-	return errors.NewRequeueError("waiting for the etcd member to hand over the leadership").
-		Wrap(stderrors.Join(errs...)).
-		WithDelay(5 * time.Second)
 }
 
 // serviceServerName returns the name under which the certificate of a server behind a Service of the namespace of an
