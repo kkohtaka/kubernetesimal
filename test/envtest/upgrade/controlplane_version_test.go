@@ -26,11 +26,15 @@ package upgrade
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -114,7 +118,8 @@ var _ = Describe("The version of a control plane after an upgrade from the objec
 
 		for _, scenario := range scenarios {
 			It("[CP-274] keeps status.version, has the condition VersionUpToDate within one minute, accepts an "+
-				"update that leaves spec.version, and replaces no replica, of the scenario "+scenario, func() {
+				"update that leaves spec.version, judges a change of spec.version by CP-260 to CP-263, and "+
+				"replaces no replica, of the scenario "+scenario, func() {
 				upgradeFrom(ctx, scenario)
 
 				before, err := controlPlaneVersions(ctx, scenario)()
@@ -156,6 +161,50 @@ var _ = Describe("The version of a control plane after an upgrade from the objec
 				}
 				Expect(controlPlaneVersions(ctx, scenario)()).To(Equal(want))
 				Expect(componentDeployments(ctx, scenario)()).To(Equal(deployments))
+
+				By("changing spec.version of each ControlPlane object in a dry run, against its status.version")
+				Expect(harness.K8sClient.List(ctx, &cps, client.InNamespace(scenario))).To(Succeed())
+				for i := range cps.Items {
+					cp := &cps.Items[i]
+					major, minor := majorMinor(*cp.Status.Version)
+					for _, change := range []struct {
+						version string
+						refused string
+					}{
+						{version: fmt.Sprintf("v%d.%d.0", major, minor-1), refused: "lowers the minor version"},
+						{version: fmt.Sprintf("v%d.%d.0", major, minor+2), refused: "skips a minor version"},
+						{version: fmt.Sprintf("v%d.%d.0", major+1, minor), refused: "lowers the minor version"},
+						{version: fmt.Sprintf("v%d.%d.0", major, minor+1)},
+						{version: fmt.Sprintf("v%d.%d.99", major, minor)},
+					} {
+						changed := cp.DeepCopy()
+						changed.Spec.Version = change.version
+						err := harness.K8sClient.Update(ctx, changed, client.DryRunAll)
+						if change.refused == "" {
+							Expect(err).NotTo(HaveOccurred(), "changing %s from %s to %s, at %s", cp.Name,
+								cp.Spec.Version, change.version, *cp.Status.Version)
+							continue
+						}
+						Expect(apierrors.IsInvalid(err)).To(BeTrue(), "changing %s from %s to %s, at %s: %v",
+							cp.Name, cp.Spec.Version, change.version, *cp.Status.Version, err)
+						Expect(err.Error()).To(ContainSubstring("spec.version"))
+						Expect(err.Error()).To(ContainSubstring(change.refused))
+						Expect(err.Error()).To(ContainSubstring("the control plane is at " + *cp.Status.Version))
+					}
+				}
+				Expect(controlPlaneVersions(ctx, scenario)()).To(Equal(want))
+				Expect(componentDeployments(ctx, scenario)()).To(Equal(deployments))
 			})
 		}
 	})
+
+// majorMinor returns the major and the minor version of a version of the form vMAJOR.MINOR.PATCH.
+func majorMinor(version string) (int, int) {
+	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
+	Expect(parts).To(HaveLen(3), "the version %q", version)
+	major, err := strconv.Atoi(parts[0])
+	Expect(err).NotTo(HaveOccurred())
+	minor, err := strconv.Atoi(parts[1])
+	Expect(err).NotTo(HaveOccurred())
+	return major, minor
+}
