@@ -433,6 +433,37 @@ Of an upgrade of the operator:
 - The requirements hold for a management cluster that works. An upgrade of the operator at the same time as an
   upgrade of the management cluster or of KubeVirt is not covered.
 
+## Differences from the current behavior
+
+**The upgrade of the operator (UPG-001 to UPG-050, M6a): none.** The code meets every one of these requirements, and
+each of them is claimed by a test that passes: the stored objects of the previous release in `test/envtest/upgrade`,
+the subtests "Roll" of `TestControlPlane`, the replacement of the add-ons in `TestNodePool`, and `TestOperatorUpgrade`,
+as the [plan](plan.md#how-each-requirement-is-tested) says. UPG-024 and UPG-032 came to be claimed last, with
+[#887](https://github.com/kkohtaka/kubernetesimal/issues/887).
+
+UPG-045 is verified for a change of members and of nodes in progress, and for a deletion, but not for a change of the
+Kubernetes version of a control plane in progress: the previous release, v0.2.0, rejects every change of
+`spec.version` of a `ControlPlane` object, so no upgrade from it can begin during one. The owner accepted this on
+2027-01-01. The test follows when the previous release is the first one that allows the change
+([#746](https://github.com/kkohtaka/kubernetesimal/issues/746)).
+
+**The Kubernetes upgrade (UPG-060 to UPG-069, M6c): not implemented yet.** These requirements were added on
+2026-12-31 for [#739](https://github.com/kkohtaka/kubernetesimal/issues/739), and the steps of the
+[order of work](plan.md#order-of-work-for-the-kubernetes-upgrade) implement them:
+
+| Requirements | What the code does today | Issue |
+|---|---|---|
+| UPG-060 to UPG-069 | A change of `spec.version` of a `ControlPlane` object is rejected, so the Kubernetes version of a cluster cannot change. | [#740](https://github.com/kkohtaka/kubernetesimal/issues/740) |
+| UPG-060, UPG-062, UPG-065 to UPG-069 | A `Cluster` object rejects a change of `spec.version` too, and has no condition `KubernetesVersionUpToDate`. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742) |
+| UPG-060 to UPG-069 | No test claims them. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742), [#743](https://github.com/kkohtaka/kubernetesimal/issues/743) |
+
+The node pools already do their part (NP-140 to NP-145, [#741](https://github.com/kkohtaka/kubernetesimal/issues/741)).
+
+The specification stays `approved` until the last of these rows is gone, because `make spec-check` asks a test of
+every requirement of an `implemented` specification; it becomes `implemented` with
+[#746](https://github.com/kkohtaka/kubernetesimal/issues/746). The specifications of M5 were left `approved` in the
+same way, for the requirements of M6 that were added to them.
+
 ## Open questions
 
 None. The requirements of a Kubernetes upgrade (UPG-060 to UPG-069, added on 2026-12-31 for

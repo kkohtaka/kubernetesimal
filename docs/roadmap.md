@@ -19,7 +19,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Done |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Done |
-| [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | Not started |
+| [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | In progress: M6a done |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
 
@@ -393,6 +393,52 @@ build, and the cluster is neither stopped nor created again.
 build. `kubectl` succeeds throughout; no VirtualMachineInstance has a new UID, and the `EtcdNode`, `WorkerNode`, and
 `Node` objects are the same; no Pod of the workload restarts; the `Cluster` is `Ready` again; and a change of
 `spec.replicas` afterwards is carried out.
+
+Done ([#733](https://github.com/kkohtaka/kubernetesimal/issues/733)):
+
+- [ADR 0019](adr/0019-in-place-upgrades-of-the-operator.md) and the [specification of upgrades](specs/upgrade/spec.md),
+  from the experiment of [#718](https://github.com/kkohtaka/kubernetesimal/issues/718), which replaced the operator
+  under running clusters four times. Every requirement of the upgrade of the operator, UPG-001 to UPG-050, is claimed
+  by a test that passes, and the section "Differences from the current behavior" of the specification lists none of
+  them. The specification stays `approved`, as those of M5 did, because the requirements of the Kubernetes upgrade of
+  M6c, UPG-060 to UPG-069, are in it too and are not implemented yet. UPG-045 has no test for a change of the
+  Kubernetes version in progress, which v0.2.0 cannot make; the owner accepted that on 2027-01-01, and
+  [#746](https://github.com/kkohtaka/kubernetesimal/issues/746) adds it.
+- What the experiment found ([#730](https://github.com/kkohtaka/kubernetesimal/issues/730)): a Pod of the API server
+  that is asked to stop keeps serving until it has left the Service, so that no request on a new connection fails
+  while the control plane rolls (UPG-022, UPG-023). The time without an operator and the certificates that become due
+  are bounded by the specification (UPG-041, UPG-043), and the templates of the machines are guarded by the tests of
+  the stored objects below.
+- The add-ons are replaced when only their configuration changes, one node at a time
+  ([#690](https://github.com/kkohtaka/kubernetesimal/issues/690)), and an experiment showed that the operator of a new
+  release moves Cilium by one minor version without work by hand
+  ([#728](https://github.com/kkohtaka/kubernetesimal/issues/728)).
+- The objects that v0.2.0 stored, kept in `test/envtest/upgrade`, and the tests that reconcile them with the current
+  build ([#729](https://github.com/kkohtaka/kubernetesimal/issues/729),
+  [#873](https://github.com/kkohtaka/kubernetesimal/issues/873)). They keep the record of what an upgrade does,
+  [`upgrade-effects.md`](upgrade-effects.md), true (UPG-050), from which the notes of a release are written.
+- The user documentation, [Upgrade the operator](user/installation.md#upgrade-the-operator), and the steps of a release
+  that move the previous release and the record ([#732](https://github.com/kkohtaka/kubernetesimal/issues/732),
+  [Releasing](releasing.md)).
+
+The exit criterion holds: `TestOperatorUpgrade` in `test/e2e/upgrade_test.go` installs v0.2.0, the release that
+`test/previous-release` names by version and checksums, from the `install.yaml` and the image that the release
+published, creates a `Cluster` object from the sample of v0.2.0, with one etcd member instead of three as `TestCluster`
+does, and starts a workload in it. Then it applies the manifests of the build under test, and its subtests check that
+the cluster is neither stopped nor created again: the operator of the new build is available within five minutes
+(`[UPG-001]`); the Lease of the operator passes once, and the new Pod takes it within 60 seconds (`[UPG-004]`,
+`[UPG-041]`); `Available` of the `ControlPlane` and the `Cluster` object stays `True`, and the upgrade settles in time
+(`[UPG-026]`); the `spec` of every object is kept (`[UPG-003]`); no VirtualMachineInstance, `EtcdNode`, `WorkerNode`,
+`Node`, member of etcd, or set is created again or replaced (`[UPG-010]`, `[UPG-011]`, `[UPG-012]`); the control plane
+keeps its ready replicas, and a client on new connections and a Pod of the workload that asks a Service succeed every
+time, also while no operator holds the Lease (`[UPG-020]`, `[UPG-021]`, `[UPG-022]`, `[UPG-040]`); the Secrets, a
+kubeconfig, and a token from before work after it (`[UPG-025]`); no Pod of the workload restarts and no node is
+cordoned (`[UPG-030]`); the add-ons end at the new build (`[UPG-031]`, `[UPG-033]`); and a node added afterwards joins
+the set that exists (`[UPG-014]`). It runs in the shard `upgrade` of the job "Run end-to-end tests" of the workflow
+`main`, for every pull request, as the owner decided for this test on 2026-12-31 (D5 of
+[#716](https://github.com/kkohtaka/kubernetesimal/issues/716)).
+
+What is left of M6a is the release that contains this work, which the owner makes.
 
 ### M6b. The etcd minor version
 

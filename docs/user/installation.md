@@ -301,7 +301,9 @@ For a cluster that was [settled](#before-you-upgrade) when the upgrade began:
     PersistentVolumeClaims, which it leaves behind for you to delete by hand.
 
   The release notes of the new release say which of these it does. A release that replaces the Cilium agents also
-  says there what that means for NetworkPolicies, and what you have to do before the upgrade.
+  says there what that means for NetworkPolicies, and what you have to do before the upgrade. The notes are written
+  from [What an upgrade of the operator does to a cluster](../upgrade-effects.md), a record that a test keeps true
+  for every change; its section "Unreleased" says what the upgrade to the next release does so far.
 - **Reached only by a later change of yours:** what a release changes in the way a virtual machine is set up reaches
   a machine only when a change of yours replaces it: the members of etcd by a change that replaces every member, such
   as one of `spec.version` or `spec.bootImage` of the `Etcd` object or of `spec.etcd` of the `Cluster` object, and

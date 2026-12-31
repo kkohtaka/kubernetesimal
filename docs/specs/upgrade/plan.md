@@ -355,6 +355,11 @@ Each step is a pull request of its own and leaves the tests passing.
 8. #732: the user documentation and `docs/releasing.md`. The specification is set to `implemented` with the last of
    these steps that claims a requirement.
 
+   Changed by #733: the requirements of the Kubernetes upgrade (UPG-060 to UPG-069) were added to this specification
+   before M6a ended, so it stays `approved` until M6c, as the specifications of M5 did. Its section "Differences from
+   the current behavior" says that none is left for UPG-001 to UPG-050, and lists the requirements of M6c. UPG-024 and
+   UPG-032 were claimed last, by #887.
+
 ## Not verified
 
 - **Calls through the tunnel while the API server rolls,** and how the agents behave when the Pod stops with a delay.

@@ -92,6 +92,10 @@ NetworkPolicy that is created or changed during the upgrade is enforced late on 
 replaced, and, when the version of Cilium changes, what that means for the CustomResourceDefinitions of `cilium.io`,
 the permissions of Cilium, and the CiliumNetworkPolicies of users.
 
+The record [What an upgrade of the operator does to a cluster](upgrade-effects.md) lists the first four points for
+the build of the release, in its section "Unreleased": a test fails a pull request that changes what an upgrade does
+without changing the record. Write the notes from that section, and check the change files against it.
+
 The authors of the changes have written these points into their change files. Collect them into a section
 `### Upgrading` at the end of `.changes/<version>.md` on the branch of the release, say there that upgrades are
 guaranteed from the latest patch release of the previous minor release, one minor release at a time, and link the
@@ -119,10 +123,15 @@ release once that release is published, in one pull request after the release:
    [the README of `test/envtest/upgrade`](../test/envtest/upgrade/README.md#moving-the-test-data-to-the-next-release)
    says: run `test/envtest/upgrade/generate.sh`, delete `testdata/<earlier version>/`, and commit
    `testdata/<version>/` with the change of `test/previous-release`.
-3. Run the tests of the package `test/envtest/upgrade`, and let the pull request run `TestOperatorUpgrade`. Until both
-   steps are done, they fail and say what is missing.
+3. Close the section of the release in [`upgrade-effects.md`](upgrade-effects.md): rename the heading
+   `## Unreleased` to `## <version>`, and say below it that it is the upgrade from the release before to that
+   version. Above it, start a new section `## Unreleased`, for the upgrade from the new release to the build of
+   `main`, with the five lists of the section before and the line `None.` in each. The test of the record reads only
+   the section `## Unreleased`, so it compares the new stored objects with the empty lists.
+4. Run the tests of the package `test/envtest/upgrade`, and let the pull request run `TestOperatorUpgrade`. Until
+   steps 1 to 3 are done, they fail and say what is missing.
 
-The pull request changes tests only and needs no change file.
+The pull request changes tests and the record only, and needs no change file.
 
 ### If publishing fails
 

@@ -10,8 +10,8 @@ and fails when the operator does something that this record does not name, and w
 the operator does not do. Only the first section, the one for the build under development, is checked.
 
 A pull request that changes what an upgrade does changes this record and says so in its change file. When a release
-is made, its section gets the version, and a new section starts above it with every list empty (`docs/releasing.md`
-gets this step with issue #732).
+is made, its section gets the version, and a new section starts above it with every list empty, in the pull request
+that moves the previous release ([Moving the previous release](releasing.md#moving-the-previous-release)).
 
 ## How the entries are written
 
