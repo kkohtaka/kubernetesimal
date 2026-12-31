@@ -38,6 +38,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -50,6 +51,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/kkohtaka/kubernetesimal/test/e2e/settle"
 	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
@@ -870,8 +872,9 @@ type upgradeRun struct {
 }
 
 // settledAfter reports whether a sample shows the upgrade settled: the Pod of the new operator is ready, no Pod of the
-// previous release exists, every object has the conditions that it had before, and the control plane has all its
-// replicas ready.
+// previous release exists, every object has the conditions that it had before with the same statuses, and the control
+// plane has all its replicas ready. A condition that the new release adds to an object does not count, whatever its
+// status: verifyUpgradeSettled logs it.
 func (r *upgradeRun) settledAfter(s upgradeSample, before upgradeSnapshot) bool {
 	if len(s.problems) > 0 || r.newPod.name == "" || !r.newPod.ready {
 		return false
@@ -882,7 +885,7 @@ func (r *upgradeRun) settledAfter(s upgradeSample, before upgradeSnapshot) bool 
 		}
 	}
 	for key, o := range before.objects {
-		if !reflect.DeepEqual(s.conditions[key], o.conditions) {
+		if !settle.KeepsConditions(o.conditions, s.conditions[key]) {
 			return false
 		}
 	}
@@ -1313,6 +1316,16 @@ func verifyUpgradeSettled(t *testing.T, c *upgradeCase) {
 			"%v, the conditions %v (before: %v), and the ControlPlane object had %d of %d replicas ready",
 			describeSince(c.run.began, c.run.settled), c.settleWithin, c.run.newPod, c.run.oldPods, last.conditions,
 			c.before.objects, last.controlPlaneReady, last.controlPlaneReplicas)
+	}
+	if c.run.settled != 0 {
+		last := c.run.samples[len(c.run.samples)-1]
+		for _, key := range slices.Sorted(maps.Keys(c.before.objects)) {
+			before, after := c.before.objects[key].conditions, last.conditions[key]
+			for _, conditionType := range settle.Added(before, after) {
+				t.Logf("the %s has the condition %s, which it did not have before the upgrade, with the status %q",
+					key, conditionType, after[conditionType])
+			}
+		}
 	}
 	cluster, _ := readCluster(t, c.sample.name)
 	if ready := conditionOf(cluster.Status.Conditions, "Ready"); ready.Status != "True" {
