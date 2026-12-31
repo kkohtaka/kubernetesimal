@@ -2,9 +2,9 @@
 apiVersion: v1
 kind: Node
 metadata:
-  creationTimestamp: "2026-12-31T13:06:55Z"
+  creationTimestamp: "2026-12-31T14:55:33Z"
   labels:
-    kubernetes.io/hostname: workers-74796c48ff-r9twq
+    kubernetes.io/hostname: workers-74796c48ff-ths4p
   managedFields:
   - apiVersion: v1
     fieldsType: FieldsV1
@@ -15,7 +15,7 @@ metadata:
           f:kubernetes.io/hostname: {}
     manager: generate.test
     operation: Update
-    time: "2026-12-31T13:06:55Z"
+    time: "2026-12-31T14:55:33Z"
   - apiVersion: v1
     fieldsType: FieldsV1
     fieldsV1:
@@ -32,17 +32,17 @@ metadata:
     manager: generate.test
     operation: Update
     subresource: status
-    time: "2026-12-31T13:06:55Z"
-  name: workers-74796c48ff-r9twq
-  uid: 5aea4a17-e605-4cdb-9226-74f6f3c942be
+    time: "2026-12-31T14:55:33Z"
+  name: workers-74796c48ff-ths4p
+  uid: 89da4a5d-74ce-4267-889b-211ad69bffaa
 spec:
   taints:
   - effect: NoSchedule
     key: node.kubernetes.io/not-ready
 status:
   conditions:
-  - lastHeartbeatTime: "2026-12-31T13:06:55Z"
-    lastTransitionTime: "2026-12-31T13:06:55Z"
+  - lastHeartbeatTime: "2026-12-31T14:55:33Z"
+    lastTransitionTime: "2026-12-31T14:55:33Z"
     reason: KubeletReady
     status: "True"
     type: Ready
@@ -64,7 +64,7 @@ status:
 apiVersion: v1
 kind: Pod
 metadata:
-  creationTimestamp: "2026-12-31T13:06:55Z"
+  creationTimestamp: "2026-12-31T14:55:33Z"
   generation: 1
   labels:
     k8s-app: kube-dns
@@ -95,7 +95,7 @@ metadata:
         f:terminationGracePeriodSeconds: {}
     manager: generate.test
     operation: Update
-    time: "2026-12-31T13:06:55Z"
+    time: "2026-12-31T14:55:33Z"
   - apiVersion: v1
     fieldsType: FieldsV1
     fieldsV1:
@@ -113,10 +113,10 @@ metadata:
     manager: generate.test
     operation: Update
     subresource: status
-    time: "2026-12-31T13:06:55Z"
-  name: coredns-workers-74796c48ff-r9twq
+    time: "2026-12-31T14:55:33Z"
+  name: coredns-workers-74796c48ff-ths4p
   namespace: kube-system
-  uid: c7f936c9-bccd-441f-a223-b62374fd8af1
+  uid: f9b1958a-db1f-4001-b883-2e59c2ac8854
 spec:
   containers:
   - image: registry.k8s.io/pause:3.10
@@ -127,7 +127,7 @@ spec:
     terminationMessagePolicy: File
   dnsPolicy: ClusterFirst
   enableServiceLinks: true
-  nodeName: workers-74796c48ff-r9twq
+  nodeName: workers-74796c48ff-ths4p
   preemptionPolicy: PreemptLowerPriority
   priority: 0
   restartPolicy: Always
@@ -158,14 +158,14 @@ status:
     restartCount: 0
     state:
       running:
-        startedAt: "2026-12-31T13:06:55Z"
+        startedAt: "2026-12-31T14:55:33Z"
   phase: Running
   qosClass: BestEffort
 ---
 apiVersion: v1
 kind: Pod
 metadata:
-  creationTimestamp: "2026-12-31T13:06:55Z"
+  creationTimestamp: "2026-12-31T14:55:33Z"
   generation: 1
   labels:
     k8s-app: konnectivity-agent
@@ -196,7 +196,7 @@ metadata:
         f:terminationGracePeriodSeconds: {}
     manager: generate.test
     operation: Update
-    time: "2026-12-31T13:06:55Z"
+    time: "2026-12-31T14:55:33Z"
   - apiVersion: v1
     fieldsType: FieldsV1
     fieldsV1:
@@ -214,10 +214,10 @@ metadata:
     manager: generate.test
     operation: Update
     subresource: status
-    time: "2026-12-31T13:06:55Z"
-  name: konnectivity-agent-workers-74796c48ff-r9twq
+    time: "2026-12-31T14:55:33Z"
+  name: konnectivity-agent-workers-74796c48ff-ths4p
   namespace: kube-system
-  uid: 7e7fa9b6-45ad-43ab-9f43-493c3e195598
+  uid: 6143fef4-451e-4a08-8dec-76529fbd3224
 spec:
   containers:
   - image: registry.k8s.io/pause:3.10
@@ -228,7 +228,7 @@ spec:
     terminationMessagePolicy: File
   dnsPolicy: ClusterFirst
   enableServiceLinks: true
-  nodeName: workers-74796c48ff-r9twq
+  nodeName: workers-74796c48ff-ths4p
   preemptionPolicy: PreemptLowerPriority
   priority: 0
   restartPolicy: Always
@@ -259,14 +259,14 @@ status:
     restartCount: 0
     state:
       running:
-        startedAt: "2026-12-31T13:06:55Z"
+        startedAt: "2026-12-31T14:55:33Z"
   phase: Running
   qosClass: BestEffort
 ---
 apiVersion: v1
 kind: Pod
 metadata:
-  creationTimestamp: "2026-12-31T13:06:55Z"
+  creationTimestamp: "2026-12-31T14:55:33Z"
   generation: 1
   labels:
     k8s-app: kube-proxy
@@ -297,7 +297,7 @@ metadata:
         f:terminationGracePeriodSeconds: {}
     manager: generate.test
     operation: Update
-    time: "2026-12-31T13:06:55Z"
+    time: "2026-12-31T14:55:33Z"
   - apiVersion: v1
     fieldsType: FieldsV1
     fieldsV1:
@@ -315,10 +315,10 @@ metadata:
     manager: generate.test
     operation: Update
     subresource: status
-    time: "2026-12-31T13:06:55Z"
-  name: kube-proxy-workers-74796c48ff-r9twq
+    time: "2026-12-31T14:55:33Z"
+  name: kube-proxy-workers-74796c48ff-ths4p
   namespace: kube-system
-  uid: cbabfe37-edfb-4e66-a4ab-adf22be33a3c
+  uid: 8bb84646-6402-4a8d-98a2-dda691ad3167
 spec:
   containers:
   - image: registry.k8s.io/pause:3.10
@@ -329,7 +329,7 @@ spec:
     terminationMessagePolicy: File
   dnsPolicy: ClusterFirst
   enableServiceLinks: true
-  nodeName: workers-74796c48ff-r9twq
+  nodeName: workers-74796c48ff-ths4p
   preemptionPolicy: PreemptLowerPriority
   priority: 0
   restartPolicy: Always
@@ -360,6 +360,6 @@ status:
     restartCount: 0
     state:
       running:
-        startedAt: "2026-12-31T13:06:55Z"
+        startedAt: "2026-12-31T14:55:33Z"
   phase: Running
   qosClass: BestEffort

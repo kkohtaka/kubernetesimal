@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,6 +53,12 @@ const (
 	// the controllers of a workload cluster write, and the operator only reads. What the operator writes there, it
 	// writes again when it starts.
 	workloadFile = "workload.yaml"
+	// writtenFile holds the objects of the workload cluster that the operator wrote: every object whose
+	// metadata.managedFields has an entry of a field manager of the operator, such as the add-ons and the objects
+	// for joining nodes of the control plane (CP-191).
+	writtenFile = "written.yaml"
+	// operatorFieldManagerPrefix begins the names of the field managers of the operator.
+	operatorFieldManagerPrefix = "kubernetesimal-"
 )
 
 // write writes the stored objects of a scenario into a directory of its name under outDirectory.
@@ -73,6 +80,45 @@ func write(ctx context.Context, namespace string) {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(os.WriteFile(filepath.Join(dir, workloadFile), documents(append(nodes.Items, pods.Items...)), 0o600)).
 		To(Succeed())
+
+	written := writtenObjects(ctx, harness.WorkloadClusters.Config())
+	Expect(os.WriteFile(filepath.Join(dir, writtenFile), documents(written), 0o600)).To(Succeed())
+}
+
+// writtenObjects returns every object of an API server, of every namespace and of none, that a field manager of the
+// operator wrote.
+func writtenObjects(ctx context.Context, config *rest.Config) []unstructured.Unstructured {
+	resources, err := discovery.NewDiscoveryClientForConfigOrDie(config).ServerPreferredResources()
+	Expect(err).NotTo(HaveOccurred())
+	client := dynamic.NewForConfigOrDie(config)
+	var objects []unstructured.Unstructured
+	for _, list := range resources {
+		gv, err := schema.ParseGroupVersion(list.GroupVersion)
+		Expect(err).NotTo(HaveOccurred())
+		for _, resource := range list.APIResources {
+			if resource.Name == "events" || !canList(resource.Verbs) {
+				continue
+			}
+			items, err := client.Resource(gv.WithResource(resource.Name)).List(ctx, metav1.ListOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			for _, item := range items.Items {
+				if writtenByOperator(&item) {
+					objects = append(objects, item)
+				}
+			}
+		}
+	}
+	return objects
+}
+
+// writtenByOperator tells whether a field manager of the operator wrote an object.
+func writtenByOperator(obj *unstructured.Unstructured) bool {
+	for _, entry := range obj.GetManagedFields() {
+		if strings.HasPrefix(entry.Manager, operatorFieldManagerPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // namespacedObjects returns every object of a namespace, of every resource that can be listed, but events.
