@@ -312,6 +312,8 @@ var _ = Describe("A change of the version of a control plane", func() {
 			cptest.VersionedControlPlaneAt(ctx, namespace, from, replicas)
 			status := cptest.StatusOf(ctx, namespace, "first")
 			cptest.ChangeVersion(ctx, namespace, to)
+			expectVersions(ctx, namespace, cptest.Versions{APIServer: to, ControllerManager: from, Scheduler: from,
+				Workload: from})
 			cptest.SetReadyReplicas(ctx, namespace, "first-apiserver", replicas)
 			expectVersions(ctx, namespace, cptest.Versions{APIServer: to, ControllerManager: to, Scheduler: to,
 				Workload: from})
@@ -405,6 +407,8 @@ var _ = Describe("A change of the version of a control plane", func() {
 		cptest.VersionedControlPlaneAt(ctx, namespace, from, replicas)
 		status := cptest.StatusOf(ctx, namespace, "first")
 		cptest.ChangeVersion(ctx, namespace, to)
+		expectVersions(ctx, namespace, cptest.Versions{APIServer: to, ControllerManager: from, Scheduler: from,
+			Workload: from})
 		cptest.SetReadyReplicas(ctx, namespace, "first-apiserver", replicas)
 		expectVersions(ctx, namespace, cptest.Versions{APIServer: to, ControllerManager: to, Scheduler: to,
 			Workload: from})
