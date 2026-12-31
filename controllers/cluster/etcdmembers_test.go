@@ -135,8 +135,7 @@ func TestEtcdMembersCondition(t *testing.T) {
 		{"[CLUSTER-163] [CLUSTER-164] MemberListUnavailable, copied, before TooFewMembers",
 			membersChildren(3, 0, kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, statusTestGeneration,
 				unchanged), metav1.ConditionFalse, "MemberListUnavailable",
-			"The condition MembersHealthy of the Etcd object web is False with the reason MemberListUnavailable, " +
-				"and its message names the member or says why the member list was not obtained."},
+			copiedMessage("MemberListUnavailable")},
 		{"[CLUSTER-163] [CLUSTER-164] MemberUnexpected, copied, before TooFewMembers",
 			membersChildren(3, 1, kubernetesimalv1alpha1.EtcdReasonMemberUnexpected, statusTestGeneration,
 				unchanged), metav1.ConditionFalse, "MemberUnexpected",
