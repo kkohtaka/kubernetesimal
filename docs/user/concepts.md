@@ -75,7 +75,8 @@ object adds nodes to that cluster, but the `Cluster` object does not own it, doe
 it in `Ready`.
 
 What a `Cluster` object cannot do: it has no setting that the three kinds lack, and it has fewer. Its Kubernetes
-version and its network plugin cannot be changed after it is created. The design is recorded in
+version and its network plugin cannot be changed after it is created, although the Kubernetes version of a
+`ControlPlane` object that you create yourself can ([Updating the Kubernetes version](#updating-the-kubernetes-version)). The design is recorded in
 [ADR 0016](../adr/0016-the-cluster-kind-and-what-it-owns.md), and exactly what the operator is to do is in the
 [specification of clusters](../specs/cluster/spec.md).
 
@@ -126,7 +127,8 @@ one that was created first gets an API server.
 runs, once the operator has told the workload cluster that version too, in the image of kube-proxy and in the
 ConfigMap `kubeadm-config`. It is absent until that has happened for the first time. From then on the condition
 `VersionUpToDate` is `True` with the reason `UpToDate` while every replica runs `spec.version` and the workload cluster
-names it.
+names it. You change the version with `spec.version`, as
+[Updating the Kubernetes version](#updating-the-kubernetes-version) says.
 
 ### Node pools: the `NodePool` kind
 
@@ -307,6 +309,43 @@ own image if it meets the [contract of a node image](../specs/nodepool/spec.md#t
 operator never moves a node pool to a newer image by itself: you change `spec.bootImage`.
 
 The decision on images is in [ADR 0009](../adr/0009-os-images-of-the-virtual-machines.md).
+
+## Updating the Kubernetes version
+
+You update the Kubernetes version of a control plane by changing `spec.version` of the `ControlPlane` object. The API
+server judges the change against `status.version`, the version that the control plane is at:
+
+- A change of the patch version, up or down, is accepted.
+- An update goes one minor version at a time, to any version of the next minor version: from `v1.37.2` to `v1.38.0`,
+  for example. A change that skips a minor version, or changes the major version, is rejected.
+- A change to a lower minor version is rejected once an update is complete. While an update is in progress, a change
+  back to the version of `status.version` is accepted, and so is a change to another version of either minor version:
+  the operator takes the control plane there in the same order. Kubernetes documents no downgrade, so going back
+  is for a version that does not start, not for one that you merely want to leave.
+- While `status.version` is not set, only the patch version can change: on a new object until every replica runs
+  its version, and for up to a minute after an upgrade of the operator.
+
+The operator changes one part after the other, in the order that the
+[version skew policy](https://kubernetes.io/releases/version-skew-policy/) of Kubernetes asks for: first the replicas
+of the API server, then those of the controller manager and the scheduler together, then the version in the workload
+cluster, which is the image of kube-proxy and `kubernetesVersion` in the ConfigMap `kubeadm-config` that kubeadm join
+reads. A change that lowers the version goes the other way. The replicas of each component are replaced one at a time,
+and an old replica is stopped only after its replacement is ready, so the control plane stays available. Nothing
+else that the operator writes into the workload cluster changes, and the nodes keep their version: Kubernetes allows a
+kubelet to be up to three minor versions older than the API server.
+
+An update is complete when the condition `VersionUpToDate` is `True`, and `status.version` is then `spec.version`:
+
+```sh
+kubectl wait controlplane/<name> --for=condition=VersionUpToDate --timeout=30m
+```
+
+While it is `False`, its reason names the part that the change is at: `UpdatingAPIServer`,
+`UpdatingControllerManagerAndScheduler`, or `UpdatingWorkloadCluster`, and its message says how many replicas of the
+part run `spec.version`. When the part has made no progress for ten minutes, the reason is `NotProgressing`, and the
+operator records an event with the reason `VersionChangeNotProgressing`. The usual cause is a version whose image
+cannot be pulled: nothing checks that a version exists. The replicas of the old version keep serving, and the change
+waits without a time limit; see [An image cannot be pulled](troubleshooting.md#an-image-cannot-be-pulled).
 
 ## Updating the version of etcd
 

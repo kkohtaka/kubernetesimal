@@ -87,9 +87,14 @@ const (
 // ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
 // cluster, and the address ranges of its workload cluster.
 type ControlPlaneSpec struct {
-	// Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. It cannot be changed.
+	// Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. A change is judged
+	// against status.version, the version that the control plane is at: it may change the patch version, in either
+	// direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+	// major version, or skip a minor version. While status.version is not set, only the patch version can change.
+	// While a change is in progress, a change back to the version of status.version is accepted. The operator changes
+	// the API server first, then the controller manager and the scheduler, then the workload cluster, and the condition
+	// VersionUpToDate shows the progress.
 	//+kubebuilder:validation:Pattern=`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
-	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.version cannot be changed"
 	Version string `json:"version"`
 
 	// Replicas is the number of replicas of each component of the control plane: the API server, the controller
@@ -288,6 +293,9 @@ const (
 	// ControlPlaneReasonUpdatingWorkloadCluster is the reason of VersionUpToDate while a change of the version is at
 	// the version in the workload cluster, or every part is done and status.version does not show spec.version yet.
 	ControlPlaneReasonUpdatingWorkloadCluster = "UpdatingWorkloadCluster"
+	// ControlPlaneReasonNotProgressing is the reason of VersionUpToDate while the part that a change of the version is
+	// at has made no progress for ten minutes.
+	ControlPlaneReasonNotProgressing = "NotProgressing"
 )
 
 // The reasons of the condition DataEncrypted of a control plane (CP-240). It is also False with the reason
@@ -329,6 +337,9 @@ const (
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
 //+kubebuilder:ac:generate=true
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || !oldSelf.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || (has(self.status) && has(self.status.version) && self.status.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$')) || (self.spec.version.split('.')[0] == oldSelf.spec.version.split('.')[0] && int(self.spec.version.split('.')[1]) == int(oldSelf.spec.version.split('.')[1]))",message="changes the major or the minor version, but the operator has not reported the version of the control plane in status.version yet",fieldPath=".spec.version"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || !(has(self.status) && has(self.status.version) && self.status.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$')) || (self.spec.version.split('.')[0] == self.status.version.split('.')[0] && int(self.spec.version.split('.')[1]) >= int(self.status.version.split('.')[1]))",messageExpression="'lowers the minor version: the control plane is at ' + self.status.version",fieldPath=".spec.version"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || !(has(self.status) && has(self.status.version) && self.status.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$')) || self.spec.version.split('.')[0] != self.status.version.split('.')[0] || int(self.spec.version.split('.')[1]) <= int(self.status.version.split('.')[1]) + 1",messageExpression="'skips a minor version: the control plane is at ' + self.status.version",fieldPath=".spec.version"
 //+kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 53",message="the name of a ControlPlane must be at most 53 characters long"
 //+kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="the name of a ControlPlane must consist of lower-case letters, digits, and hyphens only, begin with a letter, and end with a letter or a digit"
 //+kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`

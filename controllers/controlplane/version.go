@@ -30,6 +30,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -93,14 +94,29 @@ type componentReplicas struct {
 	// uniform is whether the Deployment reports that it has seen its latest specification and that every replica
 	// that counts is of its Pod template, and so runs version.
 	uniform bool
+	// stale is whether the status of the Deployment is of an earlier generation, so that its numbers of replicas say
+	// nothing of the replicas of its Pod template.
+	stale bool
+	// soleTemplate is whether the Deployment has had only one Pod template, so that every replica of it runs version
+	// whatever its status reports.
+	soleTemplate bool
 	// replicas is the number of replicas that count, updated the number of them that are of the Pod template, and
 	// ready the number of them that are ready.
 	replicas, updated, ready int32
+	// stalled is whether the Deployment reports that its roll has made no progress within its deadline.
+	stalled bool
+	// completedAt is when the Deployment reported last that its roll was complete, or zero.
+	completedAt time.Time
+}
+
+// known reports whether every replica of the component that counts is known to run the version of its Pod template.
+func (c componentReplicas) known() bool {
+	return c.uniform || c.soleTemplate
 }
 
 // runsOnly reports whether every replica of the component that counts runs a version.
 func (c componentReplicas) runsOnly(version string) bool {
-	return c.exists && c.uniform && c.version == version
+	return c.exists && c.known() && c.version == version
 }
 
 // complete reports whether every replica of the component that counts runs a version, and the component has a number
@@ -116,9 +132,9 @@ func (c componentReplicas) done(version string, replicas int32) bool {
 }
 
 // running returns the number of replicas of the component that are known to run a version: the replicas of its Pod
-// template, when the template names the version.
+// template, when the template names the version and the status of the Deployment is of its generation.
 func (c componentReplicas) running(version string) int32 {
-	if c.exists && c.version == version {
+	if c.exists && c.version == version && !c.stale {
 		return c.updated
 	}
 	return 0
@@ -288,9 +304,66 @@ func (r *Reconciler) reportVersion(
 	if status.Version == nil {
 		return nil
 	}
-	conditionStatus, reason, message := versionUpToDate(spec.Version, *status.Version, replicas, false, o)
+	progress := versionProgress{now: r.now(), changedAt: r.now()}
+	// The change was made when the condition became False, which a restart of the operator does not change (CP-268).
+	if condition := meta.FindStatusCondition(status.Conditions,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeVersionUpToDate); condition != nil &&
+		condition.Status == metav1.ConditionFalse {
+		progress.changedAt = condition.LastTransitionTime.Time
+	}
+	if condition := meta.FindStatusCondition(status.Conditions,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeAddonsReady); condition != nil {
+		progress.addonsReason = condition.Reason
+	}
+	conditionStatus, reason, message := versionCondition(spec.Version, *status.Version, replicas, o, progress)
 	setVersionUpToDate(status, obj.GetGeneration(), conditionStatus, reason, message)
 	return nil
+}
+
+// VersionChangeNotProgressingEventReason is the reason of the event that the reconciler records for a ControlPlane
+// object when the reason of its condition VersionUpToDate becomes NotProgressing (CP-268).
+const VersionChangeNotProgressingEventReason = "VersionChangeNotProgressing"
+
+// versionNotProgressing reports whether the condition VersionUpToDate of a status has the reason NotProgressing.
+func versionNotProgressing(status *kubernetesimalv1alpha1.ControlPlaneStatus) bool {
+	condition := meta.FindStatusCondition(status.Conditions,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeVersionUpToDate)
+	return condition != nil && condition.Reason == kubernetesimalv1alpha1.ControlPlaneReasonNotProgressing
+}
+
+// withVersion returns a copy of a specification with another version, for the objects that are written with the
+// version that the plan gives them.
+func withVersion(
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	version string,
+) *kubernetesimalv1alpha1.ControlPlaneSpec {
+	changed := *spec
+	changed.Version = version
+	return &changed
+}
+
+// planVersions observes the versions of a control plane before its parts are written, and returns the version that
+// each part is to be written with (CP-264), and the version in the workload cluster, or "" when it is not known. The
+// workload cluster is read only while the condition Available is True.
+func (r *Reconciler) planVersions(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+) (versionPlan, string, error) {
+	var workload string
+	if meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
+		workload = r.readWorkloadVersion(ctx, obj)
+	}
+	o, err := r.observeVersions(ctx, obj, workload)
+	if err != nil {
+		return versionPlan{}, "", err
+	}
+	var reported string
+	if status.Version != nil {
+		reported = *status.Version
+	}
+	return planVersions(spec.Version, reported, o), workload, nil
 }
 
 // replicasOf returns the number of replicas of each component of a control plane.
@@ -348,9 +421,22 @@ func replicasOfDeployment(deployment *appsv1.Deployment, container string) compo
 		exists: true,
 		uniform: deployment.Status.ObservedGeneration >= deployment.Generation &&
 			deployment.Status.UpdatedReplicas == deployment.Status.Replicas,
-		replicas: deployment.Status.Replicas,
-		updated:  deployment.Status.UpdatedReplicas,
-		ready:    deployment.Status.ReadyReplicas,
+		stale:        deployment.Status.ObservedGeneration < deployment.Generation,
+		soleTemplate: deployment.Generation == 1,
+		replicas:     deployment.Status.Replicas,
+		updated:      deployment.Status.UpdatedReplicas,
+		ready:        deployment.Status.ReadyReplicas,
+	}
+	for _, condition := range deployment.Status.Conditions {
+		if condition.Type != appsv1.DeploymentProgressing {
+			continue
+		}
+		switch condition.Reason {
+		case deploymentProgressDeadlineExceeded:
+			c.stalled = condition.Status == corev1.ConditionFalse
+		case deploymentNewReplicaSetAvailable:
+			c.completedAt = condition.LastUpdateTime.Time
+		}
 	}
 	for _, ctr := range deployment.Spec.Template.Spec.Containers {
 		if ctr.Name == container {
@@ -359,6 +445,15 @@ func replicasOfDeployment(deployment *appsv1.Deployment, container string) compo
 	}
 	return c
 }
+
+const (
+	// deploymentProgressDeadlineExceeded is the reason of the condition Progressing of a Deployment whose roll has
+	// made no progress within its deadline.
+	deploymentProgressDeadlineExceeded = "ProgressDeadlineExceeded"
+	// deploymentNewReplicaSetAvailable is the reason of the condition Progressing of a Deployment whose roll is
+	// complete.
+	deploymentNewReplicaSetAvailable = "NewReplicaSetAvailable"
+)
 
 // imageTag returns the tag of an image, or "" when it has none.
 func imageTag(image string) string {

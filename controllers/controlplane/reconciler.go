@@ -160,6 +160,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// report from being written. It is reported also while the object is being deleted, so that the condition follows
 	// the generation that the deletion sets (CP-064), but no event is recorded then (CP-250).
 	status := cp.Status.DeepCopy()
+	notProgressingBefore := versionNotProgressing(&cp.Status)
 	overdue := r.reportEtcdClientCertificate(ctx, &cp, status) && cp.DeletionTimestamp.IsZero()
 	status, err := r.doReconcile(ctx, &cp, cp.Spec.DeepCopy(), status)
 	r.recordNameConflict(&cp, status)
@@ -170,6 +171,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			kubernetesimalv1alpha1.ControlPlaneConditionTypeEtcdClientCertificateUpToDate)
 		r.Recorder.Eventf(&cp, nil, corev1.EventTypeWarning, CertificateOverdueEventReason, "Reconcile", "%s",
 			condition.Message)
+	}
+	if !notProgressingBefore && versionNotProgressing(status) && cp.DeletionTimestamp.IsZero() &&
+		statusErr == nil && r.Recorder != nil {
+		condition := meta.FindStatusCondition(status.Conditions,
+			kubernetesimalv1alpha1.ControlPlaneConditionTypeVersionUpToDate)
+		r.Recorder.Eventf(&cp, nil, corev1.EventTypeWarning, VersionChangeNotProgressingEventReason, "Reconcile",
+			"%s", condition.Message)
 	}
 	err = errors.WithStatusError(err, statusErr)
 	if err != nil {
@@ -237,7 +245,12 @@ func (r *Reconciler) doReconcile(
 		}
 	}
 
-	waiting, err := r.reconcileParts(ctx, obj, spec, status, conflict)
+	// Each part gets the version that CP-264 allows it now (CP-265).
+	plan, workloadBefore, err := r.planVersions(ctx, obj, spec, status)
+	if err != nil {
+		return status, err
+	}
+	waiting, err := r.reconcileParts(ctx, obj, spec, status, conflict, plan)
 	if replicasErr := r.observeReplicas(ctx, obj, status); err == nil {
 		err = replicasErr
 	}
@@ -247,7 +260,16 @@ func (r *Reconciler) doReconcile(
 	if !waiting {
 		answered = r.observeAPIServer(ctx, obj, spec, status)
 	}
-	workload := r.reconcileWorkloadCluster(ctx, obj, spec, status)
+	workloadVersion := plan.workload
+	if workloadVersion == "" {
+		// The version in the workload cluster stays as it is, also when an object that carries it is written again
+		// (CP-266).
+		workloadVersion = workloadBefore
+		if workloadVersion == "" && status.Version != nil {
+			workloadVersion = *status.Version
+		}
+	}
+	workload := r.reconcileWorkloadCluster(ctx, obj, spec, status, workloadVersion)
 	if versionErr := r.reportVersion(ctx, obj, spec, status, answered, workload); err == nil {
 		err = versionErr
 	}
@@ -258,12 +280,13 @@ func (r *Reconciler) doReconcile(
 // is Available, and sets the conditions AddonsReady and TunnelReady. Nothing else waits for them, and a failure is
 // retried on the next pass (CP-154, CP-182, CP-190). It returns the version in the workload cluster: the version that
 // it wrote, when every write that carries it succeeded, the version that it reads back otherwise, or "" when it is not
-// known (CP-061).
+// known (CP-061). The objects that carry the version are written with version, and not at all while it is "".
 func (r *Reconciler) reconcileWorkloadCluster(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+	version string,
 ) string {
 	if !meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable) {
 		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
@@ -273,26 +296,32 @@ func (r *Reconciler) reconcileWorkloadCluster(
 		return ""
 	}
 	logger := log.FromContext(ctx)
+	if version == "" {
+		r.reconcileAddons(ctx, obj, spec, status, false)
+		return r.readWorkloadVersion(ctx, obj)
+	}
+	spec = withVersion(spec, version)
 	if err := r.writeObjectsForJoining(ctx, obj, spec); err != nil {
 		logger.Error(err, "The objects for joining could not be written to the workload cluster.")
 		// The workload cluster is not reached, so it is not asked what it has either.
-		r.reconcileAddons(ctx, obj, spec, status)
+		r.reconcileAddons(ctx, obj, spec, status, true)
 		return ""
 	}
-	if r.reconcileAddons(ctx, obj, spec, status) {
-		return spec.Version
+	if r.reconcileAddons(ctx, obj, spec, status, true) {
+		return version
 	}
 	return r.readWorkloadVersion(ctx, obj)
 }
 
 // reconcileAddons writes the add-on objects and the objects of the tunnel into the workload cluster of a control plane
-// that is Available, and sets the conditions AddonsReady and TunnelReady. It returns whether the add-on objects were
-// all written.
+// that is Available, and sets the conditions AddonsReady and TunnelReady. The add-on objects, which carry the version,
+// are written only when writeVersioned is true. It returns whether the add-on objects were all written.
 func (r *Reconciler) reconcileAddons(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
+	writeVersioned bool,
 ) bool {
 	logger := log.FromContext(ctx)
 	// No add-on is installed while a range contains a management address (CP-163).
@@ -303,8 +332,10 @@ func (r *Reconciler) reconcileAddons(
 			kubernetesimalv1alpha1.ControlPlaneReasonAddressRangeOverlap, overlap)
 		return false
 	}
-	written := true
-	if err := r.writeAddonObjects(ctx, obj, spec); err != nil {
+	written := writeVersioned
+	if !writeVersioned {
+		logger.V(2).Info("The add-on objects are not written while the version in the workload cluster is not known.")
+	} else if err := r.writeAddonObjects(ctx, obj, spec); err != nil {
 		logger.Error(err, "The add-on objects could not be written to the workload cluster.")
 		written = false
 	}
@@ -326,6 +357,7 @@ func (r *Reconciler) reconcileParts(
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	status *kubernetesimalv1alpha1.ControlPlaneStatus,
 	conflict *k8s_object.NotOwnedError,
+	plan versionPlan,
 ) (bool, error) {
 	if err := r.reconcileSecrets(ctx, obj, spec); err != nil {
 		return false, notOwnedAsRequeue(err)
@@ -387,10 +419,11 @@ func (r *Reconciler) reconcileParts(
 		return false, notOwnedAsRequeue(err)
 	}
 
-	if err := r.reconcileAPIServer(ctx, obj, spec, etcdAuthority); err != nil {
+	if err := r.reconcileAPIServer(ctx, obj, withVersion(spec, plan.apiServer), etcdAuthority); err != nil {
 		return false, notOwnedAsRequeue(err)
 	}
-	if err := r.reconcileControllerManagerAndScheduler(ctx, obj, spec); err != nil {
+	if err := r.reconcileControllerManagerAndScheduler(ctx, obj, withVersion(spec, plan.controllerManager),
+		withVersion(spec, plan.scheduler)); err != nil {
 		return false, notOwnedAsRequeue(err)
 	}
 	return false, nil

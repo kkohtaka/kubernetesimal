@@ -1096,9 +1096,14 @@ plugin.<br/>
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. It cannot be changed.<br/>
+          Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. A change is judged
+against status.version, the version that the control plane is at: it may change the patch version, in either
+direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+major version, or skip a minor version. While status.version is not set, only the patch version can change.
+While a change is in progress, a change back to the version of status.version is accepted. The operator changes
+the API server first, then the controller manager and the scheduler, then the workload cluster, and the condition
+VersionUpToDate shows the progress.<br/>
           <br/>
-            <i>Validations</i>:<li>self == oldSelf: spec.version cannot be changed</li>
             <i>Pattern</i>: <code>^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
         </td>
         <td>true</td>

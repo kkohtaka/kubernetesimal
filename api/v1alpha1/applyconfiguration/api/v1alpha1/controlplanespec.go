@@ -31,7 +31,13 @@ package v1alpha1
 // ControlPlaneSpec is the control plane that you want: its Kubernetes version, its number of replicas, its etcd
 // cluster, and the address ranges of its workload cluster.
 type ControlPlaneSpecApplyConfiguration struct {
-	// Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. It cannot be changed.
+	// Version is the Kubernetes version of the control plane, in the form vMAJOR.MINOR.PATCH. A change is judged
+	// against status.version, the version that the control plane is at: it may change the patch version, in either
+	// direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+	// major version, or skip a minor version. While status.version is not set, only the patch version can change.
+	// While a change is in progress, a change back to the version of status.version is accepted. The operator changes
+	// the API server first, then the controller manager and the scheduler, then the workload cluster, and the condition
+	// VersionUpToDate shows the progress.
 	Version *string `json:"version,omitempty"`
 	// Replicas is the number of replicas of each component of the control plane: the API server, the controller
 	// manager, and the scheduler. A change adds or stops only as many replicas as needed. While it changes between two
