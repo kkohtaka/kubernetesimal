@@ -207,6 +207,12 @@ type ClusterStatus struct {
 	// EtcdCertificatesOverdue or ControlPlaneCertificateOverdue, whose message names the child to read, while a
 	// replacement keeps failing, some four months before the certificate expires; Ready does not change because of it.
 	// It is also False with the reason Deleting, EtcdLost, ControlPlaneLost, or NotReported while it cannot say.
+	// EtcdMembersHealthy is True, with the reason MembersHealthy, while the etcd cluster has the members that
+	// spec.etcd.replicas asks for, all of them ready, listed, and answering. It is False with the reason of the
+	// condition MembersHealthy of the Etcd object, such as MemberMissing or MemberNotAnswering, while that condition is
+	// False, which is also so for some minutes while a member is added, replaced, or removed; with TooFewMembers while
+	// fewer members are ready than spec.etcd.replicas; and with Deleting, EtcdLost, or NotReported while it cannot say.
+	// Available and Ready do not depend on it.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -301,6 +307,18 @@ const (
 	ClusterReasonCertificatesNotReported = "NotReported"
 	// ClusterReasonCertificatesUpToDate is the reason of CertificatesUpToDate when it is True.
 	ClusterReasonCertificatesUpToDate = "UpToDate"
+)
+
+// The condition EtcdMembersHealthy of a cluster and the reason of its own (CLUSTER-163). It shares the reasons
+// Deleting, EtcdLost, and NotReported with the other conditions, and copies the other reasons from the condition
+// MembersHealthy of the Etcd object.
+const (
+	// ClusterConditionTypeEtcdMembersHealthy is True while the etcd cluster has the members that spec.etcd.replicas
+	// asks for, and each of them answers.
+	ClusterConditionTypeEtcdMembersHealthy = "EtcdMembersHealthy"
+	// ClusterReasonTooFewMembers is the reason of EtcdMembersHealthy while status.readyReplicas of the Etcd object is
+	// less than spec.etcd.replicas.
+	ClusterReasonTooFewMembers = "TooFewMembers"
 )
 
 // The reasons of the events of a cluster (CLUSTER-063, CLUSTER-102, CLUSTER-132).

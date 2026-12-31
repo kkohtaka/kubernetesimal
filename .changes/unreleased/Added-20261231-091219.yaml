@@ -1,0 +1,3 @@
+kind: Added
+body: A Cluster object has the condition EtcdMembersHealthy, which is False while a member of its etcd cluster is missing or does not answer, or while fewer members are ready than spec.etcd.replicas asks for, also when Ready is True. It is False for a few minutes while a member is added or replaced, too.
+time: 2026-12-31T09:12:19.038509958Z
