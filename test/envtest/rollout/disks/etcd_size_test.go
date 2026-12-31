@@ -517,5 +517,59 @@ var _ = Describe("The size of the members of an etcd cluster", func() {
 			}, beyondReconciliation, harness.Interval).Should(Succeed())
 			Expect(m.RecordedViolations()).To(BeEmpty())
 		})
+
+		It("[ETCD-229] deletes the virtual machine that cannot be scheduled and removes no ready member before a "+
+			"new member of the latest size is ready when the size is changed to another one", func() {
+			e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
+			m.Set(func(m *harness.MemberModel) {
+				m.MinReady = 3
+				m.MaxMembers = 4
+			})
+			m.Drive(harness.AnyMember, sizedAt(ctx, m, e, 3, "3.5.1", defaultSize, nil, nil))
+			old := m.Members()
+			nodes, err := nodeUIDs(ctx, namespace)
+			Expect(err).NotTo(HaveOccurred())
+			added, left := m.Added(), m.LeftMembers()
+
+			By("changing the size while no new virtual machine can start")
+			harness.KubeVirt.Hold(namespace)
+			DeferCleanup(func() { _ = harness.KubeVirt.Release(context.Background(), namespace) })
+			harness.ChangeEtcd(ctx, e, harness.WithVirtualMachine(2, "4Gi"))
+			waiting, uid := waitUnschedulable(old)
+			Consistently(keeps(m, e, nodes, old, added, waiting, uid), beyondReconciliation, harness.Interval).
+				Should(Succeed())
+
+			By("changing the size to a third one")
+			harness.ChangeEtcd(ctx, e, harness.WithVirtualMachine(2, "3Gi"))
+			Eventually(func() bool {
+				var vmi kubevirtv1.VirtualMachineInstance
+				err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: waiting}, &vmi)
+				return apierrors.IsNotFound(err)
+			}, harness.Timeout, harness.Interval).Should(BeTrue(), "the virtual machine %s is still there", waiting)
+			Consistently(func() error {
+				current, err := nodeUIDs(ctx, namespace)
+				if err != nil {
+					return err
+				}
+				for name, u := range nodes {
+					if current[name] != u {
+						return fmt.Errorf("the EtcdNode %s is gone or being deleted", name)
+					}
+				}
+				if got := m.Members(); fmt.Sprint(got) != fmt.Sprint(old) {
+					return fmt.Errorf("the member list was %v and is %v", old, got)
+				}
+				if got := m.LeftMembers(); fmt.Sprint(got) != fmt.Sprint(left) {
+					return fmt.Errorf("the members that left were %v and are %v", left, got)
+				}
+				return nil
+			}, beyondReconciliation, harness.Interval).Should(Succeed())
+
+			By("letting new virtual machines start again")
+			Eventually(func() error { return harness.KubeVirt.Release(ctx, namespace) }, harness.Timeout,
+				harness.Interval).Should(Succeed())
+			m.Drive(harness.AnyMember, sizedAt(ctx, m, e, 3, "3.5.1", harness.Size(2, "3Gi"), old, nil))
+			Expect(m.RecordedViolations()).To(BeEmpty())
+		})
 	})
 })
