@@ -64,7 +64,7 @@ func serverOf(cluster *kubernetesimalv1alpha1.Cluster) string {
 }
 
 // answerAPIServer makes the API server of a cluster present its serving certificate, answer that it is ready, and
-// answer with a version.
+// answer with a version, and makes the replicas of the control plane ready (rollOutControlPlane).
 func answerAPIServer(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster, version string) {
 	secret := harness.WaitForSecret(ctx, cluster.Namespace, cluster.Name+"-apiserver-tls")
 	certificate, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
@@ -92,6 +92,7 @@ func answerAPIServer(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluste
 		defer answering.Unlock()
 		answering.versions = map[string]string{}
 	})
+	rollOutControlPlane(ctx, cluster)
 }
 
 // rollOutControlPlane plays the management cluster for the Deployments of the three components of the control plane
@@ -99,7 +100,7 @@ func answerAPIServer(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluste
 // shows a version in status.version only then (CP-061).
 func rollOutControlPlane(ctx context.Context, cluster *kubernetesimalv1alpha1.Cluster) {
 	for _, component := range []string{"apiserver", "controller-manager", "scheduler"} {
-		EventuallyWithOffset(1, func() error {
+		EventuallyWithOffset(2, func() error {
 			var deployment appsv1.Deployment
 			if err := harness.K8sClient.Get(ctx, types.NamespacedName{
 				Namespace: cluster.Namespace, Name: cluster.Name + "-" + component,
