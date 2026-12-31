@@ -39,19 +39,23 @@ func at(version string, n int32) componentReplicas {
 	return componentReplicas{exists: true, version: version, uniform: true, replicas: n, updated: n, ready: n}
 }
 
-// rolling returns what the Deployment of a component reports while it replaces its n replicas with replicas of the
-// version of its Pod template, of which updated are there and ready.
-func rolling(version string, n, updated int32) componentReplicas {
-	return componentReplicas{exists: true, version: version, replicas: n + 1, updated: updated, ready: n}
+// testReplicas is spec.replicas of the control planes of these tests.
+const testReplicas = 2
+
+// rolling returns what the Deployment of a component reports while it replaces its testReplicas replicas with
+// replicas of the version of its Pod template, of which updated are there and ready.
+func rolling(version string, updated int32) componentReplicas {
+	return componentReplicas{exists: true, version: version, replicas: testReplicas + 1, updated: updated,
+		ready: testReplicas}
 }
 
-// settled returns an observation of a control plane whose three components have n replicas of version each, and whose
-// workload cluster names version.
-func settled(version string, n int32) versionObservation {
+// settled returns an observation of a control plane whose three components have testReplicas replicas of version
+// each, and whose workload cluster names version.
+func settled(version string) versionObservation {
 	return versionObservation{
-		apiServer:         at(version, n),
-		controllerManager: at(version, n),
-		scheduler:         at(version, n),
+		apiServer:         at(version, testReplicas),
+		controllerManager: at(version, testReplicas),
+		scheduler:         at(version, testReplicas),
 		workload:          version,
 	}
 }
@@ -84,14 +88,14 @@ func TestReportedVersion(t *testing.T) {
 			name:     "the API server answers with a version that has a suffix",
 			answered: "v1.37.0-rc.1",
 			change: func(o *versionObservation) {
-				*o = settled("v1.37.0-rc.1", 2)
+				*o = settled("v1.37.0-rc.1")
 			},
 		},
 		{
 			name:     "the API server answers with a version that is not of the form vMAJOR.MINOR.PATCH",
 			answered: "1.37.0",
 			change: func(o *versionObservation) {
-				*o = settled("1.37.0", 2)
+				*o = settled("1.37.0")
 			},
 		},
 		{
@@ -101,7 +105,7 @@ func TestReportedVersion(t *testing.T) {
 		{
 			name:     "replicas of the API server of another version are still there",
 			answered: "v1.37.0",
-			change:   func(o *versionObservation) { o.apiServer = rolling("v1.37.0", 2, 2) },
+			change:   func(o *versionObservation) { o.apiServer = rolling("v1.37.0", 2) },
 		},
 		{
 			name:     "a replica of the API server of another version is still stopping",
@@ -116,7 +120,7 @@ func TestReportedVersion(t *testing.T) {
 		{
 			name:     "replicas of the scheduler of another version are still there",
 			answered: "v1.37.0",
-			change:   func(o *versionObservation) { o.scheduler = rolling("v1.37.0", 2, 1) },
+			change:   func(o *versionObservation) { o.scheduler = rolling("v1.37.0", 1) },
 		},
 		{
 			name:     "the scheduler has fewer replicas than spec.replicas",
@@ -145,7 +149,7 @@ func TestReportedVersion(t *testing.T) {
 		},
 	} {
 		t.Run("[CP-061] "+tc.name, func(t *testing.T) {
-			o := settled("v1.37.0", 2)
+			o := settled("v1.37.0")
 			if tc.change != nil {
 				tc.change(&o)
 			}
@@ -178,7 +182,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:        "v1.37.0",
 			status:      "v1.37.0",
 			deleting:    true,
-			observation: func() versionObservation { return settled("v1.37.0", 2) },
+			observation: func() versionObservation { return settled("v1.37.0") },
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  kubernetesimalv1alpha1.ControlPlaneReasonDeleting,
 		},
@@ -187,7 +191,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:        "v1.37.0",
 			status:      "v1.36.8",
 			deleting:    true,
-			observation: func() versionObservation { return settled("v1.36.8", 2) },
+			observation: func() versionObservation { return settled("v1.36.8") },
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  kubernetesimalv1alpha1.ControlPlaneReasonDeleting,
 		},
@@ -195,7 +199,7 @@ func TestVersionUpToDate(t *testing.T) {
 			name:        "UpToDate while status.version, every replica, and the workload cluster have spec.version",
 			spec:        "v1.37.0",
 			status:      "v1.37.0",
-			observation: func() versionObservation { return settled("v1.37.0", 2) },
+			observation: func() versionObservation { return settled("v1.37.0") },
 			wantStatus:  metav1.ConditionTrue,
 			wantReason:  kubernetesimalv1alpha1.ControlPlaneReasonUpToDate,
 		},
@@ -204,7 +208,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.37.0",
 			observation: func() versionObservation {
-				o := settled("v1.37.0", 2)
+				o := settled("v1.37.0")
 				o.apiServer.ready, o.scheduler.ready = 1, 0
 				return o
 			},
@@ -216,7 +220,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.37.0",
 			observation: func() versionObservation {
-				o := settled("v1.37.0", 2)
+				o := settled("v1.37.0")
 				o.workload = ""
 				return o
 			},
@@ -228,8 +232,8 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				o := settled("v1.36.8", 2)
-				o.apiServer = rolling("v1.37.0", 2, 1)
+				o := settled("v1.36.8")
+				o.apiServer = rolling("v1.37.0", 1)
 				return o
 			},
 			wantStatus:    metav1.ConditionFalse,
@@ -241,7 +245,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				return settled("v1.36.8", 2)
+				return settled("v1.36.8")
 			},
 			wantStatus:    metav1.ConditionFalse,
 			wantReason:    kubernetesimalv1alpha1.ControlPlaneReasonUpdatingAPIServer,
@@ -252,7 +256,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				o := settled("v1.36.8", 2)
+				o := settled("v1.36.8")
 				o.apiServer = at("v1.37.0", 2)
 				o.apiServerStopping = true
 				return o
@@ -265,7 +269,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				o := settled("v1.36.8", 2)
+				o := settled("v1.36.8")
 				o.apiServer = at("v1.37.0", 2)
 				o.apiServer.ready = 1
 				return o
@@ -278,9 +282,9 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				o := settled("v1.36.8", 2)
+				o := settled("v1.36.8")
 				o.apiServer = at("v1.37.0", 2)
-				o.controllerManager = rolling("v1.37.0", 2, 1)
+				o.controllerManager = rolling("v1.37.0", 1)
 				return o
 			},
 			wantStatus: metav1.ConditionFalse,
@@ -293,7 +297,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				o := settled("v1.37.0", 2)
+				o := settled("v1.37.0")
 				o.workload = "v1.36.8"
 				return o
 			},
@@ -306,7 +310,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.0",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				return settled("v1.37.0", 2)
+				return settled("v1.37.0")
 			},
 			wantStatus:    metav1.ConditionFalse,
 			wantReason:    kubernetesimalv1alpha1.ControlPlaneReasonUpdatingWorkloadCluster,
@@ -317,7 +321,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.1",
 			status: "v1.37.2",
 			observation: func() versionObservation {
-				return settled("v1.37.2", 2)
+				return settled("v1.37.2")
 			},
 			wantStatus:    metav1.ConditionFalse,
 			wantReason:    kubernetesimalv1alpha1.ControlPlaneReasonUpdatingWorkloadCluster,
@@ -328,7 +332,7 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.1",
 			status: "v1.37.2",
 			observation: func() versionObservation {
-				o := settled("v1.37.2", 2)
+				o := settled("v1.37.2")
 				o.workload = "v1.37.1"
 				return o
 			},
@@ -340,8 +344,8 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.37.1",
 			status: "v1.37.2",
 			observation: func() versionObservation {
-				o := settled("v1.37.1", 2)
-				o.apiServer = rolling("v1.37.1", 2, 1)
+				o := settled("v1.37.1")
+				o.apiServer = rolling("v1.37.1", 1)
 				return o
 			},
 			wantStatus: metav1.ConditionFalse,
@@ -352,8 +356,8 @@ func TestVersionUpToDate(t *testing.T) {
 			spec:   "v1.36.8",
 			status: "v1.36.8",
 			observation: func() versionObservation {
-				o := settled("v1.36.8", 2)
-				o.apiServer = rolling("v1.36.8", 2, 1)
+				o := settled("v1.36.8")
+				o.apiServer = rolling("v1.36.8", 1)
 				return o
 			},
 			wantStatus: metav1.ConditionFalse,
