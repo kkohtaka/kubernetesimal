@@ -315,7 +315,6 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 			field string
 			spec  map[string]any
 		}{
-			{field: "spec.version", spec: controlPlaneSpecWith("version", "v1.37.1")},
 			{field: "spec.etcdRef", spec: controlPlaneSpecWith("etcdRef", map[string]any{"name": "another"})},
 			{field: "spec.network.serviceCIDR", spec: controlPlaneSpecWithNetwork("serviceCIDR", "10.97.0.0/16")},
 		} {
@@ -329,6 +328,15 @@ var _ = Describe("A ControlPlane object, while the operator is not running", fun
 				Expect(err.Error()).To(ContainSubstring(change.field + " " + immutableFieldMessage))
 			})
 		}
+
+		It("[CP-006] [CP-007] accepts a change of spec.version that CP-260 to CP-263 accept", func() {
+			object := newControlPlaneObject(validControlPlaneSpec())
+			Expect(k8sClient.Create(ctx, object)).To(Succeed())
+
+			object.Object["spec"] = controlPlaneSpecWith("version", "v1.37.1")
+			Expect(k8sClient.Update(ctx, object)).To(Succeed())
+			Expect(getControlPlaneSpec(object)).To(HaveKeyWithValue("version", "v1.37.1"))
+		})
 
 		It("[CP-006] [CP-007] accepts an update that changes only the number of replicas", func() {
 			object := newControlPlaneObject(validControlPlaneSpec())
