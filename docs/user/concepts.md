@@ -565,7 +565,8 @@ the condition follows a change within five minutes:
 
 - `False` with the reason `NearLimit` when the size in use of a member reaches its **warning size**: a fifth of the
   memory of the member, at most about 6.9 GB. That is about 430 MB for the default `2Gi`, 644 MB for `3Gi`, and
-  1.7 GB for `8Gi`, below the 500 MB above, so that you are told while the cluster still serves. It stays `False`
+  1.7 GB for `8Gi`. For the default size it is below the 500 MB above, and for every size it leaves the member
+  room to grow, so that you are told while the cluster still serves. It stays `False`
   until the size in use of every member is below nine tenths of its warning size, so that it does not change with
   every compaction.
 - `False` with the reason `QuotaExceeded` when etcd has raised its space alarm: the database file has reached the
