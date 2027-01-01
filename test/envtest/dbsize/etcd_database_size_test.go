@@ -45,7 +45,9 @@ import (
 // size in use and the space alarms that a test sets (harness.MemberModel).
 //
 // The prober checks a healthy cluster every three minutes, so a test that waits for a change without a restart of the
-// operator waits up to five minutes, as ETCD-234 allows. The tests of what happens after a restart restart the
+// operator waits up to five minutes, as ETCD-234 allows. Those tests make etcd report its cluster version, so that
+// the cluster is healthy in every condition and the prober is on that interval, not on the one of a few seconds of a
+// cluster that is not. The tests of what happens after a restart restart the
 // operator to have the next check at once, which ETCD-236 and ETCD-238 are about.
 
 const (
@@ -55,6 +57,22 @@ const (
 	// gi is a gibibyte.
 	gi = int64(1) << 30
 )
+
+// reportingVersion makes the etcd of a model report the cluster version of the minor version of the members, so that
+// the condition VersionUpToDate is True once the members are ready.
+func reportingVersion(m *harness.MemberModel) {
+	m.ClusterVersion = "3.5.0"
+}
+
+// expectHealthy checks that every condition that the prober writes, but DatabaseSizeWithinLimit, is True, so that the
+// prober checks the cluster every three minutes.
+func expectHealthy(ctx context.Context, e *kubernetesimalv1alpha1.Etcd) {
+	EventuallyWithOffset(1, harness.EtcdStatus(ctx, e), harness.Timeout, harness.Interval).Should(SatisfyAll(
+		WithTransform((*kubernetesimalv1alpha1.EtcdStatus).IsReady, BeTrue()),
+		WithTransform((*kubernetesimalv1alpha1.EtcdStatus).AreMembersHealthy, BeTrue()),
+		WithTransform((*kubernetesimalv1alpha1.EtcdStatus).IsVersionUpToDate, BeTrue()),
+	))
+}
 
 var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func() {
 	var (
@@ -127,9 +145,10 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 	It("[ETCD-234] [ETCD-235] [ETCD-236] [ETCD-237] [ETCD-113] is False with NearLimit within five minutes after "+
 		"the database reaches the warning size, records one event, changes nothing else, and is True within five "+
 		"minutes after it falls below nine tenths of it", func() {
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
+		e, m := harness.NewEtcdWithPreparedModel(ctx, namespace, reportingVersion, harness.WithReplicas(3))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		Eventually(harness.DatabaseCondition(ctx, e), harness.Timeout, harness.Interval).Should(beWithinLimit())
+		expectHealthy(ctx, e)
 		members := sortedMembers(m)
 		before := lookUntouched(ctx, m, e)
 		Expect(before.ready).To(BeTrue())
@@ -170,9 +189,10 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 	It("[ETCD-233] [ETCD-234] [ETCD-235] [ETCD-236] [ETCD-113] is False with QuotaExceeded within five minutes "+
 		"after a member lists the space alarm, records an event when the reason changes and when a new member is "+
 		"named, and none after a restart or for the same members", func() {
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
+		e, m := harness.NewEtcdWithPreparedModel(ctx, namespace, reportingVersion, harness.WithReplicas(3))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		Eventually(harness.DatabaseCondition(ctx, e), harness.Timeout, harness.Interval).Should(beWithinLimit())
+		expectHealthy(ctx, e)
 		members := sortedMembers(m)
 		first, second, third := members[0], members[1], members[2]
 
@@ -234,6 +254,7 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 		"within five minutes after every member was replaced by one with enough memory", func() {
 		inUse := int64(500_000_000)
 		e, m := harness.NewEtcdWithPreparedModel(ctx, namespace, func(m *harness.MemberModel) {
+			reportingVersion(m)
 			m.DatabaseSizeInUse = inUse
 		})
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
@@ -246,6 +267,7 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 		harness.ChangeEtcd(ctx, e, harness.WithVirtualMachine(1, "3Gi"))
 		m.Drive(harness.AnyMember, harness.HasLeft(m, old[0], harness.SettledAt(ctx, m, e, 1, "3.5.1")))
 		replaced := time.Now()
+		expectHealthy(ctx, e)
 		Eventually(harness.DatabaseCondition(ctx, e), reportWithin, harness.Interval).Should(beWithinLimit())
 		Expect(time.Since(replaced)).To(BeNumerically("<", reportWithin))
 		// A new member that the condition had named while the old one was there would have recorded an event.
@@ -269,9 +291,10 @@ var _ = Describe("An upgrade from a version without the condition DatabaseSizeWi
 
 	It("[ETCD-238] [ETCD-234] [ETCD-236] gives a cluster that is already above the warning size the condition "+
 		"within five minutes after the operator starts, with one event, and replaces nothing", func() {
-		e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
+		e, m := harness.NewEtcdWithPreparedModel(ctx, namespace, reportingVersion, harness.WithReplicas(3))
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 3, "3.5.1"))
 		Eventually(harness.DatabaseCondition(ctx, e), harness.Timeout, harness.Interval).Should(beWithinLimit())
+		expectHealthy(ctx, e)
 		members := m.Members()
 
 		harness.StopManager()
