@@ -466,8 +466,9 @@ func TestNodePool(t *testing.T) {
 	createNodePool(t, nodePoolName, nodePoolReplicas, nodeImage(t))
 	logResourceUsage(t)
 
-	if !t.Run("[NP-010] [NP-081] the nodes boot from the containerDisk of the node image by its digest, and join "+
-		"the workload cluster with a bootstrap token of their own after they passed the check of their image",
+	if !t.Run("[NP-010] [NP-081] [NP-146] the nodes boot from the containerDisk of the node image by its digest, and "+
+		"join the workload cluster with a bootstrap token of their own after they passed the check of their image, "+
+		"which with Cilium looks for /opt/cni/bin/portmap",
 		func(t *testing.T) {
 			verifyNodesJoin(t, s)
 		}) {
@@ -544,10 +545,11 @@ func TestNodePool(t *testing.T) {
 			verifyAddonReplacement(t, s)
 		})
 
-	t.Run("[NP-020] [NP-021] [NP-022] a node of an image without a kubelet fails the check, does not join, is kept, "+
-		"and no second node is created from that image", func(t *testing.T) {
-		verifyFailedImageCheck(t, s)
-	})
+	t.Run("[NP-020] [NP-021] [NP-022] [NP-146] a node of an image without a kubelet and without "+
+		"/opt/cni/bin/portmap fails the check, does not join, is kept, and no second node is created from that image",
+		func(t *testing.T) {
+			verifyFailedImageCheck(t, s)
+		})
 
 	t.Run("[NP-090] [NP-091] [NP-040] a third node joins when spec.replicas grows, and when it shrinks again one "+
 		"node is cordoned and drained before its virtual machine is deleted, and then its Node", func(t *testing.T) {
@@ -1443,9 +1445,10 @@ func verifyTunnelToNodes(t *testing.T, s *nodePoolSuite) {
 		"these requests did not reach the kubelets, Pods, and Services of the nodes through the agents")
 }
 
-// verifyFailedImageCheck verifies NP-020 to NP-022 with the node pool stockPoolName, whose node boots from the boot
-// image of the etcd members, which has neither containerd nor a kubelet nor kubeadm. The node fails the check: the
-// NodePool object says so with ImageCheckFailed, and names the node and each of those checks. The node is not ready,
+// verifyFailedImageCheck verifies NP-020 to NP-022 and NP-146 with the node pool stockPoolName, whose node boots from
+// the boot image of the etcd members, which has neither containerd nor a kubelet nor kubeadm nor
+// /opt/cni/bin/portmap. The control plane has the network plugin Cilium, so the node fails the check: the NodePool
+// object says so with ImageCheckFailed, and names the node and each of those checks. The node is not ready,
 // has no Node object, and never had a bootstrap token. Once spec.replicas is two and the status has followed the new
 // generation, the node pool keeps its one virtual machine, the same one, for keptFor. The node pool is deleted
 // afterwards, which frees its memory for the later checks.
@@ -1468,7 +1471,8 @@ func verifyFailedImageCheck(t *testing.T, s *nodePoolSuite) {
 	if condition.Status != "False" {
 		t.Errorf("the NodePool object %s has the condition %s", stockPoolName, condition)
 	}
-	for _, want := range []string{name, "containerd", "kubelet", "kubeadm"} {
+	for _, want := range []string{name, "containerd", "kubelet", "kubeadm",
+		"portmap: /opt/cni/bin/portmap is not an executable file, and the network plugin Cilium needs it"} {
 		if !strings.Contains(condition.Message, want) {
 			t.Errorf("the condition %s does not name %s", condition, want)
 		}

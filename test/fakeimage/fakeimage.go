@@ -55,6 +55,8 @@ type Image struct {
 	KubeletVersion string
 	// KubeadmVersion is the version that kubeadm version reports. kubeadm is not installed when it is empty.
 	KubeadmVersion string
+	// Portmap is what /opt/cni/bin/portmap is on the image: PortmapAbsent, the zero value, when nothing is there.
+	Portmap Portmap
 	// JoinFailure, when it is not empty, makes kubeadm join fail. It then prints three lines on its standard error, as
 	// kubeadm with a higher verbosity does: the first names the arguments it was given, the bootstrap token among
 	// them, the second says that it failed because of JoinFailure, and names the token again, and the last is the
@@ -62,9 +64,29 @@ type Image struct {
 	JoinFailure string
 }
 
+// Portmap is what the path of the CNI plugin portmap, /opt/cni/bin/portmap, is on an image.
+type Portmap int
+
+const (
+	// PortmapAbsent is nothing at the path.
+	PortmapAbsent Portmap = iota
+	// PortmapExecutable is a regular file that root can execute, as the package kubernetes-cni installs it.
+	PortmapExecutable
+	// PortmapNotExecutable is a regular file that nobody can execute.
+	PortmapNotExecutable
+	// PortmapDirectory is a directory.
+	PortmapDirectory
+)
+
+// portmapPath is the path of the CNI plugin portmap in a node image.
+const portmapPath = "/opt/cni/bin/portmap"
+
 // Good returns an image that meets the contract of a node image for a Kubernetes version.
 func Good(version string) Image {
-	return Image{CgroupFS: "cgroup2fs", Containerd: true, KubeletVersion: version, KubeadmVersion: version}
+	return Image{
+		CgroupFS: "cgroup2fs", Containerd: true, KubeletVersion: version, KubeadmVersion: version,
+		Portmap: PortmapExecutable,
+	}
 }
 
 // Stock returns an image of a distribution without anything of Kubernetes, such as the Ubuntu containerDisk.
@@ -87,6 +109,19 @@ func (img Image) programs() string {
 	var b strings.Builder
 	// stat -f -c %T <path>.
 	fmt.Fprintf(&b, "stat() { echo %q; }\n", img.CgroupFS)
+	// test -f and test -x answer for the path of portmap as the image has it; every other use of test is the builtin.
+	regular := img.Portmap == PortmapExecutable || img.Portmap == PortmapNotExecutable
+	executable := img.Portmap == PortmapExecutable || img.Portmap == PortmapDirectory
+	fmt.Fprintf(&b, `test() {
+  case "$*" in
+  "-f %[1]s") %[2]t;;
+  "-x %[1]s") %[3]t;;
+  "-e %[1]s") %[4]t;;
+  *%[1]s*) echo "fakeimage: test $* is not faked" >&2; return 2;;
+  *) builtin test "$@";;
+  esac
+}
+`, portmapPath, regular, executable, img.Portmap != PortmapAbsent)
 	if img.Containerd {
 		b.WriteString(`crictl() {
   case "$*" in
