@@ -27,6 +27,7 @@ package controlplane
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
@@ -51,8 +52,9 @@ import (
 // These tests claim the requirements of docs/specs/controlplane/spec.md about the change of the encryption
 // configuration of a new control plane from the form WriteKey to the form Encrypted: CP-213 and CP-214 for that
 // change, CP-217 for a restart of the operator and a replica that is added during it, CP-220 for the etcd cluster that
-// a check reads and how, and CP-224. The rewrite, the other changes of the table, and what the status and the
-// condition say come with later steps.
+// a check reads and how, CP-224, CP-216 for a ControlPlane object that is created again under the name of a deleted
+// one, and CP-246 for a check that runs when its ControlPlane object is deleted. The rewrite, the other changes of the
+// table, and what the status and the condition say come with later steps.
 //
 // envtest runs no API server, so the tests list the replicas in an EndpointSlice of the Service <name>-apiserver, as
 // the management cluster would, set status.replicas of the Deployment, tell the fake API servers which configuration
@@ -366,6 +368,133 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		Consistently(formOf(ctx, namespace, etcdName), 5*time.Second, harness.Interval).Should(Equal(writeKeyForm))
 
 		loaded.set(second, hash)
+		Eventually(formOf(ctx, namespace, etcdName), harness.Timeout, harness.Interval).Should(Equal(encrypted))
+	})
+
+	It("[CP-224] counts only a check that began after every replica had loaded WriteKey, also without a restart",
+		func() {
+			By("holding the first page of a check back while one replica has loaded the configuration")
+			var mu sync.Mutex
+			held := true
+			harness.EtcdCluster.FailValues(func(address, _ string, _ *tls.Config) error {
+				mu.Lock()
+				defer mu.Unlock()
+				if held && address == etcdAddress {
+					return errors.New("etcd does not answer")
+				}
+				return nil
+			})
+			listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
+			loaded.set(first, hash)
+			Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+				harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
+
+			By("adding a replica that has not loaded the configuration, and letting the check pass")
+			listReplicas(ctx, namespace, 2,
+				stepReplica{pod: "first-apiserver-1-a", address: first},
+				stepReplica{pod: "first-apiserver-1-b", address: second})
+			mu.Lock()
+			held = false
+			mu.Unlock()
+			// The check asks for the page again ten seconds after it failed, and then passes.
+			Consistently(formOf(ctx, namespace, etcdName), 15*time.Second, harness.Interval).
+				Should(Equal(writeKeyForm))
+
+			By("having the added replica load the configuration")
+			since := time.Now()
+			loaded.set(second, hash)
+			Eventually(formOf(ctx, namespace, etcdName), harness.Timeout, harness.Interval).Should(Equal(encrypted))
+			var after []harness.EtcdCall
+			for _, call := range harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress) {
+				if !call.At.Before(since) {
+					after = append(after, call)
+				}
+			}
+			Expect(after).NotTo(BeEmpty(), "the form was changed on a check that began before every replica had "+
+				"loaded the configuration")
+		})
+
+	It("[CP-220] [CP-224] checks again ten minutes after a check that did not pass", func() {
+		harness.EtcdCluster.PutValue(etcdAddress, "/registry/configmaps/default/plain", []byte("k8s\x00plain"))
+		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
+		loaded.set(first, hash)
+		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
+
+		By("removing the plain value, which no check sees before ten minutes have passed")
+		harness.EtcdCluster.DeleteValue(etcdAddress, "/registry/configmaps/default/plain")
+		// The check of three values ends within a second.
+		time.Sleep(time.Second)
+		calls := len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress))
+		Consistently(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+			15*time.Second, harness.Interval).Should(Equal(calls))
+		Expect(formOf(ctx, namespace, etcdName)()).To(Equal(writeKeyForm))
+
+		By("moving the clock of the operator ten minutes on")
+		harness.Clock.MoveTo(time.Now().Add(10 * time.Minute))
+		Eventually(formOf(ctx, namespace, etcdName), harness.Timeout, harness.Interval).Should(Equal(encrypted))
+	})
+
+	It("[CP-246] reads the etcd cluster no more once the ControlPlane object is deleted during a check", func() {
+		harness.EtcdCluster.FailValues(func(address, _ string, _ *tls.Config) error {
+			if address == etcdAddress {
+				return errors.New("etcd does not answer")
+			}
+			return nil
+		})
+		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
+		loaded.set(first, hash)
+		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
+
+		cptest.DeleteControlPlane(ctx, namespace)
+		Eventually(cptest.StateOf(ctx, cptest.FirstControlPlane(namespace)), harness.Timeout, harness.Interval).
+			Should(Equal(cptest.Absent))
+
+		By("checking that no page is asked for again, which a check does ten seconds after a failed page")
+		calls := len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress))
+		Consistently(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+			15*time.Second, harness.Interval).Should(Equal(calls))
+	})
+
+	It("[CP-216] brings a ControlPlane object created again under the same name to the form Encrypted, although "+
+		"the check of the deleted one was held up", func() {
+		By("holding the check of the first ControlPlane object up: etcd refuses its client certificate")
+		old := harness.WaitForSecret(ctx, namespace, "first"+cptest.EtcdClientSuffix)
+		oldCertificate, _ := cptest.KeyPairOf(old)
+		// An etcd cluster that no longer accepts the certificate, as one created again under the same name would not.
+		harness.EtcdCluster.FailValues(func(address, _ string, tlsConfig *tls.Config) error {
+			if address != etcdAddress || tlsConfig == nil || len(tlsConfig.Certificates) == 0 {
+				return nil
+			}
+			presented, err := x509.ParseCertificate(tlsConfig.Certificates[0].Certificate[0])
+			if err != nil || presented.Equal(oldCertificate) {
+				return errors.New("the client certificate is not accepted")
+			}
+			return nil
+		})
+		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
+		loaded.set(first, hash)
+		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
+
+		By("deleting the ControlPlane object, and creating it again under the same name")
+		cptest.DeleteControlPlane(ctx, namespace)
+		Eventually(cptest.StateOf(ctx, cptest.FirstControlPlane(namespace)), harness.Timeout, harness.Interval).
+			Should(Equal(cptest.Absent))
+		harness.NewControlPlane(ctx, namespace, "first", etcdName, encryptionServiceCIDR)
+		cptest.APIServerDeployment(ctx, namespace)
+		Eventually(func() ([]byte, error) {
+			var secret corev1.Secret
+			if err := harness.K8sClient.Get(ctx,
+				types.NamespacedName{Namespace: namespace, Name: "first" + cptest.EtcdClientSuffix},
+				&secret); err != nil {
+				return nil, err
+			}
+			return secret.Data[corev1.TLSCertKey], nil
+		}, harness.Timeout, harness.Interval).ShouldNot(Or(BeNil(), Equal(old.Data[corev1.TLSCertKey])))
+		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
+
 		Eventually(formOf(ctx, namespace, etcdName), harness.Timeout, harness.Interval).Should(Equal(encrypted))
 	})
 })
