@@ -1,0 +1,3 @@
+kind: Fixed
+body: The condition Available of a ControlPlane object no longer becomes False for a moment while the Pods of its API server are replaced, such as during a change of the version or a restart of the Deployment. A Pod that is being stopped answers /readyz with 500 for up to a second while it still gets new connections. While Available is True, the operator now asks again two seconds later, up to three times, before it reports False.
+time: 2027-01-01T05:53:52.61682235Z
