@@ -34,6 +34,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -293,11 +295,33 @@ func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *
 
 	statusCtx, statusCancel := context.WithTimeout(ctx, defaultMemberStatusTimeout)
 	defer statusCancel()
-	if _, err := client.Status(statusCtx, clientURL); err != nil {
+	resp, err := client.Status(statusCtx, clientURL)
+	if err != nil {
 		logger.V(4).Error(err, "Checking a status of an etcd member was failed.")
 		return Status{}, err
 	}
-	return Status{}, nil
+	return Status{DBSize: resp.DbSize, DBSizeInUse: resp.DbSizeInUse, SpaceAlarms: spaceAlarms(resp.Errors)}, nil
+}
+
+// spaceAlarmPattern matches an alarm NOSPACE among the errors of the answer to a status request, where etcd lists each
+// alarm in the text form of the protocol buffer AlarmMember, such as "memberID:12 alarm:NOSPACE". The text form
+// differs in its spaces between the libraries that the minor versions of etcd use.
+var spaceAlarmPattern = regexp.MustCompile(`^\s*memberID:\s*(\d+)\s+alarm:\s*NOSPACE\s*$`)
+
+// spaceAlarms returns the IDs of the members for which the errors of the answer to a status request list the alarm
+// NOSPACE, in their order.
+func spaceAlarms(errs []string) []uint64 {
+	var ids []uint64
+	for _, e := range errs {
+		match := spaceAlarmPattern.FindStringSubmatch(e)
+		if match == nil {
+			continue
+		}
+		if id, err := strconv.ParseUint(match[1], 10, 64); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (c *Client) MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {

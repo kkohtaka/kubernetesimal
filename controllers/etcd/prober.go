@@ -115,6 +115,10 @@ func (r *Prober) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		// probed every few seconds meanwhile, within the minute of ETCD-230 (getProbeInterval).
 		r.reportUnschedulable(ctx, &e, time.Now())
 	}
+	// The event of ETCD-236 compares the condition that is written with the one in the status that was read, whose
+	// message names the members that an earlier event named, also before a restart.
+	storedDatabase := meta.FindStatusCondition(e.Status.Conditions,
+		kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit).DeepCopy()
 	status, err := r.doReconcile(ctx, &e, e.Spec.DeepCopy(), status)
 	if statusUpdateErr := r.updateStatus(ctx, &e, status); statusUpdateErr != nil {
 		logger.Error(statusUpdateErr, "unable to update a status of an object")
@@ -125,6 +129,12 @@ func (r *Prober) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 			kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate)
 		r.Recorder.Eventf(&e, nil, corev1.EventTypeWarning, CertificatesOverdueEventReason, "Probe", "%s",
 			condition.Message)
+	}
+	database := meta.FindStatusCondition(status.Conditions,
+		kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit)
+	if r.Recorder != nil && notifiesDatabase(storedDatabase, database) {
+		r.Recorder.Eventf(&e, nil, corev1.EventTypeWarning, databaseEventReason(database.Reason), "Probe", "%s",
+			database.Message)
 	}
 	delay := getProbeInterval(status)
 	if err != nil {
@@ -199,18 +209,25 @@ func (r *Prober) probeHealth(
 		status.WithReady(obj.GetGeneration(), probed, message).DeepCopyInto(status)
 	}
 
-	reason, message, err := probeEtcdMembers(ctx, r.Client, r.EtcdClient, obj, spec, status)
+	probe, err := probeEtcdMembers(ctx, r.Client, r.EtcdClient, obj, spec, status)
 	switch {
 	case err != nil:
 		status.WithMembersUnhealthy(obj.GetGeneration(), kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable,
 			err.Error()).DeepCopyInto(status)
 		return fmt.Errorf("unable to probe etcd members: %w", err)
-	case reason == kubernetesimalv1alpha1.EtcdReasonMembersHealthy:
+	case probe.reason == kubernetesimalv1alpha1.EtcdReasonMembersHealthy:
 		logger.V(4).Info("Probing etcd members was succeeded.")
-		status.WithMembersHealthy(obj.GetGeneration(), message).DeepCopyInto(status)
+		status.WithMembersHealthy(obj.GetGeneration(), probe.message).DeepCopyInto(status)
 	default:
-		logger.V(4).Info("Probing etcd members was failed.", "reason", reason)
-		status.WithMembersUnhealthy(obj.GetGeneration(), reason, message).DeepCopyInto(status)
+		logger.V(4).Info("Probing etcd members was failed.", "reason", probe.reason)
+		status.WithMembersUnhealthy(obj.GetGeneration(), probe.reason, probe.message).DeepCopyInto(status)
+	}
+
+	// Without a counted member, the stored condition stays as it is (ETCD-233).
+	stored := meta.FindStatusCondition(status.Conditions,
+		kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit)
+	if reason, message, ok := databaseReport(probe.counted, probe.runs, stored); ok {
+		status.WithDatabaseSizeWithinLimit(obj.GetGeneration(), reason, message).DeepCopyInto(status)
 	}
 	return nil
 }

@@ -57,6 +57,7 @@ Use `cluster "$CLUSTER"`, `controlplane "$CP"`, or `nodepool "$POOL"` instead of
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
 | | `CertificatesUpToDate` | No certificate that the operator replaces is overdue. See [A certificate is not replaced](#a-certificate-is-not-replaced-certificatesuptodate). |
+| | `DatabaseSizeWithinLimit` | The database of etcd is below the warning size of every member, and no space alarm is raised. See [The database of etcd comes near its limit](#the-database-of-etcd-comes-near-its-limit-databasesizewithinlimit). The condition exists once a member has answered. |
 | `ControlPlane` | `Available` | The API server answers that it is ready. |
 | | `AddonsReady` | kube-proxy runs on every node of the workload cluster, and so does Cilium with `spec.network.plugin: Cilium`, and cluster DNS answers. It exists once `Available` has been `True`. |
 | | `TunnelReady` | The konnectivity agent runs on every node. It exists once `Available` has been `True`. |
@@ -122,7 +123,9 @@ also `ChildWriteRejected` (see [A change is not applied](#a-change-is-not-applie
 `ControlPlaneLost` (see [The etcd cluster or the control plane is
 lost](#the-etcd-cluster-or-the-control-plane-is-lost-etcdlost-controlplanelost)), and for an `Etcd` object also
 `MemberUnschedulable` (see [The virtual machine of an etcd member cannot be
-scheduled](#the-virtual-machine-of-an-etcd-member-cannot-be-scheduled-memberunschedulable)). Most other events that help come from
+scheduled](#the-virtual-machine-of-an-etcd-member-cannot-be-scheduled-memberunschedulable)), `DatabaseNearLimit`, and
+`DatabaseQuotaExceeded` (see [The database of etcd comes near its
+limit](#the-database-of-etcd-comes-near-its-limit-databasesizewithinlimit)). Most other events that help come from
 Kubernetes and KubeVirt: the kubelet records that an image cannot be pulled, and KubeVirt records what happens to a
 virtual machine. They are recorded for the Pods of KubeVirt, named `virt-launcher-<virtual machine>-...`, and for the
 VirtualMachineInstances. List the warnings of the namespace, the newest last:
@@ -735,6 +738,57 @@ further one, so the cluster keeps the members that are ready, and its quorum.
 - Or change the specification back. The operator deletes the virtual machine that does not fit, and keeps every
   member that was ready.
 
+### The database of etcd comes near its limit: `DatabaseSizeWithinLimit`
+
+**What you see.** The `Etcd` object has the condition `DatabaseSizeWithinLimit` `False`, and an event of the type
+`Warning` that names the same members:
+
+| Reason of the condition | Reason of the event | What it means |
+|---|---|---|
+| `NearLimit` | `DatabaseNearLimit` | The database size in use of the members that the message names has reached their warning size, a fifth of their memory. |
+| `QuotaExceeded` | `DatabaseQuotaExceeded` | etcd has raised its space alarm (`NOSPACE`): the database file of a member has reached its quota. The cluster accepts only reads and deletes until the alarm is disarmed, so the workload cluster cannot create or change objects. |
+
+For example:
+
+```text
+the database of the members etcd-sample-7c9f4-abcde, etcd-sample-7c9f4-fghij, and etcd-sample-7c9f4-klmno has reached the warning size of 429496729 bytes in use, or has not fallen below nine tenths of it since: the cluster may stop answering when the database grows further; spec.virtualMachine.memory gives the members more memory
+```
+
+`Ready`, `MembersHealthy`, and the phase stay as they are: with `NearLimit`, the cluster still serves. The condition
+becomes `True` again within five minutes after the size in use of every member is below nine tenths of its warning
+size and no alarm is raised.
+
+**Why.** The workload cluster stores more than members of this memory serve well: see [How much data an etcd cluster
+holds](concepts.md#how-much-data-an-etcd-cluster-holds). The space alarm comes when the database file reaches the
+quota of etcd, 2 GiB for a member of up to `4Gi`, as after many writes without a defragmentation, or after a change to
+a smaller size that lowered the quota.
+
+**What to do with `NearLimit`.**
+
+- Find what takes the space in the workload cluster, such as many or large ConfigMaps, Secrets, or custom
+  resources, and delete what is not needed. The API server compacts every five minutes, and the size in use falls
+  then.
+- Or give the members more memory with `spec.virtualMachine.memory` (`spec.etcd.virtualMachine.memory` of a
+  `Cluster` object). That replaces every member, one at a time, and needs room for one more virtual machine of the
+  new size: see [Choosing the size of the members](concepts.md#choosing-the-size-of-the-members).
+
+**What to do with `QuotaExceeded`.** The way out of the space alarm is the one that etcd describes in its
+[maintenance guide](https://etcd.io/docs/v3.7/op-guide/maintenance/): free space, defragment, and disarm.
+Run each `etcdctl` command with the Pod of [How much data an etcd cluster
+holds](concepts.md#how-much-data-an-etcd-cluster-holds), with its arguments in place of
+`endpoint, status, --cluster, --write-out=table`.
+
+1. Delete objects in the workload cluster that are not needed. Deletes are accepted while the alarm is raised. Wait
+   five minutes for the API server to compact.
+2. Defragment the members with `defrag, --cluster`, which takes one after the other, and check with `endpoint, status,
+   --cluster, --write-out=table` that `DB SIZE` has fallen below the quota. A defragmentation blocks the member while
+   it runs and needs memory: do it only once the size in use is well below the warning size.
+3. Disarm the alarm with `alarm, disarm`, and check with `alarm, list` that no alarm is left.
+
+The condition says `NearLimit` or `WithinLimit` within five minutes afterwards. For a management cluster whose own
+etcd is the `Etcd` object, nothing can be written to its API server while the alarm is raised, so keep a copy of the
+Secrets `ca-<name>` and `api-client-<name>` beforehand to run `etcdctl` from elsewhere.
+
 ### An object is in the way: `NameConflict`
 
 **What you see.** A `Cluster`, `Etcd`, `ControlPlane`, or `NodePool` object has the condition `NameConflict` `True`,
@@ -965,6 +1019,9 @@ with no load on it, and the controller manager and the scheduler of the workload
 
 **Why.** The database of etcd is larger than its members can serve: about 500 MB in use with the members of 2 GiB
 that the operator creates by default, and less while large objects are written.
+
+The condition `DatabaseSizeWithinLimit` of the `Etcd` object is `False` with `NearLimit` before this happens (see
+[The database of etcd comes near its limit](#the-database-of-etcd-comes-near-its-limit-databasesizewithinlimit)).
 
 **What to do.** Read the size, and keep the database under that, as
 [How much data an etcd cluster holds](concepts.md#how-much-data-an-etcd-cluster-holds) says, or give the members more

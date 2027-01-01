@@ -484,7 +484,8 @@ cluster time out or fail, also with no load on it. The controller manager and th
 restart. Between the compactions the cluster answers again. The quota of etcd, 2 GB by default, is not reached first,
 so etcd raises no alarm.
 
-**How to read the size.** The operator does not report it. The API server of the workload cluster reports the size
+**How to read the size.** The operator warns you when the database comes near what the members can serve (see
+[The warning](#the-warning-databasesizewithinlimit)), but does not report the size itself. The API server of the workload cluster reports the size
 of the database file of the member that it is connected to, as the metric `apiserver_storage_size_bytes`. The file
 is at least as large as the data in use, and larger after objects were deleted:
 
@@ -554,8 +555,34 @@ out of memory and was killed, both times it was tried.
 size of the database in memory: about 2.2 GB at 500 MB, and 3.9 GB at 1 GB. Its Pods request 256 MiB and have no
 limit, so the management cluster has to have that memory free on the nodes where they run.
 
-A warning from the operator when the database comes near what the members can serve is planned for a later release
-([#840](https://github.com/kkohtaka/kubernetesimal/issues/840)).
+### The warning: `DatabaseSizeWithinLimit`
+
+The condition `DatabaseSizeWithinLimit` of an `Etcd` object says whether the database of etcd is within what its
+members can serve. The operator asks every member for the size of its database in use about every three minutes, and
+the condition follows a change within five minutes:
+
+- `False` with the reason `NearLimit` when the size in use of a member reaches its **warning size**: a fifth of the
+  memory of the member, at most about 6.9 GB. That is about 430 MB for the default `2Gi`, 644 MB for `3Gi`, and
+  1.7 GB for `8Gi`, below the 500 MB above, so that you are told while the cluster still serves. It stays `False`
+  until the size in use is below nine tenths of the warning size, so that it does not change with every compaction.
+- `False` with the reason `QuotaExceeded` when etcd has raised its space alarm: the database file has reached the
+  quota, and the cluster accepts only reads and deletes.
+- `True` with the reason `WithinLimit` otherwise.
+
+The message names the members and, with `NearLimit`, their warning size. The operator also records an event of the
+type `Warning` for the `Etcd` object, with the reason `DatabaseNearLimit` or `DatabaseQuotaExceeded`, when the
+condition becomes `False`, when its reason changes, and when it names another member. Each member is judged by the
+memory that it was created with, so during a change of the size the old members keep the warning size of the old
+memory.
+
+The condition appears once a member that the operator has set up answers, and while no member answers it keeps what
+it said last. The operator changes nothing because of it: it adds or removes no member, changes no size, and never
+compacts, defragments, or disarms an alarm. What to do when it is `False` is in [The database of etcd comes near its
+limit](troubleshooting.md#the-database-of-etcd-comes-near-its-limit-databasesizewithinlimit).
+
+```sh
+kubectl -n "$NS" get etcd "$ETCD" -o jsonpath='{.status.conditions[?(@.type=="DatabaseSizeWithinLimit")]}'
+```
 
 ### Choosing the size of the members
 

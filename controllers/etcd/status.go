@@ -78,7 +78,8 @@ func proberStatus(status *kubernetesimalv1alpha1.EtcdStatus) *ac.EtcdStatusApply
 		WithConditions(conditions.ApplyConfigurations(status.Conditions,
 			kubernetesimalv1alpha1.EtcdConditionTypeReady, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy,
 			kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate,
-			kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate)...)
+			kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate,
+			kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit)...)
 	if status.HasBecomeReady() {
 		owned.WithInitialization(ac.EtcdInitializationStatus().WithBecameReady(true))
 	}
