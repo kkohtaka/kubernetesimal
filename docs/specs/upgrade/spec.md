@@ -461,9 +461,16 @@ claims UPG-060, UPG-062 to UPG-066, and UPG-068 on an upgrade of a `Cluster` obj
 real machines. It runs every week in the scheduled workflow `e2e-cluster-upgrade`, not on pull requests (D5 of
 [#716](https://github.com/kkohtaka/kubernetesimal/issues/716), decided on 2027-01-01).
 
-The specification stays `approved` until [#746](https://github.com/kkohtaka/kubernetesimal/issues/746), which closes
-M6c and makes it `implemented`. The specifications of M5 were left `approved` in the same way, for the requirements
-of M6 that were added to them.
+The full conformance suite of `v1.37.0` passed once on a cluster that was created at `v1.36.8` and upgraded by the
+operator, with 462 tests passed and none failed
+([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)).
+
+The specification stays `approved` for UPG-045: the owner asked on
+[#746](https://github.com/kkohtaka/kubernetesimal/issues/746) for a scenario of the stored objects that is stored in
+the middle of a change of the Kubernetes version of a control plane, with a test of UPG-045 over it, once
+`test/previous-release` names the first release that allows the change. That release does not exist yet. The same
+stored objects are what the [plan](plan.md#how-each-requirement-is-tested-1) waits for to run UPG-069 across two
+releases.
 
 ## Open questions
 

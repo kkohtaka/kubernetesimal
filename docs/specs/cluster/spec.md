@@ -1314,7 +1314,11 @@ ValidatingAdmissionPolicy of the test, and with answers of the harness.
 CLUSTER-140, CLUSTER-141, and the row of CLUSTER-021 for `spec.encryption` were added on 2026-12-29, and
 CLUSTER-140 was rewritten on 2026-12-30 for the rotation on a schedule, before anything of it was implemented,
 for issue #794, with the revision of the specification of control planes that has the API server encrypt the data
-in etcd ([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). Nothing of them exists in the code.
+in etcd ([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). Today CLUSTER-140 and the row of CLUSTER-021
+are in the code since pull request #888, and tests claim them: the `Cluster` kind has `spec.controlPlane.encryption`
+with its rules and passes it on to its `ControlPlane` object. The rotation that the fields set does not exist yet.
+CLUSTER-141 is not in the code: the `Cluster` kind has no condition `DataEncrypted`, and the operator does not set the
+condition of the `ControlPlane` kind that it copies ([#823](https://github.com/kkohtaka/kubernetesimal/issues/823)).
 
 CLUSTER-142 to CLUSTER-145 were added on 2026-12-30 for
 [issue #723](https://github.com/kkohtaka/kubernetesimal/issues/723), and CLUSTER-150 to CLUSTER-159 for
@@ -1341,11 +1345,10 @@ CLUSTER-021 are implemented (issue #853): the `Cluster` kind has `spec.etcd.virt
 
 CLUSTER-163 to CLUSTER-165 were added on 2026-12-30 for
 [issue #835](https://github.com/kkohtaka/kubernetesimal/issues/835), with the changed rows of the table of what a
-user sees and the changed known limitations. Nothing of them exists in the code: the `Cluster` object has no
-condition `EtcdMembersHealthy`, and a missing member shows on the `Etcd` object only. What they copy is in the code:
-the condition `MembersHealthy` and `status.readyReplicas` of the `Etcd` kind (ETCD-040, ETCD-042, ETCD-113). The
-event of ETCD-230, which the messages and the tables point to, is approved with the revision of issue #840 and not
-implemented.
+user sees and the changed known limitations. They are in the code since issue #835, and tests claim each of them:
+the `Cluster` kind has the condition `EtcdMembersHealthy`, which it takes from the condition `MembersHealthy` and
+`status.readyReplicas` of the `Etcd` kind (ETCD-040, ETCD-042, ETCD-113). The event of ETCD-230, which the messages
+and the tables point to, is approved with the revision of issue #840 and not implemented.
 
 CLUSTER-170 to CLUSTER-178 were added, and CLUSTER-002, CLUSTER-011, CLUSTER-012, and the precondition about the
 node images revised, on 2026-12-31 for [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739). They are
@@ -1356,6 +1359,12 @@ claim each of them: the `Cluster` kind has the three rules on `spec.version` and
 test `TestClusterUpgrade` of [issue #743](https://github.com/kkohtaka/kubernetesimal/issues/743) also claims
 CLUSTER-176, on an upgrade of a `Cluster` from `v1.36.8` to `v1.37.0` with real machines. It runs every week in the
 workflow `e2e-cluster-upgrade`, not on pull requests.
+
+The specification stays `approved` while CLUSTER-141 ([#823](https://github.com/kkohtaka/kubernetesimal/issues/823))
+and CLUSTER-161 and CLUSTER-162 ([#856](https://github.com/kkohtaka/kubernetesimal/issues/856) and
+[#857](https://github.com/kkohtaka/kubernetesimal/issues/857)) are not implemented. Every other requirement above is
+claimed by a test that passes, which was checked on 2027-01-01 for
+[#746](https://github.com/kkohtaka/kubernetesimal/issues/746), the issue that closes M6c.
 
 ## Open questions
 

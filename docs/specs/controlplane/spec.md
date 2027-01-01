@@ -2140,8 +2140,7 @@ claimed by a test that passes.
 
 | Requirement | Current behavior |
 |---|---|
-| CP-210 to CP-249 | The API server encrypts nothing: every value of the etcd cluster is plain. The operator creates no Secret `encryption-config-<etcd>`, the `ControlPlane` kind has no `spec.encryption`, no `status.encryption`, and no condition `DataEncrypted`, the operator reads no value of an etcd cluster, and no key is rotated. |
-| CP-260 to CP-274, and the revised CP-006, CP-030, CP-061, CP-065, CP-151, and CP-160 | `spec.version` cannot be changed: the rule of the schema rejects every change of it. `status.version` is the last answer of the API server to `/version`. There is no condition `VersionUpToDate`. With the rule removed by hand, the experiment of issue #738 saw a change of `spec.version` reach all three components, kube-proxy, and `kubeadm-config` in the same second. |
+| CP-210 to CP-249 | In part. The `ControlPlane` kind has `spec.encryption` with its rules (CP-230), and `status.encryption` and the condition type `DataEncrypted` in its schema, which the operator does not write. For a control plane that it starts, the operator creates the Secret `encryption-config-<etcd>` with one key (CP-210, CP-211), and the API server stores every object encrypted (CP-212). An API server that an earlier release started still stores plain values (CP-215), the operator reads no value of an etcd cluster, checks and rewrites nothing, rotates no key, and sets no condition `DataEncrypted`: CP-213 to CP-217, CP-220 to CP-226, and CP-231 to CP-249 are implemented in part or not at all, and no test claims them except the due time of CP-231 (issues #823 to #827). |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
 | CP-206, while the agent of a node is replaced | Holds as far as the experiment of issue #728 saw it: a NetworkPolicy that existed stayed enforced, and one that was created meanwhile was enforced 17 to 28 seconds after the new agent was ready. The test that claims CP-206 replaces no agent, so no test shows this part. |
 
@@ -2250,6 +2249,15 @@ CP-260 to CP-274 and the section on changing the Kubernetes version were added, 
 CP-065, CP-151, and the row of kube-proxy in the table of the add-ons revised, on 2026-12-31 for issue #739, from
 the experiment of issue #738 (decisions 175 to 190 of the [plan](plan.md#decisions)). Nothing of it is in the code:
 issue #740 implements it, and until then the tests that claim CP-006 and CP-061 verify them as they were.
+
+The row of CP-260 to CP-274 and of the revised CP-006, CP-030, CP-061, CP-065, CP-151, and CP-160 was removed on
+2027-01-01 for issue #746, which closes M6c. Issue #740 implemented them, and tests claim each of them: the rules of
+the schema on `spec.version`, the order of the parts, `status.version`, the condition `VersionUpToDate`, and, end to
+end, `TestControlPlaneVersionChange`, which changes a control plane from `v1.36.8` to `v1.37.0` on every pull
+request. The row of CP-210 to CP-249 was narrowed on the same day to what the encryption of the data in etcd still
+lacks, since the operator has come to encrypt the data of a control plane that it starts (issue #823). The
+specification stays `approved` for the rows that are left: the encryption of the data in etcd (issues #823 to #827),
+the backups of CP-233 (issue #748), and the part of CP-206 that no test shows.
 
 ## Open questions
 

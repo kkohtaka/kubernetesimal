@@ -19,7 +19,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Done |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Done |
-| [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | In progress: M6a done |
+| [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | In progress: M6a done, and the exit criterion of M6c holds |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
 
@@ -477,6 +477,63 @@ its budget; and every `Node` reports v1.37.0. Then the smoke subset of the confo
 once by hand on an upgraded cluster ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)). When the project
 moves to Kubernetes 1.38, the test becomes v1.37 to v1.38. It takes about half an hour, so pull requests do not run
 it: the scheduled workflow `e2e-cluster-upgrade` runs it every week (D5 of #716).
+
+Done ([#746](https://github.com/kkohtaka/kubernetesimal/issues/746)):
+
+- The [specification of upgrades](specs/upgrade/spec.md#upgrading-the-kubernetes-version-of-a-cluster), UPG-060 to
+  UPG-069, with the revisions of the specifications of control planes, node pools, and clusters
+  ([#739](https://github.com/kkohtaka/kubernetesimal/issues/739)), from the experiment of
+  [#738](https://github.com/kkohtaka/kubernetesimal/issues/738).
+- A node image of v1.36.8, published and signed next to that of v1.37.0, for the upgrade from v1.36
+  ([#722](https://github.com/kkohtaka/kubernetesimal/issues/722)).
+- The `spec.version` of a `ControlPlane` can be changed to the next minor version, and the operator changes the API
+  server first, then the controller manager and the scheduler, then kube-proxy, with the condition `VersionUpToDate`
+  ([#740](https://github.com/kkohtaka/kubernetesimal/issues/740)). `TestControlPlaneVersionChange` changes a control
+  plane from v1.36.8 to v1.37.0 on every pull request.
+- A node pool runs nodes of the minor version of its control plane or of the one before, and a node whose image is
+  ahead of its control plane waits ([#741](https://github.com/kkohtaka/kubernetesimal/issues/741)).
+- A `Cluster` is upgraded with one change of `spec.version` and the node images, and has the condition
+  `KubernetesVersionUpToDate` ([#742](https://github.com/kkohtaka/kubernetesimal/issues/742)).
+- `TestClusterUpgrade` and the scheduled workflow `e2e-cluster-upgrade`
+  ([#743](https://github.com/kkohtaka/kubernetesimal/issues/743)), and the full conformance suite on an upgraded
+  cluster ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)).
+- The user documentation, [Upgrading the Kubernetes version of a cluster](user/upgrading-kubernetes.md), and the
+  table of [tested versions](user/tested-versions.md) ([#745](https://github.com/kkohtaka/kubernetesimal/issues/745)).
+
+Every requirement of the Kubernetes upgrade, UPG-060 to UPG-069, CP-260 to CP-274, NP-140 to NP-145, and
+CLUSTER-170 to CLUSTER-178, with the requirements that the revision of #739 changed, is claimed by a test that
+passes, and no section "Differences from the current behavior" lists one of them. The specification of node pools is
+`implemented`. Those of upgrades, control planes, and clusters stay `approved` for work that is still open, each as
+its section "Differences from the current behavior" says: the scenario of the stored objects in the middle of a
+change of the Kubernetes version that the owner asked for on #746, for UPG-045, which needs a release that allows
+the change; the encryption of the data in etcd
+([#823](https://github.com/kkohtaka/kubernetesimal/issues/823) to
+[#827](https://github.com/kkohtaka/kubernetesimal/issues/827)); the backups of CP-233
+([#748](https://github.com/kkohtaka/kubernetesimal/issues/748)); the part of CP-206 that no test shows; and the
+conditions on the size of the etcd database ([#856](https://github.com/kkohtaka/kubernetesimal/issues/856),
+[#857](https://github.com/kkohtaka/kubernetesimal/issues/857)).
+
+The exit criterion holds. Without losing workloads: `TestClusterUpgrade` in `test/e2e/cluster_upgrade_test.go`
+creates a `Cluster` object from the sample at v1.36.8, with one etcd member, two nodes of the node image of v1.36.8,
+and a Deployment of four Pods with a PodDisruptionBudget of three in the workload cluster. It changes `spec.version`
+and the node image of the pool to v1.37.0 in one update, and reads the cluster round after round until the upgrade is
+complete. Its subtests check that the upgrade becomes complete, with every `Node` of the new image and version and
+`KubernetesVersionUpToDate` and `Ready` of the `Cluster` `True` (`[UPG-060] [CLUSTER-176]`); that no node of the new
+minor version exists before the control plane is at it (`[UPG-062]`); that the nodes are replaced one at a time after
+the control plane, and the pool always has two ready nodes (`[UPG-063] [NP-141]`); that no Pod other than those of
+kube-proxy is deleted or restarted while the control plane is upgraded, a Pod leaves an old node only by its drain,
+and the Deployment never has fewer available Pods than its budget allows (`[UPG-064]`); that `Available` stays `True`
+and no request to the API server on a new connection fails (`[UPG-065]`); and that etcd, the add-ons other than
+kube-proxy, and the konnectivity servers are not changed (`[UPG-068]`). Then the smoke subset of the conformance tests
+passes, and a node of the v1.36.8 image joins the upgraded control plane and is replaced when its virtual machine is
+lost (`[UPG-066] [NP-143]`). The scheduled workflow `e2e-cluster-upgrade` runs it every week; its first run on `main`,
+on 2027-01-01, [passed](https://github.com/kkohtaka/kubernetesimal/actions/runs/53161187027). Conformance still
+passes: the full conformance suite of v1.37.0 passed on a cluster that was created at v1.36.8 and upgraded by the
+operator in the same way, with 462 tests passed and none failed, on `8562f09f`
+([#744](https://github.com/kkohtaka/kubernetesimal/issues/744#issuecomment-8287577760)).
+
+What is left of M6c is the release that contains this work, which the owner makes. Whether the full conformance suite
+on an upgraded cluster also runs on a schedule is a part of D5 of #716 that is still open.
 
 ### M6d. Backup and restore
 

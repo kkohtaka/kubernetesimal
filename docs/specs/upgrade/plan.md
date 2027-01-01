@@ -623,7 +623,8 @@ Deployment of four Pods with a PodDisruptionBudget of three, one update to `v1.3
 | UPG-069 | Layers | The manager is restarted at each part of an upgrade. An upgrade of the operator during a Kubernetes upgrade is not run: the test with the stored objects of a release (#729) gets a cluster in the middle of a Kubernetes upgrade once a release has the revision. |
 
 Not verified automatically: UPG-061 and UPG-067 end to end, and UPG-069 across two releases. The full conformance
-suite on an upgraded cluster is run once by hand ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)).
+suite on an upgraded cluster is run once by hand ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)):
+on 2027-01-01 it passed, 462 tests passed and none failed.
 
 ### Order of work for the Kubernetes upgrade
 
@@ -651,6 +652,14 @@ plane as before.
 6. **[#744](https://github.com/kkohtaka/kubernetesimal/issues/744)** runs the full suite once,
    **[#745](https://github.com/kkohtaka/kubernetesimal/issues/745)** writes the user documentation with the step of
    decision 36, and **[#746](https://github.com/kkohtaka/kubernetesimal/issues/746)** closes M6c.
+
+   Changed by #746: every step before it is done, and every requirement from UPG-060 to UPG-069 is claimed by a test
+   that passes. The full suite passed on an upgraded cluster with #744: 462 tests passed, none failed. The
+   specification stays `approved`, because the owner asked on #746 for a scenario of the stored objects in the middle
+   of a change of the Kubernetes version, with a test of UPG-045 over it, once `test/previous-release` names the
+   first release that allows the change. The specifications of control planes and of clusters stay `approved` for
+   requirements outside M6c: the encryption of the data in etcd (#823 to #827), the backups of CP-233 (#748), the
+   part of CP-206 that no test shows, and the size of the etcd database (#856, #857).
 
 ### Not verified for the Kubernetes upgrade
 
