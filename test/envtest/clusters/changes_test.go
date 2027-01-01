@@ -199,6 +199,8 @@ var _ = Describe("A change of a Cluster object", func() {
 				To(HaveKeyWithValue("replicas", BeEquivalentTo(1)))
 
 			harness.Writes.Reset()
+			Eventually(specOf(ctx, namespace, child{"NodePool", "retried-workers"}), within+retryDelayCap,
+				harness.Interval).Should(HaveKeyWithValue("replicas", BeEquivalentTo(4)))
 			expectSpecsOfTheTable(ctx, cluster)
 		})
 })

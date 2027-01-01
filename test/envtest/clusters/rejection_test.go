@@ -344,7 +344,7 @@ var _ = Describe("A Cluster object whose update of a child the API server reject
 		Eventually(func() (*int32, error) {
 			state, err := etcdSpecOf(ctx, cluster)()
 			return state.Spec.Replicas, err
-		}, within, harness.Interval).Should(HaveValue(BeEquivalentTo(3)))
+		}, within+retryDelayCap, harness.Interval).Should(HaveValue(BeEquivalentTo(3)))
 		Eventually(clusterStatus(ctx, cluster), within, harness.Interval).Should(notRejected())
 	})
 })
@@ -421,7 +421,7 @@ var _ = Describe("A Cluster object whose write of a child fails for a while", fu
 			Eventually(func() (*int32, error) {
 				state, err := etcdSpecOf(ctx, cluster)()
 				return state.Spec.Replicas, err
-			}, within, harness.Interval).Should(HaveValue(BeEquivalentTo(3)))
+			}, within+retryDelayCap, harness.Interval).Should(HaveValue(BeEquivalentTo(3)))
 		})
 	}
 })
@@ -460,7 +460,7 @@ var _ = Describe("A Cluster object being deleted whose deletion of a child the A
 		Expect(rejectionEvents(ctx, cluster)()).To(HaveLen(1))
 
 		harness.Writes.Reset()
-		Eventually(clusterGone(ctx, cluster), within, harness.Interval).Should(BeTrue())
+		Eventually(clusterGone(ctx, cluster), within+retryDelayCap, harness.Interval).Should(BeTrue())
 	})
 })
 

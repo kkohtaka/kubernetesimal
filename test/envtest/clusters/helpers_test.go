@@ -50,6 +50,12 @@ import (
 const (
 	// within is the bound of the requirements that say "within one minute".
 	within = time.Minute
+	// retryDelayCap is how long the operator can wait before it tries a failed round again: the delay doubles with
+	// each failure in a row up to maxRetryDelay of controllers/cluster/reconciler.go, one minute, and a rejected write
+	// is sent again at least once a minute (CLUSTER-134). A test that lets writes go through after they failed for a
+	// while adds it to the wait for the first write that goes through: the next try can come up to a minute after
+	// the last failure, and no requirement bounds that time from the moment the test lets the writes through.
+	retryDelayCap = time.Minute
 	// noProgressFor is how long a test watches that the operator does not do something. It is longer than the time
 	// that the operator takes to create the children of a Cluster object when nothing is in the way.
 	noProgressFor = 10 * time.Second
