@@ -72,14 +72,14 @@ func inByteOrder(names []string) types.GomegaMatcher {
 }
 
 // beNearLimit matches a condition DatabaseSizeWithinLimit that is False with the reason NearLimit, whose message
-// names exactly the members of named, in byte order, with a warning size, and says what ETCD-235 says.
-func beNearLimit(named, others []string, warning int64) types.GomegaMatcher {
+// names the members of named, in byte order, with the warning size of the default size, and says what ETCD-235 says.
+func beNearLimit(named []string) types.GomegaMatcher {
 	return And(
 		Not(BeNil()),
 		HaveField("Status", metav1.ConditionFalse),
 		HaveField("Reason", kubernetesimalv1alpha1.EtcdReasonNearLimit),
 		HaveField("Message", SatisfyAll(
-			names(named, others), inByteOrder(named), ContainSubstring(strconv.FormatInt(warning, 10)),
+			names(named, nil), inByteOrder(named), ContainSubstring(strconv.FormatInt(harness.DefaultWarningSize, 10)),
 			ContainSubstring("may stop answering"), ContainSubstring("spec.virtualMachine.memory"),
 		)),
 	)

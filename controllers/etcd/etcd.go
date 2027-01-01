@@ -341,44 +341,63 @@ func probeEtcdMembers(
 		if memberTLSConfig != nil {
 			memberTLSConfig.ServerName = serviceServerName(obj, member.Name)
 		}
-		for _, url := range member.ClientURLs {
-			answer, err := etcd.MemberStatus(ctx, url, memberTLSConfig)
-			if err != nil {
-				logger.V(4).Info("Failed probing an URL", "url", url)
-				continue
-			}
-			logger.V(4).Info("Succeeded in probing an URL", "url", url)
-			probed[member.Name] = true
-			if node := byName[member.Name]; memberSetUp(ctx, c, node) {
-				result.counted = append(result.counted, memberDatabase{
-					name: member.Name, memory: node.Spec.VirtualMachine.Size().Memory, status: answer,
-				})
-			}
-			break
-		}
-		if !probed[member.Name] {
+		answer, ok := askMember(ctx, etcd, member.ClientURLs, memberTLSConfig)
+		if !ok {
 			fail(kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering,
 				fmt.Sprintf("a member %q was not probed", member.Name))
+			continue
+		}
+		probed[member.Name] = true
+		if node := byName[member.Name]; memberSetUp(ctx, c, node) {
+			result.counted = append(result.counted, memberDatabase{
+				name: member.Name, memory: node.Spec.VirtualMachine.Size().Memory, status: answer,
+			})
 		}
 	}
 	if result.reason != "" {
 		return result, nil
 	}
 
-	var notFoundNodes []string
-	for nodeName, ok := range probed {
-		if !ok {
-			notFoundNodes = append(notFoundNodes, fmt.Sprintf("%q", nodeName))
-		}
-	}
-	if len(notFoundNodes) > 0 {
-		sort.Strings(notFoundNodes)
+	if missing := missingMembers(probed); len(missing) > 0 {
 		fail(kubernetesimalv1alpha1.EtcdReasonMemberMissing,
-			fmt.Sprintf("[%s] are not members", strings.Join(notFoundNodes, ", ")))
+			fmt.Sprintf("[%s] are not members", strings.Join(missing, ", ")))
 		return result, nil
 	}
 	result.reason = kubernetesimalv1alpha1.EtcdReasonMembersHealthy
 	return result, nil
+}
+
+// missingMembers returns the members that the operator runs and that did not answer as members, quoted, in order.
+func missingMembers(probed map[string]bool) []string {
+	var missing []string
+	for name, ok := range probed {
+		if !ok {
+			missing = append(missing, fmt.Sprintf("%q", name))
+		}
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+// askMember asks a member for its status at each of its client URLs in turn, and returns the first answer, or false
+// when it answers at none of them.
+func askMember(
+	ctx context.Context,
+	etcd etcdclient.Interface,
+	clientURLs []string,
+	tlsConfig *tls.Config,
+) (etcdclient.Status, bool) {
+	logger := log.FromContext(ctx)
+	for _, url := range clientURLs {
+		answer, err := etcd.MemberStatus(ctx, url, tlsConfig)
+		if err != nil {
+			logger.V(4).Info("Failed probing an URL", "url", url)
+			continue
+		}
+		logger.V(4).Info("Succeeded in probing an URL", "url", url)
+		return answer, true
+	}
+	return etcdclient.Status{}, false
 }
 
 // memberSetUp reports whether a member is set up, as a counted member is (ETCD-233): it is not being removed, it is

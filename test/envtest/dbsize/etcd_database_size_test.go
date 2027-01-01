@@ -47,8 +47,8 @@ import (
 // The prober checks a healthy cluster every three minutes, so a test that waits for a change without a restart of the
 // operator waits up to five minutes, as ETCD-234 allows. Those tests make etcd report its cluster version, so that
 // the cluster is healthy in every condition and the prober is on that interval, not on the one of a few seconds of a
-// cluster that is not. The tests of what happens after a restart restart the
-// operator to have the next check at once, which ETCD-236 and ETCD-238 are about.
+// cluster that is not. The tests of what happens after a restart of the operator restart it to have the next check at
+// once, which ETCD-236 and ETCD-238 are about.
 
 const (
 	// reportWithin is the time within which ETCD-234 and ETCD-238 say that the condition follows the sizes and the
@@ -112,7 +112,7 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		member := m.Members()[0]
 		Eventually(harness.DatabaseCondition(ctx, e), harness.Timeout, harness.Interval).
-			Should(beNearLimit([]string{member}, nil, harness.DefaultWarningSize))
+			Should(beNearLimit([]string{member}))
 		stored, err := harness.DatabaseCondition(ctx, e)()
 		Expect(err).NotTo(HaveOccurred())
 		var current kubernetesimalv1alpha1.Etcd
@@ -159,7 +159,7 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 		grown := time.Now()
 		m.Set(func(m *harness.MemberModel) { m.DatabaseSizeInUse = inUse })
 		Eventually(harness.DatabaseCondition(ctx, e), reportWithin, harness.Interval).
-			Should(beNearLimit(members, nil, harness.DefaultWarningSize))
+			Should(beNearLimit(members))
 		Expect(time.Since(grown)).To(BeNumerically("<", reportWithin))
 		reported, err := harness.DatabaseCondition(ctx, e)()
 		Expect(err).NotTo(HaveOccurred())
@@ -200,7 +200,7 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 		m.Set(func(m *harness.MemberModel) { m.DatabaseSizeInUse = harness.DefaultWarningSize })
 		harness.RestartManager()
 		Eventually(harness.DatabaseCondition(ctx, e), harness.Timeout, harness.Interval).
-			Should(beNearLimit(members, nil, harness.DefaultWarningSize))
+			Should(beNearLimit(members))
 		Eventually(nearLimitEvents(ctx, e), harness.Timeout, harness.Interval).Should(HaveLen(1))
 
 		By("raising the space alarm for " + second)
@@ -260,7 +260,7 @@ var _ = Describe("The condition DatabaseSizeWithinLimit of an Etcd object", func
 		m.Drive(harness.AnyMember, harness.SettledAt(ctx, m, e, 1, "3.5.1"))
 		old := m.Members()
 		Eventually(harness.DatabaseCondition(ctx, e), harness.Timeout, harness.Interval).
-			Should(beNearLimit(old, nil, harness.DefaultWarningSize))
+			Should(beNearLimit(old))
 		Eventually(nearLimitEvents(ctx, e), harness.Timeout, harness.Interval).Should(HaveLen(1))
 
 		By("giving the members 3Gi, whose warning size is above the size in use")
@@ -324,7 +324,7 @@ var _ = Describe("An upgrade from a version without the condition DatabaseSizeWi
 		started = true
 		start := time.Now()
 		Eventually(harness.DatabaseCondition(ctx, e), reportWithin, harness.Interval).
-			Should(beNearLimit(members, nil, harness.DefaultWarningSize))
+			Should(beNearLimit(members))
 		Expect(time.Since(start)).To(BeNumerically("<", reportWithin))
 		Eventually(nearLimitEvents(ctx, e), harness.Timeout, harness.Interval).Should(HaveLen(1))
 		Consistently(nearLimitEvents(ctx, e), 10*time.Second, harness.Interval).Should(HaveLen(1))
