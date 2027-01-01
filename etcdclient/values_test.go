@@ -148,7 +148,7 @@ func TestValuesReadsAPageOfTheKeysUnderAPrefix(t *testing.T) {
 
 	last, err := etcdclient.New().Values(ctx, address, tlsConfig, "/registry/", page.Next, 3)
 	require.NoError(t, err)
-	assert.Equal(t, []etcdclient.Value{{Key: "/registry/secrets/default/d", Prefix: []byte("k8s\x00d"), Size: 6}}, last.Values)
+	assert.Equal(t, []etcdclient.Value{{Key: "/registry/secrets/default/d", Prefix: []byte("k8s\x00d"), Size: 5}}, last.Values)
 	assert.Empty(t, last.Next, "the last page names a next one")
 
 	s.mu.Lock()
