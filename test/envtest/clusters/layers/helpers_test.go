@@ -332,9 +332,14 @@ func (r *rig) settledAt(ctx context.Context, version, image string) func() error
 		if len(poolNodes) != nodes {
 			return fmt.Errorf("the pool has the nodes %v", poolNodes)
 		}
+		// Each node is checked on its own: the status of the pool can still count nodes that are gone or not ready,
+		// until a controller writes it again.
 		for name, node := range poolNodes {
 			if node.Image != image {
 				return fmt.Errorf("the node %s is of the image %s", name, node.Image)
+			}
+			if node.Removing || !node.Ready {
+				return fmt.Errorf("the node %s is removing %t, ready %t", name, node.Removing, node.Ready)
 			}
 		}
 		if pool.Status.ReadyReplicas != nodes || pool.Status.Replicas != nodes {

@@ -27,6 +27,7 @@ package layers
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -111,6 +112,25 @@ func waitingFor(ctx context.Context, r *rig, name string) func() (bool, error) {
 		c := node.Status.ImageCheck()
 		return c != nil && c.Status == metav1.ConditionFalse &&
 			c.Reason == kubernetesimalv1alpha1.WorkerNodeReasonWaitingForControlPlaneVersion, nil
+	}
+}
+
+// readyNodesFrom returns a function that returns the sorted names of the ready nodes of an image of the pool of a
+// rig, which are not being removed.
+func readyNodesFrom(ctx context.Context, r *rig, image string) func() ([]string, error) {
+	return func() ([]string, error) {
+		poolNodes, err := nptest.PoolNodes(ctx, r.pool(ctx))()
+		if err != nil {
+			return nil, err
+		}
+		var names []string
+		for name, node := range poolNodes {
+			if node.Image == image && !node.Removing && node.Ready {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		return names, nil
 	}
 }
 
@@ -220,6 +240,10 @@ var _ = Describe("A Kubernetes upgrade of a Cluster object", func() {
 			names, err := nptest.MachineNames(ctx, r.pool(ctx))()
 			return names, err
 		}, upgradeWithin, harness.Interval).ShouldNot(ContainElement(lost))
+		// The status of the pool still counts the lost node until a controller writes it again, so the nodes are
+		// waited for first, and the status only after them.
+		Eventually(readyNodesFrom(ctx, r, oldImage), upgradeWithin, harness.Interval).Should(
+			SatisfyAll(HaveLen(3), Not(ContainElement(lost))))
 		Eventually(func() (kubernetesimalv1alpha1.NodePoolStatus, error) {
 			return r.pool(ctx).Status, nil
 		}, upgradeWithin, harness.Interval).Should(SatisfyAll(
