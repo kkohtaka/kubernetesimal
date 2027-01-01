@@ -29,6 +29,7 @@ package controlplane
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -55,6 +56,7 @@ import (
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
 	"github.com/kkohtaka/kubernetesimal/controller/finalizer"
 	"github.com/kkohtaka/kubernetesimal/controller/lastreport"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	"github.com/kkohtaka/kubernetesimal/managementaddress"
@@ -79,8 +81,15 @@ type Reconciler struct {
 	// the pki package, 4096. The tests use a smaller size, which takes far less time to create.
 	KeySize int
 
-	// APIServerClient asks the API server of a control plane whether it is ready and for its version.
+	// APIServerClient asks the API server of a control plane whether it is ready and for its version, and each
+	// replica for the encryption configuration that it has loaded.
 	APIServerClient apiserverclient.Interface
+	// EtcdClient reads the values of the etcd cluster of a control plane in a check (CP-220). Without it, the
+	// encryption configuration is not changed.
+	EtcdClient etcdclient.Interface
+	// encryptionChecks runs the checks of the etcd clusters, and checksOnce creates it.
+	encryptionChecks *encryptionChecks
+	checksOnce       sync.Once
 
 	// WorkloadClients gives the clients of the workload clusters, which the reconciler writes the objects for joining
 	// with (CP-150 to CP-154, CP-156, and CP-191).
@@ -446,6 +455,11 @@ func (r *Reconciler) reconcileParts(
 		earlierVersions(before.scheduler, plan.scheduler)); err != nil {
 		return false, notOwnedAsRequeue(err)
 	}
+	if encryptionConfig != "" {
+		if err := r.reconcileEncryptionStep(ctx, obj, spec, etcdAuthority, encryptionConfig); err != nil {
+			return false, err
+		}
+	}
 	return false, nil
 }
 
@@ -465,6 +479,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.GetFieldIndexer().IndexField(
 		context.Background(), &kubernetesimalv1alpha1.ControlPlane{}, etcdRefIndex, etcdRefOf,
 	); err != nil {
+		return err
+	}
+	// The checks of the etcd clusters run in the background, and stop with the manager.
+	if err := mgr.Add(r.checks()); err != nil {
 		return err
 	}
 	return ctrl.NewControllerManagedBy(mgr).
