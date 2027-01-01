@@ -62,6 +62,8 @@ type children struct {
 
 	// etcdVersion is spec.etcd.version of the Cluster object (CLUSTER-157).
 	etcdVersion string
+	// version is spec.version of the Cluster object (CLUSTER-176).
+	version string
 	// etcdReplicas is spec.etcd.replicas of the Cluster object (CLUSTER-163).
 	etcdReplicas int32
 }
@@ -336,6 +338,65 @@ func etcdVersionCondition(c children) metav1.Condition {
 	return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported, message)
 }
 
+// kubernetesVersionUpToDateMessage is the message of the condition KubernetesVersionUpToDate when it is True (CLUSTER-176).
+const kubernetesVersionUpToDateMessage = "The control plane runs spec.version of the Cluster object."
+
+// kubernetesVersionCondition returns the condition KubernetesVersionUpToDate of a Cluster object, as the table of
+// CLUSTER-176 says, without the observed generation. It depends on the ControlPlane object alone, and Available and
+// Ready do not depend on it (CLUSTER-177).
+func kubernetesVersionCondition(c children) metav1.Condition {
+	row := func(status metav1.ConditionStatus, reason, message string) metav1.Condition {
+		return metav1.Condition{
+			Type:    kubernetesimalv1alpha1.ClusterConditionTypeKubernetesVersionUpToDate,
+			Status:  status,
+			Reason:  reason,
+			Message: message,
+		}
+	}
+	notUpToDate := func(reason, message string) metav1.Condition {
+		return row(metav1.ConditionFalse, reason, message)
+	}
+	if c.deleting {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonDeleting, "The Cluster object is being deleted.")
+	}
+	e := c.controlPlane
+	if message := lostMessage(e, c.controlPlaneCreated, c.deleting); message != "" {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonControlPlaneLost, message)
+	}
+	if e.state != childOwned || !e.existing.GetDeletionTimestamp().IsZero() {
+		_, message, _ := check(e, kubernetesimalv1alpha1.ControlPlaneConditionTypeVersionUpToDate, true)
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported, message)
+	}
+	cp := e.existing.(*kubernetesimalv1alpha1.ControlPlane)
+	if cp.Spec.Version != c.version {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonVersionNotApplied, fmt.Sprintf(
+			"The ControlPlane object %s has spec.version %s, and spec.version of the Cluster object is %s. The "+
+				"condition Ready reports it if the update of the ControlPlane object is rejected.", cp.Name,
+			cp.Spec.Version, c.version))
+	}
+	// The condition of the ControlPlane object counts only once it is current: before that, it is about another spec.
+	condition := meta.FindStatusCondition(cp.Status.Conditions,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeVersionUpToDate)
+	if condition == nil || condition.ObservedGeneration != cp.Generation {
+		return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported,
+			fmt.Sprintf("The ControlPlane object %s has not reported on its latest spec yet.", cp.Name))
+	}
+	if condition.Status == metav1.ConditionTrue {
+		return row(metav1.ConditionTrue, kubernetesimalv1alpha1.ClusterReasonUpToDate, kubernetesVersionUpToDateMessage)
+	}
+	message := fmt.Sprintf("The condition %s of the ControlPlane object %s is %s with the reason %s.", condition.Type,
+		cp.Name, condition.Status, condition.Reason)
+	switch condition.Reason {
+	case kubernetesimalv1alpha1.ControlPlaneReasonNotProgressing,
+		kubernetesimalv1alpha1.ControlPlaneReasonUpdatingAPIServer,
+		kubernetesimalv1alpha1.ControlPlaneReasonUpdatingControllerManagerAndScheduler,
+		kubernetesimalv1alpha1.ControlPlaneReasonUpdatingWorkloadCluster:
+		return notUpToDate(condition.Reason, message)
+	}
+	// A reason that CP-267 does not give is not one of the rows; it is not taken for a report on the version.
+	return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported, message)
+}
+
 // etcdVersionOf returns status.etcdVersion of a Cluster object, the status.version of its Etcd object, or nil while the
 // Etcd object does not exist, is not owned, or does not have the field (CLUSTER-150).
 func etcdVersionOf(etcd *expected) *string {
@@ -593,14 +654,14 @@ func etcdMembersCondition(c children) metav1.Condition {
 	}
 }
 
-// setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, CertificatesUpToDate, and EtcdMembersHealthy,
-// status.controlPlaneEndpoint, status.version, status.etcdVersion, and status.certificatesExpirationTime of the status
-// of a Cluster object from its children.
+// setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, CertificatesUpToDate, EtcdMembersHealthy, and
+// KubernetesVersionUpToDate, status.controlPlaneEndpoint, status.version, status.etcdVersion, and
+// status.certificatesExpirationTime of the status of a Cluster object from its children.
 // meta.SetStatusCondition keeps lastTransitionTime while the status of a condition stays the same (CLUSTER-074).
 func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c children) {
 	for _, condition := range []metav1.Condition{
 		availableCondition(c), readyCondition(c), etcdVersionCondition(c), certificatesCondition(c),
-		etcdMembersCondition(c),
+		etcdMembersCondition(c), kubernetesVersionCondition(c),
 	} {
 		condition.ObservedGeneration = generation
 		meta.SetStatusCondition(&status.Conditions, condition)

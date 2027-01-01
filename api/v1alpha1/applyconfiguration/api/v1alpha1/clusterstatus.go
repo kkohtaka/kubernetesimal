@@ -38,8 +38,9 @@ type ClusterStatusApplyConfiguration struct {
 	// ControlPlaneEndpoint is the endpoint of the API server, as the ControlPlane object of the cluster has it. It is
 	// absent until the ControlPlane object has its endpoint.
 	ControlPlaneEndpoint *APIEndpointApplyConfiguration `json:"controlPlaneEndpoint,omitempty"`
-	// Version is the version that the API server of the cluster last reported. It is absent until the API server has
-	// answered.
+	// Version is the version that the control plane is at, as status.version of the ControlPlane object of the
+	// cluster has it: the last version that every replica of the control plane ran. It is absent until the control
+	// plane has reported one. A change of spec.version is judged against it.
 	Version *string `json:"version,omitempty"`
 	// EtcdVersion is the version that the etcd cluster is at, as status.version of the Etcd object of the cluster has
 	// it: the lowest version that a member runs. It is absent while the Etcd object does not exist, is not owned by
@@ -78,6 +79,12 @@ type ClusterStatusApplyConfiguration struct {
 	// condition MembersHealthy of the Etcd object, such as MemberMissing or MemberNotAnswering, while that condition is
 	// False, which is also so for some minutes while a member is added, replaced, or removed; with TooFewMembers while
 	// fewer members are ready than spec.etcd.replicas; and with Deleting, EtcdLost, or NotReported while it cannot say.
+	// Available and Ready do not depend on it. KubernetesVersionUpToDate is True, with the reason UpToDate, when the
+	// control plane runs spec.version; the control plane of the cluster has been upgraded when it is True for the
+	// generation of the change, and the upgrade of the cluster is complete when Ready is True for it too. Otherwise it
+	// is False with the reason Deleting, ControlPlaneLost, VersionNotApplied, NotReported, NotProgressing,
+	// UpdatingAPIServer, UpdatingControllerManagerAndScheduler, or UpdatingWorkloadCluster; the last four are the
+	// reason of the condition VersionUpToDate of the ControlPlane object. It says nothing about the nodes, and
 	// Available and Ready do not depend on it.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }

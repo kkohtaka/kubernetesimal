@@ -456,12 +456,15 @@ spec:
               version:
                 description: |-
                   Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
-                  spec.version of the ControlPlane object. It cannot be changed.
+                  spec.version of the ControlPlane object. A change is judged against status.version, the version that the control
+                  plane is at, as a change of spec.version of a ControlPlane object is: it may change the patch version, in either
+                  direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+                  major version, or skip a minor version. While status.version is not set, only the patch version can change. To
+                  upgrade the cluster, change this field and the bootImage of every node pool to a node image of the new version in
+                  one update: the control plane is upgraded first, and the nodes of the new image join once it is at the new
+                  version.
                 pattern: ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
                 type: string
-                x-kubernetes-validations:
-                - message: spec.version cannot be changed
-                  rule: self == oldSelf
             required:
             - etcd
             - network
@@ -507,6 +510,12 @@ spec:
                   condition MembersHealthy of the Etcd object, such as MemberMissing or MemberNotAnswering, while that condition is
                   False, which is also so for some minutes while a member is added, replaced, or removed; with TooFewMembers while
                   fewer members are ready than spec.etcd.replicas; and with Deleting, EtcdLost, or NotReported while it cannot say.
+                  Available and Ready do not depend on it. KubernetesVersionUpToDate is True, with the reason UpToDate, when the
+                  control plane runs spec.version; the control plane of the cluster has been upgraded when it is True for the
+                  generation of the change, and the upgrade of the cluster is complete when Ready is True for it too. Otherwise it
+                  is False with the reason Deleting, ControlPlaneLost, VersionNotApplied, NotReported, NotProgressing,
+                  UpdatingAPIServer, UpdatingControllerManagerAndScheduler, or UpdatingWorkloadCluster; the last four are the
+                  reason of the condition VersionUpToDate of the ControlPlane object. It says nothing about the nodes, and
                   Available and Ready do not depend on it.
                 items:
                   description: Condition contains details for one aspect of the current
@@ -608,14 +617,40 @@ spec:
                 type: object
               version:
                 description: |-
-                  Version is the version that the API server of the cluster last reported. It is absent until the API server has
-                  answered.
+                  Version is the version that the control plane is at, as status.version of the ControlPlane object of the
+                  cluster has it: the last version that every replica of the control plane ran. It is absent until the control
+                  plane has reported one. A change of spec.version is judged against it.
                 type: string
             type: object
         type: object
         x-kubernetes-validations:
         - message: spec.version, spec.network, and spec.etcd must be set
           rule: has(self.spec)
+        - fieldPath: .spec.version
+          message: changes the major or the minor version, but the operator has not
+            reported the version of the control plane in status.version yet
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'') || !oldSelf.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'')
+            || (has(self.status) && has(self.status.version) && self.status.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$''))
+            || (self.spec.version.split(''.'')[0] == oldSelf.spec.version.split(''.'')[0]
+            && int(self.spec.version.split(''.'')[1]) == int(oldSelf.spec.version.split(''.'')[1]))'
+        - fieldPath: .spec.version
+          messageExpression: '''lowers the minor version: the control plane is at
+            '' + self.status.version'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'') || !(has(self.status)
+            && has(self.status.version) && self.status.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$''))
+            || (self.spec.version.split(''.'')[0] == self.status.version.split(''.'')[0]
+            && int(self.spec.version.split(''.'')[1]) >= int(self.status.version.split(''.'')[1]))'
+        - fieldPath: .spec.version
+          messageExpression: '''skips a minor version: the control plane is at ''
+            + self.status.version'
+          rule: '!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version
+            || !self.spec.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$'') || !(has(self.status)
+            && has(self.status.version) && self.status.version.matches(''^v[0-9]+[.][0-9]+[.][0-9]+$''))
+            || self.spec.version.split(''.'')[0] != self.status.version.split(''.'')[0]
+            || int(self.spec.version.split(''.'')[1]) <= int(self.status.version.split(''.'')[1])
+            + 1'
         - message: the name of a Cluster must be at most 53 characters long
           rule: self.metadata.name.size() <= 53
         - message: the name of a Cluster must consist of lower-case letters, digits,

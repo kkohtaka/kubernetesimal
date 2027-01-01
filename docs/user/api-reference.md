@@ -142,9 +142,14 @@ changed.<br/>
         <td>string</td>
         <td>
           Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
-spec.version of the ControlPlane object. It cannot be changed.<br/>
+spec.version of the ControlPlane object. A change is judged against status.version, the version that the control
+plane is at, as a change of spec.version of a ControlPlane object is: it may change the patch version, in either
+direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+major version, or skip a minor version. While status.version is not set, only the patch version can change. To
+upgrade the cluster, change this field and the bootImage of every node pool to a node image of the new version in
+one update: the control plane is upgraded first, and the nodes of the new image join once it is at the new
+version.<br/>
           <br/>
-            <i>Validations</i>:<li>self == oldSelf: spec.version cannot be changed</li>
             <i>Pattern</i>: <code>^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$</code><br/>
         </td>
         <td>true</td>
@@ -849,6 +854,12 @@ spec.etcd.replicas asks for, all of them ready, listed, and answering. It is Fal
 condition MembersHealthy of the Etcd object, such as MemberMissing or MemberNotAnswering, while that condition is
 False, which is also so for some minutes while a member is added, replaced, or removed; with TooFewMembers while
 fewer members are ready than spec.etcd.replicas; and with Deleting, EtcdLost, or NotReported while it cannot say.
+Available and Ready do not depend on it. KubernetesVersionUpToDate is True, with the reason UpToDate, when the
+control plane runs spec.version; the control plane of the cluster has been upgraded when it is True for the
+generation of the change, and the upgrade of the cluster is complete when Ready is True for it too. Otherwise it
+is False with the reason Deleting, ControlPlaneLost, VersionNotApplied, NotReported, NotProgressing,
+UpdatingAPIServer, UpdatingControllerManagerAndScheduler, or UpdatingWorkloadCluster; the last four are the
+reason of the condition VersionUpToDate of the ControlPlane object. It says nothing about the nodes, and
 Available and Ready do not depend on it.<br/>
         </td>
         <td>false</td>
@@ -883,8 +894,9 @@ the Cluster object, or does not have the field. A change of spec.etcd.version is
         <td><b>version</b></td>
         <td>string</td>
         <td>
-          Version is the version that the API server of the cluster last reported. It is absent until the API server has
-answered.<br/>
+          Version is the version that the control plane is at, as status.version of the ControlPlane object of the
+cluster has it: the last version that every replica of the control plane ran. It is absent until the control
+plane has reported one. A change of spec.version is judged against it.<br/>
         </td>
         <td>false</td>
       </tr></tbody>

@@ -32,7 +32,13 @@ package v1alpha1
 // pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
 type ClusterSpecApplyConfiguration struct {
 	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
-	// spec.version of the ControlPlane object. It cannot be changed.
+	// spec.version of the ControlPlane object. A change is judged against status.version, the version that the control
+	// plane is at, as a change of spec.version of a ControlPlane object is: it may change the patch version, in either
+	// direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+	// major version, or skip a minor version. While status.version is not set, only the patch version can change. To
+	// upgrade the cluster, change this field and the bootImage of every node pool to a node image of the new version in
+	// one update: the control plane is upgraded first, and the nodes of the new image join once it is at the new
+	// version.
 	Version *string `json:"version,omitempty"`
 	// Network holds the ranges of addresses and the network plugin of the workload cluster. None of them can be
 	// changed.
