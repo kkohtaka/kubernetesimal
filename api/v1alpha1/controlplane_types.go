@@ -119,6 +119,7 @@ type ControlPlaneSpec struct {
 	// Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
 	// encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
 	// data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
+	// The operator does not encrypt the data in etcd yet, and this field has no effect until it does.
 	//+optional
 	Encryption *ControlPlaneEncryption `json:"encryption,omitempty"`
 }
@@ -179,14 +180,16 @@ type ControlPlaneStatus struct {
 	// plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
 	// WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
 	// KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
-	// RewritingPlainData.
+	// RewritingPlainData. The operator does not encrypt the data in etcd yet, and does not set DataEncrypted until it
+	// does.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
 	// Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-	// due, and what the last check of the values found.
+	// due, and what the last check of the values found. The operator does not encrypt the data in etcd yet, and does
+	// not write this field until it does.
 	//+optional
 	Encryption *ControlPlaneEncryptionStatus `json:"encryption,omitempty"`
 }
