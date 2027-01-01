@@ -128,9 +128,11 @@ The API server of a control plane that the operator creates encrypts everything 
 `secretbox` key that the operator creates before the first replica starts. The key is in the Secret
 `encryption-config-<etcd>`, which belongs to the `Etcd` object: it stays when the `ControlPlane` object is deleted, a
 new control plane on the same `Etcd` object uses it, and it is deleted with the `Etcd` object. Without it the data in
-etcd cannot be read, so do not delete or change it. The operator does not rotate the key yet, does not check the data
-in etcd yet, and does not report the condition `DataEncrypted` yet, and the data of a control plane that an earlier
-release created is not encrypted yet. Going back to an earlier release of the operator is not supported, as
+etcd cannot be read, so do not delete or change it. Once every replica has loaded the key, the operator checks every
+value in etcd, and when each one is encrypted with the key, it stops the API server from reading plain values. It does
+not rewrite plain values yet, so a control plane whose etcd cluster held data before it keeps reading plain values.
+The operator does not rotate the key yet and does not report the condition `DataEncrypted` yet, and the data of a
+control plane that an earlier release created is not encrypted yet. Going back to an earlier release of the operator is not supported, as
 [Installation](installation.md) says, and here it breaks the control plane: the earlier operator takes the key away from
 the API server, which then cannot read the data that is already encrypted.
 

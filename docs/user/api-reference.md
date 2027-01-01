@@ -1425,8 +1425,7 @@ DataEncrypted says whether the data in etcd is encrypted: True with the reason E
 plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
 WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
 KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
-RewritingPlainData. The operator does not check the data in etcd yet, and does not set DataEncrypted until it
-does.<br/>
+RewritingPlainData. The operator does not set DataEncrypted yet.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1434,8 +1433,7 @@ does.<br/>
         <td>object</td>
         <td>
           Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-due, and what the last check of the values found. The operator does not check the data in etcd yet, and does
-not write this field until it does.<br/>
+due, and what the last check of the values found. The operator does not write this field yet.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1571,8 +1569,7 @@ with respect to the current state of the instance.<br/>
 
 
 Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-due, and what the last check of the values found. The operator does not check the data in etcd yet, and does
-not write this field until it does.
+due, and what the last check of the values found. The operator does not write this field yet.
 
 <table>
     <thead>
