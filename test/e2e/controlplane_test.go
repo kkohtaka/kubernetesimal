@@ -1055,8 +1055,10 @@ func verifyEtcdStorage(t *testing.T, c controlPlaneClients) {
 		t.Fatalf("the etcd cluster of the Etcd object %s has no key /registry/namespaces/e2e-cp021 for the "+
 			"namespace that was created through the API server", controlPlaneEtcd)
 	}
-	if !strings.Contains(value, "e2e-cp021") {
-		t.Errorf("the key /registry/namespaces/e2e-cp021 does not hold the namespace: %q", value)
+	// The value is encrypted (CP-212), so it is recognized by how it begins and not by the name it holds.
+	if !strings.HasPrefix(value, encryptedValuePrefix) {
+		t.Errorf("the key /registry/namespaces/e2e-cp021 does not hold a value that the API server wrote: it "+
+			"begins %s", shownValue(value))
 	}
 }
 
@@ -1546,9 +1548,10 @@ kubectl create namespace e2e-cp022
 kubectl -n e2e-cp022 create configmap kept --from-literal=key=before-the-loss
 `)
 	value, found := getKey(t, c.other, controlPlaneEtcd, "/registry/configmaps/e2e-cp022/kept")
-	if !found || !strings.Contains(value, "before-the-loss") {
+	// The value is encrypted (CP-212), so it is recognized by how it begins and not by the data it holds.
+	if !found || !strings.HasPrefix(value, encryptedValuePrefix) {
 		t.Fatalf("the etcd cluster has no key /registry/configmaps/e2e-cp022/kept with the ConfigMap "+
-			"(found %v): %q", found, value)
+			"(found %v): it begins %s", found, shownValue(value))
 	}
 
 	var old []string
