@@ -1221,6 +1221,11 @@ func TestEtcdOneMember(t *testing.T) {
 			verifyGuestSize(t, name, members, sizedCPUs, sizedMemory)
 		})
 
+	t.Run("[ETCD-233] [ETCD-113] the Etcd object has the condition DatabaseSizeWithinLimit, True with the reason "+
+		"WithinLimit, from the answer of the member", func(t *testing.T) {
+		verifyDatabaseWithinLimit(t, name)
+	})
+
 	t.Run("[ETCD-015] a member accepts the client certificate, and refuses a connection without a certificate or "+
 		"with one of another authority", func(t *testing.T) {
 		verifyClientAuthentication(t, name, members, clientSecret)
@@ -1304,6 +1309,18 @@ func TestEtcdOneMember(t *testing.T) {
 
 	t.Run("[ETCD-180] the deletion of the Etcd object whose virtual machine was paused leaves no claim", func(t *testing.T) {
 		verifyNoClaims(t)
+	})
+}
+
+// verifyDatabaseWithinLimit waits until the Etcd object name has the condition DatabaseSizeWithinLimit True with the
+// reason WithinLimit: the database of a new cluster is far below the warning size of its members (ETCD-233). The
+// condition comes from the answer of a member to a status request, so it shows that the answer of a real etcd is read.
+func verifyDatabaseWithinLimit(t *testing.T, name string) {
+	t.Helper()
+	wait.Poll{What: fmt.Sprintf("the Etcd object %s to have the condition DatabaseSizeWithinLimit", name),
+		Within: 5 * time.Minute, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+		c := conditionOf(readEtcdUpgradeObject(t, "etcd", name).Status.Conditions, "DatabaseSizeWithinLimit")
+		return c.Status == "True" && c.Reason == "WithinLimit", c.String()
 	})
 }
 

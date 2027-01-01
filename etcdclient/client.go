@@ -99,6 +99,18 @@ func membersOf(members []*etcdserverpb.Member) []Member {
 	return result
 }
 
+// Status is what a member answers to a status request: the sizes of its database, and the space alarms that are
+// raised in the cluster (ETCD-233).
+type Status struct {
+	// DBSize is the database file size of the member, dbSize in the answer, in bytes.
+	DBSize int64
+	// DBSizeInUse is the database size in use of the member, dbSizeInUse in the answer, in bytes.
+	DBSizeInUse int64
+	// SpaceAlarms holds the IDs of the members for which the answer lists the alarm NOSPACE, in the order of the
+	// answer.
+	SpaceAlarms []uint64
+}
+
 // Interface is what the operator asks of etcd.
 type Interface interface {
 	// Health reports whether the health endpoint at an address, given as host:port, answers that etcd is healthy,
@@ -109,8 +121,9 @@ type Interface interface {
 	// MemberList returns the members of the cluster that is reached at an address, given as host:port.
 	MemberList(ctx context.Context, address string, tlsConfig *tls.Config) ([]Member, error)
 
-	// MemberStatus asks the member at a client URL for its status, and returns an error when it does not answer.
-	MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error
+	// MemberStatus asks the member at a client URL for its status, and returns its answer, or an error when it does
+	// not answer.
+	MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) (Status, error)
 
 	// MemberRemove removes the member of an ID from the cluster that is reached at an address, given as host:port.
 	// An error that IsRefusedForNow recognizes says that etcd refused the removal for now.
@@ -268,13 +281,13 @@ func (c *Client) MemberList(ctx context.Context, address string, tlsConfig *tls.
 	return membersOf(resp.Members), nil
 }
 
-func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error {
+func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) (Status, error) {
 	logger := log.FromContext(ctx)
 
 	client, err := newClient(clientURL, tlsConfig)
 	if err != nil {
 		logger.Error(err, "Creating an etcd client to check member's health was failed.")
-		return err
+		return Status{}, err
 	}
 	defer func() { _ = client.Close() }()
 
@@ -282,9 +295,9 @@ func (c *Client) MemberStatus(ctx context.Context, clientURL string, tlsConfig *
 	defer statusCancel()
 	if _, err := client.Status(statusCtx, clientURL); err != nil {
 		logger.V(4).Error(err, "Checking a status of an etcd member was failed.")
-		return err
+		return Status{}, err
 	}
-	return nil
+	return Status{}, nil
 }
 
 func (c *Client) MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {

@@ -173,6 +173,16 @@ type MemberModel struct {
 	// Silent holds the names of members that do not answer a status request or a request for the leader, although
 	// they are listed.
 	Silent map[string]bool
+	// DatabaseSizeInUse is the database size in use, in bytes, that every member answers to a status request, unless
+	// SizeInUseOf holds another one for it. Its database file size is twice that.
+	DatabaseSizeInUse int64
+	// SizeInUseOf holds, by the name of a member, the database size in use that it answers instead of
+	// DatabaseSizeInUse.
+	SizeInUseOf map[string]int64
+	// SpaceAlarms holds the names of the members for which the space alarm of etcd is raised. Every member that
+	// answers a status request lists the alarm of each of them, by the ID that the cluster gave it, or by an ID that
+	// no member has for a name that the cluster does not know.
+	SpaceAlarms map[string]bool
 
 	// calls holds the commands that the operator ran on the machines of the cluster, by the name of the member, in
 	// order.
@@ -270,6 +280,8 @@ func newMemberModel(ctx context.Context, namespace string, prepare func(*MemberM
 		FailRotations: map[string]int{},
 		Unlisted:      map[string]bool{},
 		Silent:        map[string]bool{},
+		SizeInUseOf:   map[string]int64{},
+		SpaceAlarms:   map[string]bool{},
 	}
 	if prepare != nil {
 		prepare(m)
@@ -278,6 +290,7 @@ func newMemberModel(ctx context.Context, namespace string, prepare func(*MemberM
 	EtcdCluster.AnswerHealth(m.health)
 	EtcdCluster.AnswerMemberList(m.memberList)
 	EtcdCluster.AnswerMemberStatus(m.memberStatus)
+	EtcdCluster.AnswerDatabase(m.database)
 	EtcdCluster.AnswerMemberRemove(m.memberRemove)
 	EtcdCluster.AnswerLeader(m.leaderAt)
 	EtcdCluster.AnswerMoveLeader(m.moveLeader)
@@ -901,6 +914,33 @@ func (m *MemberModel) memberStatus(clientURL string) error {
 		return errors.New("the fake member does not answer")
 	}
 	return nil
+}
+
+// database is what the member at a client URL answers about its database and the space alarms, when it answers a
+// status request.
+func (m *MemberModel) database(clientURL string) etcdclient.Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inUse := m.DatabaseSizeInUse
+	if size, ok := m.SizeInUseOf[nameOfURL(clientURL)]; ok {
+		inUse = size
+	}
+	status := etcdclient.Status{DBSize: 2 * inUse, DBSizeInUse: inUse}
+	names := make([]string, 0, len(m.SpaceAlarms))
+	for name, raised := range m.SpaceAlarms {
+		if raised {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for i, name := range names {
+		id, ok := m.ids[name]
+		if !ok {
+			id = uint64(1<<40 + i)
+		}
+		status.SpaceAlarms = append(status.SpaceAlarms, id)
+	}
+	return status
 }
 
 // memberRemove is what the cluster does when the operator asks it through its Service to remove a member.

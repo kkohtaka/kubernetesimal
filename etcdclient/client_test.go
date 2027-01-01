@@ -151,6 +151,11 @@ type cluster struct {
 	added []*etcdserverpb.MemberAddRequest
 	// promoted holds the IDs of every MemberPromote, in order.
 	promoted []uint64
+	// dbSize, dbSizeInUse, and errors are what Status answers as the database file size, the database size in use,
+	// and the errors, among which etcd lists the alarms that are raised.
+	dbSize      int64
+	dbSizeInUse int64
+	errors      []string
 }
 
 func (c *cluster) MemberAdd(
@@ -222,7 +227,7 @@ func (c *cluster) MemberList(context.Context, *etcdserverpb.MemberListRequest) (
 
 func (c *cluster) Status(context.Context, *etcdserverpb.StatusRequest) (*etcdserverpb.StatusResponse, error) {
 	return &etcdserverpb.StatusResponse{Header: &etcdserverpb.ResponseHeader{}, Version: "3.5.1", Leader: c.leader,
-		IsLearner: c.learner}, nil
+		IsLearner: c.learner, DbSize: c.dbSize, DbSizeInUse: c.dbSizeInUse, Errors: c.errors}, nil
 }
 
 func (c *cluster) MoveLeader(
@@ -324,7 +329,7 @@ func TestMemberListClosesItsConnectionWhenTheCallFails(t *testing.T) {
 func TestMemberStatusClosesItsConnection(t *testing.T) {
 	address, tlsConfig, tracked := startTrackedCluster(t, &cluster{})
 
-	err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	_, err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
 	require.NoError(t, err)
 	tracked.expectAllClosed(t)
 }
@@ -332,7 +337,7 @@ func TestMemberStatusClosesItsConnection(t *testing.T) {
 func TestMemberStatusClosesItsConnectionWhenTheCallFails(t *testing.T) {
 	address, tlsConfig, tracked := startTrackedCluster(t, nil)
 
-	err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	_, err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
 	require.Error(t, err)
 	tracked.expectAllClosed(t)
 }
@@ -376,14 +381,48 @@ func TestMemberListReportsAClusterThatDoesNotAnswerTheCall(t *testing.T) {
 func TestMemberStatusSucceedsWhenTheMemberAnswers(t *testing.T) {
 	address, tlsConfig := startCluster(t, &cluster{})
 
-	err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	_, err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
 	assert.NoError(t, err)
+}
+
+// TestMemberStatusReturnsTheSizesAndTheSpaceAlarms checks that the answer holds the two sizes of the database and the
+// IDs of the members for which the answer lists the alarm NOSPACE, and no other alarm or error (ETCD-233). etcd lists
+// an alarm among the errors in the text form of the protocol buffer AlarmMember: etcd 3.7 writes it with the text
+// form of its current library, and the earlier minor versions with that of gogoproto.
+func TestMemberStatusReturnsTheSizesAndTheSpaceAlarms(t *testing.T) {
+	address, tlsConfig := startCluster(t, &cluster{
+		dbSize:      3 << 30,
+		dbSizeInUse: 1 << 30,
+		errors: []string{
+			"etcdserver: no leader",
+			(&etcdserverpb.AlarmMember{MemberID: 0x8e9e05c52164694d, Alarm: etcdserverpb.AlarmType_NOSPACE}).String(),
+			"memberID:12 alarm:NOSPACE ",
+			"memberID:13 alarm:CORRUPT ",
+			(&etcdserverpb.AlarmMember{MemberID: 14, Alarm: etcdserverpb.AlarmType_CORRUPT}).String(),
+		},
+	})
+
+	status, err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	require.NoError(t, err)
+	assert.Equal(t, etcdclient.Status{
+		DBSize:      3 << 30,
+		DBSizeInUse: 1 << 30,
+		SpaceAlarms: []uint64{0x8e9e05c52164694d, 12},
+	}, status)
+}
+
+func TestMemberStatusReturnsNoSpaceAlarmWhenNoneIsListed(t *testing.T) {
+	address, tlsConfig := startCluster(t, &cluster{dbSize: 20480, dbSizeInUse: 16384})
+
+	status, err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	require.NoError(t, err)
+	assert.Equal(t, etcdclient.Status{DBSize: 20480, DBSizeInUse: 16384}, status)
 }
 
 func TestMemberStatusReportsAMemberThatDoesNotAnswerTheCall(t *testing.T) {
 	address, tlsConfig := startCluster(t, nil)
 
-	err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
+	_, err := etcdclient.New().MemberStatus(context.Background(), "https://"+address, tlsConfig)
 	assert.Error(t, err)
 }
 

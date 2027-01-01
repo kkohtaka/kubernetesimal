@@ -96,7 +96,8 @@ func TestEveryCallVerifiesTheServerUnderTheServerNameOfItsTLSConfiguration(t *te
 			return err
 		},
 		"MemberStatus": func(c *etcdclient.Client, address string, tlsConfig *tls.Config) error {
-			return c.MemberStatus(context.Background(), "https://"+address, tlsConfig)
+			_, err := c.MemberStatus(context.Background(), "https://"+address, tlsConfig)
+			return err
 		},
 		"MemberRemove": func(c *etcdclient.Client, address string, tlsConfig *tls.Config) error {
 			return c.MemberRemove(context.Background(), address, tlsConfig, 1)

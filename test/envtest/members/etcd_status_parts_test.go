@@ -51,8 +51,8 @@ import (
 // it had read, lets the other part write its own fields meanwhile, and then lets the held write through. What the API
 // server answers the held write with is the status right after it, which must still show what the other part wrote.
 //
-// The part that checks the health of etcd writes the conditions Ready, MembersHealthy, VersionUpToDate, and
-// CertificatesUpToDate, status.version, status.certificatesExpirationTime, and status.initialization. The part that
+// The part that checks the health of etcd writes the conditions Ready, MembersHealthy, VersionUpToDate,
+// CertificatesUpToDate, and DatabaseSizeWithinLimit, status.version, status.certificatesExpirationTime, and status.initialization. The part that
 // manages the objects writes everything else.
 
 // etcdProberPart returns what of the status of an Etcd object the part of the operator that checks health writes.
@@ -64,7 +64,8 @@ func etcdProberPart(status *kubernetesimalv1alpha1.EtcdStatus) *kubernetesimalv1
 		Conditions: conditionsOf(status.Conditions,
 			kubernetesimalv1alpha1.EtcdConditionTypeReady, kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy,
 			kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate,
-			kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate),
+			kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate,
+			kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit),
 	}
 }
 
@@ -291,7 +292,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 		Eventually(hold.Held, harness.Timeout, harness.Interval).Should(BeClosed())
 
 		By("making the health check write Ready, becameReady, MembersHealthy, VersionUpToDate, CertificatesUpToDate, " +
-			"the version, and certificatesExpirationTime meanwhile")
+			"DatabaseSizeWithinLimit, the version, and certificatesExpirationTime meanwhile")
 		members.Set(func(m *harness.FakeMembers) {
 			m.ClusterHealthy = true
 			m.List = harness.Listing(node.Name)
@@ -308,6 +309,10 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 			))),
 			HaveField("Conditions", ContainElement(SatisfyAll(
 				HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate),
+				HaveField("Status", metav1.ConditionTrue),
+			))),
+			HaveField("Conditions", ContainElement(SatisfyAll(
+				HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit),
 				HaveField("Status", metav1.ConditionTrue),
 			))),
 			HaveField("CertificatesExpirationTime", Not(BeNil())),
@@ -328,6 +333,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 			members.Set(func(m *harness.FakeMembers) {
 				m.ClusterHealthy = true
 				m.HealthyMember = address
+				m.List = harness.Listing(node.Name)
 				m.ClusterVersion = "3.5.0"
 			})
 			disownService(ctx, namespace, e.Name)
@@ -338,6 +344,8 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 				HaveField("CertificatesExpirationTime", Not(BeNil())),
 				HaveField("Conditions", ContainElement(
 					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate))),
+				HaveField("Conditions", ContainElement(
+					HaveField("Type", kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit))),
 			))
 			Eventually(harness.NodeStatus(ctx, node), harness.Timeout, harness.Interval).
 				Should(WithTransform((*kubernetesimalv1alpha1.EtcdNodeStatus).IsReady, BeTrue()))
@@ -356,6 +364,7 @@ var _ = Describe("Two parts of the operator that write the status", func() {
 					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeMembersHealthy),
 					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeVersionUpToDate),
 					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeCertificatesUpToDate),
+					conditionPath(kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit),
 				},
 			})
 

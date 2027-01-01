@@ -312,7 +312,7 @@ members:
 			memberTLSConfig.ServerName = serviceServerName(obj, member.Name)
 		}
 		for _, url := range member.ClientURLs {
-			if err := etcd.MemberStatus(ctx, url, memberTLSConfig); err == nil {
+			if _, err := etcd.MemberStatus(ctx, url, memberTLSConfig); err == nil {
 				logger.V(4).Info("Succeeded in probing an URL", "url", url)
 				probed[member.Name] = true
 				continue members

@@ -35,6 +35,7 @@ import (
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -437,12 +438,15 @@ var _ = Describe("The size of the members of an etcd cluster", func() {
 			{name: "for an increase of spec.replicas", change: harness.WithReplicas(4), replicas: 4,
 				version: "3.5.1", size: defaultSize},
 		} {
-			It("[ETCD-229] removes no member and adds no further one, and goes on once it can be scheduled, "+
-				tc.name, func() {
+			It("[ETCD-229] removes no member and adds no further one, keeps DatabaseSizeWithinLimit as it is, and "+
+				"goes on once it can be scheduled, "+tc.name, func() {
 				e, m := harness.NewEtcdWithModel(ctx, namespace, harness.WithReplicas(3))
 				m.Set(func(m *harness.MemberModel) {
 					m.MinReady = 3
 					m.MaxMembers = 4
+					// The database of the members is at their warning size, so that the condition is False, and
+					// a new member that counted would change what it names.
+					m.DatabaseSizeInUse = harness.DefaultWarningSize
 				})
 				m.Drive(harness.AnyMember, sizedAt(ctx, m, e, 3, "3.5.1", defaultSize, nil, nil))
 				old := m.Members()
@@ -450,14 +454,37 @@ var _ = Describe("The size of the members of an etcd cluster", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(nodes).To(HaveLen(3))
 				added := m.Added()
+				var database *metav1.Condition
+				Eventually(func(g Gomega) {
+					database, err = harness.DatabaseCondition(ctx, e)()
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(database).NotTo(BeNil())
+					g.Expect(database.Status).To(Equal(metav1.ConditionFalse))
+					g.Expect(database.Reason).To(Equal(kubernetesimalv1alpha1.EtcdReasonNearLimit))
+					for _, member := range old {
+						g.Expect(database.Message).To(ContainSubstring(member))
+					}
+				}, harness.Timeout, harness.Interval).Should(Succeed())
 
 				By("changing the Etcd object while no new virtual machine can start")
 				harness.KubeVirt.Hold(namespace)
 				DeferCleanup(func() { _ = harness.KubeVirt.Release(context.Background(), namespace) })
 				harness.ChangeEtcd(ctx, e, tc.change)
 				waiting, uid := waitUnschedulable(old)
-				Consistently(keeps(m, e, nodes, old, added, waiting, uid), beyondReconciliation, harness.Interval).
-					Should(Succeed())
+				Consistently(func() error {
+					if err := keeps(m, e, nodes, old, added, waiting, uid)(); err != nil {
+						return err
+					}
+					current, err := harness.DatabaseCondition(ctx, e)()
+					if err != nil {
+						return err
+					}
+					if current == nil || current.Status != database.Status || current.Reason != database.Reason ||
+						current.Message != database.Message || current.LastTransitionTime != database.LastTransitionTime {
+						return fmt.Errorf("the condition DatabaseSizeWithinLimit was %+v and is %+v", database, current)
+					}
+					return nil
+				}, beyondReconciliation, harness.Interval).Should(Succeed())
 
 				By("letting the virtual machine start")
 				Expect(harness.MakeSchedulable(ctx, namespace, waiting)).To(Succeed())
