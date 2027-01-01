@@ -231,6 +231,9 @@ func TestAConfigurationPrintsTheNamesOfItsKeysOnly(t *testing.T) {
 					t.Errorf("%s printed with %s is %q, without the key %s", form, verb, got, name)
 				}
 			}
+			// fmt cannot call Format on a value in an unexported field, and prints what the value holds.
+			got = sprintf(verb, struct{ configuration Configuration }{configuration: configuration})
+			assertNoSecret(t, string(form)+" in an unexported field printed with "+verb, got, 11, 12, 13)
 		}
 	}
 }
