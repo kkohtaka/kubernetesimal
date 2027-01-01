@@ -291,8 +291,12 @@ func loadedHashes(t *testing.T, c controlPlaneClients, replicas []apiServerRepli
 			if !ok {
 				continue
 			}
-			if _, after, found := strings.Cut(rest, `hash="`); found {
-				hashes[replica.name], _, _ = strings.Cut(after, `"`)
+			// The label hash follows the label apiserver_id_hash, whose name also ends in hash, so the label is
+			// found with the character before its name.
+			for _, sep := range []string{`{hash="`, `,hash="`} {
+				if _, after, found := strings.Cut(rest, sep); found {
+					hashes[replica.name], _, _ = strings.Cut(after, `"`)
+				}
 			}
 		}
 	}
