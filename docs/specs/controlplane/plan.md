@@ -3100,8 +3100,8 @@ reconciler with its seams, and plays the management cluster for the objects that
 their status, and writes the EndpointSlices of the Service, as the tests of CP-060 and CP-214 do. "Version change" is
 an end-to-end test, `TestControlPlaneVersionChange`, with an `Etcd` object of one member and a `ControlPlane` object
 of two replicas at `v1.36.8`, which it changes first to a version whose image does not exist, then back to `v1.36.8`,
-and then to `v1.37.0`, while it watches the replicas of the three components and runs the probe of UPG-022. Where it
-runs is D5 of #716.
+and then to `v1.37.0`, while it watches the replicas of the three components and runs the probe of UPG-022. It runs
+as a shard of its own on every pull request, as the owner decided for D5 of #716 on 2027-01-01.
 
 | Requirements | Test | Notes |
 |---|---|---|

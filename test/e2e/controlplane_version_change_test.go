@@ -44,8 +44,8 @@ import (
 // a version whose image does not exist, then back to versionChangeFrom, and then to versionChangeTo. It reads the
 // ControlPlane object, the version in the workload cluster, and the Pods of the three components over and over during
 // the whole test, and checks every sample, while the probe of UPG-022 runs and a Namespace and a Pod are created in
-// the workload cluster every ten seconds. It also logs what the owner needs to decide where it runs (D5 of #716): its
-// time, the memory that the Pods of the cluster request, and the size of the images and the volumes that it adds.
+// the workload cluster every ten seconds. It also logs its time, the memory that the Pods of the cluster request, and
+// the size of the images and the volumes that it adds, which decided where it runs (D5 of #716).
 
 const (
 	// versionChangeFrom is the version that the control plane is created at: a patch version of the minor version
@@ -868,8 +868,8 @@ func logImages(t *testing.T, when string) {
 }
 
 // TestControlPlaneVersionChange verifies the change of the Kubernetes version of a control plane end to end: CP-061,
-// CP-264 to CP-266, and CP-269 to CP-273, as the plan of docs/specs/controlplane says. It runs as an extra group, which
-// CI does not run on a pull request yet (D5 of #716).
+// CP-264 to CP-266, and CP-269 to CP-273, as the plan of docs/specs/controlplane says. It runs in the shard
+// controlplane-version on every pull request, as the owner decided (D5 of #716).
 func TestControlPlaneVersionChange(t *testing.T) {
 	started := time.Now()
 	logImages(t, "before the test")
