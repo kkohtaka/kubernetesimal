@@ -53,6 +53,7 @@ Use `cluster "$CLUSTER"`, `controlplane "$CP"`, or `nodepool "$POOL"` instead of
 | | `EtcdVersionUpToDate` | The etcd cluster runs `spec.etcd.version`: `VersionUpToDate` of its `Etcd` object is `True` for that version. See [The version of etcd of a `Cluster` object](concepts.md#the-version-of-etcd-of-a-cluster-object). |
 | | `CertificatesUpToDate` | No certificate that the operator replaces is overdue, as the conditions of its `Etcd` and its `ControlPlane` object say. See [A certificate is not replaced](#a-certificate-is-not-replaced-certificatesuptodate). |
 | | `EtcdMembersHealthy` | The etcd cluster has the members that `spec.etcd.replicas` asks for, all of them ready, and `MembersHealthy` of its `Etcd` object is `True`. See [A member of etcd is missing or does not answer](#a-member-of-etcd-is-missing-or-does-not-answer-etcdmembershealthy). |
+| | `EtcdDatabaseSizeWithinLimit` | `DatabaseSizeWithinLimit` of its `Etcd` object is `True`. See [The database of etcd comes near its limit](#the-database-of-etcd-comes-near-its-limit-databasesizewithinlimit). |
 | `Etcd` | `Ready` | etcd answers its health check. |
 | | `MembersHealthy` | Every member is in the member list of etcd and answers. |
 | | `NameConflict` | An object that the operator wants to create is in the way. See [NameConflict](#an-object-is-in-the-way-nameconflict). The condition exists only once that has happened. |
@@ -757,6 +758,12 @@ the database of the members etcd-sample-7c9f4-abcde, etcd-sample-7c9f4-fghij, an
 `Ready`, `MembersHealthy`, and the phase stay as they are: with `NearLimit`, the cluster still serves. The condition
 becomes `True` again within five minutes after the size in use of every member is below nine tenths of its warning
 size and no alarm is raised.
+
+A `Cluster` object shows the same in its condition `EtcdDatabaseSizeWithinLimit`, up to a minute later: `False` with
+the reason `NearLimit` or `QuotaExceeded` of its `Etcd` object, whose message names the members, and `True` with
+`WithinLimit`. Its `Ready` and `Available` stay as they are, and the operator records no event for the `Cluster`
+object. The condition is also `False` with `NotReported` until the first member of a new cluster has answered, and
+with `Deleting` or `EtcdLost` as `Ready` is, so an alert on it has to look at the reason.
 
 **Why.** The workload cluster stores more than members of this memory serve well: see [How much data an etcd cluster
 holds](concepts.md#how-much-data-an-etcd-cluster-holds). The space alarm comes when the database file reaches the
