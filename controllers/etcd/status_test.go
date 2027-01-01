@@ -57,6 +57,8 @@ type probedCluster struct {
 	members   []etcdclient.Member
 	listErr   error
 	silent    map[string]bool
+	// statuses is what the member at each client URL answers about its database and the space alarms.
+	statuses map[string]etcdclient.Status
 	// clusterVersion is the cluster version that the fake etcd reports. When it is empty, the fake does not answer.
 	clusterVersion string
 }
@@ -79,11 +81,11 @@ func (c *probedCluster) MemberList(context.Context, string, *tls.Config) ([]etcd
 	return c.members, c.listErr
 }
 
-func (c *probedCluster) MemberStatus(_ context.Context, url string, _ *tls.Config) error {
+func (c *probedCluster) MemberStatus(_ context.Context, url string, _ *tls.Config) (etcdclient.Status, error) {
 	if c.silent[url] {
-		return stderrors.New("the fake member does not answer")
+		return etcdclient.Status{}, stderrors.New("the fake member does not answer")
 	}
-	return nil
+	return c.statuses[url], nil
 }
 
 // member returns a member of the fake etcd of a name.

@@ -173,7 +173,8 @@ func leaderAt(ctx context.Context, etcd etcdclient.Interface, clientURL string, 
 func memberAnswers(ctx context.Context, etcd etcdclient.Interface, clientURL string, tlsConfig *tls.Config) error {
 	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
-	return etcd.MemberStatus(ctx, clientURL, tlsConfig)
+	_, err := etcd.MemberStatus(ctx, clientURL, tlsConfig)
+	return err
 }
 
 // transfereesOf returns the members that the leadership may be moved to from a member that is leaving, in the order

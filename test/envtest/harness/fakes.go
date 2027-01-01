@@ -395,6 +395,7 @@ type FakeEtcdClient struct {
 	health         func(address string) (bool, error)
 	memberList     func(address string) ([]etcdclient.Member, error)
 	memberStatus   func(clientURL string) error
+	database       func(clientURL string) etcdclient.Status
 	memberRemove   func(address string, id uint64) error
 	leader         func(clientURL string) (uint64, error)
 	moveLeader     func(clientURL string, transfereeID uint64) error
@@ -556,18 +557,30 @@ func (c *FakeEtcdClient) MemberList(
 	return memberList(address)
 }
 
-func (c *FakeEtcdClient) MemberStatus(ctx context.Context, clientURL string, tlsConfig *tls.Config) error {
+// MemberStatus answers with what AnswerDatabase decides when the member at the client URL answers, as
+// AnswerMemberStatus decides, and with the zero value of etcdclient.Status while AnswerDatabase decides nothing.
+func (c *FakeEtcdClient) MemberStatus(
+	ctx context.Context,
+	clientURL string,
+	tlsConfig *tls.Config,
+) (etcdclient.Status, error) {
 	if err := c.record(ctx, EtcdMethodMemberStatus, clientURL, tlsConfig); err != nil {
-		return err
+		return etcdclient.Status{}, err
 	}
 
 	c.Mu.Lock()
-	memberStatus := c.memberStatus
+	memberStatus, database := c.memberStatus, c.database
 	c.Mu.Unlock()
 	if memberStatus == nil {
-		return errors.New("the fake member does not answer")
+		return etcdclient.Status{}, errors.New("the fake member does not answer")
 	}
-	return memberStatus(clientURL)
+	if err := memberStatus(clientURL); err != nil {
+		return etcdclient.Status{}, err
+	}
+	if database == nil {
+		return etcdclient.Status{}, nil
+	}
+	return database(clientURL), nil
 }
 
 func (c *FakeEtcdClient) MemberRemove(ctx context.Context, address string, tlsConfig *tls.Config, id uint64) error {
@@ -797,6 +810,14 @@ func (c *FakeEtcdClient) AnswerMemberStatus(memberStatus func(clientURL string) 
 	c.memberStatus = memberStatus
 }
 
+// AnswerDatabase decides what the member at a client URL answers about its database and the space alarms from now on,
+// when it answers a status request at all.
+func (c *FakeEtcdClient) AnswerDatabase(database func(clientURL string) etcdclient.Status) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	c.database = database
+}
+
 // AnswerMemberRemove decides what the cluster behind an address does when it is asked to remove a member, from now
 // on.
 func (c *FakeEtcdClient) AnswerMemberRemove(memberRemove func(address string, id uint64) error) {
@@ -856,6 +877,7 @@ func ResetFakes() {
 	EtcdCluster.AnswerHealth(nil)
 	EtcdCluster.AnswerMemberList(nil)
 	EtcdCluster.AnswerMemberStatus(nil)
+	EtcdCluster.AnswerDatabase(nil)
 	EtcdCluster.AnswerMemberRemove(nil)
 	EtcdCluster.AnswerLeader(nil)
 	EtcdCluster.AnswerMoveLeader(nil)

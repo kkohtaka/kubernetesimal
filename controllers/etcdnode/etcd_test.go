@@ -228,8 +228,8 @@ func (c *fakeCluster) Leader(context.Context, string, *tls.Config) (uint64, erro
 
 // MemberStatus answers for every member: the clusters of these tests have fewer than three voting members, so the
 // operator stops none of them before their removal (ETCD-245).
-func (c *fakeCluster) MemberStatus(context.Context, string, *tls.Config) error {
-	return nil
+func (c *fakeCluster) MemberStatus(context.Context, string, *tls.Config) (etcdclient.Status, error) {
+	return etcdclient.Status{}, nil
 }
 
 func (c *fakeCluster) MoveLeader(_ context.Context, _ string, _ *tls.Config, transfereeID uint64) error {

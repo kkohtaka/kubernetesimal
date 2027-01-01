@@ -239,6 +239,10 @@ const (
 	// EtcdConditionTypeCertificatesUpToDate is False while a certificate that the operator replaces is overdue: still
 	// in use after it should have been replaced (ETCD-216).
 	EtcdConditionTypeCertificatesUpToDate = "CertificatesUpToDate"
+
+	// EtcdConditionTypeDatabaseSizeWithinLimit is False while the database of a member comes near what the member
+	// can serve, or while the space alarm of etcd is raised (ETCD-233).
+	EtcdConditionTypeDatabaseSizeWithinLimit = "DatabaseSizeWithinLimit"
 )
 
 // The reasons of the conditions of an etcd cluster (ETCD-113).
@@ -277,6 +281,24 @@ const (
 	// EtcdReasonMemberCertificatesOverdue is the reason of CertificatesUpToDate when the client certificate is not
 	// overdue and the certificates that a member uses are.
 	EtcdReasonMemberCertificatesOverdue = "MemberCertificatesOverdue"
+	// EtcdReasonQuotaExceeded is the reason of DatabaseSizeWithinLimit when a counted member lists the space alarm.
+	EtcdReasonQuotaExceeded = "QuotaExceeded"
+	// EtcdReasonNearLimit is the reason of DatabaseSizeWithinLimit when no counted member lists the space alarm and
+	// the database size in use of a counted member is at or above its warning size, or has not fallen below nine
+	// tenths of it since.
+	EtcdReasonNearLimit = "NearLimit"
+	// EtcdReasonWithinLimit is the reason of DatabaseSizeWithinLimit when it is True.
+	EtcdReasonWithinLimit = "WithinLimit"
+)
+
+// The reasons of the events that the operator records for an etcd cluster (ETCD-236).
+const (
+	// EtcdEventReasonDatabaseNearLimit is the reason of the event that is recorded when the condition
+	// DatabaseSizeWithinLimit becomes False with the reason NearLimit, or names another member with it.
+	EtcdEventReasonDatabaseNearLimit = "DatabaseNearLimit"
+	// EtcdEventReasonDatabaseQuotaExceeded is the reason of the event that is recorded when the condition
+	// DatabaseSizeWithinLimit becomes False with the reason QuotaExceeded, or names another member with it.
+	EtcdEventReasonDatabaseQuotaExceeded = "DatabaseQuotaExceeded"
 )
 
 // The rules below judge a change of spec.version against status.version, so they are at the root of the schema
