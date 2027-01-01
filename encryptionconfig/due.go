@@ -26,6 +26,7 @@ package encryptionconfig
 
 import (
 	"errors"
+	"math"
 	"math/bits"
 	"strconv"
 	"time"
@@ -51,6 +52,10 @@ func Spread(writeKey string, interval time.Duration) (time.Duration, error) {
 	}
 	// The window times the fingerprint, divided by 2^64: from 0 to less than the window.
 	offset, _ := bits.Mul64(uint64(interval/spreadDivisor), fraction)
+	if offset > math.MaxInt64 {
+		// Cannot happen: the offset is less than the window, which is a positive Duration.
+		return 0, errors.New("the spread of the rotation does not fit a duration")
+	}
 	return time.Duration(offset).Truncate(time.Second), nil
 }
 

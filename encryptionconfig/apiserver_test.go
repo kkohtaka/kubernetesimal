@@ -42,7 +42,7 @@ import (
 // --encryption-provider-config-automatic-reload, and returns the transformer of every resource.
 func load(t *testing.T, data []byte) (value.Transformer, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), SecretKey)
+	path := filepath.Join(t.TempDir(), ConfigKey)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}

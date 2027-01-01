@@ -188,54 +188,10 @@ func (c Configuration) Marshal() ([]byte, error) {
 //
 // No error of the YAML decoder is wrapped, because such an error can quote the document.
 func Parse(data []byte) (Configuration, error) {
-	if len(bytes.TrimSpace(data)) == 0 {
-		return Configuration{}, errors.New("config.yaml is empty, not an EncryptionConfiguration")
+	kinds, err := parseProviders(data)
+	if err != nil {
+		return Configuration{}, err
 	}
-	var loose struct {
-		APIVersion string `json:"apiVersion"`
-		Kind       string `json:"kind"`
-		Resources  []struct {
-			Resources []string                     `json:"resources"`
-			Providers []map[string]json.RawMessage `json:"providers"`
-		} `json:"resources"`
-	}
-	if err := yaml.Unmarshal(data, &loose); err != nil {
-		return Configuration{}, errors.New("config.yaml is not YAML of an EncryptionConfiguration")
-	}
-	if loose.APIVersion != apiVersion {
-		return Configuration{}, errors.New("config.yaml has another apiVersion than " + apiVersion)
-	}
-	if loose.Kind != kind {
-		return Configuration{}, errors.New("config.yaml has another kind than " + kind)
-	}
-	if len(loose.Resources) != 1 {
-		return Configuration{}, fmt.Errorf("config.yaml has %d entries of resources, not one", len(loose.Resources))
-	}
-	entry := loose.Resources[0]
-	if !slices.Equal(entry.Resources, []string{allResources}) {
-		return Configuration{}, errors.New("the entry of resources of config.yaml is not for the resources *.* alone")
-	}
-	if len(entry.Providers) == 0 {
-		return Configuration{}, errors.New("the entry of resources of config.yaml has no provider")
-	}
-	var kinds []string
-	for _, provider := range entry.Providers {
-		if len(provider) != 1 {
-			return Configuration{}, errors.New("a provider of config.yaml is not one kind of provider")
-		}
-		for name := range provider {
-			switch {
-			case name == secretboxName || name == identityName:
-				kinds = append(kinds, name)
-			case slices.Contains(otherProviders, name):
-				return Configuration{}, fmt.Errorf("config.yaml has the provider %s, which the operator does not write",
-					name)
-			default:
-				return Configuration{}, errors.New("config.yaml has a provider of an unknown kind")
-			}
-		}
-	}
-
 	var strict file
 	if err := yaml.UnmarshalStrict(data, &strict); err != nil {
 		return Configuration{}, errors.New("config.yaml has a field that an EncryptionConfiguration of secretbox " +
@@ -250,18 +206,9 @@ func Parse(data []byte) (Configuration, error) {
 	if secretbox != nil && len(secretbox.Keys) == 0 {
 		return Configuration{}, errors.New("the secretbox provider of config.yaml has no key")
 	}
-
-	var form Form
-	switch strings.Join(kinds, ",") {
-	case identityName + "," + secretboxName:
-		form = FormReadKey
-	case secretboxName + "," + identityName:
-		form = FormWriteKey
-	case secretboxName:
-		form = FormEncrypted
-	default:
-		return Configuration{}, fmt.Errorf("the providers %s of config.yaml are in no form of the operator "+
-			"(ReadKey, WriteKey, Encrypted)", strings.Join(kinds, ", "))
+	form, err := formOf(kinds)
+	if err != nil {
+		return Configuration{}, err
 	}
 	if form != FormEncrypted && len(secretbox.Keys) != 1 {
 		return Configuration{}, fmt.Errorf("the form %s has one key, and config.yaml has %d", form,
@@ -287,6 +234,69 @@ func Parse(data []byte) (Configuration, error) {
 		return WriteKey(keys[0]), nil
 	default:
 		return Encrypted(keys[0], keys[1:]...)
+	}
+}
+
+// parseProviders checks what config.yaml has besides the keys, and returns the kinds of its providers in their
+// order.
+func parseProviders(data []byte) ([]string, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, errors.New("config.yaml is empty, not an EncryptionConfiguration")
+	}
+	var loose struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Resources  []struct {
+			Resources []string                     `json:"resources"`
+			Providers []map[string]json.RawMessage `json:"providers"`
+		} `json:"resources"`
+	}
+	if err := yaml.Unmarshal(data, &loose); err != nil {
+		return nil, errors.New("config.yaml is not YAML of an EncryptionConfiguration")
+	}
+	switch {
+	case loose.APIVersion != apiVersion:
+		return nil, errors.New("config.yaml has another apiVersion than " + apiVersion)
+	case loose.Kind != kind:
+		return nil, errors.New("config.yaml has another kind than " + kind)
+	case len(loose.Resources) != 1:
+		return nil, fmt.Errorf("config.yaml has %d entries of resources, not one", len(loose.Resources))
+	case !slices.Equal(loose.Resources[0].Resources, []string{allResources}):
+		return nil, errors.New("the entry of resources of config.yaml is not for the resources *.* alone")
+	case len(loose.Resources[0].Providers) == 0:
+		return nil, errors.New("the entry of resources of config.yaml has no provider")
+	}
+	var kinds []string
+	for _, provider := range loose.Resources[0].Providers {
+		if len(provider) != 1 {
+			return nil, errors.New("a provider of config.yaml is not one kind of provider")
+		}
+		for name := range provider {
+			switch {
+			case name == secretboxName || name == identityName:
+				kinds = append(kinds, name)
+			case slices.Contains(otherProviders, name):
+				return nil, fmt.Errorf("config.yaml has the provider %s, which the operator does not write", name)
+			default:
+				return nil, errors.New("config.yaml has a provider of an unknown kind")
+			}
+		}
+	}
+	return kinds, nil
+}
+
+// formOf returns the form of CP-213 that has the providers of these kinds, in their order.
+func formOf(kinds []string) (Form, error) {
+	switch strings.Join(kinds, ",") {
+	case identityName + "," + secretboxName:
+		return FormReadKey, nil
+	case secretboxName + "," + identityName:
+		return FormWriteKey, nil
+	case secretboxName:
+		return FormEncrypted, nil
+	default:
+		return "", fmt.Errorf("the providers %s of config.yaml are in no form of the operator "+
+			"(ReadKey, WriteKey, Encrypted)", strings.Join(kinds, ", "))
 	}
 }
 
@@ -381,57 +391,60 @@ func (c Configuration) WithoutReadKeys(names ...string) (Configuration, error) {
 // from, and otherwise an error that says why not.
 func CheckStep(from, to Configuration) error {
 	refused := fmt.Errorf("the table of CP-213 does not let %v follow %v", to, from)
-	fromNames, toNames := from.KeyNames(), to.KeyNames()
+	var next Configuration
+	var err error
 	switch from.form {
 	case FormReadKey:
-		next, err := from.WithWriteKey()
-		if err != nil || to.form != next.form || !slices.Equal(toNames, next.KeyNames()) {
-			return refused
-		}
-		return nil
+		next, err = from.WithWriteKey()
 	case FormWriteKey:
-		next, err := from.WithoutIdentity()
-		if err != nil || to.form != next.form || !slices.Equal(toNames, next.KeyNames()) {
+		next, err = from.WithoutIdentity()
+	case FormEncrypted:
+		if to.form != FormEncrypted || !followsEncrypted(from.keys, to.keys) {
 			return refused
 		}
 		return nil
-	case FormEncrypted:
 	default:
 		return refused
 	}
-	if to.form != FormEncrypted || len(toNames) == 0 {
+	if err != nil || to.form != next.form || !slices.Equal(to.KeyNames(), next.KeyNames()) {
 		return refused
 	}
+	return nil
+}
+
+// followsEncrypted reports whether the keys of the form Encrypted to are the keys from after one of the changes of
+// the table of CP-213.
+func followsEncrypted(from, to []Key) bool {
+	fromConfiguration := Configuration{form: FormEncrypted, keys: from}
+	fromNames, toNames := fromConfiguration.KeyNames(), Configuration{keys: to}.KeyNames()
 	switch {
+	case len(toNames) == 0:
+		return false
 	case len(toNames) == len(fromNames)+1:
 		// A new key added as the last read key.
-		if _, err := from.WithNewReadKey(to.keys[len(to.keys)-1]); err != nil ||
-			!slices.Equal(toNames[:len(fromNames)], fromNames) {
-			return refused
-		}
+		_, err := fromConfiguration.WithNewReadKey(to[len(to)-1])
+		return err == nil && slices.Equal(toNames[:len(fromNames)], fromNames)
 	case len(toNames) == len(fromNames):
 		// The last read key moved to the front as the write key.
-		next, err := from.WithLastReadKeyAsWriteKey()
-		if err != nil || !slices.Equal(toNames, next.KeyNames()) {
-			return refused
-		}
+		next, err := fromConfiguration.WithLastReadKeyAsWriteKey()
+		return err == nil && slices.Equal(toNames, next.KeyNames())
 	case len(toNames) < len(fromNames):
 		// Without one or more read keys: the write key stays, and the others keep their order.
 		if toNames[0] != fromNames[0] {
-			return refused
+			return false
 		}
 		rest := fromNames[1:]
 		for _, name := range toNames[1:] {
 			i := slices.Index(rest, name)
 			if i < 0 {
-				return refused
+				return false
 			}
 			rest = rest[i+1:]
 		}
+		return true
 	default:
-		return refused
+		return false
 	}
-	return nil
 }
 
 // CanRetire returns nil when the key of a name can be retired: the configuration has the form Encrypted, and the key

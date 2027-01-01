@@ -26,7 +26,6 @@ package encryptionconfig
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"testing"
 	"time"
 )
@@ -92,11 +91,11 @@ func TestDueTimeIsTheSameForAKeyEveryTime(t *testing.T) {
 func TestDueTimesOfKeysThatWereCreatedTogetherAreSpreadOverATenthOfTheInterval(t *testing.T) {
 	t.Run("[CP-231] a thousand keys of one second", func(t *testing.T) {
 		const interval = 2160 * time.Hour
-		random := rand.New(rand.NewPCG(1, 2))
 		// The window of a tenth of the interval, cut into ten parts, and how many keys are due in each.
 		var parts [10]int
-		for range 1000 {
-			name := nameWithFingerprint(fmt.Sprintf("%016x", random.Uint64()))
+		for i := range 1000 {
+			// The fingerprints of a thousand keys, as the SHA-256 of their bytes gives them.
+			name := nameWithFingerprint(Fingerprint([]byte(fmt.Sprint(i))))
 			due, err := DueTime(name, interval, nil)
 			if err != nil {
 				t.Fatal(err)
