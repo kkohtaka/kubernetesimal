@@ -584,8 +584,33 @@ func verifyLeaseHandovers(t *testing.T, r *leaseRecorder, states []podState, old
 	}
 }
 
-// rollControlPlane changes the Deployments of the API server, the controller manager, and the scheduler so that every
-// Pod is replaced, the way that kubectl rollout restart does, and waits until every Pod that was there before is gone
+// waitForLeaseHolders waits until the Lease of CP-042 of the controller manager and of the scheduler is each held by a
+// Pod of its component that is there and not being deleted. After spec.replicas went down, a Lease can still name a
+// Pod that was removed until it expires, and a roll that began then would see no Pod from before it hold the Lease, so
+// UPG-024 could not be seen.
+func waitForLeaseHolders(t *testing.T, admin clientPod, timeout time.Duration) {
+	t.Helper()
+	wait.Poll{What: "the Leases of the controller manager and the scheduler to be held by a Pod that is there",
+		Within: timeout, Every: time.Second}.Until(t, func() (bool, string) {
+		var held []string
+		done := true
+		for _, component := range slices.Sorted(mapKeysOf(componentLeases)) {
+			l, ok := tryReadLease(admin, componentLeases[component])
+			holder := holderPod(l)
+			there := ok && slices.ContainsFunc(componentPods(t, component), func(p componentPod) bool {
+				return p.Name == holder && p.Running && !p.Deleting
+			})
+			done = done && there
+			held = append(held, fmt.Sprintf("%s held by %q (read %t, there %t)", componentLeases[component], holder,
+				ok, there))
+		}
+		return done, strings.Join(held, ", ")
+	})
+}
+
+// rollControlPlane waits until each Lease of the controller manager and the scheduler is held by a Pod that is there,
+// and then changes the Deployments of the API server, the controller manager, and the scheduler so that every Pod is
+// replaced, the way that kubectl rollout restart does, and waits until every Pod that was there before is gone
 // and replicas new ones of each component are ready. It fails when fewer ready Pods of a component than replicas were
 // seen at any time (UPG-021), looking once a second, and when the Lease of the controller manager or the scheduler
 // does not move to another Pod of the component within a minute after the Pod that held it stopped (UPG-024). When
@@ -593,6 +618,7 @@ func verifyLeaseHandovers(t *testing.T, r *leaseRecorder, states []podState, old
 // as it was seen, by the clock of the client, and the slow request.
 func rollControlPlane(t *testing.T, admin clientPod, replicas int, clock func() int64) ([]podState, *slowRequest) {
 	t.Helper()
+	waitForLeaseHolders(t, admin, controlPlaneReplaceTimeout)
 	before := map[string]bool{}
 	old := map[string]string{}
 	for _, p := range componentPods(t, "") {
