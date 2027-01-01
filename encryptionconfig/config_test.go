@@ -220,7 +220,7 @@ func TestParseRefusesWhatIsNoConfigurationOfAForm(t *testing.T) {
 
 func TestAConfigurationPrintsTheNamesOfItsKeysOnly(t *testing.T) {
 	for form, configuration := range theForms(t) {
-		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%d"} {
 			got := sprintf(verb, configuration)
 			assertNoSecret(t, string(form)+" printed with "+verb, got, 11, 12, 13)
 			if !strings.Contains(got, string(form)) {
