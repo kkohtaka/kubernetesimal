@@ -453,11 +453,14 @@ Kubernetes version of a control plane in progress: the previous release, v0.2.0,
 
 | Requirements | What the code does today | Issue |
 |---|---|---|
-| UPG-060 to UPG-069 | A change of `spec.version` of a `ControlPlane` object is rejected, so the Kubernetes version of a cluster cannot change. | [#740](https://github.com/kkohtaka/kubernetesimal/issues/740) |
-| UPG-060, UPG-062, UPG-065 to UPG-069 | A `Cluster` object rejects a change of `spec.version` too, and has no condition `KubernetesVersionUpToDate`. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742) |
-| UPG-060 to UPG-069 | No test claims them. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742), [#743](https://github.com/kkohtaka/kubernetesimal/issues/743) |
+| UPG-060, UPG-062, UPG-065 to UPG-069 | A `Cluster` object rejects a change of `spec.version`, and has no condition `KubernetesVersionUpToDate`, so a cluster with a `Cluster` object cannot be upgraded. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742) |
+| UPG-060 to UPG-069 | No test claims them: neither the tests "Layers" of the [plan](plan.md#how-each-requirement-is-tested), which run the three controllers together, nor `TestClusterUpgrade`. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742), [#743](https://github.com/kkohtaka/kubernetesimal/issues/743) |
 
-The node pools already do their part (NP-140 to NP-145, [#741](https://github.com/kkohtaka/kubernetesimal/issues/741)).
+The layers already do their parts: the control plane changes its version (CP-260 to CP-274,
+[#740](https://github.com/kkohtaka/kubernetesimal/issues/740)), and the node pools run nodes of the minor version
+before and let a node ahead wait (NP-140 to NP-145, [#741](https://github.com/kkohtaka/kubernetesimal/issues/741)).
+So a cluster without a `Cluster` object can be upgraded as UPG-061 says, but no test verifies it for the cluster as a
+whole yet.
 
 The specification stays `approved` until the last of these rows is gone, because `make spec-check` asks a test of
 every requirement of an `implemented` specification; it becomes `implemented` with

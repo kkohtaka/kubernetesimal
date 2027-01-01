@@ -371,9 +371,16 @@ A cluster never has to be created again to move to a newer version of anything t
 operator (M6a), etcd (M6b), and Kubernetes (M6c) are each upgraded in place
 ([#543](https://github.com/kkohtaka/kubernetesimal/issues/543)).
 
-Three decisions of the breakdown are still open, and the owner is asked after the experiments: where the end-to-end
-tests of M6 run (D5), where backups go and how a cluster is restored (D6), and how `v1alpha1` is converted to `v1beta1`
-(D8).
+The owner decided the three decisions of the breakdown that waited for experiments:
+
+- **Where the end-to-end tests of M6 run (D5)**, test by test, by their time: `TestOperatorUpgrade` and
+  `TestControlPlaneVersionChange` run on every pull request, each in a shard of its own, and `TestEtcdMinorUpgrade`
+  runs every week (2026-12-31 and 2027-01-01). For `TestClusterUpgrade` of M6c the owner is asked once its time is
+  measured.
+- **Where backups go and how a cluster is restored (D6)**, on 2026-12-29: to S3-compatible object storage first, and in
+  M6 into the object of the same name only.
+- **How `v1alpha1` is converted to `v1beta1` (D8)**, on 2026-12-29: both versions have the same schema, the conversion
+  is `None`, and there is no conversion webhook.
 
 ### M6a. The in-place upgrade of the operator
 
