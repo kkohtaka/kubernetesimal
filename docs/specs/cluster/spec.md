@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # Clusters
@@ -1317,8 +1317,10 @@ for issue #794, with the revision of the specification of control planes that ha
 in etcd ([ADR 0021](../../adr/0021-encryption-of-the-data-in-etcd.md)). Today CLUSTER-140 and the row of CLUSTER-021
 are in the code since pull request #888, and tests claim them: the `Cluster` kind has `spec.controlPlane.encryption`
 with its rules and passes it on to its `ControlPlane` object. The rotation that the fields set does not exist yet.
-CLUSTER-141 is not in the code: the `Cluster` kind has no condition `DataEncrypted`, and the operator does not set the
-condition of the `ControlPlane` kind that it copies ([#823](https://github.com/kkohtaka/kubernetesimal/issues/823)).
+CLUSTER-141 is in the code since the pull request of [issue #823](https://github.com/kkohtaka/kubernetesimal/issues/823),
+and tests claim it: the `Cluster` object has the condition `DataEncrypted`, copied from its `ControlPlane` object, and
+the end-to-end test `TestCluster` reads it once it is `True`. The reasons of the `ControlPlane` kind that it copies are
+those that the operator sets today (CP-240 of the [specification of control planes](../controlplane/spec.md)).
 
 CLUSTER-142 to CLUSTER-145 were added on 2026-12-30 for
 [issue #723](https://github.com/kkohtaka/kubernetesimal/issues/723), and CLUSTER-150 to CLUSTER-159 for
@@ -1361,10 +1363,13 @@ test `TestClusterUpgrade` of [issue #743](https://github.com/kkohtaka/kubernetes
 CLUSTER-176, on an upgrade of a `Cluster` from `v1.36.8` to `v1.37.0` with real machines. It runs every week in the
 workflow `e2e-cluster-upgrade`, not on pull requests.
 
-The specification stays `approved` while CLUSTER-141 ([#823](https://github.com/kkohtaka/kubernetesimal/issues/823))
-is not implemented. Every other requirement above is
-claimed by a test that passes, which was checked on 2027-01-01 for
-[#746](https://github.com/kkohtaka/kubernetesimal/issues/746), the issue that closes M6c.
+Every requirement is met by the code and claimed by a test that passes. The specification was set to `implemented`
+on 2027-01-02 for [issue #823](https://github.com/kkohtaka/kubernetesimal/issues/823), which implemented CLUSTER-141,
+the last requirement that was not: `make spec-check` shows a test for each requirement, and the tests of CLUSTER-141
+pass in the unit tests, in envtest, and, end to end, in `TestCluster`. The other requirements were checked on
+2027-01-01 for [#746](https://github.com/kkohtaka/kubernetesimal/issues/746), the issue that closes M6c, and
+CLUSTER-161 and CLUSTER-162 since by [#856](https://github.com/kkohtaka/kubernetesimal/issues/856) and
+[#857](https://github.com/kkohtaka/kubernetesimal/issues/857).
 
 ## Open questions
 
