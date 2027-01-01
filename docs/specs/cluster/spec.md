@@ -1348,10 +1348,12 @@ event of ETCD-230, which the messages and the tables point to, is approved with 
 implemented.
 
 CLUSTER-170 to CLUSTER-178 were added, and CLUSTER-002, CLUSTER-011, CLUSTER-012, and the precondition about the
-node images revised, on 2026-12-31 for [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739). Nothing
-of it is in the code: `spec.version` of a `Cluster` object cannot be changed, and there is no condition
-`KubernetesVersionUpToDate`. Issue #742 implements it, after issues #740 and #741. Until then the tests that claim
-CLUSTER-002 verify it as it was.
+node images revised, on 2026-12-31 for [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739). They are
+in the code since the pull request of [issue #742](https://github.com/kkohtaka/kubernetesimal/issues/742), and tests
+claim each of them: the `Cluster` kind has the three rules on `spec.version` and the condition
+`KubernetesVersionUpToDate`, and the tests "Layers" of the [plan of upgrades](../upgrade/plan.md) in
+`test/envtest/clusters/layers` claim CLUSTER-174 to CLUSTER-177 with the controllers of the layers. The end-to-end
+test `TestClusterUpgrade` of [issue #743](https://github.com/kkohtaka/kubernetesimal/issues/743) is still to come.
 
 ## Open questions
 

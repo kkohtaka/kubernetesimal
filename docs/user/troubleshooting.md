@@ -221,6 +221,9 @@ What to keep in mind when you read the conditions:
   replaced, so `Ready` of the `Cluster` object does not show that a change of `spec.etcd` has finished. Look at
   `EtcdVersionUpToDate` of the `Cluster` object for a change of `spec.etcd.version`, as
   [The version of etcd of a `Cluster` object](concepts.md#the-version-of-etcd-of-a-cluster-object) says.
+- **An upgrade of the Kubernetes version shows in its own condition.** `KubernetesVersionUpToDate` of the `Cluster`
+  object says where the control plane is, and `Ready` is `False` with `NodePoolNotReady` while the nodes wait for it
+  or are replaced, as [Upgrading a `Cluster` object](concepts.md#upgrading-a-cluster-object) says.
 - **A cluster without nodes is never `Ready`**, also when you declared no node pool on purpose. `Available` says
   whether its API server answers.
 - **Change the `Cluster` object, not its parts.** A field of a part that the `Cluster` object sets, such as
@@ -788,7 +791,11 @@ applied until the update is accepted.
 
 A `Cluster` object rejects such a change of `spec.etcd.version` itself, by its `status.etcdVersion`. The example
 above happens only when that copy is behind: in the minute after an update of etcd has finished, or while the
-operator does not run.
+operator does not run. The same holds for `spec.version`, which the `Cluster` object judges by its `status.version`, a
+copy of that of the `ControlPlane` object: a change back to the minor version before, made in the minute after the
+control plane has reached the new version, is accepted for the `Cluster` object and rejected for the `ControlPlane`
+object with `lowers the minor version: the control plane is at ...`. The control plane keeps its version and no
+replica is replaced; the node pools get the images of the same update.
 
 The operator also records an event of the type `Warning` with the reason `ChildWriteRejected` for the `Cluster`
 object when this begins, and when it comes to be about another object:
