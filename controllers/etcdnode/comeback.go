@@ -218,6 +218,7 @@ func comeBackEtcdMember(
 		TLS:                 tls,
 		DataDisk:            true,
 		ExpectData:          true,
+		Memory:              spec.VirtualMachine.Size().Memory,
 	}); err != nil {
 		return err
 	}

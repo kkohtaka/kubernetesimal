@@ -423,6 +423,9 @@ type memberSetup struct {
 	// ExpectData is whether the member has started before, so that its data disk holds the data of etcd. The script
 	// then neither makes a file system nor starts etcd unless it finds that data (ETCD-177).
 	ExpectData bool
+	// Memory is the memory of the virtual machine of the member in bytes, from which the quota of etcd follows
+	// (ETCD-231). Zero is a member without a memory given, which gets no quota, as one of up to 4Gi.
+	Memory int64
 }
 
 // dataDiskPath is where the data disk of a member appears in its guest, by the serial number of k8s_vmi.WithDataDisk.
@@ -477,6 +480,7 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 		InitialCluster      string
 		InitialClusterState string
 		InitialClusterToken string
+		QuotaBackendBytes   int64
 	}{
 		Name:                setup.Name,
 		ClientURL:           clientURLOf(setup.Address),
@@ -484,6 +488,7 @@ func renderSetupScript(setup *memberSetup) ([]byte, error) {
 		InitialCluster:      setup.InitialCluster,
 		InitialClusterState: setup.InitialClusterState,
 		InitialClusterToken: setup.InitialClusterToken,
+		QuotaBackendBytes:   quotaBackendBytes(setup.Memory),
 	})
 	if err != nil {
 		return nil, err
