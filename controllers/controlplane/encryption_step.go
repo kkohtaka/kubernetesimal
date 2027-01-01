@@ -106,11 +106,12 @@ func (r *Reconciler) reconcileEncryptionStep(
 		return nil
 	}
 
+	of := checkOf{uid: obj.GetUID(), etcd: spec.EtcdRef.Name, hash: hash}
 	check := r.checks().get(key)
 	switch {
-	case check == nil || check.hash != hash || (check.done && check.began.Before(since)):
+	case check == nil || check.checkOf != of || (check.done && check.began.Before(since)):
 		// A check counts only when it began after every replica had loaded the configuration (CP-224).
-		r.startCheck(ctx, obj, spec, etcdAuthority, key, hash, config)
+		r.startCheck(ctx, obj, spec, etcdAuthority, key, of, config)
 		return nil
 	case !check.done:
 		return nil
@@ -118,7 +119,7 @@ func (r *Reconciler) reconcileEncryptionStep(
 		logger.Info("The check found values that are not written with the write key.",
 			"stale", check.result.stale(), "began", check.began)
 		if r.now().Sub(check.ended) >= checkAgainDelay {
-			r.startCheck(ctx, obj, spec, etcdAuthority, key, hash, config)
+			r.startCheck(ctx, obj, spec, etcdAuthority, key, of, config)
 		}
 		return nil
 	}
@@ -152,7 +153,7 @@ func (r *Reconciler) startCheck(
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	etcdAuthority *corev1.SecretKeySelector,
 	key types.NamespacedName,
-	hash string,
+	of checkOf,
 	config encryptionconfig.Configuration,
 ) {
 	logger := log.FromContext(ctx)
@@ -167,10 +168,18 @@ func (r *Reconciler) startCheck(
 	}
 	address := net.JoinHostPort(etcdHost(obj, spec), strconv.Itoa(etcdClientPort))
 	etcd := r.EtcdClient
-	read := func(ctx context.Context, prefix, from string, limit int64) (etcdclient.ValuesPage, error) {
+	values := func(ctx context.Context, tlsConfig *tls.Config, prefix, from string, limit int64) (
+		etcdclient.ValuesPage, error,
+	) {
 		return etcd.Values(ctx, address, tlsConfig, prefix, from, limit)
 	}
-	if r.checks().start(key, hash, r.now(), func(ctx context.Context) (checkResult, error) {
+	// The check outlives this pass, so it keeps copies of what it loads its TLS configuration again from.
+	objCopy, specCopy, authorityCopy := obj.DeepCopyObject().(client.Object), spec.DeepCopy(), etcdAuthority.DeepCopy()
+	load := func(ctx context.Context) (*tls.Config, error) {
+		return r.etcdTLSConfig(ctx, objCopy, specCopy, authorityCopy)
+	}
+	read := reloadingReader(values, load, tlsConfig)
+	if r.checks().start(key, of, r.now(), func(ctx context.Context) (checkResult, error) {
 		return runCheck(ctx, read, sleep, writeKey.Name())
 	}, r.now) {
 		logger.Info("Began a check of the values of the etcd cluster.", "address", address)

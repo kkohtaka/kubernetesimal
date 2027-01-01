@@ -27,6 +27,7 @@ package controlplane
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"strings"
 	"sync"
 	"time"
@@ -179,15 +180,48 @@ func isValue(key string) bool {
 	return true
 }
 
+// reloadingReader returns a valuesReader that asks values for the pages with a TLS configuration, initial at first.
+// After a page that failed, other than for being too large, it loads the configuration again for the next page, so
+// that a check that is held up goes on with a certificate that was replaced meanwhile (CP-024). A configuration that
+// cannot be loaded fails the page, and is loaded again for the next one.
+func reloadingReader(
+	values func(ctx context.Context, tlsConfig *tls.Config, prefix, from string, limit int64) (etcdclient.ValuesPage, error),
+	load func(ctx context.Context) (*tls.Config, error),
+	initial *tls.Config,
+) valuesReader {
+	tlsConfig, failed := initial, false
+	return func(ctx context.Context, prefix, from string, limit int64) (etcdclient.ValuesPage, error) {
+		if failed {
+			loaded, err := load(ctx)
+			if err != nil {
+				return etcdclient.ValuesPage{}, err
+			}
+			tlsConfig, failed = loaded, false
+		}
+		page, err := values(ctx, tlsConfig, prefix, from, limit)
+		failed = err != nil && !etcdclient.IsPageTooLarge(err)
+		return page, err
+	}
+}
+
+// checkOf is what a check was begun for: the ControlPlane object, the Etcd object that it named, and the hash of the
+// configuration.
+type checkOf struct {
+	uid  types.UID
+	etcd string
+	hash string
+}
+
 // encryptionCheck is a check of the etcd cluster of a control plane that runs or has ended.
 type encryptionCheck struct {
-	// hash is the hash of the configuration for which it was begun.
-	hash string
+	checkOf
 	// began is when it began, and ended when it ended.
 	began, ended time.Time
 	// done says that it has ended, with result.
 	done   bool
 	result checkResult
+	// cancel stops it.
+	cancel context.CancelFunc
 }
 
 // encryptionChecks runs at most one check at a time for each control plane, in the background, and remembers since
@@ -256,11 +290,12 @@ func (c *encryptionChecks) get(key types.NamespacedName) *encryptionCheck {
 	return &copied
 }
 
-// start begins a check of a control plane for the configuration of a hash at now, unless one runs: run reads etcd,
-// and end tells the time at which it ended. It returns whether it began one.
+// start begins a check of a control plane for what of says at now, unless one runs for the same: run reads etcd, and
+// end tells the time at which it ended. A check that runs for another ControlPlane object of the same name, another
+// Etcd object, or another configuration is stopped and replaced. It returns whether it began one.
 func (c *encryptionChecks) start(
 	key types.NamespacedName,
-	hash string,
+	of checkOf,
 	now time.Time,
 	run func(ctx context.Context) (checkResult, error),
 	end func() time.Time,
@@ -268,15 +303,19 @@ func (c *encryptionChecks) start(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if current, ok := c.checks[key]; ok && !current.done {
-		return false
+		if current.checkOf == of {
+			return false
+		}
+		current.cancel()
 	}
 	if c.checks == nil {
 		c.checks = map[types.NamespacedName]*encryptionCheck{}
 	}
-	check := &encryptionCheck{hash: hash, began: now}
+	ctx, cancel := context.WithCancel(c.context())
+	check := &encryptionCheck{checkOf: of, began: now, cancel: cancel}
 	c.checks[key] = check
-	ctx := c.context()
 	go func() {
+		defer cancel()
 		result, err := run(ctx)
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -292,12 +331,29 @@ func (c *encryptionChecks) start(
 	return true
 }
 
-// forget drops what is remembered of a control plane, once a check is no longer needed. A check that runs goes on
-// until it ends, and its result is not kept.
+// forget drops what is remembered of a control plane, once a check is no longer needed: when the form of the
+// configuration needs none, and when the ControlPlane object is being deleted or is gone, so that nothing reads an
+// etcd cluster that no ControlPlane object names (CP-246). A check that runs is stopped.
 func (c *encryptionChecks) forget(key types.NamespacedName) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if check, ok := c.checks[key]; ok && check.done {
+	c.forgetLocked(key)
+}
+
+// forgetOther forgets a control plane when its check was begun for another ControlPlane object of the same name or
+// another Etcd object than the ones of uid and etcd.
+func (c *encryptionChecks) forgetOther(key types.NamespacedName, uid types.UID, etcd string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if check, ok := c.checks[key]; ok && (check.uid != uid || check.etcd != etcd) {
+		c.forgetLocked(key)
+	}
+}
+
+// forgetLocked is forget with c.mu held.
+func (c *encryptionChecks) forgetLocked(key types.NamespacedName) {
+	if check, ok := c.checks[key]; ok {
+		check.cancel()
 		delete(c.checks, key)
 	}
 	delete(c.loaded, key)
