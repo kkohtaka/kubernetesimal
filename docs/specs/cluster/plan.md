@@ -1364,9 +1364,9 @@ behavior for the clusters that a release reported.
   written by two parts of the operator, so the condition can show `TooFewMembers` for a moment after the lists are
   equal, or a copied reason for a moment after the members are ready. Both end within the bounds of ETCD-047 and
   CLUSTER-075.
-- **The event of ETCD-230,** which the tables point to, is approved with the revision of issue #840 and not
-  implemented. The message of CLUSTER-164 speaks of "the events of the `Etcd` object" and does not name it, so
-  that it is right before and after.
+- **The event of ETCD-230,** which the tables point to, was approved with the revision of issue #840 and is in the
+  code since issue #855. The message of CLUSTER-164 speaks of "the events of the `Etcd` object" and does not name
+  it, so that it is right before and after.
 - **A restore** (BKP-074): what the `Etcd` object says during one is copied as it is (decision 75).
 
 ### Risks of the revision of issue #835

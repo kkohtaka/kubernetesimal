@@ -112,7 +112,7 @@ time apart, the cluster ends the same way, and no node of the new minor version 
 that version. A pool whose image is still of the minor version before keeps working until you change it.
 
 The `Etcd` object does not change. An update of the version of etcd is a step of its own, described in
-[Updating the version of etcd](concepts.md#updating-the-version-of-etcd).
+[Updating the version of etcd](updating-etcd.md), with the order of the two.
 
 ## The order
 

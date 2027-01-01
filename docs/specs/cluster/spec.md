@@ -1348,7 +1348,7 @@ CLUSTER-163 to CLUSTER-165 were added on 2026-12-30 for
 user sees and the changed known limitations. They are in the code since issue #835, and tests claim each of them:
 the `Cluster` kind has the condition `EtcdMembersHealthy`, which it takes from the condition `MembersHealthy` and
 `status.readyReplicas` of the `Etcd` kind (ETCD-040, ETCD-042, ETCD-113). The event of ETCD-230, which the messages
-and the tables point to, is approved with the revision of issue #840 and not implemented.
+and the tables point to, is in the code since issue #855.
 
 CLUSTER-170 to CLUSTER-178 were added, and CLUSTER-002, CLUSTER-011, CLUSTER-012, and the precondition about the
 node images revised, on 2026-12-31 for [issue #739](https://github.com/kkohtaka/kubernetesimal/issues/739). They are

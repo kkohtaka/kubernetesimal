@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # etcd clusters
@@ -1794,15 +1794,21 @@ this specification in these points:
   writes that were checked afterwards, 23 had been applied all the same, and no write that was answered with success
   was missing, of 274,837.
 
-Until the revision of 2026-12-30 for issue #840 is implemented, the code differs from this specification in these
-points as well:
+The revision of 2026-12-30 for issue #840 (ETCD-224 to ETCD-238) is implemented: ETCD-224 to ETCD-229 and ETCD-232
+by issue #853, ETCD-230 by issue #855, ETCD-231 by issue #854, and ETCD-233 to ETCD-238 by issue #856. The releases
+up to and including v0.2.0 do not have it: they have no `spec.virtualMachine`, every member that they create has one
+virtual CPU, `2Gi` of memory, and no quota in its configuration of etcd, and they record no event
+`MemberUnschedulable` and have no condition `DatabaseSizeWithinLimit` and no event of it.
 
-- ETCD-224 to ETCD-229 and ETCD-232 are implemented (issue #853), ETCD-231 (issue #854), and ETCD-233 to ETCD-238
-  (issue #856); the releases up to and including v0.2.0 do not have `spec.virtualMachine`, and every member that they
-  create has one virtual CPU, `2Gi` of memory, and no quota in its configuration of etcd, and they have no condition
-  `DatabaseSizeWithinLimit` and no event of it.
+Every requirement is met by the code and claimed by a test that passes.
 
-Every other requirement is met by the code and claimed by a test that passes.
+The specification was set to `implemented` again on 2027-01-02 for issue #737, the last step of M6b. Every
+requirement of the update of the minor version (ETCD-201 to ETCD-212, ETCD-239, and ETCD-240, with ETCD-006,
+ETCD-111, and ETCD-113 as the revision for issue #734 revised them) and of the revision for issue #840 (ETCD-224 to
+ETCD-238) was checked one by one against the code and the tests of `main`: each is claimed by a test that passes,
+`TestEtcdMinorUpgrade` among them for ETCD-207, ETCD-208, ETCD-210, ETCD-239, and ETCD-240, and no open question is
+left. The requirements that the issues #879 and #600 are to add, a downgrade and the repair of a member that lost its
+data, are not part of this specification yet.
 
 ETCD-224 to ETCD-238 and the terms "size of the members", "default size", "memory of a member", "database size in
 use", "database file size", "quota", "space alarm", "warning size", and "counted" were added, and ETCD-006,

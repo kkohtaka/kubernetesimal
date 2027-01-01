@@ -249,6 +249,7 @@ To keep the management cluster but remove the operator, see
   example when you change the number of nodes or their image.
 - [Upgrading the Kubernetes version of a cluster](upgrading-kubernetes.md): move a cluster to the next minor version,
   and [Tested versions](tested-versions.md): the versions that each release was tested with.
+- [Updating the version of etcd](updating-etcd.md): move the etcd cluster of a cluster to the next minor version.
 - [Troubleshooting](troubleshooting.md): where to look when a cluster does not become ready.
 - [API reference](api-reference.md#cluster): every field of a `Cluster` object.
 - The `Etcd`, `ControlPlane`, and `NodePool` kinds can also be used on their own, without a `Cluster` object. Their

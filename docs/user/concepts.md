@@ -397,6 +397,9 @@ object and reported in `Ready` with the reason `ChildWriteRejected`; see
 
 ## Updating the version of etcd
 
+[Updating the version of etcd](updating-etcd.md) has the steps of an update, with what to check before it and its
+order with a Kubernetes upgrade and an upgrade of the operator. This section explains how the version changes.
+
 You update etcd by changing `spec.version` of the `Etcd` object. The operator replaces the members one at a time, as
 for any other change. The API server judges the change against `status.version`, the version that the cluster is at:
 the lowest version that a member runs, which the operator writes while etcd reports a cluster version of the same

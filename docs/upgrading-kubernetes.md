@@ -101,6 +101,36 @@ These change in one pull request, because none of them builds without the others
 - [ ] A change file: the Kubernetes version that the operator is tested with changes for users.
 - [ ] Every check of [Before finishing](../CLAUDE.md#before-finishing), and the end-to-end tests. Pull requests do
       not run `TestClusterUpgrade`: run it on the branch with `gh workflow run e2e-cluster-upgrade.yaml --ref <branch>`.
+- [ ] Once the pull request with the versions above is merged: the full conformance suite on a cluster that was
+      upgraded to the new version, as [the next section](#run-the-full-conformance-suite-on-an-upgraded-cluster)
+      says.
+
+## Run the full conformance suite on an upgraded cluster
+
+When the Kubernetes versions that the project tests move, the full conformance suite of the new version is run once
+by hand on a cluster that was created at the minor version before and upgraded by the operator, as
+[#744](https://github.com/kkohtaka/kubernetesimal/issues/744) did for the upgrade from `v1.36.8` to `v1.37.0`. No
+workflow runs it on a schedule: the owner decided so on 2027-01-02 (D5 of
+[#716](https://github.com/kkohtaka/kubernetesimal/issues/716)). `TestClusterUpgrade` in the scheduled workflow
+`e2e-cluster-upgrade` runs only the smoke subset every week.
+
+Run it on `main`, once it has the versions of the checklist above, in the throwaway virtual machine of
+`make e2e-local`:
+
+```sh
+E2E_GROUPS="first cluster-upgrade last" E2E_CONFORMANCE=full E2E_TIMEOUT=300m make e2e-local
+```
+
+`TestClusterUpgrade` creates the cluster at the version of `hack/e2e/node-image-previous/Dockerfile`, upgrades it to
+that of `hack/e2e/node-image/Dockerfile`, and checks the upgrade. Then it runs the full suite instead of the smoke
+subset, because `hack/conformance/run.sh` reads `E2E_CONFORMANCE`. The run of #744 took 2h19m from an empty virtual
+machine of 16 GB, of which the suite took 1h56m. The results stay in `conformance-results` of the checkout, and their
+summary in `conformance-results/summary.md`.
+
+Record the result in a comment on the issue of the clusters: the commit, the versions and the node images, the
+number of tests that passed and failed, and the time. When a test of the suite fails, run the full suite on a cluster
+that was created at the new version, with `make conformance-local CONFORMANCE=full`, to tell a failure of the upgrade
+from one of the version.
 
 ## Guardrails
 
