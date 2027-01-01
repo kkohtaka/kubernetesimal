@@ -53,5 +53,15 @@ controlplane-version TestControlPlaneVersionChange
 # 'gh workflow run e2e-etcd-minor-upgrade.yaml --ref <branch>'.
 extra etcd-upgrade TestEtcdMinorUpgrade
 
+# TestClusterUpgrade creates a Cluster object of one etcd member and two nodes at the minor version before that of the
+# tests, with the node image of hack/e2e/node-image-previous, upgrades it to the version of the tests with one update
+# of spec.version and the bootImage, runs the smoke subset of the conformance tests, and joins a node of the minor
+# version before to the upgraded control plane (#743). It takes about half an hour, and at its peak the Pods request
+# nearly all the memory of a machine of 16 GB, so it is an extra group, which pull requests do not run: the scheduled
+# workflow e2e-cluster-upgrade runs it every week (D5 of #716, decided by the owner on 2027-01-01). Run it alone with
+# 'E2E_GROUPS="first cluster-upgrade last" make e2e-local', or on a branch with
+# 'gh workflow run e2e-cluster-upgrade.yaml --ref <branch>'.
+extra cluster-upgrade TestClusterUpgrade
+
 # These read what the operator did during the whole run, so they come after everything else.
 last TestMetricsAreNotExposed TestNoTraces TestEtcdNoRefusedRequests

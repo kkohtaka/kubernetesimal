@@ -71,6 +71,9 @@ These change in one pull request, because none of them builds without the others
 - [ ] `hack/e2e/node-image-second/Dockerfile`: another node image that the workflow `node-image` published for the new
       version, with its digest, not the one of `hack/e2e/node-image/Dockerfile`. The end-to-end test of node pools
       replaces its nodes with ones that boot from it.
+- [ ] `hack/e2e/node-image-previous/Dockerfile`: the node image that the workflow `node-image` published for the
+      version before the new one, of the minor version before, with its digest: the version that
+      `hack/e2e/node-image/Dockerfile` named until now. The end-to-end test of the upgrade of a cluster starts at it.
 - [ ] `hack/conformance/smoke-tests`: check each line against `test/conformance/testdata/conformance.yaml` of the new
       version in kubernetes/kubernetes, and rename or replace the tests that it no longer has. A run whose tests are
       not exactly the list fails, so a missed name shows in the end-to-end tests.
