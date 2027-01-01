@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -85,6 +86,21 @@ func (c *Cache) Client(kubeconfig *corev1.Secret) (client.Client, error) {
 	if entry, ok := c.clients[key]; ok && entry.resourceVersion == kubeconfig.ResourceVersion {
 		return entry.client, nil
 	}
+	config, err := restConfig(kubeconfig)
+	if err != nil {
+		return nil, err
+	}
+	built, err := client.New(config, client.Options{Scheme: c.scheme})
+	if err != nil {
+		return nil, fmt.Errorf("unable to build a client from the kubeconfig of the Secret %s: %w", key, err)
+	}
+	c.clients[key] = cached{resourceVersion: kubeconfig.ResourceVersion, client: built}
+	return built, nil
+}
+
+// restConfig returns the configuration of the kubeconfig of a Secret, with the timeout of a request.
+func restConfig(kubeconfig *corev1.Secret) (*rest.Config, error) {
+	key := client.ObjectKeyFromObject(kubeconfig)
 	data, ok := kubeconfig.Data[kubeconfigKey]
 	if !ok {
 		return nil, errors.New("the Secret " + key.String() + " has no key " + kubeconfigKey)
@@ -94,17 +110,13 @@ func (c *Cache) Client(kubeconfig *corev1.Secret) (client.Client, error) {
 		return nil, fmt.Errorf("unable to read the kubeconfig of the Secret %s: %w", key, err)
 	}
 	config.Timeout = requestTimeout
-	built, err := client.New(config, client.Options{Scheme: c.scheme})
-	if err != nil {
-		return nil, fmt.Errorf("unable to build a client from the kubeconfig of the Secret %s: %w", key, err)
-	}
-	c.clients[key] = cached{resourceVersion: kubeconfig.ResourceVersion, client: built}
-	return built, nil
+	return config, nil
 }
 
-// Forget drops the client that is kept for a Secret.
+// Forget drops the client and the Objects that are kept for a Secret.
 func (c *Cache) Forget(secret types.NamespacedName) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.clients, secret)
+	delete(c.objects, secret)
 }
