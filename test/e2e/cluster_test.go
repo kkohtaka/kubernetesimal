@@ -304,6 +304,21 @@ func TestCluster(t *testing.T) {
 			})
 		})
 
+	// The Etcd object reports the database within five minutes of the size (ETCD-234), and the Cluster object copies
+	// it within a minute, so the wait is that much longer than the others.
+	t.Run("[CLUSTER-161] with a small database, EtcdDatabaseSizeWithinLimit is True with the reason WithinLimit",
+		func(t *testing.T) {
+			wait.Poll{What: fmt.Sprintf("the condition EtcdDatabaseSizeWithinLimit of the Cluster object %s",
+				sample.name), Within: 6 * time.Minute, Every: 5 * time.Second}.Until(t, func() (bool, string) {
+				c, ok := readCluster(t, sample.name)
+				if !ok {
+					t.Fatalf("the Cluster object %s is gone", sample.name)
+				}
+				condition := conditionOf(c.Status.Conditions, "EtcdDatabaseSizeWithinLimit")
+				return condition.Status == "True" && condition.Reason == "WithinLimit", condition.String()
+			})
+		})
+
 	admin := startAdminClientOf(t, sample.name)
 	t.Cleanup(func() {
 		if t.Failed() {
