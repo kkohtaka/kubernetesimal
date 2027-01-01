@@ -242,6 +242,34 @@ func (s versionSample) readyOf(component string) int {
 	return n
 }
 
+// counts reports whether a Pod counts for the order of CP-264 and for CP-061: a Pod of the API server until it is gone,
+// also while it is stopping, and one of the controller manager or the scheduler until it is asked to stop.
+func (p versionedPod) counts() bool {
+	return p.Component == "apiserver" || !p.Deleting
+}
+
+// counting returns the Pods of the sample that count, as versionedPod.counts says.
+func (s versionSample) counting() []versionedPod {
+	var pods []versionedPod
+	for _, p := range s.pods {
+		if p.counts() {
+			pods = append(pods, p)
+		}
+	}
+	return pods
+}
+
+// countingOf returns the Pods of the components that count, as versionedPod.counts says.
+func (s versionSample) countingOf(components ...string) []versionedPod {
+	var pods []versionedPod
+	for _, p := range s.counting() {
+		if slices.Contains(components, p.Component) {
+			pods = append(pods, p)
+		}
+	}
+	return pods
+}
+
 // podsOf returns the Pods of the components.
 func (s versionSample) podsOf(components ...string) []versionedPod {
 	var pods []versionedPod
@@ -336,9 +364,10 @@ kubectl -n kube-system get configmap kubeadm-config -o jsonpath='{.data.ClusterC
 func (m *versionMonitor) check(t *testing.T, s versionSample) {
 	t.Helper()
 	// [CP-264] No replica of the controller manager or of the scheduler runs a higher version than a replica of the
-	// API server, and the version in the workload cluster is not higher than that of any replica.
-	for _, p := range s.podsOf("controller-manager", "scheduler") {
-		for _, a := range s.podsOf("apiserver") {
+	// API server, and the version in the workload cluster is not higher than that of any replica. Only the replicas
+	// that count are compared.
+	for _, p := range s.countingOf("controller-manager", "scheduler") {
+		for _, a := range s.countingOf("apiserver") {
 			if higher(t, p.Version, a.Version) {
 				t.Errorf("[CP-264] the Pod %s runs %s, higher than the Pod %s of the API server, which runs %s: %v",
 					p.Name, p.Version, a.Name, a.Version, s)
@@ -346,7 +375,7 @@ func (m *versionMonitor) check(t *testing.T, s versionSample) {
 		}
 	}
 	if s.workloadRead {
-		for _, p := range s.pods {
+		for _, p := range s.counting() {
 			if higher(t, s.proxyVersion, p.Version) || higher(t, s.kubeadmVersion, p.Version) {
 				t.Errorf("[CP-264] the version in the workload cluster is higher than %s, which the Pod %s runs: %v",
 					p.Version, p.Name, s)
@@ -365,8 +394,8 @@ func (m *versionMonitor) check(t *testing.T, s versionSample) {
 		}
 	}
 
-	// [CP-061] status.version is versionChangeFrom until it is versionChangeTo, and once it is, every replica runs
-	// versionChangeTo and the workload cluster names it.
+	// [CP-061] status.version is versionChangeFrom until it is versionChangeTo, and once it is, every replica that
+	// counts runs versionChangeTo and the workload cluster names it.
 	switch s.statusVersion {
 	case "":
 		if m.reported {
@@ -379,7 +408,7 @@ func (m *versionMonitor) check(t *testing.T, s versionSample) {
 		}
 	case versionChangeTo:
 		m.reported, m.raised = true, true
-		for _, p := range s.pods {
+		for _, p := range s.counting() {
 			if p.Version != versionChangeTo {
 				t.Errorf("[CP-061] status.version is %s while the Pod %s runs %s: %v", versionChangeTo, p.Name,
 					p.Version, s)
