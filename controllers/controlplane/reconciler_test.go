@@ -52,6 +52,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/workloadclient"
 )
 
 // These unit tests cover what the envtest suite of control planes does not reach: the errors of the API server, the
@@ -102,6 +103,12 @@ func (f *fakeWorkloadClients) Client(*corev1.Secret) (client.Client, error) {
 }
 
 func (f *fakeWorkloadClients) Forget(types.NamespacedName) {}
+
+// Objects counts the call, and gives nothing: the reconciler does not rewrite objects yet.
+func (f *fakeWorkloadClients) Objects(*corev1.Secret) (workloadclient.Objects, error) {
+	f.calls++
+	return nil, errInjected
+}
 
 // newReconciler returns a reconciler with a fake API server that holds the objects.
 func newReconciler(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) *Reconciler {

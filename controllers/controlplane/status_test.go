@@ -63,6 +63,13 @@ func (f *fakeAPIServer) Version(context.Context, string, *tls.Config) (string, e
 	return f.version, f.versionErr
 }
 
+// LoadedEncryptionConfig counts the request, and answers that the server does not answer: the reconciler does not
+// ask for it yet.
+func (f *fakeAPIServer) LoadedEncryptionConfig(context.Context, string, string, *tls.Config) (string, error) {
+	f.calls++
+	return "", errInjected
+}
+
 // endpoint is the endpoint of the ControlPlane object of newControlPlane.
 var endpoint = &kubernetesimalv1alpha1.APIEndpoint{Host: "cp-apiserver.default.svc", Port: 6443}
 
