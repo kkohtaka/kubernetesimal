@@ -762,6 +762,12 @@ func TestControlPlane(t *testing.T) {
 		verifyEncryptedStorage(t, c)
 	})
 
+	t.Run("[CP-212] [CP-224] every replica loads the form Encrypted of the encryption configuration by itself, "+
+		"without a restart, and a plain value put into the etcd cluster under the key of a ConfigMap is not served",
+		func(t *testing.T) {
+			verifyEncryptedForm(t, c)
+		})
+
 	t.Run("[CP-032] the API server answers 403 without credentials, 401 to a certificate of another authority, and "+
 		"403 to a ServiceAccount without bindings", func(t *testing.T) {
 		verifyAccessControl(t, c)
