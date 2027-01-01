@@ -62,11 +62,11 @@ type ControlPlaneStatusApplyConfiguration struct {
 	// plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
 	// WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
 	// KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
-	// RewritingPlainData. The operator does not encrypt the data in etcd yet, and does not set DataEncrypted until it
+	// RewritingPlainData. The operator does not check the data in etcd yet, and does not set DataEncrypted until it
 	// does.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 	// Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-	// due, and what the last check of the values found. The operator does not encrypt the data in etcd yet, and does
+	// due, and what the last check of the values found. The operator does not check the data in etcd yet, and does
 	// not write this field until it does.
 	Encryption *ControlPlaneEncryptionStatusApplyConfiguration `json:"encryption,omitempty"`
 }
