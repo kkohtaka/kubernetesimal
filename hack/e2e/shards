@@ -40,8 +40,9 @@ upgrade TestOperatorUpgrade
 
 # TestControlPlaneVersionChange creates an etcd cluster of one member and a control plane of two replicas at v1.36.8,
 # and changes its version to one whose images do not exist, back, and to v1.37.0 (the plan of docs/specs/controlplane,
-# issue #740). It is extra until the owner decides where it runs (D5 of #716).
-extra controlplane-version TestControlPlaneVersionChange
+# issue #740). It needs a control plane of its own, so it has a shard of its own, on every pull request (D5 of #716,
+# decided by the owner on 2027-01-01). Run it alone with 'E2E_GROUPS="first controlplane-version last" make e2e-local'.
+controlplane-version TestControlPlaneVersionChange
 
 # TestEtcdMinorUpgrade creates a Cluster object of three etcd members at the latest 3.6, one replica of the control
 # plane, and no node, updates its etcd to the latest 3.7 with a change back in the middle, while a client sends
