@@ -167,10 +167,9 @@ func expectClusterRejectedOnCreateAndUpdate(spec map[string]any, field string) {
 	expectRejected(k8sClient.Update(ctx, object), field)
 }
 
-// clusterImmutableFields are the fields of a Cluster object that an update cannot change (CLUSTER-002, CLUSTER-003,
-// CLUSTER-111).
+// clusterImmutableFields are the fields of a Cluster object that an update cannot change (CLUSTER-003, CLUSTER-111).
+// spec.version can be changed since the revision of issue #739 (CLUSTER-002, CLUSTER-170 to CLUSTER-173).
 var clusterImmutableFields = map[string]bool{
-	"spec.version":             true,
 	"spec.network.serviceCIDR": true,
 	"spec.network.podCIDR":     true,
 	"spec.network.plugin":      true,
@@ -303,10 +302,19 @@ var _ = Describe("A Cluster object, while the operator is not running", func() {
 			})
 		}
 
-		It("[CLUSTER-002] [CLUSTER-012] rejects an update that changes spec.version, with an error that names it",
-			func() {
-				expectRejected(clusterUpdate("v1.37.1", "version"), "spec.version")
-			})
+		It("[CLUSTER-002] [CLUSTER-173] [CLUSTER-012] accepts an update that changes spec.version to another patch "+
+			"version while status.version is not set, and keeps it", func() {
+			object := newClusterObject(validClusterSpec())
+			Expect(k8sClient.Create(ctx, object)).To(Succeed())
+			setPath(object.Object["spec"], "v1.37.1", "version")
+			Expect(k8sClient.Update(ctx, object)).To(Succeed())
+			Expect(getClusterSpec(object)).To(HaveKeyWithValue("version", "v1.37.1"))
+		})
+
+		It("[CLUSTER-002] [CLUSTER-172] [CLUSTER-012] rejects an update that changes the minor version of spec.version "+
+			"while status.version is not set, with an error that names it", func() {
+			expectRejected(clusterUpdate("v1.38.0", "version"), "spec.version")
+		})
 	})
 
 	Describe("[CLUSTER-003] [CLUSTER-012] with ranges of addresses that are missing, not accepted, overlapping, or "+
