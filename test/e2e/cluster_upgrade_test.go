@@ -78,6 +78,9 @@ const (
 	// clusterUpgradeStays is how long the test watches the node of the minor version before once it has joined the
 	// control plane of the new one (UPG-066 says without a time limit).
 	clusterUpgradeStays = 3 * time.Minute
+	// konnectivityServerImage is the image of the konnectivity servers without its tag: each Pod of the API server
+	// runs one next to it (CP-171), and a Kubernetes upgrade keeps its version (UPG-068).
+	konnectivityServerImage = "registry.k8s.io/kas-network-proxy/proxy-server"
 	// clusterUpgradeMeasureEvery is how many rounds the test takes between two readings of the memory requests.
 	clusterUpgradeMeasureEvery = 20
 	// clusterUpgradeDiagnostics is the directory under keptOperatorLogs into which a failed run writes every sample.
@@ -315,6 +318,9 @@ func (r *upgradeRound) readControlPlanePods(t *testing.T) {
 		for _, c := range item.Spec.Containers {
 			if tag, ok := strings.CutPrefix(c.Image, versionChangeImages["apiserver"]+":"); ok && p.Component == "apiserver" {
 				r.sample.APIServers = append(r.sample.APIServers, tag)
+			}
+			if strings.HasPrefix(c.Image, konnectivityServerImage+":") && p.Component == "apiserver" {
+				r.sample.KonnectivityServers = append(r.sample.KonnectivityServers, c.Image)
 			}
 		}
 	}
@@ -671,6 +677,11 @@ func (c *clusterUpgradeRun) verifyPods(t *testing.T) {
 func (c *clusterUpgradeRun) verifyUnchanged(t *testing.T) {
 	t.Helper()
 	reportProblemsOf(t, "UPG-068", clusterupgrade.CheckAddonPods(c.before, c.owners, c.samples))
+	if servers := c.samples[0].KonnectivityServers; len(servers) == 0 {
+		t.Errorf("[UPG-068] no konnectivity server was seen next to the API server before the upgrade: %v", c.samples[0])
+	} else {
+		reportProblemsOf(t, "UPG-068", clusterupgrade.CheckKonnectivityServers(servers[0], c.samples))
+	}
 	generation, nodes := etcdState(t)
 	if generation != c.etcdGeneration {
 		t.Errorf("[UPG-068] the Etcd object has the generation %d, and had %d before the upgrade", generation,
@@ -744,8 +755,9 @@ func TestClusterUpgrade(t *testing.T) {
 		reportProblemsOf(t, "UPG-065", clusterupgrade.CheckAvailable(c.samples))
 		verifyRollProbe(t, c.probe, c.samples[0].At+c.m.offset, c.last.sample.At+c.m.offset, c.m.probeStates(c.start))
 	})
-	t.Run("[UPG-068] the upgrade changes neither the Etcd object nor its members, and neither the add-ons other than "+
-		"kube-proxy nor their Pods, other than those of the nodes that are drained", c.verifyUnchanged)
+	t.Run("[UPG-068] the upgrade changes neither the Etcd object nor its members, neither the add-ons other than "+
+		"kube-proxy nor their Pods, other than those of the nodes that are drained, nor the konnectivity servers, "+
+		"which keep their image and are replaced only with the replicas of the API server", c.verifyUnchanged)
 	if !c.complete {
 		t.Fatal("the upgrade was not complete, so nothing else can be verified")
 	}

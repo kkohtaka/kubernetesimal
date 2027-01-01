@@ -80,6 +80,9 @@ type Sample struct {
 	ControlPlaneVersion string
 	// APIServers are the versions of the Pods of the API server, the tags of their images.
 	APIServers []string
+	// KonnectivityServers are the images of the konnectivity servers, one for each Pod of the API server that runs
+	// one next to it.
+	KonnectivityServers []string
 	// WorkloadRead is false when the workload cluster could not be read in the round: Nodes and Pods are then empty
 	// and checked by nothing.
 	WorkloadRead bool
@@ -349,6 +352,27 @@ func CheckAvailable(samples []Sample) []string {
 		if s.ControlPlaneAvailable != "True" || s.ClusterAvailable != "True" {
 			problems = append(problems, fmt.Sprintf("the condition Available is %q on the ControlPlane and %q on the "+
 				"Cluster object: %v", s.ControlPlaneAvailable, s.ClusterAvailable, s))
+		}
+	}
+	return problems
+}
+
+// CheckKonnectivityServers checks the part of UPG-068 that is about the konnectivity servers in every sample: each
+// Pod of the API server has one next to it, so that it is replaced only together with that replica, and each has the
+// image that they had before the upgrade.
+func CheckKonnectivityServers(image string, samples []Sample) []string {
+	var problems []string
+	for _, s := range samples {
+		if len(s.KonnectivityServers) != len(s.APIServers) {
+			problems = append(problems, fmt.Sprintf("%d Pods of the API server have %d konnectivity servers: %v",
+				len(s.APIServers), len(s.KonnectivityServers), s))
+		}
+		for _, i := range s.KonnectivityServers {
+			if i != image {
+				problems = append(problems, fmt.Sprintf("a konnectivity server runs %s, and all ran %s before the "+
+					"upgrade: %v", i, image, s))
+				break
+			}
 		}
 	}
 	return problems

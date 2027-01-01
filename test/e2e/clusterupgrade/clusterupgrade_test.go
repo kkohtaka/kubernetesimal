@@ -33,6 +33,8 @@ import (
 const (
 	from = "v1.36.8"
 	to   = "v1.37.0"
+	// konnectivity is the image of the konnectivity servers, which the upgrade does not change.
+	konnectivity = "registry.k8s.io/kas-network-proxy/proxy-server:v0.37.3"
 )
 
 var upgrade = Upgrade{From: from, To: to, Nodes: 2, AppNamespace: "app", AppLabels: map[string]string{"app": "web"},
@@ -70,8 +72,12 @@ func node(name, version string) Node { return Node{Name: name, Version: version,
 func good() []Sample {
 	old := []Node{node("old-a", from), node("old-b", from)}
 	s := func(at int64, cp string, apiServers []string, nodes []Node, pods []Pod) Sample {
+		servers := make([]string, len(apiServers))
+		for i := range servers {
+			servers[i] = konnectivity
+		}
 		return Sample{At: at, ClusterAvailable: "True", ControlPlaneAvailable: "True", ControlPlaneVersion: cp,
-			APIServers: apiServers, WorkloadRead: true, Nodes: nodes, Pods: pods}
+			APIServers: apiServers, KonnectivityServers: servers, WorkloadRead: true, Nodes: nodes, Pods: pods}
 	}
 	// The Pods of the Deployment that the drains move, one at a time.
 	drainingA := pods(to, "old-a", "old-b")
@@ -325,6 +331,18 @@ func TestCheckAvailable(t *testing.T) {
 	samples = good()
 	samples[8].ClusterAvailable = ""
 	expect(t, CheckAvailable(samples), `"True" on the ControlPlane and "" on the Cluster object`)
+}
+
+// TestCheckKonnectivityServers sees UPG-068 fail for a konnectivity server of another image, and for a Pod of the
+// API server without one.
+func TestCheckKonnectivityServers(t *testing.T) {
+	samples := good()
+	samples[3].KonnectivityServers[0] = "registry.k8s.io/kas-network-proxy/proxy-server:v0.99.0"
+	expect(t, CheckKonnectivityServers(konnectivity, samples),
+		"a konnectivity server runs registry.k8s.io/kas-network-proxy/proxy-server:v0.99.0, and all ran "+konnectivity)
+	samples = good()
+	samples[5].KonnectivityServers = samples[5].KonnectivityServers[1:]
+	expect(t, CheckKonnectivityServers(konnectivity, samples), "Pods of the API server have 1 konnectivity servers")
 }
 
 // TestCheckComplete sees UPG-060 fail for each thing that it asks of the workload cluster.
