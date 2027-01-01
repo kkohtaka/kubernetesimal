@@ -37,6 +37,10 @@ import (
 const (
 	APIServerMethodReady   = "Ready"
 	APIServerMethodVersion = "Version"
+	// APIServerMethodLoadedEncryptionConfig is the request for /metrics, from whose answer the operator reads the
+	// hash of the encryption configuration that the server has loaded. Its APIServerCall.Server is the address of the
+	// request, given as host:port.
+	APIServerMethodLoadedEncryptionConfig = "LoadedEncryptionConfig"
 )
 
 // APIServerCall is one request that the operator made to the API server of a control plane. Server is the URL that
@@ -66,6 +70,7 @@ type FakeAPIServer struct {
 	presented map[string]tls.Certificate
 	ready     func(server string) bool
 	version   func(server string) (string, error)
+	loaded    func(address string) (string, error)
 }
 
 var _ apiserverclient.Interface = (*FakeAPIServer)(nil)
@@ -130,6 +135,39 @@ func (s *FakeAPIServer) Version(_ context.Context, server string, tlsConfig *tls
 	return version(server)
 }
 
+// LoadedEncryptionConfig answers with the hash of a loaded encryption configuration, as AnswerLoadedEncryptionConfig
+// decides. The server is the address, and the TLS configuration that is recorded is tlsConfig with serverName as its
+// ServerName, as the operator verifies the server.
+func (s *FakeAPIServer) LoadedEncryptionConfig(
+	_ context.Context,
+	address, serverName string,
+	tlsConfig *tls.Config,
+) (string, error) {
+	verified := tlsConfig.Clone()
+	if verified != nil {
+		verified.ServerName = serverName
+	}
+	if err := s.record(APIServerMethodLoadedEncryptionConfig, address, verified); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	loaded := s.loaded
+	s.mu.Unlock()
+	if loaded == nil {
+		return "", errNoAnswer
+	}
+	return loaded(address)
+}
+
+// AnswerLoadedEncryptionConfig decides what the server at an address, given as host:port, answers a request for the
+// hash of its loaded encryption configuration with: a hash, "" for a server that reports none, or an error for one
+// that does not answer. nil makes no server answer.
+func (s *FakeAPIServer) AnswerLoadedEncryptionConfig(loaded func(address string) (string, error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loaded = loaded
+}
+
 // AnswerReady decides whether the server at a URL answers that it is ready. nil makes no server ready.
 func (s *FakeAPIServer) AnswerReady(ready func(server string) bool) {
 	s.mu.Lock()
@@ -180,5 +218,6 @@ func (s *FakeAPIServer) CallsTo(method, server string) []APIServerCall {
 func (s *FakeAPIServer) reset() {
 	s.AnswerReady(nil)
 	s.AnswerVersion(nil)
+	s.AnswerLoadedEncryptionConfig(nil)
 	s.StopPresenting()
 }

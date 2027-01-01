@@ -137,6 +137,10 @@ func (v callerView) Client(kubeconfig *corev1.Secret) (client.Client, error) {
 
 func (v callerView) Forget(types.NamespacedName) {}
 
+func (v callerView) Objects(kubeconfig *corev1.Secret) (workloadclient.Objects, error) {
+	return v.f.objects(kubeconfig, v.caller)
+}
+
 // As returns the workload clusters for one controller, so that the calls that it makes are told from those of other
 // controllers by WorkloadCall.Caller.
 func (f *FakeWorkloadClusters) As(caller string) workloadclient.Interface {
