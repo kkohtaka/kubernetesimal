@@ -37,7 +37,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -298,8 +300,8 @@ var _ = Describe("The encryption keys of a new control plane", func() {
 			Expect(keyOf(current).name).To(Equal(key.name))
 		})
 
-		It("[CP-212] gives every replica the encryption configuration of the Secret, and has it reload a changed "+
-			"configuration by itself", func() {
+		It("[CP-212] gives every replica the encryption configuration of the Secret, with the automatic reload "+
+			"turned on", func() {
 			deployment := cptest.APIServerDeployment(ctx, namespace)
 			template := &deployment.Spec.Template
 			container := cptest.APIServerContainer(template)
@@ -325,7 +327,10 @@ var _ = Describe("The encryption keys of a new control plane", func() {
 			By("checking that the Secret is not written again and that the second gets no API server")
 			Consistently(secretVersionOf(ctx, namespace, e.Name), 2*time.Second, harness.Interval).
 				Should(Equal(secret.ResourceVersion))
-			Expect(cptest.SecretExists(ctx, namespace, encryptionConfigPrefix+"second")).To(BeFalse())
+			var deployment appsv1.Deployment
+			err = harness.K8sClient.Get(ctx,
+				types.NamespacedName{Namespace: namespace, Name: "second" + cptest.APIServerSuffix}, &deployment)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the Deployment of the second API server: %v", err)
 		})
 	})
 
