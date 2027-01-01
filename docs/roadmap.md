@@ -19,7 +19,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M3](#m3-control-plane) | `kubectl` reaches an API server that the operator created. | Done |
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Done |
-| [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | In progress: M6a done, and the exit criterion of M6c holds |
+| [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | In progress: M6a done, and the exit criteria of M6b and M6c hold |
 | [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
 
@@ -377,7 +377,8 @@ The owner decided the three decisions of the breakdown that waited for experimen
   `TestControlPlaneVersionChange` run on every pull request, each in a shard of its own, and `TestEtcdMinorUpgrade`
   runs every week (2026-12-31 and 2027-01-01). `TestClusterUpgrade` of M6c runs every week as well, in the scheduled
   workflow `e2e-cluster-upgrade`, because it takes about half an hour and its Pods request nearly all the memory of a
-  runner (2027-01-01).
+  runner (2027-01-01). The full conformance suite on an upgraded cluster runs on no schedule: it is run by hand when
+  the Kubernetes versions that the project tests move (2027-01-02).
 - **Where backups go and how a cluster is restored (D6)**, on 2026-12-29: to S3-compatible object storage first, and in
   M6 into the object of the same name only.
 - **How `v1alpha1` is converted to `v1beta1` (D8)**, on 2026-12-29: both versions have the same schema, the conversion
@@ -461,6 +462,63 @@ new version, the data is there, and no request to the API server failed. Then th
 tests runs. It takes about half an hour, so pull requests do not run it: the scheduled workflow
 `e2e-etcd-minor-upgrade` runs it every week (D5 of #716).
 
+Done ([#737](https://github.com/kkohtaka/kubernetesimal/issues/737)):
+
+- The experiment of [#719](https://github.com/kkohtaka/kubernetesimal/issues/719): replacing the members carries out
+  an update to the next minor version, a change to a lower minor version is never carried out and loses nothing, and
+  a change that skips a minor version is carried out in a state that etcd does not support.
+- The revision of the [specification of etcd clusters](specs/etcd/spec.md#updating-the-minor-version), ETCD-201 to
+  ETCD-212 ([#734](https://github.com/kkohtaka/kubernetesimal/issues/734)): a change of `spec.version` is judged
+  against the version that the cluster is at, and one that lowers the minor version, skips one, or starts from below
+  the minimum patch version is rejected.
+- The rejection and the report ([#735](https://github.com/kkohtaka/kubernetesimal/issues/735)): the rules of the
+  `Etcd` kind, with `status.version` and the condition `VersionUpToDate`, and the same rules on `spec.etcd.version`
+  of a `Cluster` object, with `status.etcdVersion` and the condition `EtcdVersionUpToDate` (CLUSTER-150 to
+  CLUSTER-159).
+- No request to the API server fails while members are removed, except one write at the moment in which the
+  leadership moves: the operator stops the etcd of a member before it removes it, and moves the leadership once, to a
+  member that stays (ETCD-239 to ETCD-250, [#838](https://github.com/kkohtaka/kubernetesimal/issues/838)).
+- `TestEtcdMinorUpgrade` and the scheduled workflow `e2e-etcd-minor-upgrade`
+  ([#736](https://github.com/kkohtaka/kubernetesimal/issues/736)). The update from `3.5.37` to `3.6.18` passed once
+  by hand, in 37 minutes for the group.
+- The size of the etcd members and the warning near the limit of the database, which were added to M6 and are not
+  part of its exit criterion ([#840](https://github.com/kkohtaka/kubernetesimal/issues/840): ETCD-224 to ETCD-238, by
+  [#853](https://github.com/kkohtaka/kubernetesimal/issues/853) to
+  [#856](https://github.com/kkohtaka/kubernetesimal/issues/856)). What the `Cluster` object shows of the warning,
+  [#857](https://github.com/kkohtaka/kubernetesimal/issues/857), is a requirement of the specification of clusters.
+- The user documentation, [Updating the version of etcd](user/updating-etcd.md).
+
+Every requirement of the specification of etcd clusters is claimed by a test that passes, those of the update of the
+minor version and of #840 among them, and its section "Differences from the current behavior" lists only what the
+releases up to v0.2.0 lack. The specification is `implemented` again. Going back by one minor version is not part of
+M6b: the experiment of [#804](https://github.com/kkohtaka/kubernetesimal/issues/804) showed that the procedure of etcd
+works in the virtual machines of the operator, and the owner decided on 2027-01-01 that the operator gets it after the
+backups of M6d ([#879](https://github.com/kkohtaka/kubernetesimal/issues/879)). Until then it rejects such a change.
+
+The exit criterion holds. Without losing data: `TestEtcdMinorUpgrade` in `test/e2e/etcd_minor_upgrade_test.go`
+creates a `Cluster` object from the sample with three etcd members at `3.6.18`, one replica of the control plane, and
+no node, writes a key to etcd and objects to the workload cluster, and starts a client that lists ConfigMaps and
+patches a ConfigMap of the workload cluster once a second. It changes `spec.etcd.version` to `3.7.5`, changes it back
+to `3.6.18` once one member of `3.7` is ready and one of `3.6` is gone, and then changes it to `3.7.5` again and lets
+the update complete, following the members, the leader, the member list, and `/version` of every member throughout.
+Its subtests check that the change back ends with three members of `3.6.18`, every new one added as a learner and
+promoted, the cluster version of etcd stays `3.6.0`, and the data is kept (`[ETCD-208]`); that the update replaces
+every member with a new one, added as a learner and promoted, with never fewer ready members than asked for, that
+every member answers `/version` with `3.7.5` and the cluster version `3.7.0`, that `status.version` is `3.7.5`, and
+that the key and the objects from before are there (`[ETCD-207]`); that the client gets an answer to every request
+but at most one request to patch, in the moment in which the leadership moves, and that every write that succeeded
+is kept (`[ETCD-210] [ETCD-239] [ETCD-240] [ETCD-243]`); and that `EtcdVersionUpToDate` of the `Cluster` object is
+`True` for the generation of the change, and a change back is then rejected (`[CLUSTER-157]`). Conformance still
+passes: the test then scales the node pool to two nodes, and the smoke subset of the conformance tests passes against
+the updated cluster. Its first run on `main`, on 2027-01-01 on `30e0c31d`,
+[passed](https://github.com/kkohtaka/kubernetesimal/actions/runs/53078782478): the update took 2m47s, with the change
+back 4m57s, and none of the 283 requests to patch and 283 requests to list of the client failed. It passed again on
+`f2a0a796`, after the quota (#854) and the warning (#856) were merged, in a throwaway virtual machine of 16 GB on
+2027-01-02, with `make e2e-local`: the update took 6m47s, with the change back 12m59s, and none of the 761 requests to
+patch and 761 requests to list failed.
+
+What is left of M6b is the release that contains this work, which the owner makes.
+
 ### M6c. The Kubernetes minor version
 
 - Upgrades of the Kubernetes version, in the order the components require: the control plane, then the node image
@@ -532,8 +590,11 @@ passes: the full conformance suite of v1.37.0 passed on a cluster that was creat
 operator in the same way, with 462 tests passed and none failed, on `8562f09f`
 ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744#issuecomment-8287577760)).
 
-What is left of M6c is the release that contains this work, which the owner makes. Whether the full conformance suite
-on an upgraded cluster also runs on a schedule is a part of D5 of #716 that is still open.
+What is left of M6c is the release that contains this work, which the owner makes. The full conformance suite on an
+upgraded cluster does not run on a schedule: the owner decided on 2027-01-02 that it is run by hand when the
+Kubernetes versions that the project tests move, as a step of
+[moving to a new Kubernetes version](upgrading-kubernetes.md#run-the-full-conformance-suite-on-an-upgraded-cluster).
+That ends D5 of #716.
 
 ### M6d. Backup and restore
 

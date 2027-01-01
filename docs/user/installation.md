@@ -348,7 +348,8 @@ What you can notice all the same:
    ```
 
 Do not change the Kubernetes version of a cluster until the upgrade is over. Changing the Kubernetes version is a step
-of its own: see [Upgrading the Kubernetes version of a cluster](upgrading-kubernetes.md).
+of its own: see [Upgrading the Kubernetes version of a cluster](upgrading-kubernetes.md). Do not change the version of
+etcd either: see [Updating the version of etcd](updating-etcd.md), which also says why the operator is upgraded first.
 
 ### Upgrade
 
