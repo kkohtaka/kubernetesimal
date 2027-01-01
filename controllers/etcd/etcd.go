@@ -31,11 +31,14 @@ import (
 	stderrors "errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -236,9 +239,21 @@ func (e *certificateError) Unwrap() error { return e.err }
 // for (ETCD-049).
 const memberListTimeoutWhileNotReady = time.Second
 
+// membersProbe is what probeEtcdMembers found: the reason of the condition MembersHealthy and its message, and what
+// the condition DatabaseSizeWithinLimit is computed from.
+type membersProbe struct {
+	reason, message string
+	// counted holds the answers of the counted members (ETCD-233).
+	counted []memberDatabase
+	// runs holds the names of the members that the operator runs, by the member IDs that their EtcdNode objects
+	// record.
+	runs map[uint64]string
+}
+
 // probeEtcdMembers checks the members of a cluster for the condition MembersHealthy, and returns the reason of the
-// condition and its message (ETCD-042, ETCD-113). The reason MembersHealthy means that the condition is True. An error
-// means that the member list was not obtained.
+// condition and its message (ETCD-042, ETCD-113), with the answers of the counted members. The reason MembersHealthy
+// means that the condition is True. An error means that the member list was not obtained. Every member in the member
+// list is asked, and the reason and the message are those of the first one that fails.
 func probeEtcdMembers(
 	ctx context.Context,
 	c client.Client,
@@ -246,7 +261,7 @@ func probeEtcdMembers(
 	obj client.Object,
 	_ *kubernetesimalv1alpha1.EtcdSpec,
 	status *kubernetesimalv1alpha1.EtcdStatus,
-) (string, string, error) {
+) (membersProbe, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "probeEtcdMembers")
 	defer span.End()
@@ -254,20 +269,22 @@ func probeEtcdMembers(
 
 	if status.ServiceRef == nil {
 		logger.V(4).Info("a Service for an etcd is not prepared yet")
-		return kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, "a Service is not prepared yet", nil
+		return membersProbe{reason: kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable,
+			message: "a Service is not prepared yet"}, nil
 	}
 	address, err := k8s_service.GetAddressFromServiceRef(ctx, c, obj.GetNamespace(), "etcd", status.ServiceRef)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.V(4).Info("Skip probing an etcd since an etcd Service isn't prepared yet.")
-			return kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, "a Service is not prepared yet", nil
+			return membersProbe{reason: kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable,
+				message: "a Service is not prepared yet"}, nil
 		}
-		return "", "", fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
+		return membersProbe{}, fmt.Errorf("unable to get an etcd address from an etcd Service: %w", err)
 	}
 
 	tlsConfig, err := getEtcdTLSConfig(ctx, c, obj, status, serviceServerName(obj, status.ServiceRef.Name))
 	if err != nil {
-		return "", "", fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
+		return membersProbe{}, fmt.Errorf("unable to get a TLS config for an etcd cluster: %w", err)
 	}
 
 	// A cluster whose health check failed usually does not list its members either. Its member list is waited for
@@ -284,25 +301,38 @@ func probeEtcdMembers(
 	if err != nil {
 		if !ready {
 			logger.V(4).Info("Skip probing etcd members since the member list is not answered.", "reason", err)
-			return kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, err.Error(), nil
+			return membersProbe{reason: kubernetesimalv1alpha1.EtcdReasonMemberListUnavailable, message: err.Error()},
+				nil
 		}
-		return "", "", err
+		return membersProbe{}, err
 	}
 
 	nodes, err := getComponentEtcdNodes(ctx, c, obj)
 	if err != nil {
-		return "", "", fmt.Errorf("unable to list component EtcdNodes: %w", err)
+		return membersProbe{}, fmt.Errorf("unable to list component EtcdNodes: %w", err)
 	}
 
+	result := membersProbe{runs: map[uint64]string{}}
+	fail := func(reason, message string) {
+		if result.reason == "" {
+			result.reason, result.message = reason, message
+		}
+	}
 	probed := map[string]bool{}
+	byName := map[string]*kubernetesimalv1alpha1.EtcdNode{}
 	for _, node := range nodes {
 		probed[node.GetName()] = false
+		byName[node.GetName()] = node
+		if id, err := strconv.ParseUint(node.Status.MemberID, 16, 64); err == nil {
+			result.runs[id] = node.GetName()
+		}
 	}
 
-members:
 	for _, member := range members {
 		if _, ok := probed[member.Name]; !ok {
-			return kubernetesimalv1alpha1.EtcdReasonMemberUnexpected, fmt.Sprintf("a member %q is not listed", member.Name), nil
+			fail(kubernetesimalv1alpha1.EtcdReasonMemberUnexpected,
+				fmt.Sprintf("a member %q is not listed", member.Name))
+			continue
 		}
 
 		// A member is asked at its own client URLs, so its certificate is verified under its own name, which is
@@ -312,14 +342,27 @@ members:
 			memberTLSConfig.ServerName = serviceServerName(obj, member.Name)
 		}
 		for _, url := range member.ClientURLs {
-			if _, err := etcd.MemberStatus(ctx, url, memberTLSConfig); err == nil {
-				logger.V(4).Info("Succeeded in probing an URL", "url", url)
-				probed[member.Name] = true
-				continue members
+			answer, err := etcd.MemberStatus(ctx, url, memberTLSConfig)
+			if err != nil {
+				logger.V(4).Info("Failed probing an URL", "url", url)
+				continue
 			}
-			logger.V(4).Info("Failed probing an URL", "url", url)
+			logger.V(4).Info("Succeeded in probing an URL", "url", url)
+			probed[member.Name] = true
+			if node := byName[member.Name]; memberSetUp(ctx, c, node) {
+				result.counted = append(result.counted, memberDatabase{
+					name: member.Name, memory: node.Spec.VirtualMachine.Size().Memory, status: answer,
+				})
+			}
+			break
 		}
-		return kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering, fmt.Sprintf("a member %q was not probed", member.Name), nil
+		if !probed[member.Name] {
+			fail(kubernetesimalv1alpha1.EtcdReasonMemberNotAnswering,
+				fmt.Sprintf("a member %q was not probed", member.Name))
+		}
+	}
+	if result.reason != "" {
+		return result, nil
 	}
 
 	var notFoundNodes []string
@@ -330,8 +373,25 @@ members:
 	}
 	if len(notFoundNodes) > 0 {
 		sort.Strings(notFoundNodes)
-		return kubernetesimalv1alpha1.EtcdReasonMemberMissing,
-			fmt.Sprintf("[%s] are not members", strings.Join(notFoundNodes, ", ")), nil
+		fail(kubernetesimalv1alpha1.EtcdReasonMemberMissing,
+			fmt.Sprintf("[%s] are not members", strings.Join(notFoundNodes, ", ")))
+		return result, nil
 	}
-	return kubernetesimalv1alpha1.EtcdReasonMembersHealthy, "", nil
+	result.reason = kubernetesimalv1alpha1.EtcdReasonMembersHealthy
+	return result, nil
+}
+
+// memberSetUp reports whether a member is set up, as a counted member is (ETCD-233): it is not being removed, it is
+// set up, and its virtual machine is the one that it was set up in (ETCD-198).
+func memberSetUp(ctx context.Context, c client.Client, node *kubernetesimalv1alpha1.EtcdNode) bool {
+	if !node.DeletionTimestamp.IsZero() || !node.Status.IsProvisioned() || node.Status.VirtualMachineInstanceRef == nil {
+		return false
+	}
+	var vmi kubevirtv1.VirtualMachineInstance
+	if err := c.Get(ctx, types.NamespacedName{
+		Namespace: node.Namespace, Name: node.Status.VirtualMachineInstanceRef.Name,
+	}, &vmi); err != nil {
+		return false
+	}
+	return vmi.UID == node.Status.ProvisionedVirtualMachineInstanceUID
 }

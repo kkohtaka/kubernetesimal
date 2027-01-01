@@ -440,6 +440,13 @@ func (status *EtcdStatus) WithCertificatesUpToDate(generation int64, reason, mes
 		reason, message)
 }
 
+// WithDatabaseSizeWithinLimit returns the status with the condition DatabaseSizeWithinLimit set, by a writer that read
+// the given generation of the object: True with the reason WithinLimit, and False with the other reasons.
+func (status *EtcdStatus) WithDatabaseSizeWithinLimit(generation int64, reason, message string) *EtcdStatus {
+	return status.withCondition(generation, EtcdConditionTypeDatabaseSizeWithinLimit, reason == EtcdReasonWithinLimit,
+		reason, message)
+}
+
 // NameConflict returns the message of the condition NameConflict while it is True, and an empty string otherwise.
 func (status *EtcdStatus) NameConflict() string {
 	if condition := meta.FindStatusCondition(status.Conditions, EtcdConditionTypeNameConflict); condition != nil &&

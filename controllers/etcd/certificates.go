@@ -37,7 +37,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -261,17 +260,7 @@ func (r *Prober) reportCertificates(
 // no reported certificates: it is being removed, is not set up, its virtual machine is not the one that it was set up
 // in (ETCD-198), or the end of its certificates is not known.
 func (r *Prober) installedEnd(ctx context.Context, node *kubernetesimalv1alpha1.EtcdNode) (time.Time, bool) {
-	if !node.DeletionTimestamp.IsZero() || !node.Status.IsProvisioned() ||
-		node.Status.InstalledCertificateNotAfter == nil || node.Status.VirtualMachineInstanceRef == nil {
-		return time.Time{}, false
-	}
-	var vmi kubevirtv1.VirtualMachineInstance
-	if err := r.Get(ctx, types.NamespacedName{
-		Namespace: node.Namespace, Name: node.Status.VirtualMachineInstanceRef.Name,
-	}, &vmi); err != nil {
-		return time.Time{}, false
-	}
-	if vmi.UID != node.Status.ProvisionedVirtualMachineInstanceUID {
+	if node.Status.InstalledCertificateNotAfter == nil || !memberSetUp(ctx, r.Client, node) {
 		return time.Time{}, false
 	}
 	return node.Status.InstalledCertificateNotAfter.Time, true

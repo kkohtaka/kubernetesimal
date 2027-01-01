@@ -1797,12 +1797,10 @@ this specification in these points:
 Until the revision of 2026-12-30 for issue #840 is implemented, the code differs from this specification in these
 points as well:
 
-- ETCD-224 to ETCD-229 and ETCD-232 are implemented (issue #853), and ETCD-231 (issue #854); the releases up to and
-  including v0.2.0 do not have `spec.virtualMachine`, and every member that they create has one virtual CPU, `2Gi` of
-  memory, and no quota in its configuration of etcd. ETCD-229 holds for the condition `DatabaseSizeWithinLimit` only
-  in that the condition does not exist yet.
-- ETCD-233 to ETCD-238 are not implemented: there is no condition `DatabaseSizeWithinLimit` and no event, and
-  ETCD-111 does not cover them. The operator asks every member for its status and reads nothing of the answer.
+- ETCD-224 to ETCD-229 and ETCD-232 are implemented (issue #853), ETCD-231 (issue #854), and ETCD-233 to ETCD-238
+  (issue #856); the releases up to and including v0.2.0 do not have `spec.virtualMachine`, and every member that they
+  create has one virtual CPU, `2Gi` of memory, and no quota in its configuration of etcd, and they have no condition
+  `DatabaseSizeWithinLimit` and no event of it.
 
 Every other requirement is met by the code and claimed by a test that passes.
 
