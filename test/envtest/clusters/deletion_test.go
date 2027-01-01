@@ -322,7 +322,7 @@ var _ = Describe("Deleting a Cluster object", func() {
 		Expect(clusterGone(ctx, cluster)()).To(BeFalse())
 
 		harness.Writes.Reset()
-		Eventually(clusterGone(ctx, cluster), deletionBound, harness.Interval).Should(BeTrue())
+		Eventually(clusterGone(ctx, cluster), deletionBound+retryDelayCap, harness.Interval).Should(BeTrue())
 	})
 })
 

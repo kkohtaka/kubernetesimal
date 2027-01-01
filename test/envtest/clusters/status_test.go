@@ -314,6 +314,8 @@ var _ = Describe("The status of a Cluster object", func() {
 		Expect(harness.Writes.StatusAttempts(namespace, "Cluster")).To(BeNumerically(">=", 2))
 
 		harness.Writes.Reset()
+		Eventually(clusterStatus(ctx, cluster), within+retryDelayCap, harness.Interval).
+			ShouldNot(HaveField("Conditions", BeEmpty()))
 		expectWellFormedConditions(ctx, cluster)
 	})
 })

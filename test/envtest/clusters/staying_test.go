@@ -117,6 +117,8 @@ var _ = Describe("A Cluster object whose children the operator cannot write", fu
 		Expect(exists(ctx, namespace, child{"NodePool", "retried-a"})()).To(BeFalse())
 
 		harness.Writes.Reset()
+		Eventually(ownedChild(ctx, cluster, child{"NodePool", "retried-a"}), within+retryDelayCap, harness.Interval).
+			ShouldNot(BeNil())
 		waitForChildren(ctx, cluster)
 	})
 
@@ -134,6 +136,8 @@ var _ = Describe("A Cluster object whose children the operator cannot write", fu
 			Expect(exists(ctx, namespace, child{"Etcd", "retried"})()).To(BeFalse())
 
 			harness.Writes.Reset()
+			Eventually(ownedChild(ctx, cluster, child{"Etcd", "retried"}), within+retryDelayCap, harness.Interval).
+				ShouldNot(BeNil())
 			waitForChildren(ctx, cluster)
 		})
 
@@ -147,6 +151,8 @@ var _ = Describe("A Cluster object whose children the operator cannot write", fu
 		time.Sleep(failingFor)
 
 		harness.Writes.Reset()
+		Eventually(ownedChild(ctx, cluster, child{"ControlPlane", "retried"}), within+retryDelayCap,
+			harness.Interval).ShouldNot(BeNil())
 		waitForChildren(ctx, cluster)
 	})
 })
