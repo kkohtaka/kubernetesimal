@@ -56,7 +56,7 @@ func (c *FakeEtcdClient) Values(
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 	if c.failValues != nil {
-		if err := c.failValues(address, from); err != nil {
+		if err := c.failValues(address, from, tlsConfig); err != nil {
 			return etcdclient.ValuesPage{}, err
 		}
 	}
@@ -110,9 +110,9 @@ func (c *FakeEtcdClient) ClearValues() {
 	c.values = map[string]map[string][]byte{}
 }
 
-// FailValues decides, from now on, whether a request for the page from a key of the etcd cluster at an address fails,
-// and with which error. nil makes no request fail.
-func (c *FakeEtcdClient) FailValues(fail func(address, from string) error) {
+// FailValues decides, from now on, whether a request for the page from a key of the etcd cluster at an address, made
+// with a TLS configuration, fails, and with which error. nil makes no request fail.
+func (c *FakeEtcdClient) FailValues(fail func(address, from string, tlsConfig *tls.Config) error) {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 	c.failValues = fail

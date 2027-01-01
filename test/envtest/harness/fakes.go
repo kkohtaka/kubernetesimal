@@ -408,7 +408,7 @@ type FakeEtcdClient struct {
 	// values holds, by address, the keys and the values that Values serves.
 	values map[string]map[string][]byte
 	// failValues decides whether a request for a page fails, and with which error.
-	failValues func(address, from string) error
+	failValues func(address, from string, tlsConfig *tls.Config) error
 }
 
 var _ etcdclient.Interface = (*FakeEtcdClient)(nil)

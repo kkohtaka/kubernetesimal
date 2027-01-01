@@ -26,6 +26,7 @@ package controlplane
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,6 +34,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
 )
@@ -336,4 +339,211 @@ func TestCheckNeedsNoMoreMemoryForALargerDatabase(t *testing.T) {
 			})
 		}
 	}
+}
+
+// blockingCheck is the run of a check that goes on until its context is done, and tells when that happened.
+type blockingCheck struct {
+	begun, stopped chan struct{}
+}
+
+func newBlockingCheck() *blockingCheck {
+	return &blockingCheck{begun: make(chan struct{}), stopped: make(chan struct{})}
+}
+
+func (b *blockingCheck) run(ctx context.Context) (checkResult, error) {
+	close(b.begun)
+	<-ctx.Done()
+	close(b.stopped)
+	return checkResult{}, ctx.Err()
+}
+
+// expectStopped waits a little for a check to be stopped.
+func (b *blockingCheck) expectStopped(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-b.stopped:
+	case <-time.After(5 * time.Second):
+		t.Errorf("%s was not stopped", what)
+	}
+}
+
+// expectRunning checks that a check has begun and has not been stopped.
+func (b *blockingCheck) expectRunning(t *testing.T, what string) {
+	t.Helper()
+	<-b.begun
+	select {
+	case <-b.stopped:
+		t.Errorf("%s was stopped", what)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestChecksEndWithWhatTheyWereBegunFor(t *testing.T) {
+	key := types.NamespacedName{Namespace: "ns", Name: "first"}
+	begunFor := checkOf{uid: "uid-1", etcd: "etcd", hash: "sha256:1"}
+	now := time.Now()
+	end := func() time.Time { return now }
+
+	t.Run("a running check is stopped and dropped when it is forgotten", func(t *testing.T) {
+		checks := &encryptionChecks{}
+		running := newBlockingCheck()
+		if !checks.start(key, begunFor, now, running.run, end) {
+			t.Fatal("no check was begun")
+		}
+		<-running.begun
+		checks.forget(key)
+		running.expectStopped(t, "the forgotten check")
+		if checks.get(key) != nil {
+			t.Error("the forgotten check is still remembered")
+		}
+	})
+	t.Run("the check that runs is not begun again for the same object, etcd cluster, and configuration",
+		func(t *testing.T) {
+			checks := &encryptionChecks{}
+			running := newBlockingCheck()
+			checks.start(key, begunFor, now, running.run, end)
+			if checks.start(key, begunFor, now, newBlockingCheck().run, end) {
+				t.Error("a second check was begun")
+			}
+			running.expectRunning(t, "the running check")
+			checks.forget(key)
+		})
+	for _, other := range []struct {
+		name string
+		of   checkOf
+	}{
+		{"another ControlPlane object of the same name", checkOf{uid: "uid-2", etcd: "etcd", hash: "sha256:1"}},
+		{"another Etcd object", checkOf{uid: "uid-1", etcd: "other", hash: "sha256:1"}},
+		{"another configuration", checkOf{uid: "uid-1", etcd: "etcd", hash: "sha256:2"}},
+	} {
+		t.Run("a running check is stopped and replaced by one for "+other.name, func(t *testing.T) {
+			checks := &encryptionChecks{}
+			running := newBlockingCheck()
+			checks.start(key, begunFor, now, running.run, end)
+			<-running.begun
+			next := newBlockingCheck()
+			if !checks.start(key, other.of, now, next.run, end) {
+				t.Fatal("no check was begun for " + other.name)
+			}
+			running.expectStopped(t, "the check that was begun before")
+			if check := checks.get(key); check == nil || check.checkOf != other.of {
+				t.Errorf("the check is %+v, want one for %+v", check, other.of)
+			}
+			next.expectRunning(t, "the new check")
+			checks.forget(key)
+		})
+	}
+	t.Run("a running check is stopped when the ControlPlane object or its etcdRef is another", func(t *testing.T) {
+		checks := &encryptionChecks{}
+		running := newBlockingCheck()
+		checks.start(key, begunFor, now, running.run, end)
+		checks.forgetOther(key, begunFor.uid, begunFor.etcd)
+		running.expectRunning(t, "the check of the same object and etcd cluster")
+		checks.forgetOther(key, begunFor.uid, "other")
+		running.expectStopped(t, "the check of another etcd cluster")
+
+		checks.start(key, begunFor, now, newBlockingCheck().run, end)
+		again := checks.get(key)
+		if again == nil {
+			t.Fatal("no check was begun again")
+		}
+		checks.forgetOther(key, "uid-2", begunFor.etcd)
+		if checks.get(key) != nil {
+			t.Error("the check of another ControlPlane object is still remembered")
+		}
+	})
+}
+
+func TestCheckReadsItsCertificateAgainAfterAFailedPage(t *testing.T) {
+	first := &tls.Config{ServerName: "first", MinVersion: tls.VersionTLS12}
+	second := &tls.Config{ServerName: "second", MinVersion: tls.VersionTLS12}
+
+	// pages answers a page with the configuration that it was asked with, and fails the pages that fail says.
+	type request struct {
+		config *tls.Config
+		from   string
+	}
+	newReader := func(fail func(request int) error, load func(ctx context.Context) (*tls.Config, error)) (
+		valuesReader, *[]request,
+	) {
+		var requests []request
+		values := func(_ context.Context, config *tls.Config, _, from string, _ int64) (etcdclient.ValuesPage, error) {
+			requests = append(requests, request{config: config, from: from})
+			if err := fail(len(requests) - 1); err != nil {
+				return etcdclient.ValuesPage{}, err
+			}
+			return etcdclient.ValuesPage{}, nil
+		}
+		return reloadingReader(values, load, first), &requests
+	}
+
+	t.Run("[CP-220] after a page that failed, the next one is asked for with the certificate that is there then",
+		func(t *testing.T) {
+			loads := 0
+			read, requests := newReader(func(request int) error {
+				if request == 0 {
+					return errors.New("the certificate expired")
+				}
+				return nil
+			}, func(context.Context) (*tls.Config, error) {
+				loads++
+				return second, nil
+			})
+			ctx := context.Background()
+			for range 3 {
+				_, _ = read(ctx, checkPrefix, "", 10)
+			}
+			if got := *requests; got[0].config != first || got[1].config != second || got[2].config != second {
+				t.Errorf("the pages were asked for with %v, %v, %v, want first, second, second",
+					got[0].config.ServerName, got[1].config.ServerName, got[2].config.ServerName)
+			}
+			if loads != 1 {
+				t.Errorf("the certificate was read %d times, want once, after the page that failed", loads)
+			}
+		})
+	t.Run("[CP-220] a page that is too large does not read the certificate again", func(t *testing.T) {
+		loads := 0
+		read, requests := newReader(func(request int) error {
+			if request == 0 {
+				return fmt.Errorf("the page: %w", etcdclient.ErrPageTooLarge)
+			}
+			return nil
+		}, func(context.Context) (*tls.Config, error) {
+			loads++
+			return second, nil
+		})
+		ctx := context.Background()
+		_, _ = read(ctx, checkPrefix, "", 10)
+		_, _ = read(ctx, checkPrefix, "", 5)
+		if loads != 0 || (*requests)[1].config != first {
+			t.Errorf("the certificate was read %d times, want none", loads)
+		}
+	})
+	t.Run("[CP-220] a certificate that cannot be read fails the page, and is read again for the next one",
+		func(t *testing.T) {
+			loads := 0
+			read, requests := newReader(func(request int) error {
+				if request == 0 {
+					return errors.New("the certificate expired")
+				}
+				return nil
+			}, func(context.Context) (*tls.Config, error) {
+				loads++
+				if loads == 1 {
+					return nil, errors.New("the Secret does not exist")
+				}
+				return second, nil
+			})
+			ctx := context.Background()
+			_, _ = read(ctx, checkPrefix, "", 10)
+			if _, err := read(ctx, checkPrefix, "", 10); err == nil {
+				t.Error("a page was answered although the certificate could not be read")
+			}
+			if _, err := read(ctx, checkPrefix, "", 10); err != nil {
+				t.Errorf("the page failed: %v", err)
+			}
+			if got := *requests; len(got) != 2 || got[1].config != second {
+				t.Errorf("the requests were %+v, want two, the second with the certificate read again", got)
+			}
+		})
 }
