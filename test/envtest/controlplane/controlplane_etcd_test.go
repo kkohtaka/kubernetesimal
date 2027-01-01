@@ -249,8 +249,23 @@ var _ = Describe("The etcd cluster of a control plane", func() {
 			NotTo(Succeed())
 
 		By("comparing the Etcd object and its Secrets with what they were before the control plane")
-		Consistently(func() (*etcdSnapshot, error) { return snapshotEtcd(ctx, e) }, 5*time.Second, harness.Interval).
-			Should(Equal(before))
+		// The Secret with the encryption keys belongs to the Etcd object, and the operator creates it for the control
+		// plane (CP-210). It is the one Secret that is added, and no Secret that was there before is changed.
+		encryptionConfig := "encryption-config-" + e.Name
+		Expect(before.Secrets).NotTo(HaveKey(encryptionConfig))
+		Eventually(func() (bool, error) { return cptest.SecretExists(ctx, namespace, encryptionConfig) },
+			harness.Timeout, harness.Interval).Should(BeTrue())
+		Consistently(func() (*etcdSnapshot, error) {
+			snapshot, err := snapshotEtcd(ctx, e)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := snapshot.Secrets[encryptionConfig]; !ok {
+				return nil, fmt.Errorf("the Secret %s does not exist", encryptionConfig)
+			}
+			delete(snapshot.Secrets, encryptionConfig)
+			return snapshot, nil
+		}, 5*time.Second, harness.Interval).Should(Equal(before))
 	})
 
 	It("[CP-020] [CP-141] [CP-170] waits for the Etcd object to exist and to be ready before it issues the etcd client "+
