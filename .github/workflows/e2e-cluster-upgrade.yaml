@@ -1,0 +1,157 @@
+name: e2e-cluster-upgrade
+
+# Runs TestClusterUpgrade every week: the upgrade of a Cluster object of one etcd member and two nodes from the minor
+# version before that of the tests to the version of the tests, with one update of spec.version and the bootImage,
+# while a Deployment with a PodDisruptionBudget runs in it and a client sends requests to its API server, followed by
+# the smoke subset of the conformance tests and a node of the minor version before that joins the upgraded control
+# plane (issue #743). It is the extra group cluster-upgrade of hack/e2e/shards, which pull requests do not run: it
+# takes about half an hour, and at its peak the Pods request nearly all the memory of a hosted runner (D5 of #716,
+# decided by the owner on 2027-01-01). A failure on main opens an issue assigned to the owner, or comments on the one
+# that is still open. Whoever fixes the failure closes the issue.
+#
+# To test a pull request that may break the upgrade, run it on the branch:
+#   gh workflow run e2e-cluster-upgrade.yaml --ref <branch>
+# A run on another branch than main reports nothing, but its result shows on the commit.
+
+on:
+  schedule:
+    # Wednesdays at 05:43 UTC. Off the full hour, when GitHub delays or drops scheduled runs most often, and on another
+    # day than the other weekly workflows (node-image on Sundays, vulnerabilities on Mondays, e2e-second-image on
+    # Tuesdays, e2e-etcd-minor-upgrade on Thursdays).
+    - cron: '43 5 * * 3'
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  e2e:
+    name: Upgrade a cluster by one Kubernetes minor version
+
+    runs-on: ubuntu-24.04
+
+    # The group took 27 to 32 minutes in a virtual machine of 16 GB, and the whole run 34 to 39. A hosted runner is
+    # slower, and a run that hangs ends here.
+    timeout-minutes: 75
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The runners offer hardware virtualization, but not to the user that the job runs as. See ADR 0003.
+      - name: Make /dev/kvm usable
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Create a cluster with KubeVirt
+        run: hack/e2e/cluster.sh
+      - name: Install the operator
+        run: hack/e2e/group.sh first
+      - name: Upgrade a cluster by one Kubernetes minor version
+        run: hack/e2e/group.sh cluster-upgrade
+      # These tests read what the operator did during the whole run, so they come after everything else.
+      - name: Check what the operator did
+        run: hack/e2e/group.sh last
+      # The summary holds the counts and the names of the failed tests only. hack/conformance/run.sh writes it.
+      - name: Show the summary of the conformance tests
+        if: ${{ always() }}
+        run: cat conformance-results/summary.md >>"$GITHUB_STEP_SUMMARY" || true
+      - name: Upload the results of the conformance tests
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-smoke
+          path: conformance-results/
+          if-no-files-found: warn
+          retention-days: 7
+      # A failed run of TestClusterUpgrade has written every sample that it took to
+      # e2e-operator-logs/cluster-upgrade-<time>/. The log of the operator is kept here as well.
+      - name: Keep the log of the operator
+        if: ${{ failure() }}
+        run: |
+          mkdir -p e2e-operator-logs
+          for pod in $(kubectl -n kubernetesimal get pods -l control-plane=controller-manager \
+            -o jsonpath='{.items[*].metadata.name}'); do
+            {
+              kubectl -n kubernetesimal logs "${pod}" --all-containers --timestamps --previous 2>/dev/null || true
+              kubectl -n kubernetesimal logs "${pod}" --all-containers --timestamps --tail=-1 || true
+            } | grep -v -e 'PRIVATE KEY' -e 'client-key-data' -e 'client-certificate-data' \
+              >"e2e-operator-logs/operator-${pod}.log" || true
+          done
+      - name: Upload the samples of the test and the log of the operator
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-cluster-upgrade-logs
+          path: e2e-operator-logs/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Collect diagnostics
+        if: ${{ failure() }}
+        run: |
+          section() { echo; echo "::group::$1"; }
+          section "Disk and memory of the runner"
+          df -h / || true
+          free -m || true
+          echo "::endgroup::"
+          section "Nodes and Pods"
+          kubectl get nodes -o wide || true
+          kubectl get pods -A -o wide || true
+          kubectl describe nodes | grep -A 8 'Allocated resources' || true
+          echo "::endgroup::"
+          section "Objects of the operator"
+          kubectl get cluster,etcd,etcdnodedeployment,etcdnodeset,etcdnode,controlplane -A -o yaml || true
+          kubectl get nodepool,workernodedeployment,workernodeset,workernode -A -o yaml || true
+          echo "::endgroup::"
+          section "Virtual machines"
+          kubectl -n e2e-etcd get vmi -o wide || true
+          kubectl -n e2e-etcd describe pods -l kubevirt.io=virt-launcher || true
+          echo "::endgroup::"
+          section "Events"
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 150 || true
+          echo "::endgroup::"
+
+  report:
+    name: Report a failure
+
+    needs:
+      - e2e
+
+    # Only runs of main report: a manual run on a branch shows its result on the branch.
+    if: ${{ failure() && github.ref == 'refs/heads/main' }}
+
+    runs-on: ubuntu-24.04
+
+    # This job checks out nothing and runs no code of the repository, so the only job that can write issues does
+    # not run the tests.
+    permissions:
+      issues: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The upgrade of a cluster by one Kubernetes minor version fails end to end
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    steps:
+      - name: Open or update the issue of the failure
+        run: |
+          body="The run ${RUN_URL} of the workflow e2e-cluster-upgrade failed on ${GITHUB_SHA}: TestClusterUpgrade,
+          the upgrade of a Cluster object by one Kubernetes minor version, the smoke subset after it, or the node of
+          the minor version before, does not pass. The artifact e2e-cluster-upgrade-logs of the run holds the samples
+          of the test and the log of the operator. See issue #743 and UPG-060 to UPG-068 of docs/specs/upgrade/spec.md.
+          Close this issue when a run passes again."
+          number=$(gh issue list --state open --search "in:title \"${TITLE}\"" --json number,title \
+            --jq "map(select(.title == \"${TITLE}\")) | .[0].number // empty")
+          if [ -n "${number}" ]; then
+            gh issue comment "${number}" --body "The run ${RUN_URL} failed again, on ${GITHUB_SHA}."
+          else
+            gh issue create --title "${TITLE}" --body "${body}" --assignee kkohtaka
+          fi
