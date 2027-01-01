@@ -553,7 +553,11 @@ elsewhere it does not resolve. Such a client reads the same keys from the API se
   a suffix, `status.version` is not written.
 - **CP-062**: The condition `Available` is `True` when a request for `/readyz` at the endpoint, made with the
   credentials of the administrator's kubeconfig and accepting only a server that CP-031 describes, is answered with
-  the HTTP status 200. Otherwise it is `False`. It is also `False`, whatever that request is answered with, in the
+  the HTTP status 200. While the condition `Available` is `True`, a request that is answered with another status, or
+  whose connection is refused or reset, is followed by another one on a new connection two seconds later, up to three
+  requests in all, and `Available` stays `True` when one of them is answered with the HTTP status 200; a request that
+  gets no answer within five seconds is not followed by another. While `Available` is `False` or absent, one request
+  decides. Otherwise it is `False`. It is also `False`, whatever that request is answered with, in the
   cases for which the table of CP-064 gives the reasons `Deleting`, `EtcdInUse`, and `WaitingForEtcd`. It does not
   depend on the controller manager or the scheduler.
 - **CP-063**: `status.initialization.controlPlaneInitialized` is set to `true` when the condition `Available` is
@@ -571,7 +575,7 @@ elsewhere it does not resolve. Such a client reads the same keys from the API se
   | `Available` | `False` | `Deleting` | Deletion of the `ControlPlane` object has been requested. |
   | `Available` | `False` | `EtcdInUse` | Another `ControlPlane` object has the etcd cluster, as CP-023 says. |
   | `Available` | `False` | `WaitingForEtcd` | The operator has started no replica yet and waits for the `Etcd` object, as CP-020 says. |
-  | `Available` | `True` | `APIServerReady` | The request of CP-062 is answered with the HTTP status 200. |
+  | `Available` | `True` | `APIServerReady` | A request of CP-062 is answered with the HTTP status 200. |
   | `Available` | `False` | `APIServerNotReady` | Any other outcome of that request, including no answer, no endpoint yet, and a certificate that CP-031 does not describe. |
   | `NameConflict` | `True` | `ObjectNotOwned` | An object with an expected name is not owned by the operator, as CP-103 says. |
   | `NameConflict` | `False` | `NoConflict` | No such object is left. |
