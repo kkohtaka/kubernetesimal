@@ -745,13 +745,13 @@ further one, so the cluster keeps the members that are ready, and its quorum.
 
 | Reason of the condition | Reason of the event | What it means |
 |---|---|---|
-| `NearLimit` | `DatabaseNearLimit` | The database size in use of the members that the message names has reached their warning size, a fifth of their memory. |
+| `NearLimit` | `DatabaseNearLimit` | The database size in use of a member has reached its warning size, a fifth of its memory. While the condition stays `False`, the message names every member at or above nine tenths of its warning size. |
 | `QuotaExceeded` | `DatabaseQuotaExceeded` | etcd has raised its space alarm (`NOSPACE`): the database file of a member has reached its quota. The cluster accepts only reads and deletes until the alarm is disarmed, so the workload cluster cannot create or change objects. |
 
 For example:
 
 ```text
-the database of the members etcd-sample-7c9f4-abcde, etcd-sample-7c9f4-fghij, and etcd-sample-7c9f4-klmno has reached the warning size of 429496729 bytes in use, or has not fallen below nine tenths of it since: the cluster may stop answering when the database grows further; spec.virtualMachine.memory gives the members more memory
+the database of the members etcd-sample-7c9f4-abcde, etcd-sample-7c9f4-fghij, and etcd-sample-7c9f4-klmno is near the warning size of 429496729 bytes in use: at or above it, or at or above nine tenths of it while the condition is False; the cluster may stop answering when the database grows further; spec.virtualMachine.memory gives the members more memory
 ```
 
 `Ready`, `MembersHealthy`, and the phase stay as they are: with `NearLimit`, the cluster still serves. The condition

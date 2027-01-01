@@ -564,12 +564,15 @@ the condition follows a change within five minutes:
 - `False` with the reason `NearLimit` when the size in use of a member reaches its **warning size**: a fifth of the
   memory of the member, at most about 6.9 GB. That is about 430 MB for the default `2Gi`, 644 MB for `3Gi`, and
   1.7 GB for `8Gi`, below the 500 MB above, so that you are told while the cluster still serves. It stays `False`
-  until the size in use is below nine tenths of the warning size, so that it does not change with every compaction.
+  until the size in use of every member is below nine tenths of its warning size, so that it does not change with
+  every compaction.
 - `False` with the reason `QuotaExceeded` when etcd has raised its space alarm: the database file has reached the
   quota, and the cluster accepts only reads and deletes.
 - `True` with the reason `WithinLimit` otherwise.
 
-The message names the members and, with `NearLimit`, their warning size. The operator also records an event of the
+The message names the members and, with `NearLimit`, their warning size. While the condition is `False` with
+`NearLimit`, it names every member at or above nine tenths of its warning size, also one that has not reached the
+warning size itself, because each of them keeps the condition `False`. The operator also records an event of the
 type `Warning` for the `Etcd` object, with the reason `DatabaseNearLimit` or `DatabaseQuotaExceeded`, when the
 condition becomes `False`, when its reason changes, and when it names another member. Each member is judged by the
 memory that it was created with, so during a change of the size the old members keep the warning size of the old
