@@ -390,3 +390,84 @@ func TestAnEventIsRecordedWhenTheConditionBecomesFalseOrNamesANewMember(t *testi
 		})
 	}
 }
+
+// percentOf returns the given percent of the warning size of a member of the default size, in bytes.
+func percentOf(percent int64) int64 {
+	return defaultWarning * percent / 100
+}
+
+// conditionOf returns the condition DatabaseSizeWithinLimit that databaseReport gives for some answers and a stored
+// condition, as the prober stores it.
+func conditionOf(t *testing.T, counted []memberDatabase, old *metav1.Condition) *metav1.Condition {
+	t.Helper()
+	reason, message, ok := databaseReport(counted, nil, old)
+	if !ok {
+		t.Fatal("got no condition, want one")
+	}
+	status := metav1.ConditionFalse
+	if reason == kubernetesimalv1alpha1.EtcdReasonWithinLimit {
+		status = metav1.ConditionTrue
+	}
+	return &metav1.Condition{
+		Type:   kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit,
+		Status: status, Reason: reason, Message: message,
+	}
+}
+
+func TestNearLimitNamesEveryMemberAtNineTenthsWhileItIsFalse(t *testing.T) {
+	t.Run("[ETCD-233] [ETCD-235] names a member at nine tenths of its warning size beside one at the warning size, "+
+		"while the condition is False with NearLimit", func(t *testing.T) {
+		old := conditionOf(t, []memberDatabase{inUse("etcd-a", 2*gi, percentOf(101))}, nil)
+		current := conditionOf(t, []memberDatabase{
+			inUse("etcd-a", 2*gi, percentOf(101)), inUse("etcd-b", 2*gi, percentOf(99)),
+			inUse("etcd-c", 2*gi, defaultNineTenths-1),
+		}, old)
+		if current.Reason != kubernetesimalv1alpha1.EtcdReasonNearLimit {
+			t.Fatalf("the reason is %q, want NearLimit", current.Reason)
+		}
+		if got := databaseNames(current.Message); !slices.Equal(got, []string{"etcd-a", "etcd-b"}) {
+			t.Errorf("the message %q names %v, want etcd-a and etcd-b", current.Message, got)
+		}
+	})
+
+	t.Run("[ETCD-233] [ETCD-235] names only the members at the warning size while the condition is not False with "+
+		"NearLimit", func(t *testing.T) {
+		counted := []memberDatabase{inUse("etcd-a", 2*gi, percentOf(101)), inUse("etcd-b", 2*gi, percentOf(99))}
+		for _, old := range []*metav1.Condition{nil, stored(t, kubernetesimalv1alpha1.EtcdReasonWithinLimit)} {
+			current := conditionOf(t, counted, old)
+			if got := databaseNames(current.Message); !slices.Equal(got, []string{"etcd-a"}) {
+				t.Errorf("the message %q names %v, want etcd-a", current.Message, got)
+			}
+		}
+	})
+}
+
+func TestNoEventWithEachCompactionOfSeveralMembers(t *testing.T) {
+	t.Run("[ETCD-236] [ETCD-233] records no further event while the sizes in use of two members go up and down "+
+		"around their warning size with the compactions", func(t *testing.T) {
+		check := func(a, b int64) []memberDatabase {
+			return []memberDatabase{inUse("etcd-a", 2*gi, percentOf(a)), inUse("etcd-b", 2*gi, percentOf(b))}
+		}
+		// The first two checks bring the condition to name both members; the compactions follow.
+		steps := [][]memberDatabase{check(101, 99), check(101, 101)}
+		for range 5 {
+			steps = append(steps, check(95, 95), check(101, 99), check(101, 101))
+		}
+		var old *metav1.Condition
+		var events []int
+		for i, counted := range steps {
+			current := conditionOf(t, counted, old)
+			if current.Reason != kubernetesimalv1alpha1.EtcdReasonNearLimit {
+				t.Fatalf("check %d: the reason is %q, want NearLimit", i+1, current.Reason)
+			}
+			if notifiesDatabase(old, current) {
+				events = append(events, i+1)
+			}
+			old = current
+		}
+		if len(events) > 2 || events[0] != 1 {
+			t.Errorf("events were recorded in the checks %v, want one when the condition became False and at "+
+				"most one more when it came to name the second member", events)
+		}
+	})
+}

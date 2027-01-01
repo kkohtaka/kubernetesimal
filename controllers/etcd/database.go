@@ -44,9 +44,10 @@ const maxWarningSize = int64(6871947673)
 const (
 	nearLimitMemberPrefix  = "the database of the member "
 	nearLimitMembersPrefix = "the database of the members "
-	nearLimitVerb          = " has reached "
-	nearLimitSuffix        = ", or has not fallen below nine tenths of it since: the cluster may stop answering " +
-		"when the database grows further; spec.virtualMachine.memory gives the members more memory"
+	nearLimitVerb          = " is near "
+	nearLimitSuffix        = ": at or above it, or at or above nine tenths of it while the condition is False; " +
+		"the cluster may stop answering when the database grows further; spec.virtualMachine.memory gives the " +
+		"members more memory"
 	quotaPrefix        = "the space alarm of etcd (NOSPACE) is raised"
 	quotaMemberPrefix  = quotaPrefix + " for the member "
 	quotaMembersPrefix = quotaPrefix + " for the members "
@@ -97,8 +98,12 @@ func databaseReport(
 		return kubernetesimalv1alpha1.EtcdReasonQuotaExceeded, quotaMessage(alarmed), true
 	}
 
+	// While the condition is False with NearLimit, a member keeps it False from nine tenths of its warning size, so
+	// every member from there is named, not only those at the warning size. Otherwise a member just below its
+	// warning size would leave the message and come back with the next growth, with an event each time (ETCD-235,
+	// ETCD-236). The status and the reason are the same either way.
 	near := nearMembers(counted, func(inUse, warning int64) bool { return inUse >= warning })
-	if len(near) == 0 && stored != nil && stored.Status == metav1.ConditionFalse &&
+	if stored != nil && stored.Status == metav1.ConditionFalse &&
 		stored.Reason == kubernetesimalv1alpha1.EtcdReasonNearLimit {
 		near = nearMembers(counted, func(inUse, warning int64) bool { return inUse*10 >= warning*9 })
 	}
@@ -155,7 +160,7 @@ func nearLimitMessage(members []memberDatabase) string {
 	if len(members) > 1 {
 		prefix = nearLimitMembersPrefix
 	}
-	size := "the warning size that follows the name of each of them in use"
+	size := "the warning size in use that follows the name of each of them"
 	if shared {
 		size = "the warning size of " + strconv.FormatInt(warningSize(members[0].memory), 10) + " bytes in use"
 	}
