@@ -1,5 +1,5 @@
 ---
-status: approved
+status: implemented
 ---
 
 # Node pools
@@ -741,10 +741,7 @@ on them staying this way.
 
 ## Differences from the current behavior
 
-The code meets every requirement above except NP-146 to NP-148, and each of the others is claimed by a test that
-passes. Today the check of NP-020 does not look at `/opt/cni/bin` with either network plugin, so with `Cilium` a node
-without the `portmap` binary passes, joins, becomes `Ready`, and starts no Pod except those on the network of the
-node. The revision of issue #852 adds that case and changes nothing else.
+None. The code meets every requirement above, and each of them is claimed by a test that passes.
 
 Issues #523 to #529 implemented the specification in the order of the [plan](plan.md#order-of-work). It became
 `implemented` on 2026-12-28, when the end-to-end test of node pools came to claim NP-012 and NP-014, the last
@@ -776,7 +773,8 @@ NP-020, NP-140, and the contract of a node image were revised, and NP-146 to NP-
 #852, when the owner decided (decision D10 of the breakdown of M7) that the check before a node joins looks for the
 `portmap` binary with `Cilium`, and not with `None`, that the contract of a node image names the CNI plugins that
 the package `kubernetes-cni` installs, and that a node that has passed the check is not checked again after an
-upgrade of the operator, as NP-145 says of the versions. The specification went back to `approved` with it.
+upgrade of the operator, as NP-145 says of the versions. The specification went back to `approved` with it, and
+became `implemented` again with the implementation of issue #852.
 
 ## Open questions
 

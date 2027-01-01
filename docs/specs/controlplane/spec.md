@@ -165,7 +165,8 @@ behavior of the workload cluster is unspecified. The conditions of CP-180 still 
     specification. The package `kubernetes-cni` of the Kubernetes project, which its package of the kubelet depends
     on, installs it, so the node image of the [node pools](../nodepool/spec.md) has it (`1.9.1`). On a node without
     it, no Pod starts except those on the network of the node, and nothing in the status of the `ControlPlane`
-    object says so (see [Known limitations](#known-limitations)).
+    object says so (see [Known limitations](#known-limitations)). A node of a node pool is checked for it before it
+    joins, and does not join without it (NP-146).
 - **With `spec.network.plugin` set to `None`, a network plugin that the user installs.** It gives each Pod an address
   from the range of its node (CP-114), lets Pods on different nodes reach each other by those addresses over a network
   that only routes the addresses of the nodes, and translates the source address of traffic from a Pod to an address
@@ -2072,9 +2073,10 @@ should rely on them staying this way.
   Pod is created, next to the rules of kube-proxy. Cilium only calls the plugin. A node without the plugin (see the
   Background) starts no Pod except those on the network of the node: each stays in `ContainerCreating` with an event
   that names `portmap`, also a Pod without any host port, while the node stays `Ready` and `AddonsReady` stays
-  `True`. Neither the operator nor the check of a node before it joins (NP-020) looks for the plugin
-  ([ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) measured this);
-  [issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852) adds a check for M7.
+  `True` ([ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md) measured this). The check
+  of a node of a node pool before it joins looks for the plugin, and a node without it fails the check and does not
+  join (NP-146, [issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852)). Nothing looks for it after a
+  node has joined, nor on a node that joined before the operator looked for it (NP-148).
 - With `Cilium`, a Pod with a host port that was created before its node got the configuration of CP-203 with
   `cni-chaining-mode`, such as in a cluster that a release before this revision built, is not reached at its host
   port until it is created again: the operator restarts no Pod of the user's (CP-197). No release contains
