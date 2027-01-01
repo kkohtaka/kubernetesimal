@@ -508,8 +508,14 @@ func readyEtcd(ctx context.Context, namespace string) *kubernetesimalv1alpha1.Et
 // ServedControlPlane creates a ready Etcd object and the ControlPlane object "cluster" of a namespace, and serves its
 // workload cluster. The control plane is not available until its API server answers.
 func ServedControlPlane(ctx context.Context, namespace string) {
+	servedControlPlane(ctx, namespace, kubernetesimalv1alpha1.NetworkPluginNone)
+}
+
+// servedControlPlane creates a ready Etcd object and the ControlPlane object "cluster" of a namespace with a network
+// plugin, and serves its workload cluster.
+func servedControlPlane(ctx context.Context, namespace string, plugin kubernetesimalv1alpha1.NetworkPlugin) {
 	e := readyEtcd(ctx, namespace)
-	harness.NewControlPlane(ctx, namespace, ControlPlaneName, e.Name, harness.WorkloadServiceCIDR)
+	harness.NewControlPlaneWithPlugin(ctx, namespace, ControlPlaneName, e.Name, harness.WorkloadServiceCIDR, plugin)
 	harness.WorkloadClusters.Serve(namespace, ControlPlaneName)
 }
 
@@ -545,6 +551,13 @@ func MakeUnavailable(ctx context.Context, namespace string) {
 // AvailableControlPlane creates the control plane of a namespace and waits until it is available.
 func AvailableControlPlane(ctx context.Context, namespace string) {
 	ServedControlPlane(ctx, namespace)
+	MakeAvailable(ctx, namespace)
+}
+
+// AvailableControlPlaneWithPlugin makes an available control plane as AvailableControlPlane does, with a network
+// plugin. The control plane of AvailableControlPlane has the network plugin None.
+func AvailableControlPlaneWithPlugin(ctx context.Context, namespace string, plugin kubernetesimalv1alpha1.NetworkPlugin) {
+	servedControlPlane(ctx, namespace, plugin)
 	MakeAvailable(ctx, namespace)
 }
 

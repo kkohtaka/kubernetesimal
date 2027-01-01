@@ -29,6 +29,7 @@ import (
 	"strings"
 	"testing"
 
+	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/test/fakeimage"
 )
 
@@ -39,10 +40,21 @@ const testVersion = "v1.37.0"
 type checkResult = imageCheckVerdict
 
 // runImageCheck runs the script of the check of NP-020 on an image, and judges what it reported against a control
-// plane at a version, or at none when the version is empty.
+// plane of the network plugin Cilium at a version, or at none when the version is empty.
 func runImageCheck(t *testing.T, image fakeimage.Image, controlPlaneVersion string) checkResult {
 	t.Helper()
-	script, err := renderImageCheck()
+	return runImageCheckWith(t, image, controlPlaneVersion, kubernetesimalv1alpha1.NetworkPluginCilium)
+}
+
+// runImageCheckWith runs the check of NP-020 as runImageCheck does, for a control plane of a network plugin.
+func runImageCheckWith(
+	t *testing.T,
+	image fakeimage.Image,
+	controlPlaneVersion string,
+	plugin kubernetesimalv1alpha1.NetworkPlugin,
+) checkResult {
+	t.Helper()
+	script, err := renderImageCheck(plugin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +288,95 @@ func TestImageCheckOutput(t *testing.T) {
 			t.Errorf("got %v %q", got.result, got.message)
 		}
 	})
+}
+
+// portmapMessage is what the message of a node whose portmap binary is not present says (NP-146).
+const portmapMessage = "portmap: /opt/cni/bin/portmap is not an executable file, and the network plugin Cilium needs it"
+
+func TestImageCheckOfPortmap(t *testing.T) {
+	// withPortmap returns an image that meets the contract except for what /opt/cni/bin/portmap is.
+	withPortmap := func(image fakeimage.Image, portmap fakeimage.Portmap) fakeimage.Image {
+		image.Portmap = portmap
+		return image
+	}
+
+	for _, tc := range []struct {
+		name    string
+		portmap fakeimage.Portmap
+	}{
+		{"nothing at /opt/cni/bin/portmap", fakeimage.PortmapAbsent},
+		{"a file at /opt/cni/bin/portmap that cannot be executed", fakeimage.PortmapNotExecutable},
+		{"a directory at /opt/cni/bin/portmap", fakeimage.PortmapDirectory},
+	} {
+		t.Run("[NP-146] with Cilium, an image with "+tc.name+" fails the check of portmap alone", func(t *testing.T) {
+			got := runImageCheck(t, withPortmap(fakeimage.Good(testVersion), tc.portmap), testVersion)
+			if got.result != imageCheckFailed {
+				t.Fatalf("got %v %q, want a failure", got.result, got.message)
+			}
+			if want := "the image failed the check: " + portmapMessage; got.message != want {
+				t.Errorf("got the message %q, want %q", got.message, want)
+			}
+		})
+	}
+
+	t.Run("[NP-146] with Cilium, an image with an executable file at /opt/cni/bin/portmap passes", func(t *testing.T) {
+		got := runImageCheck(t, withPortmap(fakeimage.Good(testVersion), fakeimage.PortmapExecutable), testVersion)
+		if got.result != imageCheckPassed {
+			t.Errorf("got %v %q, want a pass", got.result, got.message)
+		}
+	})
+
+	t.Run("[NP-146] [NP-140] with Cilium, a node ahead of its control plane without portmap fails, it does not wait",
+		func(t *testing.T) {
+			got := runImageCheck(t, withPortmap(fakeimage.Good("v1.38.0"), fakeimage.PortmapAbsent), testVersion)
+			if got.result != imageCheckFailed || !strings.Contains(got.message, portmapMessage) {
+				t.Errorf("got %v %q, want a failure that names portmap", got.result, got.message)
+			}
+		})
+
+	t.Run("[NP-146] [NP-140] with Cilium, a node without portmap fails also while the control plane has no version",
+		func(t *testing.T) {
+			got := runImageCheck(t, withPortmap(fakeimage.Good(testVersion), fakeimage.PortmapAbsent), "")
+			if got.result != imageCheckFailed || !strings.Contains(got.message, portmapMessage) {
+				t.Errorf("got %v %q, want a failure that names portmap", got.result, got.message)
+			}
+		})
+
+	t.Run("[NP-146] with Cilium, portmap is named next to the other checks that fail", func(t *testing.T) {
+		got := runImageCheck(t, fakeimage.Stock(), testVersion)
+		for _, check := range []string{"containerd:", portmapMessage, "kubelet:", "kubeadm:"} {
+			if !strings.Contains(got.message, check) {
+				t.Errorf("the message %q does not name %q", got.message, check)
+			}
+		}
+	})
+
+	t.Run("[NP-147] with None, the script does not look at /opt/cni/bin", func(t *testing.T) {
+		script, err := renderImageCheck(kubernetesimalv1alpha1.NetworkPluginNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(script), "/opt/cni") {
+			t.Errorf("the script looks at /opt/cni:\n%s", script)
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		portmap fakeimage.Portmap
+	}{
+		{"nothing", fakeimage.PortmapAbsent},
+		{"a file that cannot be executed", fakeimage.PortmapNotExecutable},
+		{"a directory", fakeimage.PortmapDirectory},
+	} {
+		t.Run("[NP-147] with None, an image with "+tc.name+" at /opt/cni/bin/portmap passes", func(t *testing.T) {
+			got := runImageCheckWith(t, withPortmap(fakeimage.Good(testVersion), tc.portmap), testVersion,
+				kubernetesimalv1alpha1.NetworkPluginNone)
+			if got.result != imageCheckPassed {
+				t.Errorf("got %v %q, want a pass", got.result, got.message)
+			}
+		})
+	}
 }
 
 func TestFailedChecks(t *testing.T) {
