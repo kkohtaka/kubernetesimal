@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: approved
 ---
 
 # Node pools
@@ -25,6 +25,14 @@ still be added, and a node whose version is ahead of its control plane waits unt
 so that an upgrade replaces the nodes only after the control plane. What an upgrade of a whole cluster is, is in the
 [specification of upgrades](../upgrade/spec.md). Since this revision the specification is `approved` again, until
 [issue #741](https://github.com/kkohtaka/kubernetesimal/issues/741) has implemented it.
+
+Milestone M7 revises it for the CNI plugin `portmap`
+([issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852)). With `Cilium` as the network plugin of the
+control plane, Cilium chains `portmap` to serve host ports, and a node without its binary starts no Pod, while it stays
+`Ready` and nothing says why ([ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)).
+Physical machines that join in M7 may not have the binary, so the check before a node joins looks for it (NP-146 to
+NP-148), and the contract of a node image names the CNI plugins. Since this revision the specification is `approved`
+again, until the implementation of issue #852 is merged.
 
 ## Scope
 
@@ -151,6 +159,11 @@ unspecified, except for what the check of NP-020 detects. The contract names no 
   is used once the control plane has arrived (NP-140). The kubelet is installed as the systemd unit
   `kubelet.service`, enabled, as the packages of the Kubernetes project install it.
 - `crictl` is installed, and `kubeadm join` passes its preflight checks on the image without errors.
+- The CNI plugins that the package `kubernetes-cni` of the Kubernetes project installs are in `/opt/cni/bin`, as that
+  package installs them, in a version that supports version `1.0.0` of the CNI specification. The package of the
+  kubelet of the Kubernetes project depends on it, so an image that installs the kubelet from those packages has them.
+  Among them is `portmap`, which Cilium chains when the network plugin of the control plane is `Cilium` (CP-203), and
+  which the check of NP-146 looks for then.
 - A node does not need to download anything to start and join the cluster.
 
 ### The boot image of etcd members
@@ -176,6 +189,10 @@ Ubuntu base image a single change. The [plan](plan.md#decided-by-the-owner) reco
   Kubernetes version that every replica of its components runs. During a change of `spec.version` it stays the
   earlier version until the change is complete. The **minor version** of a version `vMAJOR.MINOR.PATCH` is
   `MAJOR.MINOR`.
+- The **network plugin of the control plane** is `spec.network.plugin` of the `ControlPlane` object, `Cilium` or
+  `None`. It cannot be changed (CP-201).
+- The **`portmap` binary** of a node is `/opt/cni/bin/portmap` in its virtual machine. It is **present** when that
+  path is a regular file, or a symbolic link that leads to one, whose mode lets `root` execute it.
 - The **versions of a node** are what `kubelet --version` and `kubeadm version` report in its virtual machine.
 - A node **waits for the control plane** as NP-140 says. Such a node has neither passed nor failed the check of
   NP-020.
@@ -270,15 +287,18 @@ plane.
   --version` and `kubeadm version` each report a version that the control plane accepts: a version of the form
   `vMAJOR.MINOR.PATCH` with the major version of the version that the control plane is at, and with its minor
   version or the one before it, such as `v1.37.4` and `v1.36.8` for a control plane at `v1.37.0`. The patch version
-  is not compared. A node fails the check when `/sys/fs/cgroup` or containerd is not as required, or when its
+  is not compared. When the network plugin of the control plane is `Cilium`, the check also looks for the `portmap`
+  binary as NP-146 says. A node fails the check when `/sys/fs/cgroup` or containerd is not as required, when its
   kubelet or its kubeadm reports nothing, something of another form, another major version, or a minor version that
-  is more than one below that of the control plane. A node that fails the check does not join the workload cluster
-  and is not ready. A node whose versions are ahead of the control plane does not fail: it waits (NP-140).
+  is more than one below that of the control plane, or when NP-146 says that it fails. A node that fails the check
+  does not join the workload cluster and is not ready. A node whose versions are ahead of the control plane does not
+  fail: it waits (NP-140).
 - **NP-021**: A node that fails the check of NP-020 is kept, so that its virtual machine can be inspected, until it
   is removed because `spec.bootImage` changes or for another reason that this specification names.
 - **NP-022**: While a node from an image has failed the check of NP-020, the operator creates no further node from
   that image.
-- **NP-140**: A node waits for the control plane when `/sys/fs/cgroup` and containerd are as NP-020 requires, its
+- **NP-140**: A node waits for the control plane when `/sys/fs/cgroup` and containerd are as NP-020 requires, it
+  does not fail the check of the `portmap` binary of NP-146, its
   kubelet and its kubeadm each report a version of the form and the major version that NP-020 requires and of a
   minor version that is not more than one below that of the control plane, and at least one of the two reports a
   higher minor version than the version that the control plane is at. A node also waits when it is checked while
@@ -310,6 +330,22 @@ plane.
   every node that exists keeps the result that it has: a node that has passed is not checked again, and no node is
   removed, replaced, or created because of the upgrade. A node that had failed stays failed until `spec.bootImage`
   changes (NP-021), also when the new check would let it wait or pass.
+- **NP-146**: When the network plugin of the control plane is `Cilium`, a node whose `portmap` binary is not present
+  fails the check of NP-020, also when everything else that NP-020 checks is as required, and also when its versions
+  are ahead of the control plane or the control plane has no `status.version`: it does not wait. Such a node does not
+  join and is not ready, is kept as NP-021 says, and holds back further nodes from its image as NP-022 says. The
+  condition `BootImageUpToDate` of the `NodePool` object is `False` with the reason `ImageCheckFailed` (NP-050), whose
+  message names the node and, among the checks that failed, the check `portmap`, with the path
+  `/opt/cni/bin/portmap`, and says that the network plugin `Cilium` needs it. During a replacement the old nodes
+  keep running (NP-032). A node whose `portmap` binary is present passes this part of the check.
+- **NP-147**: When the network plugin of the control plane is `None`, the check of NP-020 does not look at
+  `/opt/cni/bin`. A node without the `portmap` binary passes the check when everything else that NP-020 checks is as
+  required, and joins.
+- **NP-148**: When the operator is upgraded from a version whose check did not look for the `portmap` binary, every
+  node that has passed the check keeps that result: it is not checked again, and it is not removed, replaced, or made
+  unschedulable because of the upgrade, also when its `portmap` binary is not present. A node that had failed stays
+  failed until it is removed as NP-021 says. A node that waits for the control plane (NP-140) has not passed: when
+  it is checked again after the upgrade, the check looks for the binary as NP-146 says.
 
 ### Replacing nodes when the image changes
 
@@ -658,6 +694,14 @@ on them staying this way.
   the workload cluster do (`status.nodeInfo.kubeletVersion`).
 - The check of NP-020 covers only what it lists. An image that passes it and misses another item of the contract may
   still fail to join or to run Pods.
+- The check of the `portmap` binary (NP-146) looks only at the file: that it is there and can be executed. It does not
+  run it, and does not compare its version with the version `1.0.0` of the CNI specification, so a binary that is
+  there but does not work passes, and its Pods stay in `ContainerCreating` as ADR 0022 measured. The other CNI plugins
+  of the contract are not looked for, because the operator chains none of them.
+- A node is checked once, before it joins (NP-142). When its `portmap` binary goes away afterwards, such as by a
+  change inside its virtual machine, nothing reports it. So do nodes that joined before the operator looked for the
+  binary (NP-148).
+- With the network plugin `None`, nothing checks what the plugin of the user needs of the node (NP-147).
 - A node pool whose user never changes `spec.bootImage` keeps running an old image. The operator does not warn about
   it.
 - Nothing prevents a user from updating packages inside the virtual machine of a node. Such a node is outside what
@@ -697,7 +741,10 @@ on them staying this way.
 
 ## Differences from the current behavior
 
-None. The code meets every requirement above, and each of them is claimed by a test that passes.
+The code meets every requirement above except NP-146 to NP-148, and each of the others is claimed by a test that
+passes. Today the check of NP-020 does not look at `/opt/cni/bin` with either network plugin, so with `Cilium` a node
+without the `portmap` binary passes, joins, becomes `Ready`, and starts no Pod except those on the network of the
+node. The revision of issue #852 adds that case and changes nothing else.
 
 Issues #523 to #529 implemented the specification in the order of the [plan](plan.md#order-of-work). It became
 `implemented` on 2026-12-28, when the end-to-end test of node pools came to claim NP-012 and NP-014, the last
@@ -725,11 +772,18 @@ and became `implemented` again on 2026-12-31 with issue #741. Since issue #743, 
 `v1.37.0`, and then joins a node of the `v1.36.8` image to the control plane of `v1.37.0` and replaces it when its
 virtual machine is lost. It runs every week in the workflow `e2e-cluster-upgrade`, not on pull requests.
 
+NP-020, NP-140, and the contract of a node image were revised, and NP-146 to NP-148 added, on 2027-01-02 for issue
+#852, when the owner decided (decision D10 of the breakdown of M7) that the check before a node joins looks for the
+`portmap` binary with `Cilium`, and not with `None`, that the contract of a node image names the CNI plugins that
+the package `kubernetes-cni` installs, and that a node that has passed the check is not checked again after an
+upgrade of the operator, as NP-145 says of the versions. The specification went back to `approved` with it.
+
 ## Open questions
 
-None. The owner answered the two questions of the revision of issue #739 on 2026-12-31, each as the draft
-recommended, and the [plan](plan.md#the-revision-of-issue-739) records the answers with the options that were not
-taken:
+None. The owner decided the scope of the revision of issue #852 on 2027-01-02, and the decisions that were taken
+while drafting it are in the [plan](plan.md#the-revision-of-issue-852), for the owner to overrule. The owner
+answered the two questions of the revision of issue #739 on 2026-12-31, each as the draft recommended, and the
+[plan](plan.md#the-revision-of-issue-739) records the answers with the options that were not taken:
 
 1. **The patch version of a node does not have to be that of the control plane** (NP-020): only the minor version
    is compared. Not taken: the exact patch version for a node of the minor version of the control plane, and a

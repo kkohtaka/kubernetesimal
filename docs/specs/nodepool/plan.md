@@ -585,3 +585,88 @@ ahead of a control plane.
   control plane.** Seen once, for `v1.36.8` on `v1.37.0`.
 - **The output of `kubelet --version` and `kubeadm version -o short` for versions other than those two.**
 - **A node of a later patch version than its control plane.** Kubernetes has no rule about it; nothing here ran it.
+
+## The revision of issue #852
+
+The revision of [issue #852](https://github.com/kkohtaka/kubernetesimal/issues/852) makes the check before a node
+joins look for the CNI plugin `portmap` when the control plane has `Cilium`, and names the CNI plugins in the
+contract of a node image (NP-020, NP-140, NP-146 to NP-148). It follows from
+[ADR 0022](../../adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md), which measured that a node without
+the binary starts no Pod at all, also none without a host port, while it stays `Ready` and `AddonsReady` stays
+`True`. Nothing was run for this revision.
+
+### Decisions of the revision of issue #852
+
+Decided by the owner on 2027-01-02, decision D10 of the breakdown of M7:
+
+44. **The check looks for `portmap` in `/opt/cni/bin` with `Cilium`, and not with `None`** (NP-146, NP-147). With
+    `None` the plugin of the user may not need it.
+45. **The contract of a node image names the CNI plugins that the package `kubernetes-cni` installs.**
+46. **A node that has passed the check is not checked again after an upgrade of the operator** (NP-148), the same
+    rule as NP-145.
+
+Decided while drafting, for the owner to overrule:
+
+47. **Present means a regular file, or a link to one, that `root` can execute** (the terms). That is what the
+    runtime needs to call it. Not taken: running `portmap` with `CNI_COMMAND=VERSION` and comparing the versions of
+    the CNI specification that it supports, which would be a second program the check runs in the guest, with its own
+    output to parse, for a case that ADR 0022 did not see; the known limitations say so.
+48. **Only `portmap`, not every plugin of the package.** The operator chains no other plugin, and Cilium brings its
+    own `cilium-cni`. The contract names the package so that an image that misses another plugin is outside it, as
+    with every item the check does not cover.
+49. **A missing binary fails, it does not wait** (NP-146, NP-140). A node that waits is checked again until it
+    passes, so a node without the binary would wait forever, and the user would not see why. It fails with the other
+    failures, in one message.
+50. **No new reason.** The failure is one more check in the message of `ImageCheckFailed`, as the cgroup and
+    containerd are. The public API does not change.
+51. **The specification is `approved` again** until the implementation of issue #852 is merged, as decision 43 says
+    for the revision of issue #739.
+
+### Design of the revision of issue #852
+
+In `controllers/workernode` only. No kind, field, reason, default, validation, or permission changes, and
+`make api-check` has nothing to report.
+
+- **The script** (`templates/check-image.sh.tmpl`) gets one value, whether to look for `portmap`. When it is set,
+  the script tests `/opt/cni/bin/portmap` with `test -f` and `test -x`, as `root`, and on failure writes one line
+  `image-check-failed: portmap: /opt/cni/bin/portmap is not an executable file, and the network plugin Cilium
+  needs it` to its standard error and exits with 1, as the other checks do. When it is not set, the script has no
+  such test. It still writes to nothing and can run again.
+- **The reconciler** renders the script with the value set when `spec.network.plugin` of the `ControlPlane` object
+  that it already reads is `Cilium`. The judgment does not change: a failed check on the standard error makes the
+  node fail, before versions are compared (NP-140), because `judgeImageCheck` already puts every failed check first.
+- **The upgrade of the operator** (NP-148) needs no code: `reconcileImageCheck` returns at once for a node whose
+  condition `ImageChecked` has a result, and a node that waits has none.
+- **The fake image** (`test/fakeimage`) gets a field for the binary, and the bash stand-in for `test` that answers
+  for `/opt/cni/bin/portmap` and hands every other call to the builtin. `Good` has the binary, and `Stock` does not.
+- **The specification of control planes.** Its known limitation that says that nothing looks for the plugin, and
+  its precondition of the nodes, are brought in line with NP-146 in the same pull request as the code, once it is
+  true. No requirement there changes.
+- **The ported controllers** do not change. The etcd side has no check of an image.
+
+### How the requirements of the revision of issue #852 are tested
+
+"envtest" is the harness of the node pool tests, with the fake `CommandRunner` that runs the script on a fake image.
+
+| Requirement | Kind of test | How |
+|---|---|---|
+| NP-146 | unit, envtest, end-to-end | Unit: the script on a fake image without the binary, with a binary that cannot be executed, and with a directory in its place fails the check `portmap`, with the path in the message; with the binary it passes; without the binary and with versions ahead, or with no version of the control plane, it fails. envtest: with a control plane of `Cilium`, a node of an image without the binary does not join, is kept, no second node is created from its image, and `BootImageUpToDate` is `ImageCheckFailed` with the message of NP-146; in a replacement, the old nodes stay. End to end: the node of the stock Ubuntu image, which has no `/opt/cni/bin/portmap`, fails with the check `portmap` in the message, and the nodes of the node image, which have it, pass and join. |
+| NP-147 | unit, envtest | Unit: with `None`, the script that is rendered does not mention `/opt/cni/bin`, and an image without the binary passes. envtest: with a control plane of `None`, a node of an image without the binary joins. |
+| NP-148 | envtest | `WorkerNode` objects whose `ImageChecked` says passed, on an image without the binary, and a control plane of `Cilium`; a restart of the manager; the fake records no check, no drain, and no deletion. A failed node stays failed. A node that waits, on an image without the binary, fails once the control plane reports a version. |
+| NP-020, NP-140 | unit, envtest | The existing tests, with the fake image of `Good` now having the binary, and the cases of NP-146 that combine versions ahead with a missing binary. |
+
+Every requirement can be verified automatically. No end-to-end test makes a real node image without the binary:
+the stock image stands in for it, and the envtests cover the rest.
+
+### Order of work for issue #852
+
+One pull request. Its tests come first, in their own commit: the fake image, the unit tests of the script, and the
+envtests. Then the script and the reconciler, the specification of control planes brought in line, the
+specification `implemented` again, and a change file: with `Cilium`, a node without `/opt/cni/bin/portmap` no longer
+joins, and its `NodePool` object says why.
+
+### Not verified by the revision of issue #852
+
+- **A real node image without the binary.** The stock image has no Kubernetes at all; a node image that has the
+  kubelet but not `portmap` was not built.
+- **Physical machines.** They join in M7, later than this check.
