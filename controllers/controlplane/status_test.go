@@ -27,6 +27,7 @@ package controlplane
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"syscall"
 	"testing"
@@ -241,13 +242,8 @@ func TestObserveAPIServerAsksAgain(t *testing.T) {
 	refused := readyAnswer{err: fmt.Errorf("unable to ask: %w", syscall.ECONNREFUSED)}
 	reset := readyAnswer{err: fmt.Errorf("unable to ask: %w", syscall.ECONNRESET)}
 	timedOut := readyAnswer{err: fmt.Errorf("unable to ask: %w", context.DeadlineExceeded)}
-	available := func(s metav1.ConditionStatus) *kubernetesimalv1alpha1.ControlPlaneStatus {
-		status := &kubernetesimalv1alpha1.ControlPlaneStatus{}
-		if s != "" {
-			setAvailable(status, 1, s, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady, "before")
-		}
-		return status
-	}
+	untrusted := readyAnswer{err: fmt.Errorf("unable to ask: %w", x509.UnknownAuthorityError{})}
+	available := availableBefore
 
 	for _, tc := range []struct {
 		name     string
@@ -269,6 +265,8 @@ func TestObserveAPIServerAsksAgain(t *testing.T) {
 			before: metav1.ConditionTrue, answers: []readyAnswer{notReady}, want: metav1.ConditionFalse, requests: 3},
 		{name: "a server that only refuses is asked three times and makes it False", before: metav1.ConditionTrue,
 			answers: []readyAnswer{refused}, want: metav1.ConditionFalse, requests: 3},
+		{name: "a certificate that is refused is not followed by another request", before: metav1.ConditionTrue,
+			answers: []readyAnswer{untrusted, ready}, want: metav1.ConditionFalse, requests: 1},
 		{name: "a request that gets no answer in time is not followed by another", before: metav1.ConditionTrue,
 			answers: []readyAnswer{timedOut, ready}, want: metav1.ConditionFalse, requests: 1},
 		{name: "a timeout after an answer of 500 ends the requests", before: metav1.ConditionTrue,
@@ -304,6 +302,27 @@ func TestObserveAPIServerAsksAgain(t *testing.T) {
 		})
 	}
 
+}
+
+// availableBefore returns a status whose condition Available has the status s, or none when s is empty.
+func availableBefore(s metav1.ConditionStatus) *kubernetesimalv1alpha1.ControlPlaneStatus {
+	status := &kubernetesimalv1alpha1.ControlPlaneStatus{}
+	if s != "" {
+		setAvailable(status, 1, s, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady, "before")
+	}
+	return status
+}
+
+// TestObserveAPIServerAsksAgainDetails verifies the delay between the requests for /readyz, the end of the context, the
+// reason after a later answer of 200, and the message of the condition.
+func TestObserveAPIServerAsksAgainDetails(t *testing.T) {
+	ctx := context.Background()
+	spec := newControlPlane().Spec
+	spec.ControlPlaneEndpoint = endpoint
+	notReady := readyAnswer{}
+	ready := readyAnswer{ready: true}
+	available := availableBefore
+
 	t.Run("[CP-062] asks again two seconds later by default", func(t *testing.T) {
 		r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
 		fake := &fakeAPIServer{answers: []readyAnswer{notReady}, version: "v1.37.0"}
@@ -320,7 +339,20 @@ func TestObserveAPIServerAsksAgain(t *testing.T) {
 		}
 	})
 
-	t.Run("[CP-064] the message does not change with the text of the error of a request", func(t *testing.T) {
+	t.Run("[CP-064] a request of CP-062 that is answered with 200 after an answer of 500 gives the reason "+
+		"APIServerReady", func(t *testing.T) {
+		r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
+		r.readyRetryDelay = time.Millisecond
+		r.APIServerClient = &fakeAPIServer{version: "v1.37.0", answers: []readyAnswer{notReady, ready}}
+		status := available(metav1.ConditionTrue)
+		r.observeAPIServer(ctx, newControlPlane(), &spec, status)
+		if condition := availableOf(status); condition == nil || condition.Status != metav1.ConditionTrue ||
+			condition.Reason != kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady {
+			t.Errorf("the condition Available is %v", condition)
+		}
+	})
+
+	t.Run("the message does not change with the text of the error of a request", func(t *testing.T) {
 		var messages []string
 		for _, port := range []int{43210, 43211} {
 			r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))

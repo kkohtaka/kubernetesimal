@@ -32,6 +32,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -76,6 +77,59 @@ func TestReady(t *testing.T) {
 		})
 	}
 
+}
+
+// TestReadyOpensNewConnections verifies that each request for /readyz opens a connection of its own, so that a request
+// that is made again can reach another replica behind the Service (CP-062).
+func TestReadyOpensNewConnections(t *testing.T) {
+	var mu sync.Mutex
+	opened := 0
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			mu.Lock()
+			opened++
+			mu.Unlock()
+		}
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	config := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+
+	c := New()
+	for range 2 {
+		if got, err := c.Ready(context.Background(), server.URL, config); err != nil || got {
+			t.Fatalf("Ready returned %v, %v", got, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if opened != 2 {
+		t.Errorf("[CP-062] two requests opened %d connections, want 2", opened)
+	}
+}
+
+// TestReadyTimeout verifies that a request for /readyz that gets no answer within five seconds ends then (CP-062).
+func TestReadyTimeout(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	began := time.Now()
+	got, err := New().Ready(context.Background(), server.URL, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+	took := time.Since(began)
+	if err == nil || got || IsRefused(err) {
+		t.Errorf("Ready returned %v, %v", got, err)
+	}
+	if took < 5*time.Second || took > 6*time.Second {
+		t.Errorf("[CP-062] the request ended after %v, want five seconds", took)
+	}
 }
 
 // TestReadyFailures verifies that a request for /readyz that gets no answer is not ready and returns an error, of
