@@ -234,6 +234,16 @@ type encryptionChecks struct {
 	// loaded is, for each control plane, the hash that every replica reported and since when, without a pass in
 	// between in which one did not.
 	loaded map[types.NamespacedName]loadedSince
+	// waiting is, for each control plane, since when the configuration of a hash has waited for each replica, and
+	// for which replicas the event EncryptionStalled was recorded (CP-243).
+	waiting map[types.NamespacedName]*waitingReplicas
+}
+
+// waitingReplicas is since when the configuration of a hash has waited for each replica that has not loaded it.
+type waitingReplicas struct {
+	hash     string
+	since    map[string]time.Time
+	reported map[string]bool
 }
 
 // loadedSince is since when every replica of a control plane has reported a configuration.
@@ -357,4 +367,46 @@ func (c *encryptionChecks) forgetLocked(key types.NamespacedName) {
 		delete(c.checks, key)
 	}
 	delete(c.loaded, key)
+	delete(c.waiting, key)
+}
+
+// stalled records that the configuration of a hash waits at now for the replicas of a control plane whose Pods are
+// named, and returns those that it has waited for since stallDelay and that it has not returned before, in their
+// order. A replica that no longer waits is forgotten, and another hash starts every wait again.
+func (c *encryptionChecks) stalled(key types.NamespacedName, hash string, pods []string, now time.Time) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(pods) == 0 {
+		delete(c.waiting, key)
+		return nil
+	}
+	if c.waiting == nil {
+		c.waiting = map[types.NamespacedName]*waitingReplicas{}
+	}
+	w, ok := c.waiting[key]
+	if !ok || w.hash != hash {
+		w = &waitingReplicas{hash: hash, since: map[string]time.Time{}, reported: map[string]bool{}}
+		c.waiting[key] = w
+	}
+	waitingNow := map[string]bool{}
+	var stalled []string
+	for _, pod := range pods {
+		waitingNow[pod] = true
+		since, ok := w.since[pod]
+		if !ok {
+			w.since[pod] = now
+			continue
+		}
+		if !w.reported[pod] && now.Sub(since) >= stallDelay {
+			w.reported[pod] = true
+			stalled = append(stalled, pod)
+		}
+	}
+	for pod := range w.since {
+		if !waitingNow[pod] {
+			delete(w.since, pod)
+			delete(w.reported, pod)
+		}
+	}
+	return stalled
 }

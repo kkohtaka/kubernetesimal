@@ -200,6 +200,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		r.Recorder.Eventf(&cp, nil, corev1.EventTypeWarning, VersionChangeNotProgressingEventReason, "Reconcile",
 			"%s", condition.Message)
 	}
+	if firstEncrypted(&cp.Status, status) && cp.DeletionTimestamp.IsZero() && statusErr == nil && r.Recorder != nil {
+		condition := meta.FindStatusCondition(status.Conditions,
+			kubernetesimalv1alpha1.ControlPlaneConditionTypeDataEncrypted)
+		r.Recorder.Eventf(&cp, nil, corev1.EventTypeNormal, DataEncryptedEventReason, "Reconcile", "%s",
+			condition.Message)
+	}
 	err = errors.WithStatusError(err, statusErr)
 	if err != nil {
 		return errors.Result(ctx, err, waitDelay)
@@ -239,6 +245,8 @@ func (r *Reconciler) doReconcile(
 			kubernetesimalv1alpha1.ControlPlaneReasonDeleting, "the ControlPlane object is being deleted")
 		setTunnelReady(status, obj.GetGeneration(), metav1.ConditionFalse,
 			kubernetesimalv1alpha1.ControlPlaneReasonDeleting, "the ControlPlane object is being deleted")
+		setDataEncrypted(status, obj.GetGeneration(), metav1.ConditionFalse,
+			kubernetesimalv1alpha1.ControlPlaneReasonDeleting, "The ControlPlane object is being deleted.")
 		if finalizer.HasFinalizer(obj) {
 			err = r.finalize(ctx, obj)
 			if err == nil {
@@ -277,9 +285,13 @@ func (r *Reconciler) doReconcile(
 	if err != nil {
 		return status, err
 	}
-	waiting, err := r.reconcileParts(ctx, obj, spec, status, conflict, plan, before)
+	var observed *encryptionObservation
+	waiting, err := r.reconcileParts(ctx, obj, spec, status, conflict, plan, before, &observed)
 	if replicasErr := r.observeReplicas(ctx, obj, status); err == nil {
 		err = replicasErr
+	}
+	if reportErr := r.reportEncryptionAfter(ctx, obj, spec, status, observed); err == nil {
+		err = reportErr
 	}
 	// While the control plane waits for the etcd cluster, the condition Available says so, whatever the API server
 	// answers (CP-062).
@@ -377,7 +389,8 @@ func (r *Reconciler) reconcileAddons(
 
 // reconcileParts creates or updates the objects of a control plane in order, and stops at the first one that cannot
 // be. It returns true when the control plane waits for the etcd cluster, which it has then set the condition
-// Available for.
+// Available for. When it gets to the step of the encryption configuration, it sets observed to what it observed of
+// the encryption.
 func (r *Reconciler) reconcileParts(
 	ctx context.Context,
 	obj client.Object,
@@ -386,6 +399,7 @@ func (r *Reconciler) reconcileParts(
 	conflict *k8s_object.NotOwnedError,
 	plan versionPlan,
 	before *versionObservation,
+	observed **encryptionObservation,
 ) (bool, error) {
 	if err := r.reconcileSecrets(ctx, obj, spec); err != nil {
 		return false, notOwnedAsRequeue(err)
@@ -465,7 +479,12 @@ func (r *Reconciler) reconcileParts(
 		return false, notOwnedAsRequeue(err)
 	}
 	if encryptionConfig != "" {
-		if err := r.reconcileEncryptionStep(ctx, obj, spec, etcdAuthority, encryptionConfig); err != nil {
+		o, err := r.observeEncryption(ctx, obj, spec)
+		if err != nil {
+			return false, err
+		}
+		*observed = o
+		if err := r.reconcileEncryptionStep(ctx, obj, spec, etcdAuthority, o, status.Encryption); err != nil {
 			return false, err
 		}
 	}

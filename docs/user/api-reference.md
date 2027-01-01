@@ -867,7 +867,10 @@ generation of the change, and the upgrade of the cluster is complete when Ready 
 is False with the reason Deleting, ControlPlaneLost, VersionNotApplied, NotReported, NotProgressing,
 UpdatingAPIServer, UpdatingControllerManagerAndScheduler, or UpdatingWorkloadCluster; the last four are the
 reason of the condition VersionUpToDate of the ControlPlane object. It says nothing about the nodes, and
-Available and Ready do not depend on it.<br/>
+Available and Ready do not depend on it.
+DataEncrypted says what the condition DataEncrypted of the ControlPlane object says, with its status and its
+reason, while that condition is current; otherwise it is False with the reason Deleting, ControlPlaneLost, or
+NotReported. Available and Ready do not depend on it.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1430,7 +1433,10 @@ DataEncrypted says whether the data in etcd is encrypted: True with the reason E
 plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
 WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
 KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
-RewritingPlainData. The operator does not set DataEncrypted yet.<br/>
+RewritingPlainData. The operator does not rotate keys, rewrite values, or take back lost keys yet, so the
+reasons KeysMissing, ConfigurationInvalid, PlainDataLeft, RotatingKey, WaitingForBackup, and OldKeysLeft do not
+occur yet, and a control plane that an earlier release of the operator created stays False with the reason
+LoadingConfiguration.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1438,7 +1444,8 @@ RewritingPlainData. The operator does not set DataEncrypted yet.<br/>
         <td>object</td>
         <td>
           Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-due, and what the last check of the values found. The operator does not write this field yet.<br/>
+due, and what the last check of the values found. The operator does not rotate keys yet and does not write
+nextRotationTime.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1574,7 +1581,8 @@ with respect to the current state of the instance.<br/>
 
 
 Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-due, and what the last check of the values found. The operator does not write this field yet.
+due, and what the last check of the values found. The operator does not rotate keys yet and does not write
+nextRotationTime.
 
 <table>
     <thead>
