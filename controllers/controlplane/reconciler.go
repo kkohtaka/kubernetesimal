@@ -168,6 +168,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.Get(ctx, req.NamespacedName, &cp); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.nameConflicts.Forget(req.NamespacedName)
+			r.checks().forget(req.NamespacedName)
 			r.WorkloadClients.Forget(types.NamespacedName{
 				Namespace: req.Namespace, Name: req.Name + adminKubeconfigSuffix,
 			})
@@ -230,6 +231,8 @@ func (r *Reconciler) doReconcile(
 
 	// Nothing is created for an object that is being deleted. What it owns is deleted before it goes (CP-090).
 	if !obj.GetDeletionTimestamp().IsZero() {
+		// A check of the etcd cluster ends with the object (CP-246).
+		r.checks().forget(client.ObjectKeyFromObject(obj))
 		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonDeleting,
 			"the ControlPlane object is being deleted")
 		setAddonsReady(status, obj.GetGeneration(), metav1.ConditionFalse,
@@ -264,6 +267,10 @@ func (r *Reconciler) doReconcile(
 			return status, fmt.Errorf("unable to set the finalizer: %w", err)
 		}
 	}
+
+	// A check that was begun for a deleted ControlPlane object of the same name, or for the Etcd object that the object
+	// named before, ends.
+	r.checks().forgetOther(client.ObjectKeyFromObject(obj), obj.GetUID(), spec.EtcdRef.Name)
 
 	// Each part gets the version that CP-264 allows it now (CP-265).
 	plan, before, err := r.planVersions(ctx, obj, spec, status)
@@ -405,6 +412,8 @@ func (r *Reconciler) reconcileParts(
 		return false, err
 	}
 	if holder != obj.GetName() {
+		// No check reads an etcd cluster that another control plane has.
+		r.checks().forget(client.ObjectKeyFromObject(obj))
 		withAvailable(status, obj.GetGeneration(), kubernetesimalv1alpha1.ControlPlaneReasonEtcdInUse,
 			fmt.Sprintf("the ControlPlane object %s has the etcd cluster of the Etcd object %s", holder,
 				spec.EtcdRef.Name))
