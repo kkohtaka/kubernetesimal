@@ -75,6 +75,9 @@ type Key struct {
 // Name returns the name of the key, <time>-<fingerprint>.
 func (k Key) Name() string { return k.name }
 
+// bytes returns the bytes of the key.
+func (k Key) bytes() []byte { return k.secret }
+
 // Created returns the creation time of the key, the time in its name.
 func (k Key) Created() time.Time { return time.Time{} }
 

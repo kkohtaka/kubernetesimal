@@ -29,6 +29,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,9 @@ func assertNoSecret(t *testing.T, what, text string, seeds ...byte) {
 			"hexadecimal":      hex.EncodeToString(secret),
 			"a part in base64": base64.StdEncoding.EncodeToString(secret)[:16],
 			"a part in hex":    hex.EncodeToString(secret)[:16],
+			"decimal":          strings.Trim(fmt.Sprint(secret), "[]"),
+			"Go syntax":        strings.TrimPrefix(fmt.Sprintf("%#v", secret), "[]byte"),
+			"Go syntax, array": strings.TrimPrefix(fmt.Sprintf("%#v", [KeySize]byte(secret)), "[32]uint8"),
 		} {
 			if strings.Contains(text, encoded) {
 				t.Errorf("%s holds the key of seed %d (%s): %q", what, seed, form, text)
@@ -87,7 +91,7 @@ func TestNewKeyIsNamedForItsTimeAndItsFingerprint(t *testing.T) {
 	if key.Name() != want {
 		t.Errorf("the key is named %q, want %q: the time in UTC to the second, and 16 digits of its SHA-256", key.Name(), want)
 	}
-	if !bytes.Equal(key.secret[:], testSecret(1)) {
+	if !bytes.Equal(key.bytes(), testSecret(1)) {
 		t.Error("the key does not hold the bytes that were read")
 	}
 	if !key.Created().Equal(time.Date(2026, 12, 30, 10, 15, 0, 0, time.UTC)) {
@@ -111,7 +115,7 @@ func TestNewKeyReadsThirtyTwoBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(first.secret[:], testSecret(2)) || !bytes.Equal(second.secret[:], testSecret(3)) {
+	if !bytes.Equal(first.bytes(), testSecret(2)) || !bytes.Equal(second.bytes(), testSecret(3)) {
 		t.Error("each key is not the next 32 bytes of the random number generator")
 	}
 	if first.Name() == second.Name() {
@@ -216,7 +220,7 @@ func TestAKeyPrintsAsItsNameOnly(t *testing.T) {
 		assertNoSecret(t, "a struct with the key printed with "+verb, got, 8)
 	}
 	// fmt cannot call Format on a value in an unexported field, and prints what the value holds.
-	for _, verb := range []string{"%v", "%+v", "%#v"} {
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%d"} {
 		got := sprintf(verb, struct{ key Key }{key: key})
 		assertNoSecret(t, "a struct with the key in an unexported field printed with "+verb, got, 8)
 		got = sprintf(verb, struct{ keys []Key }{keys: []Key{key}})
