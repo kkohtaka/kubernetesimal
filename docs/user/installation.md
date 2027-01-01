@@ -266,7 +266,9 @@ next minor release, upgrade one minor release at a time, and wait until each upg
 [is over](#see-that-the-upgrade-is-over) before you start the next.
 
 Do not skip a minor release, and do not go back to an older release. Neither is supported, and the operator does not
-detect either: what then happens is not specified, and it can replace machines.
+detect either: what then happens is not specified, and it can replace machines. After going back, the API server of a
+control plane that a release with the encryption of the data in etcd created cannot read what it encrypted, and
+upgrading again does not repair that yet.
 
 The guarantee holds for `Cluster` objects, and for `Etcd`, `ControlPlane`, and `NodePool` objects that you created
 without a `Cluster`, in a management cluster that works. It does not cover:
