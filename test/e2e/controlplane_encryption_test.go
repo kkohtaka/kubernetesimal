@@ -27,12 +27,18 @@ SOFTWARE.
 package e2e
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/kkohtaka/kubernetesimal/test/e2e/wait"
 )
 
 const (
@@ -168,5 +174,196 @@ EOF
 		if strings.Contains(value, marker) {
 			t.Errorf("the value of %s holds the data of the object in plain form: %s", key, shownValue(value))
 		}
+	}
+}
+
+// encryptedFormTimeout bounds the wait for the form Encrypted of a new control plane and for every replica to load it:
+// the replicas load WriteKey, the operator checks a small database, writes Encrypted, and the kubelets and the API
+// servers each take up to about a minute to see the change.
+const encryptedFormTimeout = 10 * time.Minute
+
+// encryptionForm reads the encryption configuration of the etcd cluster of TestControlPlane: the kinds of its
+// providers in their order, and the SHA-256 of config.yaml as a replica reports it. It never prints the configuration.
+func encryptionForm(t *testing.T) ([]string, string) {
+	t.Helper()
+	secret := "encryption-config-" + controlPlaneEtcd
+	data := readSecretData(t, secret, "config.yaml")
+	var config struct {
+		Resources []struct {
+			Providers []map[string]json.RawMessage `json:"providers"`
+		} `json:"resources"`
+	}
+	if err := yaml.Unmarshal(data, &config); err != nil || len(config.Resources) != 1 {
+		t.Fatalf("config.yaml of the Secret %s is not an encryption configuration", secret)
+	}
+	var kinds []string
+	for _, provider := range config.Resources[0].Providers {
+		for kind := range provider {
+			kinds = append(kinds, kind)
+		}
+	}
+	sum := sha256.Sum256(data)
+	return kinds, "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// lastSecretWrite returns the time of the last write of the Secret with the encryption keys, from its managed fields.
+func lastSecretWrite(t *testing.T) time.Time {
+	t.Helper()
+	out := mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret", "encryption-config-"+controlPlaneEtcd,
+		"-o", "jsonpath={.metadata.managedFields[*].time}"))
+	var last time.Time
+	for _, field := range strings.Fields(out) {
+		at, err := time.Parse(time.RFC3339, field)
+		if err != nil {
+			t.Fatalf("the managed fields of the Secret have the time %q: %v", field, err)
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// apiServerReplica is a Pod of the API server of TestControlPlane with what tells whether it was restarted.
+type apiServerReplica struct {
+	name, address string
+	started       time.Time
+	restarts      int32
+}
+
+// apiServerReplicas lists the Pods of the API server of TestControlPlane that are not being deleted.
+func apiServerReplicas(t *testing.T) []apiServerReplica {
+	t.Helper()
+	out := mustOutput(t, kubectl("-n", etcdNamespace, "get", "pods", "-o", "json", "-l",
+		controlPlaneInstanceLabel+"="+controlPlaneName+","+controlPlaneComponentLabel+"=apiserver"))
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name              string  `json:"name"`
+				DeletionTimestamp *string `json:"deletionTimestamp"`
+			} `json:"metadata"`
+			Status struct {
+				PodIP             string    `json:"podIP"`
+				StartTime         time.Time `json:"startTime"`
+				ContainerStatuses []struct {
+					Name         string `json:"name"`
+					RestartCount int32  `json:"restartCount"`
+				} `json:"containerStatuses"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		t.Fatalf("the Pods of the API server cannot be read: %v", err)
+	}
+	var replicas []apiServerReplica
+	for _, item := range list.Items {
+		if item.Metadata.DeletionTimestamp != nil {
+			continue
+		}
+		replica := apiServerReplica{name: item.Metadata.Name, address: item.Status.PodIP, started: item.Status.StartTime}
+		for _, container := range item.Status.ContainerStatuses {
+			if container.Name == "kube-apiserver" {
+				replica.restarts = container.RestartCount
+			}
+		}
+		replicas = append(replicas, replica)
+	}
+	return replicas
+}
+
+// loadedHashes asks every replica for the hash of the encryption configuration that it reports in its /metrics, with
+// the administrator's certificate, at the address of its Pod, by Pod name.
+func loadedHashes(t *testing.T, c controlPlaneClients, replicas []apiServerReplica) map[string]string {
+	t.Helper()
+	const metric = "apiserver_encryption_config_controller_last_config_info"
+	var script strings.Builder
+	script.WriteString("SERVER=$(cat /tmp/server)\n")
+	for i, replica := range replicas {
+		fmt.Fprintf(&script, "echo \"LOADED-%d $(curl -sS --max-time 10 --cacert /tmp/ca.crt --cert /tmp/admin.crt "+
+			"--key /tmp/admin.key %s \"${SERVER}/metrics\" 2>&1 | grep '^%s' | tr -d '\\n')\"\n",
+			i, resolveTo(componentPod{Address: replica.address}), metric)
+	}
+	out := c.admin.mustRun(t, script.String())
+	hashes := map[string]string{}
+	for i, replica := range replicas {
+		for _, line := range strings.Split(out, "\n") {
+			rest, ok := strings.CutPrefix(line, fmt.Sprintf("LOADED-%d ", i))
+			if !ok {
+				continue
+			}
+			if _, after, found := strings.Cut(rest, `hash="`); found {
+				hashes[replica.name], _, _ = strings.Cut(after, `"`)
+			}
+		}
+	}
+	return hashes
+}
+
+// verifyEncryptedForm verifies the reload of CP-212 and CP-224: the configuration of a new control plane comes to
+// the form Encrypted, every replica that was started before that change reports its hash without a restart, and a
+// plain value that is put into etcd under the key of a ConfigMap is not served.
+func verifyEncryptedForm(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	var hash string
+	wait.Poll{What: "the encryption configuration to come to the form Encrypted and every replica to load it",
+		Within: encryptedFormTimeout, Every: 10 * time.Second}.Until(t, func() (bool, string) {
+		kinds, current := encryptionForm(t)
+		if !slices.Equal(kinds, []string{"secretbox"}) {
+			return false, fmt.Sprintf("the providers are %v", kinds)
+		}
+		hash = current
+		replicas := apiServerReplicas(t)
+		loaded := loadedHashes(t, c, replicas)
+		for _, replica := range replicas {
+			if loaded[replica.name] != hash {
+				return false, fmt.Sprintf("the replica %s reports %q, want %q", replica.name, loaded[replica.name], hash)
+			}
+		}
+		return len(replicas) > 0, fmt.Sprintf("%d replicas report %s", len(replicas), hash)
+	})
+
+	changed := lastSecretWrite(t)
+	var before int
+	for _, replica := range apiServerReplicas(t) {
+		if !replica.started.Before(changed) {
+			continue
+		}
+		before++
+		if replica.restarts != 0 {
+			t.Errorf("the replica %s, started at %s before the change at %s, was restarted %d times",
+				replica.name, replica.started, changed, replica.restarts)
+		}
+	}
+	if before == 0 {
+		t.Errorf("no replica of the API server was started before the configuration changed at %s, so no reload "+
+			"was seen", changed)
+	}
+	t.Logf("%d replicas started before the change at %s report the form Encrypted without a restart", before, changed)
+
+	// CP-224: a plain value under the key of a ConfigMap is not served. The value that the API server wrote is put
+	// back afterwards, so that no later test lists an object that cannot be read.
+	const key = "/registry/configmaps/e2e-cp224/plain"
+	runWorkload(t, c.admin, `
+kubectl create namespace e2e-cp224
+kubectl -n e2e-cp224 create configmap plain --from-literal=key=value
+`)
+	t.Cleanup(func() {
+		if _, err := c.admin.run("kubectl delete namespace e2e-cp224 --wait=false"); err != nil {
+			t.Logf("the namespace e2e-cp224 could not be deleted: %v", err)
+		}
+	})
+	original, found := getKey(t, c.other, controlPlaneEtcd, key)
+	if !found {
+		t.Fatalf("the etcd cluster has no key %s", key)
+	}
+	plain := `{"kind":"ConfigMap","apiVersion":"v1","metadata":{"name":"plain","namespace":"e2e-cp224",` +
+		`"uid":"00000000-0000-0000-0000-000000000224"},"data":{"key":"plain"}}`
+	putKey(t, c.other, controlPlaneEtcd, key, plain)
+	out, err := c.admin.run("kubectl get --raw /api/v1/namespaces/e2e-cp224/configmaps/plain")
+	putKey(t, c.other, controlPlaneEtcd, key, original)
+	if err == nil {
+		t.Errorf("the API server served the plain value of %s: %s", key, shownValue(out))
+	} else {
+		t.Logf("the request for the ConfigMap with a plain value failed, as it should: %v", err)
 	}
 }
