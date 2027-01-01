@@ -319,6 +319,22 @@ func TestCluster(t *testing.T) {
 			})
 		})
 
+	t.Run("[CLUSTER-141] DataEncrypted becomes True with the reason Encrypted of the condition of the ControlPlane "+
+		"object, and names that condition in its message", func(t *testing.T) {
+		want := fmt.Sprintf("The condition DataEncrypted of the ControlPlane object %s is True with the reason "+
+			"Encrypted.", sample.name)
+		wait.Poll{What: fmt.Sprintf("the condition DataEncrypted of the Cluster object %s", sample.name),
+			Within: dataEncryptedWithin, Every: 10 * time.Second}.Until(t, func() (bool, string) {
+			c, ok := readCluster(t, sample.name)
+			if !ok {
+				t.Fatalf("the Cluster object %s is gone", sample.name)
+			}
+			condition := conditionOf(c.Status.Conditions, "DataEncrypted")
+			return condition.Status == "True" && condition.Reason == "Encrypted" && condition.Message == want,
+				condition.String()
+		})
+	})
+
 	admin := startAdminClientOf(t, sample.name)
 	t.Cleanup(func() {
 		if t.Failed() {

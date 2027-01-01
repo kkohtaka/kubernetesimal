@@ -371,3 +371,62 @@ kubectl -n e2e-cp224 create configmap plain --from-literal=key=value
 		t.Logf("the request for the ConfigMap with a plain value failed, as it should: %v", err)
 	}
 }
+
+// dataEncryptedWithin is the bound of the second sentence of CP-216.
+const dataEncryptedWithin = 5 * time.Minute
+
+// firstDataEncryptedEvent returns when the operator recorded the event DataEncrypted of CP-243 for the ControlPlane
+// object of TestControlPlane, which it records when the condition comes to have the reason Encrypted for the first
+// time, or false while there is none.
+func firstDataEncryptedEvent(t *testing.T) (time.Time, bool) {
+	t.Helper()
+	out := mustOutput(t, kubectl("-n", etcdNamespace, "get", "events.events.k8s.io", "-o", "json"))
+	var events struct {
+		Items []struct {
+			Reason    string    `json:"reason"`
+			EventTime time.Time `json:"eventTime"`
+			Regarding struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"regarding"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(out), &events); err != nil {
+		t.Fatalf("the events cannot be read: %v", err)
+	}
+	var first time.Time
+	for _, event := range events.Items {
+		if event.Regarding.Kind != "ControlPlane" || event.Regarding.Name != controlPlaneName ||
+			event.Reason != "DataEncrypted" {
+			continue
+		}
+		if first.IsZero() || event.EventTime.Before(first) {
+			first = event.EventTime
+		}
+	}
+	return first, !first.IsZero()
+}
+
+// verifyDataEncryptedInTime verifies the second sentence of CP-216 for the control plane of TestControlPlane, whose
+// etcd cluster held no value before its first replica started: the condition DataEncrypted is True, and it came to
+// the reason Encrypted, as the event of CP-243 records, within five minutes after the condition Available became True
+// for the first time, which the test saw when it waited for it.
+func verifyDataEncryptedInTime(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	wait.Poll{What: "the condition DataEncrypted to be True with the reason Encrypted",
+		Within: time.Until(c.availableSince.Add(dataEncryptedWithin)) + time.Minute, Every: 10 * time.Second}.
+		Until(t, func() (bool, string) {
+			status, reason := readControlPlaneStatus(t).condition("DataEncrypted")
+			return status == "True" && reason == "Encrypted", fmt.Sprintf("it is %q with the reason %q", status, reason)
+		})
+	at, ok := firstDataEncryptedEvent(t)
+	if !ok {
+		t.Fatal("the operator recorded no event DataEncrypted for the ControlPlane object")
+	}
+	if after := at.Sub(c.availableSince); after > dataEncryptedWithin {
+		t.Errorf("the data was encrypted %s after the control plane became available, more than %s",
+			after.Round(time.Second), dataEncryptedWithin)
+	} else {
+		t.Logf("the data was encrypted %s after the control plane became available", after.Round(time.Second))
+	}
+}

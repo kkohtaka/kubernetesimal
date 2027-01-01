@@ -768,6 +768,11 @@ func TestControlPlane(t *testing.T) {
 			verifyEncryptedForm(t, c)
 		})
 
+	t.Run("[CP-216] [CP-243] the condition DataEncrypted comes to be True with the reason Encrypted within five "+
+		"minutes after Available became True for the first time, as the event DataEncrypted records", func(t *testing.T) {
+		verifyDataEncryptedInTime(t, c)
+	})
+
 	t.Run("[CP-032] the API server answers 403 without credentials, 401 to a certificate of another authority, and "+
 		"403 to a ServiceAccount without bindings", func(t *testing.T) {
 		verifyAccessControl(t, c)
