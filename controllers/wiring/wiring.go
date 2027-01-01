@@ -65,7 +65,8 @@ type Dependencies struct {
 
 	// CommandRunner runs commands in the virtual machines of etcd members and of worker nodes.
 	CommandRunner CommandRunner
-	// EtcdClient talks to etcd, for the controller and the prober of EtcdNode objects and the prober of Etcd objects.
+	// EtcdClient talks to etcd, for the controller and the prober of EtcdNode objects, the prober of Etcd objects, and
+	// the checks of the controller of ControlPlane objects.
 	EtcdClient etcdclient.Interface
 	// APIServerClient talks to the API servers of control planes.
 	APIServerClient apiserverclient.Interface
@@ -161,6 +162,7 @@ func Register(mgr ctrl.Manager, deps Dependencies) (role, kind string, err error
 			Recorder:            mgr.GetEventRecorder("controlplane-controller"),
 			KeySize:             deps.KeySize,
 			APIServerClient:     deps.APIServerClient,
+			EtcdClient:          deps.EtcdClient,
 			WorkloadClients:     deps.ControlPlaneWorkloadClients,
 			Clock:               deps.Clock,
 			ManagementAddresses: deps.ManagementAddresses,
