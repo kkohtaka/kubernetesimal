@@ -756,6 +756,12 @@ func TestControlPlane(t *testing.T) {
 		verifyEtcdStorage(t, c)
 	})
 
+	t.Run("[CP-212] a Secret, a ConfigMap, an Event, a Lease, and an object of a custom resource defined after the "+
+		"replicas started are stored in the etcd cluster written with the write key, without their data in plain "+
+		"form", func(t *testing.T) {
+		verifyEncryptedStorage(t, c)
+	})
+
 	t.Run("[CP-032] the API server answers 403 without credentials, 401 to a certificate of another authority, and "+
 		"403 to a ServiceAccount without bindings", func(t *testing.T) {
 		verifyAccessControl(t, c)
