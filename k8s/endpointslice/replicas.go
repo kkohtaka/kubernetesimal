@@ -24,7 +24,12 @@ SOFTWARE.
 
 package endpointslice
 
-import discoveryv1 "k8s.io/api/discovery/v1"
+import (
+	"slices"
+	"strings"
+
+	discoveryv1 "k8s.io/api/discovery/v1"
+)
 
 // Replica is a Pod that an endpoint of an EndpointSlice refers to.
 type Replica struct {
@@ -39,9 +44,39 @@ type Replica struct {
 // Replicas returns the Pods that the endpoints of the slices refer to, once each, in the order of their names. An
 // endpoint that refers to no Pod, or has no address, is left out. A Pod that two slices list is terminating when one
 // of them says so, and has the address of the first.
-func Replicas(slices []discoveryv1.EndpointSlice) []Replica { return nil }
+func Replicas(endpointSlices []discoveryv1.EndpointSlice) []Replica {
+	var replicas []Replica
+	for _, slice := range endpointSlices {
+		for _, endpoint := range slice.Endpoints {
+			if endpoint.TargetRef == nil || endpoint.TargetRef.Kind != "Pod" || len(endpoint.Addresses) == 0 {
+				continue
+			}
+			terminating := endpoint.Conditions.Terminating != nil && *endpoint.Conditions.Terminating
+			i := slices.IndexFunc(replicas, func(r Replica) bool { return r.Pod == endpoint.TargetRef.Name })
+			if i >= 0 {
+				replicas[i].Terminating = replicas[i].Terminating || terminating
+				continue
+			}
+			replicas = append(replicas, Replica{
+				Pod:         endpoint.TargetRef.Name,
+				Address:     endpoint.Addresses[0],
+				Terminating: terminating,
+			})
+		}
+	}
+	slices.SortFunc(replicas, func(a, b Replica) int { return strings.Compare(a.Pod, b.Pod) })
+	return replicas
+}
 
 // AllListed reports whether the replicas that are not terminating are as many as the replicas of a Deployment,
 // status.replicas, which counts the Pods that are not terminating, also those that have no address yet and so are in
 // no slice (decision 133 of the plan of control planes).
-func AllListed(replicas []Replica, statusReplicas int32) bool { return false }
+func AllListed(replicas []Replica, statusReplicas int32) bool {
+	notTerminating := 0
+	for _, replica := range replicas {
+		if !replica.Terminating {
+			notTerminating++
+		}
+	}
+	return int64(notTerminating) == int64(statusReplicas)
+}
