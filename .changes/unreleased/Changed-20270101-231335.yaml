@@ -1,0 +1,3 @@
+kind: Changed
+body: 'With the network plugin Cilium, a node of a node pool without the CNI plugin /opt/cni/bin/portmap no longer joins the workload cluster: it fails the check of its image, and the condition BootImageUpToDate of the NodePool object is False with the reason ImageCheckFailed and a message that names portmap. Before, such a node joined, became Ready, and started no Pod. Nodes that joined before the upgrade are not checked again, and with the network plugin None nothing changes.'
+time: 2027-01-01T23:13:35.975137887Z

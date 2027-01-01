@@ -87,10 +87,13 @@ func renderScript(name string, data any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// renderImageCheck renders the script of the check of NP-020. It does not depend on the version of the control plane:
-// it reports the versions of the node, and judgeImageCheck compares them.
-func renderImageCheck() ([]byte, error) {
-	return renderScript("check-image.sh.tmpl", nil)
+// renderImageCheck renders the script of the check of NP-020 for a control plane of a network plugin. It looks for
+// the CNI plugin portmap only when the network plugin is Cilium, which chains it (NP-146, NP-147). It does not depend
+// on the version of the control plane: it reports the versions of the node, and judgeImageCheck compares them.
+func renderImageCheck(plugin kubernetesimalv1alpha1.NetworkPlugin) ([]byte, error) {
+	return renderScript("check-image.sh.tmpl", struct{ Portmap bool }{
+		Portmap: plugin == kubernetesimalv1alpha1.NetworkPluginCilium,
+	})
 }
 
 // imageCheckResult is what the check of NP-020 found: the node passed, waits for its control plane (NP-140), or
@@ -396,7 +399,7 @@ func (r *Reconciler) reconcileImageCheck(
 	if err != nil {
 		return err
 	}
-	script, err := renderImageCheck()
+	script, err := renderImageCheck(cp.Spec.Network.Plugin)
 	if err != nil {
 		return err
 	}

@@ -1,11 +1,11 @@
 {{ define "check-image.sh.tmpl" -}}
 #!/usr/bin/env bash
 # The check of a node image of NP-020, docs/specs/nodepool/spec.md. The script checks the cgroup file system and
-# containerd: each check that fails is one line on the standard error that starts with "image-check-failed: " and the
-# name of the check, and the script then exits with 1. It prints what the kubelet and kubeadm report on its standard
-# output, one line each, "kubelet-version: " and "kubeadm-version: " followed by what they printed, which is empty when
-# they printed nothing: the operator compares them with the version of the control plane. It writes to nothing, so it
-# can run again.
+# containerd, and, when the network plugin of the control plane is Cilium, the CNI plugin portmap (NP-146): each check
+# that fails is one line on the standard error that starts with "image-check-failed: " and the name of the check, and
+# the script then exits with 1. It prints what the kubelet and kubeadm report on its standard output, one line each,
+# "kubelet-version: " and "kubeadm-version: " followed by what they printed, which is empty when they printed nothing:
+# the operator compares them with the version of the control plane. It writes to nothing, so it can run again.
 set -u
 
 failed=0
@@ -44,6 +44,14 @@ fi
 if [ "${containerd_answers}" != true ]; then
   fail "containerd: containerd does not answer on /run/containerd/containerd.sock"
 fi
+
+{{- if .Portmap }}
+
+# Cilium chains the CNI plugin portmap, and a node without it starts no Pod (NP-146).
+if ! test -f /opt/cni/bin/portmap || ! test -x /opt/cni/bin/portmap; then
+  fail "portmap: /opt/cni/bin/portmap is not an executable file, and the network plugin Cilium needs it"
+fi
+{{- end }}
 
 kubelet_version="$(kubelet --version 2>/dev/null)" || kubelet_version=""
 echo "kubelet-version: $(printable "$kubelet_version")"
