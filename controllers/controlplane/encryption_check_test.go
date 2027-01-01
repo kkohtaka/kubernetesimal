@@ -232,6 +232,9 @@ func TestCheckReadsInPagesAtItsPace(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCheckAsksForAPageAgain(t *testing.T) {
 	t.Run("[CP-220] a page that is too large is asked for again with half the keys", func(t *testing.T) {
 		values := &fakeValues{n: 100, size: 100, prefix: written(testWriteKey)}
 		values.fail = func(request int, _ string, _ int64) error {
@@ -285,6 +288,9 @@ func TestCheckReadsInPagesAtItsPace(t *testing.T) {
 			t.Error("a check that was stopped reported a result")
 		}
 	})
+}
+
+func TestCheckKeepsItsPace(t *testing.T) {
 	t.Run("[CP-220] it reads at most 4 MiB in a second, one request at a time", func(t *testing.T) {
 		values := &fakeValues{n: 20000, size: 1024, prefix: written(testWriteKey)}
 		sleep := &fakeSleep{}
