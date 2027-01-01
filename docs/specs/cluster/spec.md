@@ -1353,7 +1353,9 @@ in the code since the pull request of [issue #742](https://github.com/kkohtaka/k
 claim each of them: the `Cluster` kind has the three rules on `spec.version` and the condition
 `KubernetesVersionUpToDate`, and the tests "Layers" of the [plan of upgrades](../upgrade/plan.md) in
 `test/envtest/clusters/layers` claim CLUSTER-174 to CLUSTER-177 with the controllers of the layers. The end-to-end
-test `TestClusterUpgrade` of [issue #743](https://github.com/kkohtaka/kubernetesimal/issues/743) is still to come.
+test `TestClusterUpgrade` of [issue #743](https://github.com/kkohtaka/kubernetesimal/issues/743) also claims
+CLUSTER-176, on an upgrade of a `Cluster` from `v1.36.8` to `v1.37.0` with real machines. It runs every week in the
+workflow `e2e-cluster-upgrade`, not on pull requests.
 
 ## Open questions
 

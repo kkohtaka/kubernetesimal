@@ -292,8 +292,8 @@ release is made, its section gets the version, and a new empty section starts; `
 `TestOperatorUpgrade`, as the roadmap describes it: the `install.yaml` and the image of the previous release, pinned
 by version and checksum (S5 of #716); a `Cluster` from the sample of that release; a Deployment in the workload
 cluster; the manifests of the build under test. It watches the VirtualMachineInstances, the internal objects, the
-`Node` objects, and the Pods of the workload for the whole time, and runs the probe of UPG-022. Where it runs is D5
-of #716, which is open.
+`Node` objects, and the Pods of the workload for the whole time, and runs the probe of UPG-022. It runs on every
+pull request, in a shard of its own, as the owner decided for D5 of #716 on 2026-12-31.
 
 A cluster of three members and two nodes does not fit a virtual machine of the end-to-end tests next to KubeVirt
 (#718). The test uses one member, two replicas, and two nodes, as `TestConformance` does.
@@ -612,12 +612,12 @@ Deployment of four Pods with a PodDisruptionBudget of three, one update to `v1.3
 | Requirement | Test | Notes |
 |---|---|---|
 | UPG-060 | Upgrade | Waits for the conditions with the generation of the update, and reads `kubeletVersion` of every `Node` and the image of every Pod of kube-proxy. |
-| UPG-061 | Layers | Three cases: the version first, the image first, and both in one moment. Not run end to end: `TestClusterUpgrade` uses a `Cluster`, and D5 of #716 is open. |
+| UPG-061 | Layers | Three cases: the version first, the image first, and both in one moment. Not run end to end: `TestClusterUpgrade` uses a `Cluster`. |
 | UPG-062 | Layers, Upgrade | Layers: the fake `CommandRunner` records no `kubeadm join` of a node of the new version before `status.version` is the new version, in each of the three cases and with a `Cluster`. Upgrade: watches the `Node` objects and the replicas of the API server for the whole time. |
 | UPG-063 | Layers, Upgrade | The `Node` objects: none is unschedulable before the control plane is at the new version, and the ready nodes of the pool never fall below two. |
-| UPG-064 | Upgrade | The available Pods of the Deployment, sampled once a second: never fewer than three. The UIDs and restart counts of its Pods from the update until the control plane is at the new version. |
+| UPG-064 | Upgrade | The available Pods of the Deployment, sampled once a second: never fewer than three. The UIDs and restart counts of its Pods from the update until the control plane is at the new version. It became every few seconds, as fast as one round of reads goes, and the Pods of every namespace other than those of kube-proxy for the whole upgrade: each keeps its UID and restart count, and leaves a node only while the drain of that node has made it unschedulable. |
 | UPG-065 | Upgrade | The probe of UPG-022, and the conditions watched. |
-| UPG-066 | Layers, and an end-to-end test of a node of the minor version before | Layers: with the control plane at the new version and the image unchanged, the pool is scaled up and a virtual machine is lost. End to end, a node of the `v1.36.8` image joins a control plane at `v1.37.0` and becomes `Ready`, in the test of node pools or in `TestClusterUpgrade` with an update of the version alone before the images; which of the two is decided with D5, by the memory and the time of the shard. The owner asked for this test with decision 29: a node of the minor version before is joined for every pair of versions. |
+| UPG-066 | Layers, and an end-to-end test of a node of the minor version before | Layers: with the control plane at the new version and the image unchanged, the pool is scaled up and a virtual machine is lost. End to end, a node of the `v1.36.8` image joins a control plane at `v1.37.0` and becomes `Ready`, in the test of node pools or in `TestClusterUpgrade` with an update of the version alone before the images; which of the two is decided with D5, by the memory and the time of the shard. It became a third way: once the upgrade of `TestClusterUpgrade` is complete, the test adds a node pool of one node of the `v1.36.8` image to the `Cluster` object, whose node joins and becomes `Ready`, and deletes its virtual machine, which the pool replaces with another node of that image (NP-143); the nodes, the Deployment, and the `Cluster` object then stay ready for three minutes. The owner asked for this test with decision 29: a node of the minor version before is joined for every pair of versions. |
 | UPG-067 | Layers | A replica of the new API server that never becomes ready; a new node that fails its check. In both, the nodes and the fake workload are as before. Not run end to end. |
 | UPG-068 | Layers, Upgrade | Layers: `metadata.generation` of the `Etcd` object and of the add-on objects other than kube-proxy. Upgrade: the UIDs of the `EtcdNode` objects, and of the Pods of CoreDNS, the agents, and Cilium. The second half is UPG-003 and `TestOperatorUpgrade`. |
 | UPG-069 | Layers | The manager is restarted at each part of an upgrade. An upgrade of the operator during a Kubernetes upgrade is not run: the test with the stored objects of a release (#729) gets a cluster in the middle of a Kubernetes upgrade once a release has the revision. |
@@ -646,7 +646,8 @@ plane as before.
    (CLUSTER-170 to CLUSTER-174), the condition (CLUSTER-176 to CLUSTER-178), and the tests "Layers" of the table
    above, which need all three controllers (UPG-061 to UPG-063, UPG-066 to UPG-069, CLUSTER-175).
 5. **[#743](https://github.com/kkohtaka/kubernetesimal/issues/743), `TestClusterUpgrade`,** which claims UPG-060,
-   UPG-062 to UPG-065, and UPG-068. Where it runs is D5.
+   UPG-062 to UPG-065, and UPG-068. It runs every week in the scheduled workflow `e2e-cluster-upgrade`, and on a
+   branch by hand, not on pull requests, as the owner decided for D5 of #716 on 2027-01-01.
 6. **[#744](https://github.com/kkohtaka/kubernetesimal/issues/744)** runs the full suite once,
    **[#745](https://github.com/kkohtaka/kubernetesimal/issues/745)** writes the user documentation with the step of
    decision 36, and **[#746](https://github.com/kkohtaka/kubernetesimal/issues/746)** closes M6c.

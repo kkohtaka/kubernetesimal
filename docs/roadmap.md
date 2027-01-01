@@ -375,8 +375,9 @@ The owner decided the three decisions of the breakdown that waited for experimen
 
 - **Where the end-to-end tests of M6 run (D5)**, test by test, by their time: `TestOperatorUpgrade` and
   `TestControlPlaneVersionChange` run on every pull request, each in a shard of its own, and `TestEtcdMinorUpgrade`
-  runs every week (2026-12-31 and 2027-01-01). For `TestClusterUpgrade` of M6c the owner is asked once its time is
-  measured.
+  runs every week (2026-12-31 and 2027-01-01). `TestClusterUpgrade` of M6c runs every week as well, in the scheduled
+  workflow `e2e-cluster-upgrade`, because it takes about half an hour and its Pods request nearly all the memory of a
+  runner (2027-01-01).
 - **Where backups go and how a cluster is restored (D6)**, on 2026-12-29: to S3-compatible object storage first, and in
   M6 into the object of the same name only.
 - **How `v1alpha1` is converted to `v1beta1` (D8)**, on 2026-12-29: both versions have the same schema, the conversion
@@ -473,7 +474,8 @@ tests runs. It takes about half an hour, so pull requests do not run it: the sch
 image to v1.37.0 (D4). The control plane is upgraded first, then the nodes one at a time; the Deployment stays within
 its budget; and every `Node` reports v1.37.0. Then the smoke subset of the conformance tests runs. The full suite runs
 once by hand on an upgraded cluster ([#744](https://github.com/kkohtaka/kubernetesimal/issues/744)). When the project
-moves to Kubernetes 1.38, the test becomes v1.37 to v1.38.
+moves to Kubernetes 1.38, the test becomes v1.37 to v1.38. It takes about half an hour, so pull requests do not run
+it: the scheduled workflow `e2e-cluster-upgrade` runs it every week (D5 of #716).
 
 ### M6d. Backup and restore
 
