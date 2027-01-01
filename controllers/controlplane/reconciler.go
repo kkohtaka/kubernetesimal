@@ -431,7 +431,13 @@ func (r *Reconciler) reconcileParts(
 		return false, notOwnedAsRequeue(err)
 	}
 
-	if err := r.reconcileAPIServer(ctx, obj, withVersion(spec, plan.apiServer), etcdAuthority,
+	// The encryption keys come before the first replica (CP-210).
+	encryptionConfig, err := r.reconcileEncryptionConfig(ctx, obj, spec, deployment)
+	if err != nil {
+		return false, notOwnedAsRequeue(err)
+	}
+
+	if err := r.reconcileAPIServer(ctx, obj, withVersion(spec, plan.apiServer), etcdAuthority, encryptionConfig,
 		earlierVersions(before.apiServer, plan.apiServer)); err != nil {
 		return false, notOwnedAsRequeue(err)
 	}

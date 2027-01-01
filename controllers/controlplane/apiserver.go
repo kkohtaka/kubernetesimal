@@ -41,6 +41,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/encryptionconfig"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 	k8s_service "github.com/kkohtaka/kubernetesimal/k8s/service"
@@ -205,10 +206,13 @@ func ownerReference(obj client.Object) *metav1ac.OwnerReferenceApplyConfiguratio
 // authority whose certificate etcdAuthority names (CP-021, CP-030, CP-031, CP-035, CP-036, CP-050, CP-120,
 // CP-142), with a konnectivity server next to it, which it sends every connection into the workload cluster to
 // (CP-171). A Pod that is asked to stop goes on accepting requests until its endpoint has left the Service (UPG-023).
+// When encryptionConfig is not empty, every replica reads the encryption configuration of the Secret of that name
+// (CP-212).
 func apiServerDeployment(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	etcdAuthority *corev1.SecretKeySelector,
+	encryptionConfig string,
 ) *appsv1ac.DeploymentApplyConfiguration {
 	name := obj.GetName()
 	etcdCA := secretVolume{name: etcdAuthorityVolume, secret: etcdAuthority.Name, key: etcdAuthority.Key}
@@ -265,6 +269,18 @@ func apiServerDeployment(
 		// reaches a closed port (UPG-022, UPG-023).
 		"--shutdown-delay-duration=" + apiServerShutdownDelay.String(),
 	}
+	volumes := []secretVolume{
+		etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient, kubeletClient, egress,
+	}
+	if encryptionConfig != "" {
+		// The Pod template names the Secret and never its contents, and every replica loads a changed configuration
+		// by itself, so that no change of the configuration replaces a replica (CP-212).
+		encryption := secretVolume{name: encryptionConfigVolume, secret: encryptionConfig}
+		command = append(command,
+			"--encryption-provider-config="+encryption.file(encryptionconfig.ConfigKey),
+			"--encryption-provider-config-automatic-reload=true")
+		volumes = append(volumes, encryption)
+	}
 
 	container := corev1ac.Container().
 		WithName(apiServerContainer).
@@ -295,8 +311,7 @@ func apiServerDeployment(
 				WithAdd("NET_BIND_SERVICE"))).
 		WithVolumeMounts(socket)
 
-	deployment := componentDeployment(obj, spec, apiServerComponent, container,
-		etcdCA, etcdClient, serving, clusterCA, serviceAccount, proxyCA, proxyClient, kubeletClient, egress)
+	deployment := componentDeployment(obj, spec, apiServerComponent, container, volumes...)
 	kubeconfigVolume, _ := konnectivityKubeconfig.apply()
 	deployment.Spec.Template.Spec.
 		WithVolumes(
@@ -319,6 +334,7 @@ func (r *Reconciler) reconcileAPIServer(
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	etcdAuthority *corev1.SecretKeySelector,
+	encryptionConfig string,
 	earlier []string,
 ) error {
 	var span trace.Span
@@ -329,5 +345,5 @@ func (r *Reconciler) reconcileAPIServer(
 		return err
 	}
 	return k8s_deployment.Apply(ctx, r.Client, obj,
-		withEarlierVersions(apiServerDeployment(obj, spec, etcdAuthority), earlier), ReconcilerFieldManager)
+		withEarlierVersions(apiServerDeployment(obj, spec, etcdAuthority, encryptionConfig), earlier), ReconcilerFieldManager)
 }
