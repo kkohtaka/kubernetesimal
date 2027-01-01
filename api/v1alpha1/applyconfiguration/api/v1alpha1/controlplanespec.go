@@ -57,7 +57,9 @@ type ControlPlaneSpecApplyConfiguration struct {
 	// Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
 	// encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
 	// data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
-	// The operator does not encrypt the data in etcd yet, and this field has no effect until it does.
+	// The operator encrypts the data of a control plane that it creates, with one key that it does not rotate yet, so
+	// this field has no effect until it does. The data of a control plane that an earlier release of the operator
+	// created is not encrypted yet.
 	Encryption *ControlPlaneEncryptionApplyConfiguration `json:"encryption,omitempty"`
 }
 

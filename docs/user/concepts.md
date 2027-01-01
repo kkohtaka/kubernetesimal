@@ -124,6 +124,16 @@ is tested with Kubernetes `v1.37.0`, which needs etcd `3.5.24` or later, and the
 Only one control plane can use an etcd cluster. If two `ControlPlane` objects name the same `Etcd` object, only the
 one that was created first gets an API server.
 
+The API server of a control plane that the operator creates encrypts everything that it stores in etcd, with a
+`secretbox` key that the operator creates before the first replica starts. The key is in the Secret
+`encryption-config-<etcd>`, which belongs to the `Etcd` object: it stays when the `ControlPlane` object is deleted, a
+new control plane on the same `Etcd` object uses it, and it is deleted with the `Etcd` object. Without it the data in
+etcd cannot be read, so do not delete or change it. The operator does not rotate the key yet, does not check the data
+in etcd yet, and does not report the condition `DataEncrypted` yet, and the data of a control plane that an earlier
+release created is not encrypted yet. Going back to an earlier release of the operator is not supported, as
+[Installation](installation.md) says, and here it breaks the control plane: the earlier operator takes the key away from
+the API server, which then cannot read the data that is already encrypted.
+
 `status.version` is the version that the control plane is at: the version that every replica of the three components
 runs, once the operator has told the workload cluster that version too, in the image of kube-proxy and in the
 ConfigMap `kubeadm-config`. It is absent until that has happened for the first time. From then on the condition
@@ -618,5 +628,6 @@ while its virtual machines or Pods still run, instead of in the order of the ope
 - The specifications say exactly what the operator does, as requirements:
   [etcd clusters](../specs/etcd/spec.md), [control planes](../specs/controlplane/spec.md),
   [node pools](../specs/nodepool/spec.md), and [clusters](../specs/cluster/spec.md), whose encryption of the data in
-  etcd the operator does not have yet. Each one also lists its known limitations.
+  etcd the operator has only in part yet, as [above](#the-control-plane-the-controlplane-kind) says. Each one also
+  lists its known limitations.
 - The [roadmap](../roadmap.md) says what comes next.

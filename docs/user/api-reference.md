@@ -577,8 +577,9 @@ the cluster.
         <td>
           Encryption holds the settings of the encryption of the data of the cluster in etcd, which become
 spec.encryption of the ControlPlane object: how often the encryption key is rotated, and a time before which
-every key is rotated at once. The data is encrypted with or without this field. The operator does not encrypt
-the data in etcd yet, and this field has no effect until it does.<br/>
+every key is rotated at once. The data is encrypted with or without this field. The operator encrypts the data
+of a cluster that it creates, with one key that it does not rotate yet, so this field has no effect until it
+does. The data of a cluster that an earlier release of the operator created is not encrypted yet.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -604,8 +605,9 @@ manager, and the scheduler.<br/>
 
 Encryption holds the settings of the encryption of the data of the cluster in etcd, which become
 spec.encryption of the ControlPlane object: how often the encryption key is rotated, and a time before which
-every key is rotated at once. The data is encrypted with or without this field. The operator does not encrypt
-the data in etcd yet, and this field has no effect until it does.
+every key is rotated at once. The data is encrypted with or without this field. The operator encrypts the data
+of a cluster that it creates, with one key that it does not rotate yet, so this field has no effect until it
+does. The data of a cluster that an earlier release of the operator created is not encrypted yet.
 
 <table>
     <thead>
@@ -1190,7 +1192,9 @@ it once it has created the Service. Do not set it: the operator writes its own v
           Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
 encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
 data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
-The operator does not encrypt the data in etcd yet, and this field has no effect until it does.<br/>
+The operator encrypts the data of a control plane that it creates, with one key that it does not rotate yet, so
+this field has no effect until it does. The data of a control plane that an earlier release of the operator
+created is not encrypted yet.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1346,7 +1350,9 @@ it once it has created the Service. Do not set it: the operator writes its own v
 Encryption holds the settings of the encryption of the data that the API server stores in etcd: how often the
 encryption key is rotated, and a time before which every key is rotated at once. The API server encrypts the
 data of every control plane, with or without this field, and no field turns the encryption or the rotation off.
-The operator does not encrypt the data in etcd yet, and this field has no effect until it does.
+The operator encrypts the data of a control plane that it creates, with one key that it does not rotate yet, so
+this field has no effect until it does. The data of a control plane that an earlier release of the operator
+created is not encrypted yet.
 
 <table>
     <thead>
@@ -1419,7 +1425,7 @@ DataEncrypted says whether the data in etcd is encrypted: True with the reason E
 plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
 WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
 KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
-RewritingPlainData. The operator does not encrypt the data in etcd yet, and does not set DataEncrypted until it
+RewritingPlainData. The operator does not check the data in etcd yet, and does not set DataEncrypted until it
 does.<br/>
         </td>
         <td>false</td>
@@ -1428,7 +1434,7 @@ does.<br/>
         <td>object</td>
         <td>
           Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-due, and what the last check of the values found. The operator does not encrypt the data in etcd yet, and does
+due, and what the last check of the values found. The operator does not check the data in etcd yet, and does
 not write this field until it does.<br/>
         </td>
         <td>false</td>
@@ -1565,7 +1571,7 @@ with respect to the current state of the instance.<br/>
 
 
 Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-due, and what the last check of the values found. The operator does not encrypt the data in etcd yet, and does
+due, and what the last check of the values found. The operator does not check the data in etcd yet, and does
 not write this field until it does.
 
 <table>
