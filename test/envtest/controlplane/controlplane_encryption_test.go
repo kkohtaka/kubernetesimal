@@ -288,7 +288,7 @@ var _ = Describe("The encryption keys of a new control plane", func() {
 
 			By("changing the ControlPlane object, so that it is reconciled again")
 			cptest.SetReplicas(ctx, namespace, 2)
-			Eventually(cptest.ReplicasOf(ctx, namespace, "first"), harness.Timeout, harness.Interval).
+			Eventually(cptest.ReplicasOf(ctx, namespace, "first"+cptest.APIServerSuffix), harness.Timeout, harness.Interval).
 				Should(HaveValue(Equal(int32(2))))
 
 			Consistently(secretVersionOf(ctx, namespace, e.Name), 2*time.Second, harness.Interval).
