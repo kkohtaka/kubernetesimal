@@ -34,9 +34,8 @@ import (
 	"fmt"
 	"io"
 	nethttp "net/http"
+	"syscall"
 	"time"
-
-	"github.com/kkohtaka/kubernetesimal/net/http"
 )
 
 // requestTimeout is how long a request to an API server may take, so that one that does not answer does not hold up
@@ -48,7 +47,8 @@ const requestTimeout = 5 * time.Second
 // authenticates.
 type Interface interface {
 	// Ready reports whether a request for /readyz at the server is answered with the HTTP status 200. A server that
-	// does not answer, or that answers with another status, is not ready, and is not an error.
+	// answers with another status is not ready, and is not an error. A request that gets no answer, for whatever
+	// reason, is not ready and returns an error, of which IsRefused says whether its connection was refused or reset.
 	Ready(ctx context.Context, server string, tlsConfig *tls.Config) (bool, error)
 
 	// Version returns the gitVersion that a request for /version at the server is answered with. It returns an
@@ -65,7 +65,10 @@ type Interface interface {
 }
 
 // Client talks to API servers over the network.
-type Client struct{}
+type Client struct {
+	// timeout is how long a request for /readyz may take. Zero means requestTimeout.
+	timeout time.Duration
+}
 
 var _ Interface = (*Client)(nil)
 
@@ -75,11 +78,32 @@ func New() *Client {
 }
 
 func (c *Client) Ready(ctx context.Context, server string, tlsConfig *tls.Config) (bool, error) {
-	return http.NewProber(
-		server+"/readyz",
-		http.WithTLSConfig(tlsConfig),
-		http.WithTimeout(requestTimeout),
-	).Once(ctx)
+	timeout := c.timeout
+	if timeout == 0 {
+		timeout = requestTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodGet, server+"/readyz", nil)
+	if err != nil {
+		return false, err
+	}
+	// A transport of its own is used for one request only, so it keeps no connection open afterwards, and a request
+	// that is made again opens a new connection.
+	transport := &nethttp.Transport{TLSClientConfig: tlsConfig, DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	resp, err := (&nethttp.Client{Transport: transport}).Do(req)
+	if err != nil {
+		return false, fmt.Errorf("unable to ask %s whether it is ready: %w", server, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return resp.StatusCode == nethttp.StatusOK, nil
+}
+
+// IsRefused reports whether an error of Ready says that the connection of the request was refused or reset, as a
+// port that is closed, or that is being closed, refuses it.
+func IsRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET)
 }
 
 func (c *Client) Version(ctx context.Context, server string, tlsConfig *tls.Config) (string, error) {

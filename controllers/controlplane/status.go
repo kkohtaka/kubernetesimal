@@ -26,7 +26,9 @@ package controlplane
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -39,6 +41,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/apiserverclient"
 	"github.com/kkohtaka/kubernetesimal/controller/conditions"
 	k8s_deployment "github.com/kkohtaka/kubernetesimal/k8s/deployment"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
@@ -162,11 +165,15 @@ func (r *Reconciler) observeAPIServer(
 		version = ""
 	}
 
-	ready, err := r.APIServerClient.Ready(ctx, server, tlsConfig)
+	ready, err := r.askReady(ctx, server, tlsConfig,
+		meta.IsStatusConditionTrue(status.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeAvailable))
 	switch {
-	case err != nil:
-		notReady(fmt.Sprintf("the request for /readyz at %s failed: %v", server, err))
 	case !ready:
+		// The text of an error can name a local port that differs on each look, so the message leaves it out and
+		// does not change from one look to the next.
+		if err != nil {
+			log.FromContext(ctx).V(1).Info("The request for /readyz failed.", "server", server, "reason", err)
+		}
 		notReady(fmt.Sprintf("%s does not answer /readyz with the HTTP status 200", server))
 	default:
 		setAvailable(status, obj.GetGeneration(), metav1.ConditionTrue,
@@ -174,6 +181,30 @@ func (r *Reconciler) observeAPIServer(
 			fmt.Sprintf("%s answers /readyz with the HTTP status 200", server))
 	}
 	return version
+}
+
+// askReady asks the API server at server whether it is ready (CP-062). While the condition Available is True, a
+// request that is answered with another status than 200, or whose connection is refused or reset, is followed by
+// another one after the retry delay, up to readyRequests in all, so that the answer of a Pod that is being stopped,
+// to which kube-proxy still sends new connections for a moment, does not make the control plane unavailable. A
+// request that gets no answer in time ends the requests, and so does the end of ctx. It returns the last answer.
+func (r *Reconciler) askReady(ctx context.Context, server string, tlsConfig *tls.Config, available bool) (bool, error) {
+	delay := r.readyRetryDelay
+	if delay == 0 {
+		delay = defaultReadyRetryDelay
+	}
+	ready, err := r.APIServerClient.Ready(ctx, server, tlsConfig)
+	for n := 1; available && !ready && n < readyRequests && (err == nil || apiserverclient.IsRefused(err)); n++ {
+		log.FromContext(ctx).V(1).Info("The API server was not ready while the control plane was available; "+
+			"asking again.", "server", server, "reason", err)
+		select {
+		case <-ctx.Done():
+			return ready, err
+		case <-time.After(delay):
+		}
+		ready, err = r.APIServerClient.Ready(ctx, server, tlsConfig)
+	}
+	return ready, err
 }
 
 // updateStatus writes the fields of a status that the reconciler owns.
