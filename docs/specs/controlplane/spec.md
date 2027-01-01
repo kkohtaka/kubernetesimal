@@ -2140,7 +2140,7 @@ claimed by a test that passes.
 
 | Requirement | Current behavior |
 |---|---|
-| CP-210 to CP-249 | In part. The `ControlPlane` kind has `spec.encryption` with its rules (CP-230), and `status.encryption` and the condition type `DataEncrypted` in its schema, which the operator does not write. For a control plane that it starts, the operator creates the Secret `encryption-config-<etcd>` with one key (CP-210, CP-211), and the API server stores every object encrypted (CP-212). An API server that an earlier release started still stores plain values (CP-215), the operator reads no value of an etcd cluster, checks and rewrites nothing, rotates no key, and sets no condition `DataEncrypted`: CP-213 to CP-217, CP-220 to CP-226, and CP-231 to CP-249 are implemented in part or not at all, and no test claims them except the due time of CP-231 (issues #823 to #827). |
+| CP-210 to CP-249 | In part. For a control plane that it starts, the operator creates the Secret `encryption-config-<etcd>` with one key in the form `WriteKey` (CP-210, CP-211), and every replica loads a changed configuration by itself (CP-212). Once every replica has loaded it, the operator checks the data in etcd and changes the configuration to the form `Encrypted` (CP-213, CP-214, CP-216, CP-217, CP-220, CP-224). It reports this in the condition `DataEncrypted`, `status.encryption`, and the events of CP-240 to CP-246, and tests claim each of them for what the code does. Not in the code yet: the check before the first replica starts and the rules for a Secret that exists or is lost (the first clause of CP-216, CP-235 to CP-239, and the reasons `KeysMissing` and `ConfigurationInvalid`, issue #824); the rewrite of values that are not written with the write key (CP-221 to CP-223, CP-226, and the reason `PlainDataLeft`, issue #825); the encryption of a control plane whose API server an earlier release started, which still stores plain values (CP-215, the form `ReadKey`, issue #826); the rotation and the retired keys (CP-225, CP-232 to CP-234, CP-247, CP-249, `nextRotationTime`, the reasons `RotatingKey` and `OldKeysLeft`, and the event `KeyRotated`, issue #827; the due time of CP-231 is in the code); and what waits for a backup (CP-248 and the reason `WaitingForBackup`, issue #748). |
 | CP-233, the backups | No `EtcdBackup` kind exists. A read key is to be removed as CP-233 says of a cluster without backups until the kind comes (issue #748). |
 | CP-206, while the agent of a node is replaced | Holds as far as the experiment of issue #728 saw it: a NetworkPolicy that existed stayed enforced, and one that was created meanwhile was enforced 17 to 28 seconds after the new agent was ready. The test that claims CP-206 replaces no agent, so no test shows this part. |
 
@@ -2251,12 +2251,14 @@ the experiment of issue #738 (decisions 175 to 190 of the [plan](plan.md#decisio
 issue #740 implements it, and until then the tests that claim CP-006 and CP-061 verify them as they were.
 
 The row of CP-260 to CP-274 and of the revised CP-006, CP-030, CP-061, CP-065, CP-151, and CP-160 was removed on
-2027-01-01 for issue #746, which closes M6c. Issue #740 implemented them, and tests claim each of them: the rules of
-the schema on `spec.version`, the order of the parts, `status.version`, the condition `VersionUpToDate`, and, end to
-end, `TestControlPlaneVersionChange`, which changes a control plane from `v1.36.8` to `v1.37.0` on every pull
-request. The row of CP-210 to CP-249 was narrowed on the same day to what the encryption of the data in etcd still
-lacks, since the operator has come to encrypt the data of a control plane that it starts (issue #823). The
-specification stays `approved` for the rows that are left: the encryption of the data in etcd (issues #823 to #827),
+2027-01-01 for issue #746, which closes M6c. Issue #740 implemented them, and tests claim each of them: the rules of the
+schema on `spec.version`, the order of the parts, `status.version`, the condition `VersionUpToDate`, and, end to end,
+`TestControlPlaneVersionChange`, which changes a control plane from `v1.36.8` to `v1.37.0` on every pull request. The
+row of CP-210 to CP-249 was narrowed on the same day to what the encryption of the data in etcd still lacks, since the
+operator has come to encrypt the data of a control plane that it starts (issue #823). It was narrowed again later that
+day for issue #823, when the operator came to check the data of such a control plane, take `identity` out of its
+configuration, and report the condition `DataEncrypted` and `status.encryption`. The specification stays `approved` for
+the rows that are left: the encryption of the data in etcd (issues #824 to #827, and #748 for what waits for a backup),
 the backups of CP-233 (issue #748), and the part of CP-206 that no test shows.
 
 ## Open questions
