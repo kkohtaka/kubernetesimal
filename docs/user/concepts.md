@@ -535,7 +535,10 @@ spec:
 - What limits the database is the memory of a member. With members of `3Gi`, 500 MB of objects of 100 kB were served
   without a failed request in the experiment of #795, where members of `2Gi` let a few requests fail. That the limit
   grows with the memory in proportion is expected but was not measured, and neither was a member with more CPUs.
-- The quota of etcd stays at its default of 2 GB, whatever the size.
+- The quota of etcd follows the memory upwards. A member of more than `4Gi` gets half of its memory as its quota, and
+  at most 8 GiB, so `5Gi` gets 2.5 GiB and `16Gi` or more gets 8 GiB. A member of up to `4Gi` keeps etcd's default of
+  2 GiB. A member gets its quota when it is created, so a change of the size reaches the quota through the members
+  that replace the old ones.
 
 **A change of the size replaces every member**, one at a time, as a change of the version does: the operator adds a
 member of the new size, waits until it is ready, and only then removes an old member. During the change, the

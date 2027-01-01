@@ -8,6 +8,9 @@ initial-advertise-peer-urls: {{ .PeerURL | quote }}
 initial-cluster: {{ .InitialCluster | quote }}
 initial-cluster-state: {{ .InitialClusterState }}
 initial-cluster-token: {{ .InitialClusterToken | quote }}
+{{- with .QuotaBackendBytes }}
+quota-backend-bytes: {{ . }}
+{{- end }}
 client-transport-security:
   cert-file: /etc/etcd/pki/server.crt
   key-file: /etc/etcd/pki/server.key

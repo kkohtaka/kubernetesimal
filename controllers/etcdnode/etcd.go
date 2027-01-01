@@ -115,6 +115,7 @@ func provisionEtcdMember(
 		InitialClusterToken: token,
 		TLS:                 tls,
 		DataDisk:            spec.DataDisk != nil,
+		Memory:              spec.VirtualMachine.Size().Memory,
 	}
 	newCluster, err := startsNewCluster(ctx, reader, obj, spec)
 	if err != nil {
