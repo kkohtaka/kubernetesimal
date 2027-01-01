@@ -313,7 +313,8 @@ func readyAPIServers(t *testing.T) []componentPod {
 // management cluster and no environment variables of its Services, and downloads kubectl of controlPlaneVersion
 // before it becomes ready. kubectl in it uses the kubeconfig by default. It also writes the parts of the kubeconfig
 // to files, for curl: the server to /tmp/server, the certificate authority to /tmp/ca.crt, and the client certificate
-// and its key to /tmp/admin.crt and /tmp/admin.key.
+// and its key to /tmp/admin.crt and /tmp/admin.key. It runs until the cleanup of the test deletes it, however long
+// the test takes: TestClusterUpgrade with the full conformance suite uses it after more than two hours (#744).
 func startAdminClient(t *testing.T) clientPod {
 	t.Helper()
 	return startAdminClientOf(t, controlPlaneName)
@@ -336,7 +337,7 @@ kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificat
 kubectl config view --minify --raw -o jsonpath='{.users[0].user.client-certificate-data}' | base64 -d >/tmp/admin.crt
 kubectl config view --minify --raw -o jsonpath='{.users[0].user.client-key-data}' | base64 -d >/tmp/admin.key
 touch /tmp/ready
-exec sleep 7200`
+exec sleep infinity`
 	encodedScript, err := json.Marshal(script)
 	if err != nil {
 		t.Fatal(err)
