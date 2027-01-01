@@ -447,25 +447,23 @@ Kubernetes version of a control plane in progress: the previous release, v0.2.0,
 2027-01-01. The test follows when the previous release is the first one that allows the change
 ([#746](https://github.com/kkohtaka/kubernetesimal/issues/746)).
 
-**The Kubernetes upgrade (UPG-060 to UPG-069, M6c): not implemented yet.** These requirements were added on
-2026-12-31 for [#739](https://github.com/kkohtaka/kubernetesimal/issues/739), and the steps of the
-[order of work](plan.md#order-of-work-for-the-kubernetes-upgrade) implement them:
+**The Kubernetes upgrade (UPG-060 to UPG-069, M6c): none.** These requirements were added on 2026-12-31 for
+[#739](https://github.com/kkohtaka/kubernetesimal/issues/739), and the steps of the
+[order of work](plan.md#order-of-work-for-the-kubernetes-upgrade) implemented them. The layers do their parts: the
+control plane changes its version (CP-260 to CP-274, [#740](https://github.com/kkohtaka/kubernetesimal/issues/740)),
+and the node pools run nodes of the minor version before and let a node ahead wait (NP-140 to NP-145,
+[#741](https://github.com/kkohtaka/kubernetesimal/issues/741)). Since
+[#742](https://github.com/kkohtaka/kubernetesimal/issues/742) a `Cluster` object accepts a change of `spec.version`
+and has the condition `KubernetesVersionUpToDate`, and the tests "Layers" of the
+[plan](plan.md#how-each-requirement-is-tested) claim UPG-061 to UPG-063 and UPG-066 to UPG-069 with the three
+controllers together. Since [#743](https://github.com/kkohtaka/kubernetesimal/issues/743) `TestClusterUpgrade`
+claims UPG-060, UPG-062 to UPG-066, and UPG-068 on an upgrade of a `Cluster` object from `v1.36.8` to `v1.37.0` with
+real machines. It runs every week in the scheduled workflow `e2e-cluster-upgrade`, not on pull requests (D5 of
+[#716](https://github.com/kkohtaka/kubernetesimal/issues/716), decided on 2027-01-01).
 
-| Requirements | What the code does today | Issue |
-|---|---|---|
-| UPG-060, UPG-062, UPG-065 to UPG-069 | A `Cluster` object rejects a change of `spec.version`, and has no condition `KubernetesVersionUpToDate`, so a cluster with a `Cluster` object cannot be upgraded. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742) |
-| UPG-060 to UPG-069 | No test claims them: neither the tests "Layers" of the [plan](plan.md#how-each-requirement-is-tested), which run the three controllers together, nor `TestClusterUpgrade`. | [#742](https://github.com/kkohtaka/kubernetesimal/issues/742), [#743](https://github.com/kkohtaka/kubernetesimal/issues/743) |
-
-The layers already do their parts: the control plane changes its version (CP-260 to CP-274,
-[#740](https://github.com/kkohtaka/kubernetesimal/issues/740)), and the node pools run nodes of the minor version
-before and let a node ahead wait (NP-140 to NP-145, [#741](https://github.com/kkohtaka/kubernetesimal/issues/741)).
-So a cluster without a `Cluster` object can be upgraded as UPG-061 says, but no test verifies it for the cluster as a
-whole yet.
-
-The specification stays `approved` until the last of these rows is gone, because `make spec-check` asks a test of
-every requirement of an `implemented` specification; it becomes `implemented` with
-[#746](https://github.com/kkohtaka/kubernetesimal/issues/746). The specifications of M5 were left `approved` in the
-same way, for the requirements of M6 that were added to them.
+The specification stays `approved` until [#746](https://github.com/kkohtaka/kubernetesimal/issues/746), which closes
+M6c and makes it `implemented`. The specifications of M5 were left `approved` in the same way, for the requirements
+of M6 that were added to them.
 
 ## Open questions
 
