@@ -27,7 +27,10 @@ package controlplane
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
+	"syscall"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -48,10 +51,25 @@ type fakeAPIServer struct {
 	version    string
 	versionErr error
 	calls      int
+	// answers, when not empty, are the answers to the requests for /readyz in their order, the last one repeated.
+	answers []readyAnswer
+	// readyAt are the times of the requests for /readyz.
+	readyAt []time.Time
+}
+
+// readyAnswer is one answer of fakeAPIServer to a request for /readyz.
+type readyAnswer struct {
+	ready bool
+	err   error
 }
 
 func (f *fakeAPIServer) Ready(context.Context, string, *tls.Config) (bool, error) {
 	f.calls++
+	f.readyAt = append(f.readyAt, time.Now())
+	if len(f.answers) > 0 {
+		a := f.answers[min(len(f.readyAt), len(f.answers))-1]
+		return a.ready, a.err
+	}
 	return f.ready, f.readyErr
 }
 
@@ -207,6 +225,130 @@ func TestObserveAPIServer(t *testing.T) {
 		}
 		if status.Initialization == nil || !ptr.Deref(status.Initialization.ControlPlaneInitialized, false) {
 			t.Errorf("the initialization is %v", status.Initialization)
+		}
+	})
+}
+
+// TestObserveAPIServerAsksAgain verifies that a request for /readyz that is answered with another status than 200, or
+// whose connection is refused or reset, is followed by another one two seconds later, up to three in all, while the
+// condition Available is True, and that one request decides otherwise.
+func TestObserveAPIServerAsksAgain(t *testing.T) {
+	ctx := context.Background()
+	spec := newControlPlane().Spec
+	spec.ControlPlaneEndpoint = endpoint
+	notReady := readyAnswer{}
+	ready := readyAnswer{ready: true}
+	refused := readyAnswer{err: fmt.Errorf("unable to ask: %w", syscall.ECONNREFUSED)}
+	reset := readyAnswer{err: fmt.Errorf("unable to ask: %w", syscall.ECONNRESET)}
+	timedOut := readyAnswer{err: fmt.Errorf("unable to ask: %w", context.DeadlineExceeded)}
+	available := func(s metav1.ConditionStatus) *kubernetesimalv1alpha1.ControlPlaneStatus {
+		status := &kubernetesimalv1alpha1.ControlPlaneStatus{}
+		if s != "" {
+			setAvailable(status, 1, s, kubernetesimalv1alpha1.ControlPlaneReasonAPIServerReady, "before")
+		}
+		return status
+	}
+
+	for _, tc := range []struct {
+		name     string
+		before   metav1.ConditionStatus
+		answers  []readyAnswer
+		want     metav1.ConditionStatus
+		requests int
+	}{
+		{name: "a stopping replica that answers 500, and then another one that answers 200, keep it True",
+			before: metav1.ConditionTrue, answers: []readyAnswer{notReady, ready}, want: metav1.ConditionTrue,
+			requests: 2},
+		{name: "two answers of 500 and then one of 200 keep it True", before: metav1.ConditionTrue,
+			answers: []readyAnswer{notReady, notReady, ready}, want: metav1.ConditionTrue, requests: 3},
+		{name: "a refused connection is asked again", before: metav1.ConditionTrue,
+			answers: []readyAnswer{refused, ready}, want: metav1.ConditionTrue, requests: 2},
+		{name: "a reset connection is asked again", before: metav1.ConditionTrue,
+			answers: []readyAnswer{reset, ready}, want: metav1.ConditionTrue, requests: 2},
+		{name: "a server that answers only 500 is asked three times and makes it False",
+			before: metav1.ConditionTrue, answers: []readyAnswer{notReady}, want: metav1.ConditionFalse, requests: 3},
+		{name: "a server that only refuses is asked three times and makes it False", before: metav1.ConditionTrue,
+			answers: []readyAnswer{refused}, want: metav1.ConditionFalse, requests: 3},
+		{name: "a request that gets no answer in time is not followed by another", before: metav1.ConditionTrue,
+			answers: []readyAnswer{timedOut, ready}, want: metav1.ConditionFalse, requests: 1},
+		{name: "a timeout after an answer of 500 ends the requests", before: metav1.ConditionTrue,
+			answers: []readyAnswer{notReady, timedOut, ready}, want: metav1.ConditionFalse, requests: 2},
+		{name: "while it is False, one answer of 500 decides", before: metav1.ConditionFalse,
+			answers: []readyAnswer{notReady, ready}, want: metav1.ConditionFalse, requests: 1},
+		{name: "while it is False, one refused connection decides", before: metav1.ConditionFalse,
+			answers: []readyAnswer{refused, ready}, want: metav1.ConditionFalse, requests: 1},
+		{name: "while it is absent, one answer of 500 decides", answers: []readyAnswer{notReady, ready},
+			want: metav1.ConditionFalse, requests: 1},
+		{name: "while it is False, an answer of 200 makes it True", before: metav1.ConditionFalse,
+			answers: []readyAnswer{ready}, want: metav1.ConditionTrue, requests: 1},
+	} {
+		t.Run("[CP-062] "+tc.name, func(t *testing.T) {
+			r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
+			r.readyRetryDelay = 10 * time.Millisecond
+			fake := &fakeAPIServer{answers: tc.answers, version: "v1.37.0"}
+			r.APIServerClient = fake
+			status := available(tc.before)
+			r.observeAPIServer(ctx, newControlPlane(), &spec, status)
+			if condition := availableOf(status); condition == nil || condition.Status != tc.want {
+				t.Errorf("the condition Available is %v, want %s", condition, tc.want)
+			}
+			if len(fake.readyAt) != tc.requests {
+				t.Errorf("/readyz was asked %d times, want %d", len(fake.readyAt), tc.requests)
+			}
+			for i := 1; i < len(fake.readyAt); i++ {
+				if d := fake.readyAt[i].Sub(fake.readyAt[i-1]); d < r.readyRetryDelay {
+					t.Errorf("request %d followed the one before after %v, want at least %v", i+1, d,
+						r.readyRetryDelay)
+				}
+			}
+		})
+	}
+
+	t.Run("[CP-062] asks again two seconds later by default", func(t *testing.T) {
+		r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
+		fake := &fakeAPIServer{answers: []readyAnswer{notReady}, version: "v1.37.0"}
+		r.APIServerClient = fake
+		status := available(metav1.ConditionTrue)
+		r.observeAPIServer(ctx, newControlPlane(), &spec, status)
+		if len(fake.readyAt) != 3 {
+			t.Fatalf("/readyz was asked %d times, want 3", len(fake.readyAt))
+		}
+		for i := 1; i < 3; i++ {
+			if d := fake.readyAt[i].Sub(fake.readyAt[i-1]); d < 2*time.Second || d > 3*time.Second {
+				t.Errorf("request %d followed the one before after %v, want two seconds", i+1, d)
+			}
+		}
+	})
+
+	t.Run("[CP-064] the message does not change with the text of the error of a request", func(t *testing.T) {
+		var messages []string
+		for _, port := range []int{43210, 43211} {
+			r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
+			r.readyRetryDelay = time.Millisecond
+			r.APIServerClient = &fakeAPIServer{version: "v1.37.0", answers: []readyAnswer{{err: fmt.Errorf(
+				"read tcp 10.244.0.5:%d->10.96.0.10:6443: %w", port, syscall.ECONNRESET)}}}
+			status := available(metav1.ConditionTrue)
+			r.observeAPIServer(ctx, newControlPlane(), &spec, status)
+			messages = append(messages, availableOf(status).Message)
+		}
+		want := endpointURL(endpoint) + " does not answer /readyz with the HTTP status 200"
+		if messages[0] != want || messages[1] != want {
+			t.Errorf("the messages are %q, want %q", messages, want)
+		}
+	})
+
+	t.Run("[CP-062] stops asking when the context ends", func(t *testing.T) {
+		r := newReconciler(t, interceptor.Funcs{}, adminKubeconfigSecret(t, validKubeconfig(t), true))
+		r.readyRetryDelay = time.Hour
+		fake := &fakeAPIServer{answers: []readyAnswer{notReady, ready}, version: "v1.37.0"}
+		r.APIServerClient = fake
+		status := available(metav1.ConditionTrue)
+		ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		r.observeAPIServer(ctx, newControlPlane(), &spec, status)
+		if condition := availableOf(status); condition == nil || condition.Status != metav1.ConditionFalse ||
+			len(fake.readyAt) != 1 {
+			t.Errorf("the condition Available is %v after %d requests", condition, len(fake.readyAt))
 		}
 	})
 }

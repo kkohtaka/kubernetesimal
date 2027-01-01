@@ -29,9 +29,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // newServer starts an HTTPS server that answers /readyz with a status and /version with a body, and returns it with a
@@ -74,10 +76,72 @@ func TestReady(t *testing.T) {
 		})
 	}
 
-	t.Run("a server that is not trusted is not ready", func(t *testing.T) {
+}
+
+// TestReadyFailures verifies that a request for /readyz that gets no answer is not ready and returns an error, of
+// which IsRefused says whether its connection was refused or reset (CP-062).
+func TestReadyFailures(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("[CP-062] a server that is not trusted is not ready, and is no refused connection", func(t *testing.T) {
 		server, _ := newServer(t, http.StatusOK, http.StatusOK, "{}")
 		got, err := New().Ready(ctx, server.URL, &tls.Config{MinVersion: tls.VersionTLS12})
-		if err != nil || got {
+		if err == nil || got || IsRefused(err) {
+			t.Errorf("Ready returned %v, %v", got, err)
+		}
+	})
+
+	t.Run("[CP-062] a connection that is refused is not ready, and is a refused connection", func(t *testing.T) {
+		server, config := newServer(t, http.StatusOK, http.StatusOK, "{}")
+		server.Close()
+		got, err := New().Ready(ctx, server.URL, config)
+		if err == nil || got || !IsRefused(err) {
+			t.Errorf("Ready returned %v, %v", got, err)
+		}
+	})
+
+	t.Run("[CP-062] a connection that is reset is not ready, and is a refused connection", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				// A linger of zero makes Close send a reset.
+				_ = conn.(*net.TCPConn).SetLinger(0)
+				_ = conn.Close()
+			}
+		}()
+		got, err := New().Ready(ctx, "https://"+listener.Addr().String(), &tls.Config{MinVersion: tls.VersionTLS12})
+		if err == nil || got || !IsRefused(err) {
+			t.Errorf("Ready returned %v, %v", got, err)
+		}
+	})
+
+	t.Run("[CP-062] a server that does not answer in time is not ready, and is no refused connection",
+		func(t *testing.T) {
+			release := make(chan struct{})
+			server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				<-release
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+			roots := x509.NewCertPool()
+			roots.AddCert(server.Certificate())
+			c := &Client{timeout: 100 * time.Millisecond}
+			got, err := c.Ready(ctx, server.URL, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+			if err == nil || got || IsRefused(err) {
+				t.Errorf("Ready returned %v, %v", got, err)
+			}
+		})
+
+	t.Run("a URL that cannot be requested is not ready", func(t *testing.T) {
+		if got, err := New().Ready(ctx, "://", nil); err == nil || got || IsRefused(err) {
 			t.Errorf("Ready returned %v, %v", got, err)
 		}
 	})
