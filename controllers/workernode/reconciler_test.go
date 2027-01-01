@@ -32,6 +32,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"testing"
@@ -54,6 +55,7 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controllers/nodepool"
+	"github.com/kkohtaka/kubernetesimal/workloadclient"
 )
 
 func newScheme(t *testing.T) *runtime.Scheme {
@@ -230,6 +232,11 @@ type fixedWorkload struct {
 
 func (w fixedWorkload) Client(*corev1.Secret) (client.Client, error) { return w.client, nil }
 func (fixedWorkload) Forget(types.NamespacedName)                    {}
+
+// Objects gives nothing: the controller of WorkerNode objects does not rewrite objects.
+func (fixedWorkload) Objects(*corev1.Secret) (workloadclient.Objects, error) {
+	return nil, errors.New("fixedWorkload gives no Objects")
+}
 
 // testAuthority returns a self-signed certificate of a cluster authority, in PEM.
 func testAuthority(t *testing.T) []byte {
