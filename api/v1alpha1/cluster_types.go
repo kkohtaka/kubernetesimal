@@ -135,7 +135,8 @@ type ClusterControlPlaneSpec struct {
 
 	// Encryption holds the settings of the encryption of the data of the cluster in etcd, which become
 	// spec.encryption of the ControlPlane object: how often the encryption key is rotated, and a time before which
-	// every key is rotated at once. The data is encrypted with or without this field.
+	// every key is rotated at once. The data is encrypted with or without this field. The operator does not encrypt
+	// the data in etcd yet, and this field has no effect until it does.
 	//+optional
 	Encryption *ControlPlaneEncryption `json:"encryption,omitempty"`
 }
