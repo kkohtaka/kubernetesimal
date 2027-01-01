@@ -172,7 +172,9 @@ func New() *Client {
 // the certificate of the server under that name. The etcd client by itself verifies it under the host of the endpoint
 // and ignores ServerName, but the operator reaches etcd through the address of a Service, and the certificates of
 // members are valid for the name of the Service, not for its address.
-func newClient(endpoint string, tlsConfig *tls.Config) (*clientv3.Client, error) {
+//
+// Options change the configuration of the etcd client before it is created.
+func newClient(endpoint string, tlsConfig *tls.Config, options ...func(*clientv3.Config)) (*clientv3.Client, error) {
 	config := clientv3.Config{
 		Endpoints: []string{endpoint},
 		TLS:       tlsConfig,
@@ -185,6 +187,9 @@ func newClient(endpoint string, tlsConfig *tls.Config) (*clientv3.Client, error)
 				serverName:           tlsConfig.ServerName,
 			}),
 		}
+	}
+	for _, option := range options {
+		option(&config)
 	}
 	return clientv3.New(config)
 }

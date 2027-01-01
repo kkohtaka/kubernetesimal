@@ -32,9 +32,14 @@ SOFTWARE.
 package encryptionconfig
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -46,9 +51,15 @@ const (
 	RetiredKeysAnnotation = "kubernetesimal.kkohtaka.org/retired-encryption-keys"
 	// KeySize is the number of bytes of an encryption key (CP-211).
 	KeySize = 32
+
+	// nameTimeLayout is the layout of the time in the name of a key.
+	nameTimeLayout = "20060102150405"
+	// fingerprintLength is the number of hexadecimal digits of the fingerprint in the name of a key.
+	fingerprintLength = 16
 )
 
-var errNotImplemented = errors.New("not implemented")
+// namePattern is the form of the name of a key, <time>-<fingerprint>.
+var namePattern = regexp.MustCompile(`^[0-9]{14}-[0-9a-f]{16}$`)
 
 // Form is one of the forms of the encryption configuration of CP-213.
 type Form string
@@ -67,19 +78,42 @@ const (
 var ErrClockBehind = errors.New("the clock is not later than the creation time of every key of the configuration")
 
 // Key is an encryption key with its name. It formats, marshals, and logs as its name.
+//
+// Where fmt cannot call Format, as for a Key in an unexported field of a struct, it prints the fields of the Key. So
+// the bytes are two pointers away: fmt prints a pointer in a field as an address, and where a verb does not fit a
+// pointer it prints what the pointer points to, the struct sealed, whose own pointer it then prints as an address.
 type Key struct {
 	name   string
-	secret []byte
+	secret *sealed
+}
+
+// sealed holds the bytes of a key.
+type sealed struct {
+	bytes *[KeySize]byte
+}
+
+// seal returns the bytes of a key behind two pointers.
+func seal(secret [KeySize]byte) *sealed {
+	return &sealed{bytes: &secret}
 }
 
 // Name returns the name of the key, <time>-<fingerprint>.
 func (k Key) Name() string { return k.name }
 
-// bytes returns the bytes of the key.
-func (k Key) bytes() []byte { return k.secret }
+// bytes returns the bytes of the key, or nil for the zero Key.
+func (k Key) bytes() []byte {
+	if k.secret == nil {
+		return nil
+	}
+	return k.secret.bytes[:]
+}
 
-// Created returns the creation time of the key, the time in its name.
-func (k Key) Created() time.Time { return time.Time{} }
+// Created returns the creation time of the key, the time in its name, or the zero time for a key without a name of
+// the form of CP-211.
+func (k Key) Created() time.Time {
+	created, _, _ := ParseKeyName(k.name)
+	return created
+}
 
 // Format prints the name of the key, whatever the verb.
 func (k Key) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, k.name) }
@@ -88,134 +122,95 @@ func (k Key) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, k.name) }
 func (k Key) MarshalLog() any { return k.name }
 
 // MarshalJSON returns the name of the key as a JSON string.
-func (k Key) MarshalJSON() ([]byte, error) { return nil, errNotImplemented }
+func (k Key) MarshalJSON() ([]byte, error) { return []byte(fmt.Sprintf("%q", k.name)), nil }
 
 // NewKey creates a key of KeySize bytes, read from random, named for the time now.
-func NewKey(random io.Reader, now time.Time) (Key, error) { return Key{}, errNotImplemented }
+func NewKey(random io.Reader, now time.Time) (Key, error) {
+	var secret [KeySize]byte
+	if _, err := io.ReadFull(random, secret[:]); err != nil {
+		return Key{}, fmt.Errorf("unable to read %d random bytes for a key: %w", KeySize, err)
+	}
+	return Key{name: KeyName(secret[:], now), secret: seal(secret)}, nil
+}
 
 // KeyName returns the name that CP-211 gives a key of these bytes, created at a time.
-func KeyName(secret []byte, created time.Time) string { return "" }
+func KeyName(secret []byte, created time.Time) string {
+	return created.UTC().Format(nameTimeLayout) + "-" + Fingerprint(secret)
+}
 
 // Fingerprint returns the first 16 hexadecimal digits, in lower case, of the SHA-256 of the bytes of a key.
-func Fingerprint(secret []byte) string { return "" }
+func Fingerprint(secret []byte) string {
+	sum := sha256.Sum256(secret)
+	return hex.EncodeToString(sum[:])[:fingerprintLength]
+}
 
 // ParseKeyName returns the creation time and the fingerprint in a name of a key, or an error when the name is not of
 // the form <time>-<fingerprint>.
-func ParseKeyName(name string) (time.Time, string, error) { return time.Time{}, "", errNotImplemented }
-
-// Configuration is an encryption configuration in one of the forms of CP-213. It formats as its form and the names
-// of its keys.
-type Configuration struct {
-	form Form
-	keys []Key
+func ParseKeyName(name string) (time.Time, string, error) {
+	if !namePattern.MatchString(name) {
+		return time.Time{}, "", fmt.Errorf("the name %q of a key is not of the form <YYYYMMDDhhmmss>-<16 hexadecimal "+
+			"digits in lower case>", shortened(name))
+	}
+	timePart, fingerprint, _ := strings.Cut(name, "-")
+	created, err := time.ParseInLocation(nameTimeLayout, timePart, time.UTC)
+	if err != nil {
+		return time.Time{}, "", fmt.Errorf("the name %q of a key does not begin with a time", name)
+	}
+	return created, fingerprint, nil
 }
 
-// ReadKey returns the configuration of the form ReadKey with a key.
-func ReadKey(key Key) Configuration { return Configuration{} }
-
-// WriteKey returns the configuration of the form WriteKey with a key.
-func WriteKey(key Key) Configuration { return Configuration{} }
-
-// Encrypted returns the configuration of the form Encrypted with the write key and then the read keys.
-func Encrypted(writeKey Key, readKeys ...Key) (Configuration, error) {
-	return Configuration{}, errNotImplemented
+// parseKey returns the key of a name and of the bytes of a configuration, or an error when the name is not the one
+// that CP-211 gives the bytes.
+func parseKey(name string, secret []byte) (Key, error) {
+	if name == "" {
+		return Key{}, errors.New("a key has no name")
+	}
+	if len(secret) != KeySize {
+		return Key{}, fmt.Errorf("the key %s is %d bytes long, not 32 bytes", shortened(name), len(secret))
+	}
+	_, fingerprint, err := ParseKeyName(name)
+	if err != nil {
+		return Key{}, err
+	}
+	if actual := Fingerprint(secret); actual != fingerprint {
+		return Key{}, fmt.Errorf("the key %s has the fingerprint %s, not the one in its name", name, actual)
+	}
+	var key [KeySize]byte
+	copy(key[:], secret)
+	return Key{name: name, secret: seal(key)}, nil
 }
 
-// Form returns the form of the configuration.
-func (c Configuration) Form() Form { return c.form }
-
-// Keys returns the keys of the secretbox provider, in their order.
-func (c Configuration) Keys() []Key { return nil }
-
-// KeyNames returns the names of the keys of the secretbox provider, in their order.
-func (c Configuration) KeyNames() []string { return nil }
-
-// WriteKey returns the write key, and false in the form ReadKey, in which the replicas write plain data.
-func (c Configuration) WriteKey() (Key, bool) { return Key{}, false }
-
-// ReadKeys returns the names of the keys that are not the write key, in their order.
-func (c Configuration) ReadKeys() []string { return nil }
-
-// ServesPlainData reports whether the configuration has the provider identity.
-func (c Configuration) ServesPlainData() bool { return false }
-
-// Format prints the form and the names of the keys, such as Encrypted[<write key> <read key>].
-func (c Configuration) Format(f fmt.State, _ rune) {}
-
-// Marshal returns the configuration as the config.yaml of the Secret.
-func (c Configuration) Marshal() ([]byte, error) { return nil, errNotImplemented }
-
-// Parse reads a config.yaml. It returns an error, which says what is wrong without a byte of a key, when the data is
-// not an encryption configuration of CP-210 in a form of CP-213, or holds a key whose name is not the one that CP-211
-// gives its bytes.
-func Parse(data []byte) (Configuration, error) { return Configuration{}, errNotImplemented }
+// shortened returns a name that a user wrote, cut to 64 bytes, for a message.
+func shortened(name string) string {
+	const most = 64
+	if len(name) <= most {
+		return name
+	}
+	return name[:most] + "..."
+}
 
 // Hash returns the hash that kube-apiserver reports for a configuration file with this content, in the metric
 // apiserver_encryption_config_controller_last_config_info: "sha256:" and the SHA-256 in hexadecimal.
-func Hash(data []byte) string { return "" }
-
-// NewKey creates a key for the configuration, as NewKey does, and returns ErrClockBehind when its name would not be
-// later than that of every key of the configuration.
-func (c Configuration) NewKey(random io.Reader, now time.Time) (Key, error) {
-	return Key{}, errNotImplemented
+func Hash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
-
-// WithWriteKey returns the form WriteKey that follows the form ReadKey.
-func (c Configuration) WithWriteKey() (Configuration, error) {
-	return Configuration{}, errNotImplemented
-}
-
-// WithoutIdentity returns the form Encrypted that follows the form WriteKey.
-func (c Configuration) WithoutIdentity() (Configuration, error) {
-	return Configuration{}, errNotImplemented
-}
-
-// WithNewReadKey returns the form Encrypted with a new key added as the last read key. The key has to be created
-// later than every key of the configuration.
-func (c Configuration) WithNewReadKey(key Key) (Configuration, error) {
-	return Configuration{}, errNotImplemented
-}
-
-// WithLastReadKeyAsWriteKey returns the form Encrypted with the last read key moved to the front as the write key,
-// where that key was created later than the write key. The earlier write key becomes the first read key.
-func (c Configuration) WithLastReadKeyAsWriteKey() (Configuration, error) {
-	return Configuration{}, errNotImplemented
-}
-
-// WithoutReadKeys returns the form Encrypted without the read keys of these names.
-func (c Configuration) WithoutReadKeys(names ...string) (Configuration, error) {
-	return Configuration{}, errNotImplemented
-}
-
-// CheckStep returns nil when the configuration to is one that the table of CP-213 lets follow the configuration
-// from, and otherwise an error that says why not.
-func CheckStep(from, to Configuration) error { return errNotImplemented }
 
 // ParseRetiredKeys returns the names in the value of the annotation of the retired keys, in their order, without
 // empty ones and without repeating one.
-func ParseRetiredKeys(annotation string) []string { return nil }
+func ParseRetiredKeys(annotation string) []string {
+	var names []string
+	for _, name := range strings.Split(annotation, ",") {
+		name = strings.TrimSpace(name)
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
 
 // FormatRetiredKeys returns the value of the annotation of the retired keys for the names, or "" for none, in which
 // case the annotation is to be absent.
-func FormatRetiredKeys(names []string) string { return "" }
-
-// CanRetire returns nil when the key of a name can be retired: the configuration has the form Encrypted, and the key
-// is a read key that was created earlier than the write key (CP-233).
-func (c Configuration) CanRetire(name string) error { return errNotImplemented }
-
-// KeysInUse returns the names of the keys of the configuration that are not retired, in the order of the
-// configuration (CP-233).
-func (c Configuration) KeysInUse(retired []string) []string { return nil }
-
-// DueTime returns when a rotation of the write key of a name is due (CP-231): the creation time of the key plus the
-// interval plus the spread of the key, or rotateKeysOlderThan when the key was created before it, whichever is
-// earlier.
-func DueTime(writeKey string, interval time.Duration, rotateKeysOlderThan *time.Time) (time.Time, error) {
-	return time.Time{}, errNotImplemented
-}
-
-// Spread returns the offset of the scheduled rotation of the key of a name: the interval times a fraction from 0 to
-// less than a tenth that is taken from the fingerprint in the name, in whole seconds.
-func Spread(writeKey string, interval time.Duration) (time.Duration, error) {
-	return 0, errNotImplemented
+func FormatRetiredKeys(names []string) string {
+	return strings.Join(names, ",")
 }
