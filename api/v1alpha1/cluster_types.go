@@ -33,9 +33,14 @@ import (
 // pools, from which the operator creates an Etcd, a ControlPlane, and one NodePool object per pool.
 type ClusterSpec struct {
 	// Version is the Kubernetes version of the cluster, in the form vMAJOR.MINOR.PATCH, such as v1.37.0. It becomes
-	// spec.version of the ControlPlane object. It cannot be changed.
+	// spec.version of the ControlPlane object. A change is judged against status.version, the version that the control
+	// plane is at, as a change of spec.version of a ControlPlane object is: it may change the patch version, in either
+	// direction, or go to any version of the next minor version, and it may not lower the minor version, change the
+	// major version, or skip a minor version. While status.version is not set, only the patch version can change. To
+	// upgrade the cluster, change this field and the bootImage of every node pool to a node image of the new version in
+	// one update: the control plane is upgraded first, and the nodes of the new image join once it is at the new
+	// version.
 	//+kubebuilder:validation:Pattern=`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`
-	//+kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.version cannot be changed"
 	Version string `json:"version"`
 
 	// Network holds the ranges of addresses and the network plugin of the workload cluster. None of them can be
@@ -175,8 +180,9 @@ type ClusterStatus struct {
 	//+optional
 	ControlPlaneEndpoint *APIEndpoint `json:"controlPlaneEndpoint,omitempty"`
 
-	// Version is the version that the API server of the cluster last reported. It is absent until the API server has
-	// answered.
+	// Version is the version that the control plane is at, as status.version of the ControlPlane object of the
+	// cluster has it: the last version that every replica of the control plane ran. It is absent until the control
+	// plane has reported one. A change of spec.version is judged against it.
 	//+optional
 	Version *string `json:"version,omitempty"`
 
@@ -225,6 +231,12 @@ type ClusterStatus struct {
 	// condition MembersHealthy of the Etcd object, such as MemberMissing or MemberNotAnswering, while that condition is
 	// False, which is also so for some minutes while a member is added, replaced, or removed; with TooFewMembers while
 	// fewer members are ready than spec.etcd.replicas; and with Deleting, EtcdLost, or NotReported while it cannot say.
+	// Available and Ready do not depend on it. KubernetesVersionUpToDate is True, with the reason UpToDate, when the
+	// control plane runs spec.version; the control plane of the cluster has been upgraded when it is True for the
+	// generation of the change, and the upgrade of the cluster is complete when Ready is True for it too. Otherwise it
+	// is False with the reason Deleting, ControlPlaneLost, VersionNotApplied, NotReported, NotProgressing,
+	// UpdatingAPIServer, UpdatingControllerManagerAndScheduler, or UpdatingWorkloadCluster; the last four are the
+	// reason of the condition VersionUpToDate of the ControlPlane object. It says nothing about the nodes, and
 	// Available and Ready do not depend on it.
 	//+listType=map
 	//+listMapKey=type
@@ -256,6 +268,8 @@ const (
 	ClusterConditionTypeNameConflict = "NameConflict"
 	// ClusterConditionTypeEtcdVersionUpToDate is True when the etcd cluster runs spec.etcd.version (CLUSTER-157).
 	ClusterConditionTypeEtcdVersionUpToDate = "EtcdVersionUpToDate"
+	// ClusterConditionTypeKubernetesVersionUpToDate is True when the control plane runs spec.version (CLUSTER-176).
+	ClusterConditionTypeKubernetesVersionUpToDate = "KubernetesVersionUpToDate"
 )
 
 // The reasons of the conditions of a cluster (CLUSTER-071, CLUSTER-072, CLUSTER-102).
@@ -295,12 +309,15 @@ const (
 	// ClusterReasonNoConflict is the reason of NameConflict when it is False.
 	ClusterReasonNoConflict = "NoConflict"
 	// ClusterReasonVersionNotApplied is the reason of EtcdVersionUpToDate while the spec.version of the Etcd object is
-	// not spec.etcd.version (CLUSTER-157).
+	// not spec.etcd.version (CLUSTER-157), and of KubernetesVersionUpToDate while the spec.version of the ControlPlane
+	// object is not spec.version (CLUSTER-176).
 	ClusterReasonVersionNotApplied = "VersionNotApplied"
 	// ClusterReasonNotReported is the reason of EtcdVersionUpToDate while the Etcd object does not exist yet, is not
-	// owned, or has not reported on its latest spec (CLUSTER-157).
+	// owned, or has not reported on its latest spec (CLUSTER-157), and of KubernetesVersionUpToDate while the same is
+	// so of the ControlPlane object (CLUSTER-176).
 	ClusterReasonNotReported = "NotReported"
-	// ClusterReasonUpToDate is the reason of EtcdVersionUpToDate when it is True (CLUSTER-157).
+	// ClusterReasonUpToDate is the reason of EtcdVersionUpToDate and of KubernetesVersionUpToDate when they are True
+	// (CLUSTER-157, CLUSTER-176).
 	ClusterReasonUpToDate = "UpToDate"
 )
 
@@ -353,6 +370,9 @@ const (
 //+kubebuilder:subresource:status
 //+kubebuilder:ac:generate=true
 //+kubebuilder:validation:XValidation:rule="has(self.spec)",message="spec.version, spec.network, and spec.etcd must be set"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || !oldSelf.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || (has(self.status) && has(self.status.version) && self.status.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$')) || (self.spec.version.split('.')[0] == oldSelf.spec.version.split('.')[0] && int(self.spec.version.split('.')[1]) == int(oldSelf.spec.version.split('.')[1]))",message="changes the major or the minor version, but the operator has not reported the version of the control plane in status.version yet",fieldPath=".spec.version"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || !(has(self.status) && has(self.status.version) && self.status.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$')) || (self.spec.version.split('.')[0] == self.status.version.split('.')[0] && int(self.spec.version.split('.')[1]) >= int(self.status.version.split('.')[1]))",messageExpression="'lowers the minor version: the control plane is at ' + self.status.version",fieldPath=".spec.version"
+//+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(oldSelf.spec) || self.spec.version == oldSelf.spec.version || !self.spec.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') || !(has(self.status) && has(self.status.version) && self.status.version.matches('^v[0-9]+[.][0-9]+[.][0-9]+$')) || self.spec.version.split('.')[0] != self.status.version.split('.')[0] || int(self.spec.version.split('.')[1]) <= int(self.status.version.split('.')[1]) + 1",messageExpression="'skips a minor version: the control plane is at ' + self.status.version",fieldPath=".spec.version"
 //+kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 53",message="the name of a Cluster must be at most 53 characters long"
 //+kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="the name of a Cluster must consist of lower-case letters, digits, and hyphens only, begin with a letter, and end with a letter or a digit"
 //+kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(self.spec.nodePools) || self.spec.nodePools.all(p, self.metadata.name.size() + p.name.size() < 40)",messageExpression="'the name of the NodePool object of the node pool %s, <cluster>-<pool>, would be longer than 40 characters'.format([self.spec.nodePools.filter(p, self.metadata.name.size() + p.name.size() >= 40)[0].name])",fieldPath=".spec.nodePools"
