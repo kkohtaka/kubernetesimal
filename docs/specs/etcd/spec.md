@@ -1710,9 +1710,10 @@ status:
     status: "False"
     reason: NearLimit
     message: >-
-      the database of the members example-7c9f4-abcde, example-7c9f4-fghij, and example-7c9f4-klmno has reached
-      the warning size of 1717986918 bytes in use: the cluster may stop answering when the database grows
-      further; spec.virtualMachine.memory gives the members more memory
+      the database of the members example-7c9f4-abcde, example-7c9f4-fghij, and example-7c9f4-klmno is near the
+      warning size of 1717986918 bytes in use: at or above it, or at or above nine tenths of it while the condition
+      is False; the cluster may stop answering when the database grows further; spec.virtualMachine.memory gives
+      the members more memory
 ```
 
 The wording of the message is not part of the requirements beyond what ETCD-235 says.
