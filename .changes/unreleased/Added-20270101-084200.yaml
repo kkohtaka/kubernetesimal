@@ -1,0 +1,3 @@
+kind: Added
+body: Once every replica of the API server of a new control plane has loaded its encryption key, the operator checks every value in etcd, reading at most 4 MiB a second through the cluster Service of the Etcd object, and when every value is encrypted with the key, it takes the plain provider (identity) out of the encryption configuration, so that the API server no longer reads a plain value. The replicas load the change without a restart. A replica that has not loaded the key, does not answer, or is still stopping holds the change back. The operator does not rewrite plain values yet, so a control plane whose etcd cluster held data before it keeps the plain provider; it checks again every ten minutes.
+time: 2027-01-01T08:42:00.089761965Z

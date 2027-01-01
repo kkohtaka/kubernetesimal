@@ -235,8 +235,7 @@ spec:
                   plain data, every replica writes with the write key, and the last check passed, and with RotatingKey,
                   WaitingForBackup, OldKeysLeft, or RewritingOldKeys during a rotation; otherwise False with the reason Deleting,
                   KeysMissing, ConfigurationInvalid, WaitingForAPIServer, LoadingConfiguration, PlainDataLeft, or
-                  RewritingPlainData. The operator does not check the data in etcd yet, and does not set DataEncrypted until it
-                  does.
+                  RewritingPlainData. The operator does not set DataEncrypted yet.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -298,8 +297,7 @@ spec:
               encryption:
                 description: |-
                   Encryption is the state of the encryption of the data in etcd: the names of the keys, when the next rotation is
-                  due, and what the last check of the values found. The operator does not check the data in etcd yet, and does
-                  not write this field until it does.
+                  due, and what the last check of the values found. The operator does not write this field yet.
                 properties:
                   keysInUse:
                     description: |-
