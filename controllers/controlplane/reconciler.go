@@ -102,6 +102,10 @@ type Reconciler struct {
 	// reconciler replaces it once it is due for this validity (CP-024), on the real clock, not on Clock. Zero means
 	// pki.DefaultEtcdCertificateValidity.
 	CertificateValidity time.Duration
+
+	// readyRetryDelay is how long the reconciler waits before it asks /readyz again (CP-062). Zero means
+	// defaultReadyRetryDelay. Only tests set it.
+	readyRetryDelay time.Duration
 }
 
 //+kubebuilder:rbac:groups=kubernetesimal.kkohtaka.org,resources=controlplanes,verbs=get;list;watch;update;patch
@@ -121,6 +125,13 @@ const (
 	// observeInterval is how long the reconciler waits after a pass before the next one, which asks the API server
 	// again whether it is ready and for its version (CP-065).
 	observeInterval = 10 * time.Second
+
+	// readyRequests is how many requests for /readyz the reconciler makes at most in one pass while the condition
+	// Available is True, and defaultReadyRetryDelay is how long it waits between two of them (CP-062). A Pod of the
+	// API server that is asked to stop answers /readyz with 500 at once, while kube-proxy still sends new connections
+	// to it for about a second; a request two seconds later goes to another Pod.
+	readyRequests          = 3
+	defaultReadyRetryDelay = 2 * time.Second
 
 	// maxConcurrentReconciles is how many control planes are reconciled at the same time, so that an API server that
 	// does not answer does not hold up the others.
