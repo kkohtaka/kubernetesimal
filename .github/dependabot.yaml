@@ -42,7 +42,11 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "k8s.io/apimachinery"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "k8s.io/apiserver"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "k8s.io/client-go"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "k8s.io/cluster-bootstrap"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # An update of the golang builder image changes the Go version. Whoever merges it adds the matching "go" line of

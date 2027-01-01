@@ -34,8 +34,8 @@ Make the update in a pull request of its own. Dependabot closes its pull request
 
 These change in one pull request, because none of them builds without the others:
 
-- [ ] `go.mod`: `k8s.io/api`, `k8s.io/apiextensions-apiserver`, `k8s.io/apimachinery`, and `k8s.io/client-go`, all
-      to the same new minor version.
+- [ ] `go.mod`: `k8s.io/api`, `k8s.io/apiextensions-apiserver`, `k8s.io/apimachinery`, `k8s.io/apiserver`,
+      `k8s.io/client-go`, and `k8s.io/cluster-bootstrap`, all to the same new minor version.
 - [ ] `go.mod`: `sigs.k8s.io/controller-runtime`, to the release for that minor version.
 - [ ] `go.mod`: whatever the new libraries move with them. `sigs.k8s.io/structured-merge-diff` is a direct
       dependency and changes its import path with a new major version. `k8s.io/kube-openapi`, `k8s.io/utils`, and
