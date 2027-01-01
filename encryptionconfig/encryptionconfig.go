@@ -44,8 +44,8 @@ import (
 )
 
 const (
-	// SecretKey is the key of the Secret that holds the encryption configuration.
-	SecretKey = "config.yaml"
+	// ConfigKey is the key of the Secret that holds the encryption configuration.
+	ConfigKey = "config.yaml"
 	// RetiredKeysAnnotation is the annotation of the Secret that names the retired keys, separated by commas
 	// (CP-210, CP-233).
 	RetiredKeysAnnotation = "kubernetesimal.kkohtaka.org/retired-encryption-keys"

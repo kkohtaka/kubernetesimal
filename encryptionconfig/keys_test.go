@@ -72,7 +72,7 @@ func assertNoSecret(t *testing.T, what, text string, seeds ...byte) {
 			"hexadecimal":      hex.EncodeToString(secret),
 			"a part in base64": base64.StdEncoding.EncodeToString(secret)[:16],
 			"a part in hex":    hex.EncodeToString(secret)[:16],
-			"decimal":          strings.Trim(fmt.Sprint(secret), "[]"),
+			"decimal":          strings.Trim(fmt.Sprintf("%d", secret), "[]"),
 			"Go syntax":        strings.TrimPrefix(fmt.Sprintf("%#v", secret), "[]byte"),
 			"Go syntax, array": strings.TrimPrefix(fmt.Sprintf("%#v", [KeySize]byte(secret)), "[32]uint8"),
 		} {

@@ -120,67 +120,76 @@ func readLoadedEncryptionConfig(scanner *bufio.Scanner) (string, error) {
 // {a="b",c="d"} 1.
 func parseLabels(s []byte) (map[string]string, error) {
 	labels := map[string]string{}
-	skipSpaces := func() {
-		for len(s) > 0 && (s[0] == ' ' || s[0] == '\t') {
-			s = s[1:]
-		}
-	}
-	skipSpaces()
+	s = skipSpaces(s)
 	if len(s) == 0 || s[0] != '{' {
 		return labels, nil
 	}
 	s = s[1:]
 	for {
-		skipSpaces()
+		s = skipSpaces(s)
 		if len(s) > 0 && s[0] == '}' {
 			return labels, nil
 		}
-		end := 0
-		for end < len(s) && (s[end] == '_' || s[end] >= 'a' && s[end] <= 'z' || s[end] >= 'A' && s[end] <= 'Z' ||
-			end > 0 && s[end] >= '0' && s[end] <= '9') {
-			end++
+		label, rest, err := readLabelName(s)
+		if err != nil {
+			return nil, err
 		}
-		if end == 0 {
-			return nil, errors.New("a label has no name")
-		}
-		label := string(s[:end])
-		s = s[end:]
-		skipSpaces()
-		if len(s) < 2 || s[0] != '=' {
+		rest = skipSpaces(rest)
+		if len(rest) < 2 || rest[0] != '=' {
 			return nil, fmt.Errorf("the label %s has no value", label)
 		}
-		s = s[1:]
-		skipSpaces()
-		if len(s) == 0 || s[0] != '"' {
-			return nil, fmt.Errorf("the value of the label %s is not quoted", label)
+		value, rest, err := readLabelValue(skipSpaces(rest[1:]))
+		if err != nil {
+			return nil, fmt.Errorf("the value of the label %s: %w", label, err)
 		}
-		s = s[1:]
-		var value []byte
-		closed := false
-		for len(s) > 0 && !closed {
-			switch {
-			case s[0] == '"':
-				closed = true
-			case s[0] == '\\' && len(s) > 1:
-				switch s[1] {
-				case 'n':
-					value = append(value, '\n')
-				default:
-					value = append(value, s[1])
-				}
-				s = s[1:]
-			default:
-				value = append(value, s[0])
-			}
-			s = s[1:]
-		}
-		if !closed {
-			return nil, fmt.Errorf("the value of the label %s does not end", label)
-		}
-		labels[label] = string(value)
-		skipSpaces()
+		labels[label] = value
+		s = skipSpaces(rest)
 		if len(s) > 0 && s[0] == ',' {
 			s = s[1:]
 		}
 	}
+}
+
+// skipSpaces returns s without the spaces and tabs that it begins with.
+func skipSpaces(s []byte) []byte {
+	return bytes.TrimLeft(s, " \t")
+}
+
+// readLabelName reads the name of a label, and returns it with what follows it.
+func readLabelName(s []byte) (string, []byte, error) {
+	end := 0
+	for end < len(s) && (s[end] == '_' || s[end] >= 'a' && s[end] <= 'z' || s[end] >= 'A' && s[end] <= 'Z' ||
+		end > 0 && s[end] >= '0' && s[end] <= '9') {
+		end++
+	}
+	if end == 0 {
+		return "", nil, errors.New("a label has no name")
+	}
+	return string(s[:end]), s[end:], nil
+}
+
+// readLabelValue reads a quoted value of a label, with its escapes, and returns it with what follows it.
+func readLabelValue(s []byte) (string, []byte, error) {
+	if len(s) == 0 || s[0] != '"' {
+		return "", nil, errors.New("it is not quoted")
+	}
+	s = s[1:]
+	var value []byte
+	for len(s) > 0 {
+		switch {
+		case s[0] == '"':
+			return string(value), s[1:], nil
+		case s[0] == '\\' && len(s) > 1:
+			if s[1] == 'n' {
+				value = append(value, '\n')
+			} else {
+				value = append(value, s[1])
+			}
+			s = s[2:]
+		default:
+			value = append(value, s[0])
+			s = s[1:]
+		}
+	}
+	return "", nil, errors.New("it does not end")
 }

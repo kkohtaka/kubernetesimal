@@ -438,7 +438,7 @@ func TestObjectsResourcesOfTheGroupsThatAnswerWhenOneDoesNot(t *testing.T) {
 	}
 	var got []string
 	for _, resource := range resources {
-		got = append(got, resource.GroupVersionResource.String())
+		got = append(got, resource.String())
 	}
 	if len(got) != 5 || strings.Contains(fmt.Sprint(got), "broken.test") {
 		t.Errorf("the resources are %v, want those of the groups that answered", got)
@@ -480,9 +480,9 @@ func TestObjectsTouchReturnsTheErrorOfTheAPIServer(t *testing.T) {
 	ctx := context.Background()
 	configMaps := Resource{GroupVersionResource: schema.GroupVersionResource{Version: "v1", Resource: "configmaps"},
 		Namespaced: true}
-	status := func(code int, reason metav1.StatusReason, message string) string {
+	status := func(code int32, reason metav1.StatusReason, message string) string {
 		data, _ := json.Marshal(metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
-			Status: metav1.StatusFailure, Code: int32(code), Reason: reason, Message: message})
+			Status: metav1.StatusFailure, Code: code, Reason: reason, Message: message})
 		return string(data)
 	}
 	for _, tc := range []struct {
