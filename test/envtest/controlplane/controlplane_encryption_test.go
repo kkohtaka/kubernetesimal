@@ -50,8 +50,8 @@ import (
 )
 
 // These tests claim the requirements of docs/specs/controlplane/spec.md about the Secret with the encryption keys
-// of a new control plane, as far as envtest can show them: CP-210, CP-211, and the part of CP-212 that the Pod
-// template of the API server shows.
+// of a new control plane, as far as envtest can show them: CP-210 and CP-211. What the Pod template of the API server
+// gives every replica for CP-212 is checked too, without a claim.
 //
 // No key is ever printed: a failure names the keys of the Secret, the names of the encryption keys, and lengths,
 // never the data of the Secret. The tests read config.yaml with their own types, not with the package of the
@@ -300,18 +300,20 @@ var _ = Describe("The encryption keys of a new control plane", func() {
 			Expect(keyOf(current).name).To(Equal(key.name))
 		})
 
-		It("[CP-212] gives every replica the encryption configuration of the Secret, with the automatic reload "+
-			"turned on", func() {
-			deployment := cptest.APIServerDeployment(ctx, namespace)
-			template := &deployment.Spec.Template
-			container := cptest.APIServerContainer(template)
-			flags := cptest.FlagsOf(container)
+		// CP-212 is claimed by the end-to-end test, and the reload of a changed configuration by the tests of the step
+		// that first changes it. This test only shows what the Pod template gives every replica.
+		It("gives every replica the encryption configuration of the Secret, with the automatic reload turned on",
+			func() {
+				deployment := cptest.APIServerDeployment(ctx, namespace)
+				template := &deployment.Spec.Template
+				container := cptest.APIServerContainer(template)
+				flags := cptest.FlagsOf(container)
 
-			Expect(flags).To(HaveKeyWithValue("encryption-provider-config-automatic-reload", "true"))
-			Expect(flags).To(HaveKey("encryption-provider-config"))
-			Expect(cptest.FileSource(template, container, flags["encryption-provider-config"])).
-				To(Equal(cptest.ProjectedKey{Secret: encryptionConfigPrefix + e.Name, Key: encryptionConfigKey}))
-		})
+				Expect(flags).To(HaveKeyWithValue("encryption-provider-config-automatic-reload", "true"))
+				Expect(flags).To(HaveKey("encryption-provider-config"))
+				Expect(cptest.FileSource(template, container, flags["encryption-provider-config"])).
+					To(Equal(cptest.ProjectedKey{Secret: encryptionConfigPrefix + e.Name, Key: encryptionConfigKey}))
+			})
 
 		It("[CP-210] leaves the Secret to the control plane that has the etcd cluster", func() {
 			Eventually(secretKeysOf(ctx, namespace, e.Name), harness.Timeout, harness.Interval).
