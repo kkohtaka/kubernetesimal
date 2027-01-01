@@ -1,0 +1,19 @@
+name: "etcd-abcde"
+data-dir: /var/lib/etcd
+listen-client-urls: https://0.0.0.0:2379
+advertise-client-urls: "https://10.244.0.7:2379"
+listen-peer-urls: https://0.0.0.0:2380
+initial-advertise-peer-urls: "https://10.244.0.7:2380"
+initial-cluster: "etcd-fghij=https://10.244.0.3:2380,etcd-abcde=https://10.244.0.7:2380"
+initial-cluster-state: existing
+initial-cluster-token: "etcd-uid"
+client-transport-security:
+  cert-file: /etc/etcd/pki/server.crt
+  key-file: /etc/etcd/pki/server.key
+  trusted-ca-file: /etc/etcd/pki/ca.crt
+  client-cert-auth: true
+peer-transport-security:
+  cert-file: /etc/etcd/pki/peer.crt
+  key-file: /etc/etcd/pki/peer.key
+  trusted-ca-file: /etc/etcd/pki/ca.crt
+  client-cert-auth: true
