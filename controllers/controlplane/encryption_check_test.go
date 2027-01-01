@@ -317,9 +317,14 @@ func TestCheckNeedsNoMoreMemoryForALargerDatabase(t *testing.T) {
 				if len(result.values) != 1 {
 					t.Errorf("the check keeps %d counts, want 1", len(result.values))
 				}
-				for i, request := range values.requests {
+				// The first page asks for ten keys, whatever their size (decision 130), and the next ones stay near
+				// 4 MiB.
+				if first := values.requests[0]; first.limit != checkFirstPageKeys {
+					t.Errorf("the first page asked for %d keys", first.limit)
+				}
+				for i, request := range values.requests[1:] {
 					if request.bytes > (4<<20)+int64(3<<19)+int64(size) {
-						t.Errorf("page %d has %d bytes", i, request.bytes)
+						t.Errorf("page %d has %d bytes", i+1, request.bytes)
 					}
 				}
 			})
