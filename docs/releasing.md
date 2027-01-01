@@ -51,6 +51,10 @@ says so. The owner exempts such a pull request by putting the `skip-changelog` l
 2. **Review.** Open the pull request with the link from the workflow summary. It shows exactly what the release
    notes are going to say. Fix the wording on the branch if needed, and add what the notes say about
    [the upgrade](#what-the-notes-say-about-the-upgrade).
+
+   On the same branch, add the row of the release to [Tested versions](user/tested-versions.md): a copy of the row
+   "Unreleased" under the version, linked to its release, and checked against the files that the page names. The
+   row "Unreleased" stays above it.
 3. **Publish.** Merge the pull request. The `release` workflow notices the new version on the main branch, publishes
    the image as `ghcr.io/kkohtaka/kubernetesimal/kubernetesimal:<version>` and as `latest`, and creates the tag and
    the GitHub release with `install.yaml` attached.

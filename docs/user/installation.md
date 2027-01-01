@@ -347,7 +347,8 @@ What you can notice all the same:
    kubectl get clusters,etcds,controlplanes,nodepools --all-namespaces -o go-template='{{range .items}}{{$o := .}}{{range .status.conditions}}{{$o.kind}} {{$o.metadata.namespace}}/{{$o.metadata.name}} {{.type}}={{.status}}{{"\n"}}{{end}}{{end}}' | sort > conditions-before.txt
    ```
 
-Do not change the Kubernetes version of a cluster until the upgrade is over.
+Do not change the Kubernetes version of a cluster until the upgrade is over. Changing the Kubernetes version is a step
+of its own: see [Upgrading the Kubernetes version of a cluster](upgrading-kubernetes.md).
 
 ### Upgrade
 

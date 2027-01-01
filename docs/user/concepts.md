@@ -325,6 +325,9 @@ The decision on images is in [ADR 0009](../adr/0009-os-images-of-the-virtual-mac
 
 ## Updating the Kubernetes version
 
+[Upgrading the Kubernetes version of a cluster](upgrading-kubernetes.md) has the steps of an upgrade by one minor
+version, with what to check before it and what restarts. This section explains how the version changes.
+
 You update the Kubernetes version of a control plane by changing `spec.version` of the `ControlPlane` object. The API
 server judges the change against `status.version`, the version that the control plane is at:
 

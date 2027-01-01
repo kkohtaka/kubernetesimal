@@ -4,6 +4,9 @@ This is the checklist for moving the project to a new Kubernetes minor version, 
 [ADR 0013](adr/0013-kubernetes-minor-versions-outside-dependabot.md) records why this is done by hand and not left
 to Dependabot. Patch releases need none of this: Dependabot proposes them, and they are merged when CI passes.
 
+This page is for the maintainers of the project. To upgrade the Kubernetes version of a cluster that the operator
+built, see [Upgrading the Kubernetes version of a cluster](user/upgrading-kubernetes.md).
+
 Two things carry a Kubernetes version, and they move separately:
 
 - **The libraries** the operator is built with, together with the tools released for them.
@@ -63,8 +66,14 @@ These change in one pull request, because none of them builds without the others
 - [ ] `hack/e2e/cluster.sh`: `KIND_NODE_IMAGE`, with its digest, and `KUBEVIRT_VERSION` if the pinned KubeVirt does
       not support the new minor version. `CDI_VERSION` in `hack/e2e/image.sh` follows KubeVirt.
 - [ ] `hack/nodeimage/versions`: a line with the new version, last, so that the workflow `node-image` publishes a node
-      image for it ([ADR 0014](adr/0014-building-and-publishing-the-node-image.md)). The line of the old minor version
-      stays while the operator supports it.
+      image for it ([ADR 0014](adr/0014-building-and-publishing-the-node-image.md)).
+- [ ] `hack/nodeimage/versions`: the line of the minor version before the new one, which the upgrade of a cluster is
+      tested from, becomes the latest patch version of that minor version, such as the latest `v1.37` for 1.38, as
+      [#722](https://github.com/kkohtaka/kubernetesimal/issues/722) did with `v1.36.8` for 1.37. The line of the
+      minor version before that goes, such as `v1.36.8` for 1.38 (D4 of
+      [#716](https://github.com/kkohtaka/kubernetesimal/issues/716)): a node of it cannot join a control plane of the
+      new version (NP-020). The workflow `node-image` publishes an image for every line that it has, so run it once
+      the lines have changed, before the Dockerfiles below can name the images.
 - [ ] The defaults and examples in `hack/nodeimage/`.
 - [ ] `hack/e2e/node-image/Dockerfile`: the node image that the workflow `node-image` published for the new version,
       with its digest, once it is published. The end-to-end test of node pools boots its nodes from it.
@@ -72,8 +81,14 @@ These change in one pull request, because none of them builds without the others
       version, with its digest, not the one of `hack/e2e/node-image/Dockerfile`. The end-to-end test of node pools
       replaces its nodes with ones that boot from it.
 - [ ] `hack/e2e/node-image-previous/Dockerfile`: the node image that the workflow `node-image` published for the
-      version before the new one, of the minor version before, with its digest: the version that
-      `hack/e2e/node-image/Dockerfile` named until now. The end-to-end test of the upgrade of a cluster starts at it.
+      line of the minor version before in `hack/nodeimage/versions`, with its digest. The end-to-end test of the
+      upgrade of a cluster, `TestClusterUpgrade`, creates its cluster at the version of its tag and upgrades it to
+      the version of `hack/e2e/node-image/Dockerfile`, so these two files are the versions of that test, and nothing
+      else in it names a version.
+- [ ] `test/e2e/controlplane_version_change_test.go`: `versionChangeFrom`, to the version of the line of the minor
+      version before, so that `TestControlPlaneVersionChange` tests the same change of the control plane.
+      `versionChangeMissing` stays a version of the new minor version whose images do not exist, such as `v1.38.99`.
+- [ ] `docs/user/tested-versions.md`: the row "Unreleased", with the new versions and node images.
 - [ ] `hack/conformance/smoke-tests`: check each line against `test/conformance/testdata/conformance.yaml` of the new
       version in kubernetes/kubernetes, and rename or replace the tests that it no longer has. A run whose tests are
       not exactly the list fails, so a missed name shows in the end-to-end tests.
@@ -84,7 +99,8 @@ These change in one pull request, because none of them builds without the others
 - [ ] Every other place that names the tested version. Search the repository for the old minor version. A
       specification that names it is revised with the `spec-draft` skill, not in passing.
 - [ ] A change file: the Kubernetes version that the operator is tested with changes for users.
-- [ ] Every check of [Before finishing](../CLAUDE.md#before-finishing), and the end-to-end tests.
+- [ ] Every check of [Before finishing](../CLAUDE.md#before-finishing), and the end-to-end tests. Pull requests do
+      not run `TestClusterUpgrade`: run it on the branch with `gh workflow run e2e-cluster-upgrade.yaml --ref <branch>`.
 
 ## Guardrails
 

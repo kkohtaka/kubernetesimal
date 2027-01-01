@@ -465,7 +465,8 @@ tests runs. It takes about half an hour, so pull requests do not run it: the sch
 
 - Upgrades of the Kubernetes version, in the order the components require: the control plane, then the node image
   of the new version, which replaces the nodes as in M4 (ADR 0009).
-- A table of the image versions that each release of the operator was tested with.
+- A table of the image versions that each release of the operator was tested with:
+  [Tested versions](user/tested-versions.md).
 
 **Exit criterion:** A cluster is upgraded by one minor version without losing workloads, and conformance still passes.
 
