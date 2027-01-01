@@ -74,9 +74,9 @@ an `Etcd` object alone. A `NodePool` object that you create yourself and that na
 object adds nodes to that cluster, but the `Cluster` object does not own it, does not delete it, and does not count
 it in `Ready`.
 
-What a `Cluster` object cannot do: it has no setting that the three kinds lack, and it has fewer. Its Kubernetes
-version and its network plugin cannot be changed after it is created, although the Kubernetes version of a
-`ControlPlane` object that you create yourself can ([Updating the Kubernetes version](#updating-the-kubernetes-version)). The design is recorded in
+What a `Cluster` object cannot do: it has no setting that the three kinds lack, and it has fewer. Its network plugin
+cannot be changed after it is created. Its Kubernetes version can, by one minor version at a time, together with the
+images of its pools in the same update ([Updating the Kubernetes version](#updating-the-kubernetes-version)). The design is recorded in
 [ADR 0016](../adr/0016-the-cluster-kind-and-what-it-owns.md), and exactly what the operator is to do is in the
 [specification of clusters](../specs/cluster/spec.md).
 
@@ -349,6 +349,36 @@ part run `spec.version`. When the part has made no progress for ten minutes, the
 operator records an event with the reason `VersionChangeNotProgressing`. The usual cause is a version whose image
 cannot be pulled: nothing checks that a version exists. The replicas of the old version keep serving, and the change
 waits without a time limit; see [An image cannot be pulled](troubleshooting.md#an-image-cannot-be-pulled).
+
+### Upgrading a `Cluster` object
+
+To upgrade a cluster to the next minor version, change `spec.version` of the `Cluster` object and the `bootImage` of
+every entry of `spec.nodePools` to a node image of the new version, in one update. The `Cluster` object judges the
+change of `spec.version` by the same rules as a `ControlPlane` object, against its own `status.version`, so a change
+that the control plane cannot carry out is rejected in the answer to `kubectl apply`. It passes both changes on to its
+children at once, and the layers keep the order: the control plane is upgraded first, as above; a node of the new image
+boots while the control plane is upgraded, waits without joining until the control plane is at the new version, and
+then joins; and the old nodes are drained and removed one at a time, each after a new node is ready. You do not have
+to wait between the two changes, and the same order holds if you change the `ControlPlane` and `NodePool` objects of
+the layers yourself, in either order. A change of `spec.version` alone upgrades the control plane and keeps the nodes,
+which then run the minor version before; Kubernetes supports that, and a pool still adds and replaces nodes from its
+image.
+
+The condition `KubernetesVersionUpToDate` of the `Cluster` object shows the control plane: `False` with the reason of
+`VersionUpToDate` of the `ControlPlane` object while it is upgraded, and `True` with the reason `UpToDate` once it runs
+`spec.version`, when `status.version` is `spec.version`. It says nothing about the nodes: `Ready` is `False` with the
+reason `NodePoolNotReady` while a new node waits or the nodes are replaced. `Available` stays `True`. The upgrade is
+complete when `KubernetesVersionUpToDate` and `Ready` are both `True` for the generation of your update:
+
+```sh
+kubectl wait cluster/<name> --for=condition=KubernetesVersionUpToDate --timeout=30m
+kubectl wait cluster/<name> --for=condition=Ready --timeout=60m
+```
+
+`status.version` of the `Cluster` object is a copy of that of the `ControlPlane` object, and can be up to a minute
+behind it. A change back that the copy allows and the `ControlPlane` object does not is accepted for the `Cluster`
+object and reported in `Ready` with the reason `ChildWriteRejected`; see
+[A change is not applied](troubleshooting.md#a-change-is-not-applied-childwriterejected).
 
 ## Updating the version of etcd
 
