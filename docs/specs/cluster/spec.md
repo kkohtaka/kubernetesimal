@@ -1338,10 +1338,11 @@ Today:
 
 CLUSTER-160 to CLUSTER-162 and the row of CLUSTER-021 for `spec.virtualMachine` were added on 2026-12-30 for
 [issue #840](https://github.com/kkohtaka/kubernetesimal/issues/840), with the revision of the specification of etcd
-clusters that lets a user choose the size of a member (ETCD-224 to ETCD-238). CLUSTER-160 and the row of
-CLUSTER-021 are implemented (issue #853): the `Cluster` kind has `spec.etcd.virtualMachine` and copies it to its
-`Etcd` object. CLUSTER-161 and CLUSTER-162 are not: the `Cluster` kind has no condition
-`EtcdDatabaseSizeWithinLimit`, and the condition of the `Etcd` kind that it copies does not exist either.
+clusters that lets a user choose the size of a member (ETCD-224 to ETCD-238). They are in the code, and tests claim
+each of them: CLUSTER-160 and the row of CLUSTER-021 since issue #853, which gave the `Cluster` kind
+`spec.etcd.virtualMachine` and copies it to its `Etcd` object, and CLUSTER-161 and CLUSTER-162 since issue #857,
+which gave it the condition `EtcdDatabaseSizeWithinLimit`, copied from the condition `DatabaseSizeWithinLimit` of the
+`Etcd` kind (issue #856). `TestCluster` claims CLUSTER-161 end to end.
 
 CLUSTER-163 to CLUSTER-165 were added on 2026-12-30 for
 [issue #835](https://github.com/kkohtaka/kubernetesimal/issues/835), with the changed rows of the table of what a
@@ -1361,8 +1362,7 @@ CLUSTER-176, on an upgrade of a `Cluster` from `v1.36.8` to `v1.37.0` with real 
 workflow `e2e-cluster-upgrade`, not on pull requests.
 
 The specification stays `approved` while CLUSTER-141 ([#823](https://github.com/kkohtaka/kubernetesimal/issues/823))
-and CLUSTER-161 and CLUSTER-162 ([#856](https://github.com/kkohtaka/kubernetesimal/issues/856) and
-[#857](https://github.com/kkohtaka/kubernetesimal/issues/857)) are not implemented. Every other requirement above is
+is not implemented. Every other requirement above is
 claimed by a test that passes, which was checked on 2027-01-01 for
 [#746](https://github.com/kkohtaka/kubernetesimal/issues/746), the issue that closes M6c.
 

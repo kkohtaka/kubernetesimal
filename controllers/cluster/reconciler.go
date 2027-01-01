@@ -510,6 +510,7 @@ func (r *Reconciler) applyStatus(
 			kubernetesimalv1alpha1.ClusterConditionTypeEtcdVersionUpToDate,
 			kubernetesimalv1alpha1.ClusterConditionTypeCertificatesUpToDate,
 			kubernetesimalv1alpha1.ClusterConditionTypeEtcdMembersHealthy,
+			kubernetesimalv1alpha1.ClusterConditionTypeEtcdDatabaseSizeWithinLimit,
 			kubernetesimalv1alpha1.ClusterConditionTypeKubernetesVersionUpToDate)...)
 		if t := s.CertificatesExpirationTime; t != nil {
 			applied.WithCertificatesExpirationTime(*t)

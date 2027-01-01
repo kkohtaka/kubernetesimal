@@ -1,0 +1,3 @@
+kind: Added
+body: 'A Cluster object shows when the database of its etcd cluster comes near what the members can serve, in the new condition EtcdDatabaseSizeWithinLimit: False with the reason NearLimit or QuotaExceeded of the condition DatabaseSizeWithinLimit of its Etcd object, and True with WithinLimit. Ready and Available do not change because of it, and no event is recorded for the Cluster object. The condition is also False with NotReported until the first etcd member of a new cluster has answered, and with Deleting or EtcdLost as Ready is, so an alert on it has to look at the reason. spec.etcd.virtualMachine.memory gives the members more memory.'
+time: 2027-01-01T23:21:30.157287544Z

@@ -232,7 +232,12 @@ type ClusterStatus struct {
 	// condition MembersHealthy of the Etcd object, such as MemberMissing or MemberNotAnswering, while that condition is
 	// False, which is also so for some minutes while a member is added, replaced, or removed; with TooFewMembers while
 	// fewer members are ready than spec.etcd.replicas; and with Deleting, EtcdLost, or NotReported while it cannot say.
-	// Available and Ready do not depend on it. KubernetesVersionUpToDate is True, with the reason UpToDate, when the
+	// Available and Ready do not depend on it. EtcdDatabaseSizeWithinLimit is True, with the reason WithinLimit, while
+	// the condition DatabaseSizeWithinLimit of the Etcd object is True. It is False with the reason NearLimit or
+	// QuotaExceeded of that condition while the database of a member comes near what the member can serve, or the
+	// space alarm of etcd is raised; spec.etcd.virtualMachine.memory gives the members more memory. It is also False
+	// with Deleting, EtcdLost, or NotReported while it cannot say. Available and Ready do not depend on it.
+	// KubernetesVersionUpToDate is True, with the reason UpToDate, when the
 	// control plane runs spec.version; the control plane of the cluster has been upgraded when it is True for the
 	// generation of the change, and the upgrade of the cluster is complete when Ready is True for it too. Otherwise it
 	// is False with the reason Deleting, ControlPlaneLost, VersionNotApplied, NotReported, NotProgressing,
@@ -350,6 +355,15 @@ const (
 	// ClusterReasonTooFewMembers is the reason of EtcdMembersHealthy while status.readyReplicas of the Etcd object is
 	// less than spec.etcd.replicas.
 	ClusterReasonTooFewMembers = "TooFewMembers"
+)
+
+// The condition EtcdDatabaseSizeWithinLimit of a cluster (CLUSTER-161). It shares the reasons Deleting, EtcdLost, and
+// NotReported with the other conditions, and copies the reasons NearLimit, QuotaExceeded, and WithinLimit from the
+// condition DatabaseSizeWithinLimit of the Etcd object.
+const (
+	// ClusterConditionTypeEtcdDatabaseSizeWithinLimit is True while the database of the etcd cluster is below the
+	// size at which the operator warns.
+	ClusterConditionTypeEtcdDatabaseSizeWithinLimit = "EtcdDatabaseSizeWithinLimit"
 )
 
 // The reasons of the events of a cluster (CLUSTER-063, CLUSTER-102, CLUSTER-132).

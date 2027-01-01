@@ -654,14 +654,83 @@ func etcdMembersCondition(c children) metav1.Condition {
 	}
 }
 
-// setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, CertificatesUpToDate, EtcdMembersHealthy, and
-// KubernetesVersionUpToDate, status.controlPlaneEndpoint, status.version, status.etcdVersion, and
+// Messages of the condition EtcdDatabaseSizeWithinLimit (CLUSTER-161).
+const (
+	etcdDatabaseWithinLimitMessage = "The database of the etcd cluster is below the size at which the operator warns."
+	// moreMemorySentence is added to the message of NearLimit.
+	moreMemorySentence = " spec.etcd.virtualMachine.memory of the Cluster object gives the members more memory."
+)
+
+// etcdDatabaseSizeCondition returns the condition EtcdDatabaseSizeWithinLimit of a Cluster object, as the table of
+// CLUSTER-161 says, without the observed generation. It reads the condition DatabaseSizeWithinLimit of the Etcd object,
+// which need not be current, and Available and Ready do not depend on it (CLUSTER-162). Its message holds only the
+// kind, the name, the type, and the reason, so that it stays the same while they do (CLUSTER-073).
+func etcdDatabaseSizeCondition(c children) metav1.Condition {
+	notWithin := func(reason, message string) metav1.Condition {
+		return metav1.Condition{
+			Type:    kubernetesimalv1alpha1.ClusterConditionTypeEtcdDatabaseSizeWithinLimit,
+			Status:  metav1.ConditionFalse,
+			Reason:  reason,
+			Message: message,
+		}
+	}
+	if c.deleting {
+		return notWithin(kubernetesimalv1alpha1.ClusterReasonDeleting, "The Cluster object is being deleted.")
+	}
+	e := c.etcd
+	if message := lostMessage(e, c.etcdCreated, c.deleting); message != "" {
+		return notWithin(kubernetesimalv1alpha1.ClusterReasonEtcdLost, message)
+	}
+	name := e.object.GetName()
+	switch {
+	case e.state == childMissing:
+		return notWithin(kubernetesimalv1alpha1.ClusterReasonNotReported,
+			fmt.Sprintf("The Etcd object %s does not exist yet.", name))
+	case e.state == childNotOwned:
+		return notWithin(kubernetesimalv1alpha1.ClusterReasonNotReported,
+			fmt.Sprintf("The Etcd object %s exists and is not owned by the Cluster object.", name))
+	case !e.existing.GetDeletionTimestamp().IsZero():
+		return notWithin(kubernetesimalv1alpha1.ClusterReasonNotReported,
+			fmt.Sprintf("The Etcd object %s is being deleted.", name))
+	}
+	etcd := e.existing.(*kubernetesimalv1alpha1.Etcd)
+	condition := meta.FindStatusCondition(etcd.Status.Conditions,
+		kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit)
+	switch {
+	case condition == nil || (condition.Status != metav1.ConditionTrue && condition.Status != metav1.ConditionFalse):
+		return notWithin(kubernetesimalv1alpha1.ClusterReasonNotReported, fmt.Sprintf(
+			"The Etcd object %s does not have the condition %s yet.", name,
+			kubernetesimalv1alpha1.EtcdConditionTypeDatabaseSizeWithinLimit))
+	case condition.Status == metav1.ConditionFalse:
+		message := fmt.Sprintf("The condition %s of the Etcd object %s is False with the reason %s", condition.Type,
+			name, condition.Reason)
+		switch condition.Reason {
+		case kubernetesimalv1alpha1.EtcdReasonNearLimit:
+			message += ", and its message names the members." + moreMemorySentence
+		case kubernetesimalv1alpha1.EtcdReasonQuotaExceeded:
+			message += ", and its message says for which members the space alarm of etcd is raised."
+		default:
+			// A reason that a later version of the Etcd kind adds is copied as it is: there is one source.
+			message += "."
+		}
+		return notWithin(condition.Reason, message)
+	}
+	return metav1.Condition{
+		Type:    kubernetesimalv1alpha1.ClusterConditionTypeEtcdDatabaseSizeWithinLimit,
+		Status:  metav1.ConditionTrue,
+		Reason:  kubernetesimalv1alpha1.EtcdReasonWithinLimit,
+		Message: etcdDatabaseWithinLimitMessage,
+	}
+}
+
+// setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, CertificatesUpToDate, EtcdMembersHealthy,
+// EtcdDatabaseSizeWithinLimit, and KubernetesVersionUpToDate, status.controlPlaneEndpoint, status.version, status.etcdVersion, and
 // status.certificatesExpirationTime of the status of a Cluster object from its children.
 // meta.SetStatusCondition keeps lastTransitionTime while the status of a condition stays the same (CLUSTER-074).
 func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c children) {
 	for _, condition := range []metav1.Condition{
 		availableCondition(c), readyCondition(c), etcdVersionCondition(c), certificatesCondition(c),
-		etcdMembersCondition(c), kubernetesVersionCondition(c),
+		etcdMembersCondition(c), etcdDatabaseSizeCondition(c), kubernetesVersionCondition(c),
 	} {
 		condition.ObservedGeneration = generation
 		meta.SetStatusCondition(&status.Conditions, condition)
