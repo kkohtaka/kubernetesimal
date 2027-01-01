@@ -720,8 +720,10 @@ each of the three layers alone in the foreground in the environment of the end-t
 
 NP-020, NP-032, NP-050, NP-121, and the contract of a node image were revised, and NP-140 to NP-145 added, on
 2026-12-31 for issue #739, from the experiment of issue #738. The specification went back to `approved` with it,
-and became `implemented` again on 2026-12-31 with issue #741. The end-to-end test that joins a node of the minor
-version before that of the control plane for real (NP-143, UPG-066) is part of issue #743.
+and became `implemented` again on 2026-12-31 with issue #741. Since issue #743, the end-to-end test
+`TestClusterUpgrade` also claims NP-141 and NP-143 with real machines: it upgrades a `Cluster` from `v1.36.8` to
+`v1.37.0`, and then joins a node of the `v1.36.8` image to the control plane of `v1.37.0` and replaces it when its
+virtual machine is lost. It runs every week in the workflow `e2e-cluster-upgrade`, not on pull requests.
 
 ## Open questions
 
