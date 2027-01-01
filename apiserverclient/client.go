@@ -54,6 +54,14 @@ type Interface interface {
 	// Version returns the gitVersion that a request for /version at the server is answered with. It returns an
 	// error when the server does not answer with a version.
 	Version(ctx context.Context, server string, tlsConfig *tls.Config) (string, error)
+
+	// LoadedEncryptionConfig returns the hash of the encryption configuration that the API server at an address,
+	// given as host:port, reports that it has loaded, in the label hash of the metric
+	// apiserver_encryption_config_controller_last_config_info of its /metrics, such as "sha256:<hexadecimal>". The
+	// certificate of the server is verified under serverName. It returns "" when the server reports no such metric,
+	// as a server that was started without an encryption configuration does, and an error when the server does not
+	// answer with its metrics.
+	LoadedEncryptionConfig(ctx context.Context, address, serverName string, tlsConfig *tls.Config) (string, error)
 }
 
 // Client talks to API servers over the network.

@@ -59,6 +59,7 @@ type Cache struct {
 
 	mu      sync.Mutex
 	clients map[types.NamespacedName]cached
+	objects map[types.NamespacedName]cachedObjects
 }
 
 var _ Interface = (*Cache)(nil)
@@ -69,7 +70,11 @@ func New() *Cache {
 	scheme := runtime.NewScheme()
 	// Adding the kinds of client-go to a new scheme does not fail.
 	_ = clientgoscheme.AddToScheme(scheme)
-	return &Cache{scheme: scheme, clients: map[types.NamespacedName]cached{}}
+	return &Cache{
+		scheme:  scheme,
+		clients: map[types.NamespacedName]cached{},
+		objects: map[types.NamespacedName]cachedObjects{},
+	}
 }
 
 // Client returns the client that is kept for the Secret, or builds one when the Secret is new or has changed since.

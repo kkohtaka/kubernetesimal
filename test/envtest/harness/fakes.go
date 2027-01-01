@@ -377,6 +377,8 @@ const (
 	// EtcdMethodServingCertificate is the TLS handshake in which the operator reads the certificate that a member
 	// presents.
 	EtcdMethodServingCertificate = "ServingCertificate"
+	// EtcdMethodValues is the request for a page of the keys and the values of etcd.
+	EtcdMethodValues = "Values"
 )
 
 // FakeEtcdClient stands in for etcd. It records every request, and answers it with what the test decides. Until a
@@ -403,12 +405,20 @@ type FakeEtcdClient struct {
 	clusterVersion func(address string) (string, error)
 	// failHealth holds, by address, how many of the next health checks of that address fail.
 	failHealth map[string]int
+	// values holds, by address, the keys and the values that Values serves.
+	values map[string]map[string][]byte
+	// failValues decides whether a request for a page fails, and with which error.
+	failValues func(address, from string) error
 }
 
 var _ etcdclient.Interface = (*FakeEtcdClient)(nil)
 
 func newFakeEtcdClient() *FakeEtcdClient {
-	return &FakeEtcdClient{presented: map[string]tls.Certificate{}, failHealth: map[string]int{}}
+	return &FakeEtcdClient{
+		presented:  map[string]tls.Certificate{},
+		failHealth: map[string]int{},
+		values:     map[string]map[string][]byte{},
+	}
 }
 
 // record records a request, after making the TLS handshake with the server at its target when the server presents a
@@ -854,6 +864,8 @@ func ResetFakes() {
 	EtcdCluster.AnswerLearner(nil)
 	EtcdCluster.AnswerMemberUpdate(nil)
 	EtcdCluster.AnswerClusterVersion(nil)
+	EtcdCluster.ClearValues()
+	EtcdCluster.FailValues(nil)
 	EtcdCluster.StopPresenting()
 	EtcdCluster.stopFailingHealth()
 	APIServers.reset()

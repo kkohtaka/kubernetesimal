@@ -40,4 +40,7 @@ type Interface interface {
 	// Forget drops what is kept for the Secret of a namespace and a name, once its control plane is gone. It makes no
 	// request to the workload cluster.
 	Forget(secret types.NamespacedName)
+	// Objects returns what a rewrite of every object of the workload cluster needs (CP-221), reached with the
+	// kubeconfig of the Secret as Client reaches it. It makes no request to the workload cluster.
+	Objects(kubeconfig *corev1.Secret) (Objects, error)
 }

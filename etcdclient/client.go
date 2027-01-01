@@ -149,6 +149,13 @@ type Interface interface {
 	// a request for /version, such as 3.6.0. It returns what etcd answers, also when that is not a version, such as
 	// not_decided.
 	ClusterVersion(ctx context.Context, address string, tlsConfig *tls.Config) (string, error)
+
+	// Values reads one page of the keys under a prefix from the cluster that is reached at an address, given as
+	// host:port: at most limit keys, in the order of the keys, from the key from on, or from the prefix when from is
+	// empty. It returns each key with the first ValuePrefixLength bytes and the size of its value, and keeps nothing
+	// else of the values. It writes nothing. An error that IsPageTooLarge recognizes says that the answer was larger
+	// than the client accepts, and that the page is to be asked for with fewer keys.
+	Values(ctx context.Context, address string, tlsConfig *tls.Config, prefix, from string, limit int64) (ValuesPage, error)
 }
 
 // Client talks to etcd over the network.
