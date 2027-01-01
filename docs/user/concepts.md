@@ -131,8 +131,17 @@ new control plane on the same `Etcd` object uses it, and it is deleted with the 
 etcd cannot be read, so do not delete or change it. Once every replica has loaded the key, the operator checks every
 value in etcd, and when each one is encrypted with the key, it stops the API server from reading plain values. It does
 not rewrite plain values yet, so a control plane whose etcd cluster held data before it keeps reading plain values.
-The operator does not rotate the key yet and does not report the condition `DataEncrypted` yet, and the data of a
-control plane that an earlier release created is not encrypted yet. Going back to an earlier release of the operator is not supported, as
+The condition `DataEncrypted` of the `ControlPlane` object, and of its `Cluster` object, says how far this has come:
+`False` with the reason `LoadingConfiguration` while a replica has not loaded the configuration and
+`RewritingPlainData` while the operator checks the values, and `True` with the reason `Encrypted` once no replica
+reads plain values and the check found every value encrypted with the key, which for a new control plane takes a few
+minutes after it becomes available. The message names the replicas that have not loaded the configuration, and
+`status.encryption` names the keys and says when the last check ended and how many values it found that are not
+encrypted with the key. The operator records the event `DataEncrypted` when the data is encrypted, and the event
+`EncryptionStalled` when a replica has held the configuration back for five minutes. Nothing else of the control
+plane waits for the condition. The operator does not rotate the key yet, and the data of a control plane that an
+earlier release created is not encrypted yet: its condition stays `False` with the reason `LoadingConfiguration`.
+Going back to an earlier release of the operator is not supported, as
 [Installation](installation.md) says, and here it breaks the control plane: the earlier operator takes the key away from
 the API server, which then cannot read the data that is already encrypted.
 
