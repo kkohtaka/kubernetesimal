@@ -127,6 +127,8 @@ type versionedPod struct {
 	Version string
 	// Waiting is the reason for which the container of the component is waiting, such as ImagePullBackOff.
 	Waiting string
+	// Phase is the phase of the Pod, such as Running, or Succeeded or Failed once its containers have ended.
+	Phase string
 }
 
 // versionedPods lists the Pods of the three components of the control plane of the test in one request, so that the
@@ -177,7 +179,7 @@ func versionedPods(t *testing.T) []versionedPod {
 			Address:   item.Status.PodIP,
 			Running:   item.Status.Phase == "Running",
 			Deleting:  item.Metadata.DeletionTimestamp != "",
-		}}
+		}, Phase: item.Status.Phase}
 		for _, c := range item.Status.Conditions {
 			if c.Type == "Ready" {
 				p.Ready = c.Status == "True"
@@ -243,8 +245,13 @@ func (s versionSample) readyOf(component string) int {
 }
 
 // counts reports whether a Pod counts for the order of CP-264 and for CP-061: a Pod of the API server until it is gone,
-// also while it is stopping, and one of the controller manager or the scheduler until it is asked to stop.
+// also while it is stopping, and one of the controller manager or the scheduler until it is asked to stop. A Pod whose
+// containers have ended, in the phase Succeeded or Failed, runs no version any more, as the Terms define runs, so it
+// does not count either, although its object is still listed for a moment.
 func (p versionedPod) counts() bool {
+	if p.Phase == "Succeeded" || p.Phase == "Failed" {
+		return false
+	}
 	return p.Component == "apiserver" || !p.Deleting
 }
 
@@ -284,8 +291,8 @@ func (s versionSample) podsOf(components ...string) []versionedPod {
 func (s versionSample) String() string {
 	var pods []string
 	for _, p := range s.pods {
-		pods = append(pods, fmt.Sprintf("%s(%s ready=%t deleting=%t%s)", p.Name, p.Version, p.Ready, p.Deleting,
-			map[bool]string{true: " " + p.Waiting, false: ""}[p.Waiting != ""]))
+		pods = append(pods, fmt.Sprintf("%s(%s %s ready=%t deleting=%t%s)", p.Name, p.Version, p.Phase, p.Ready,
+			p.Deleting, map[bool]string{true: " " + p.Waiting, false: ""}[p.Waiting != ""]))
 	}
 	return fmt.Sprintf("%s: spec.version %s, status.version %q, Available %s, VersionUpToDate %s (%s: %s), "+
 		"workload kube-proxy %q kubeadm-config %q (read %t), Pods %s",
