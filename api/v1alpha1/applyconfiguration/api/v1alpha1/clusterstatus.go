@@ -91,6 +91,9 @@ type ClusterStatusApplyConfiguration struct {
 	// UpdatingAPIServer, UpdatingControllerManagerAndScheduler, or UpdatingWorkloadCluster; the last four are the
 	// reason of the condition VersionUpToDate of the ControlPlane object. It says nothing about the nodes, and
 	// Available and Ready do not depend on it.
+	// DataEncrypted says what the condition DataEncrypted of the ControlPlane object says, with its status and its
+	// reason, while that condition is current; otherwise it is False with the reason Deleting, ControlPlaneLost, or
+	// NotReported. Available and Ready do not depend on it.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 

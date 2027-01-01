@@ -34,9 +34,7 @@ import (
 	"strconv"
 
 	"go.opentelemetry.io/otel/trace"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -44,7 +42,6 @@ import (
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/encryptionconfig"
 	"github.com/kkohtaka/kubernetesimal/etcdclient"
-	k8s_endpointslice "github.com/kkohtaka/kubernetesimal/k8s/endpointslice"
 	k8s_secret "github.com/kkohtaka/kubernetesimal/k8s/secret"
 	"github.com/kkohtaka/kubernetesimal/observability/tracing"
 )
@@ -60,18 +57,21 @@ func (r *Reconciler) checks() *encryptionChecks {
 }
 
 // reconcileEncryptionStep takes the next step of the encryption configuration of a control plane whose API server
-// reads the Secret of CP-210, when there is one to take: from the form WriteKey to the form Encrypted, once every
-// replica has loaded WriteKey (CP-214) and a check of the etcd cluster that began after that found every value
-// written with the write key (CP-220, CP-224). The step is decided by the form that the Secret holds, so that a
-// restart goes on from it (CP-217). Waiting is no error: the reconciler comes back every observeInterval.
+// reads the Secret of CP-210, from what a pass observed, when there is one to take: from the form WriteKey to the form
+// Encrypted, once every replica has loaded WriteKey (CP-214) and a check of the etcd cluster that began after that
+// found every value written with the write key (CP-220, CP-224). In the form Encrypted, for which no check has
+// passed, as for a Secret that was in that form before the replicas started, it checks the etcd cluster until a check
+// passes, which the condition DataEncrypted reports (CP-240). The step is decided by the form that the Secret holds,
+// so that a restart goes on from it (CP-217). Waiting is no error: the reconciler comes back every observeInterval.
 func (r *Reconciler) reconcileEncryptionStep(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	etcdAuthority *corev1.SecretKeySelector,
-	secretName string,
+	o *encryptionObservation,
+	previous *kubernetesimalv1alpha1.ControlPlaneEncryptionStatus,
 ) error {
-	if r.EtcdClient == nil {
+	if r.EtcdClient == nil || o.config == nil {
 		return nil
 	}
 	var span trace.Span
@@ -79,34 +79,30 @@ func (r *Reconciler) reconcileEncryptionStep(
 	defer span.End()
 
 	key := client.ObjectKeyFromObject(obj)
-	var secret corev1.Secret
-	if err := r.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: secretName}, &secret); err != nil {
-		return fmt.Errorf("unable to get the Secret %s: %w", secretName, err)
-	}
-	data := secret.Data[encryptionconfig.ConfigKey]
-	config, err := encryptionconfig.Parse(data)
-	if err != nil {
-		// reconcileEncryptionConfig holds a configuration that cannot be parsed back, and the next pass sees it.
-		return nil
-	}
-	if config.Form() != encryptionconfig.FormWriteKey {
+	config := *o.config
+	form := config.Form()
+	if form != encryptionconfig.FormWriteKey && form != encryptionconfig.FormEncrypted {
 		r.checks().forget(key)
 		return nil
 	}
-
-	hash := encryptionconfig.Hash(data)
-	loaded, why, err := r.everyReplicaLoaded(ctx, obj, spec, hash)
-	if err != nil {
-		return err
-	}
-	logger := log.FromContext(ctx).WithValues("secret", secretName)
-	since := r.checks().observeLoaded(key, hash, loaded, r.now())
+	logger := log.FromContext(ctx).WithValues("secret", o.secretName)
+	loaded, why := o.everyReplicaLoaded()
 	if !loaded {
 		logger.V(1).Info("The encryption configuration waits for the replicas.", "reason", why)
 		return nil
 	}
+	since := r.checks().observeLoaded(key, o.hash, true, r.now())
+	if form == encryptionconfig.FormEncrypted && o.check != nil && o.check.counts && o.check.passed() {
+		// The status records the check from this pass on, and the next passes go by it.
+		r.checks().forget(key)
+		logger.Info("The check found every value written with the write key.", "checkBegan", o.check.began)
+		return nil
+	}
+	if form == encryptionconfig.FormEncrypted && encryptedCheckPassed(o, previous) {
+		return nil
+	}
 
-	of := checkOf{uid: obj.GetUID(), etcd: spec.EtcdRef.Name, hash: hash}
+	of := checkOf{uid: obj.GetUID(), etcd: spec.EtcdRef.Name, hash: o.hash}
 	check := r.checks().get(key)
 	switch {
 	case check == nil || check.checkOf != of || (check.done && check.began.Before(since)):
@@ -123,7 +119,18 @@ func (r *Reconciler) reconcileEncryptionStep(
 		}
 		return nil
 	}
+	return r.changeToEncrypted(ctx, obj, o, config, check)
+}
 
+// changeToEncrypted changes the configuration of the Secret of CP-210 from the form WriteKey to the form Encrypted,
+// after a check that passed.
+func (r *Reconciler) changeToEncrypted(
+	ctx context.Context,
+	obj client.Object,
+	o *encryptionObservation,
+	config encryptionconfig.Configuration,
+	check *encryptionCheck,
+) error {
 	next, err := config.WithoutIdentity()
 	if err != nil {
 		return fmt.Errorf("unable to take identity out of the encryption configuration: %w", err)
@@ -135,14 +142,22 @@ func (r *Reconciler) reconcileEncryptionStep(
 	if err != nil {
 		return fmt.Errorf("unable to write the encryption configuration: %w", err)
 	}
+	var secret corev1.Secret
+	if err := r.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: o.secretName}, &secret); err != nil {
+		return fmt.Errorf("unable to get the Secret %s: %w", o.secretName, err)
+	}
+	if encryptionconfig.Hash(secret.Data[encryptionconfig.ConfigKey]) != o.hash {
+		// The Secret changed since the pass read it; the next pass goes on from what it holds.
+		return nil
+	}
 	// An update with the resourceVersion that was read, so that two passes cannot both take a step.
 	secret.Data = map[string][]byte{encryptionconfig.ConfigKey: nextData}
 	if err := r.Update(ctx, &secret); err != nil {
-		return fmt.Errorf("unable to update the Secret %s: %w", secretName, err)
+		return fmt.Errorf("unable to update the Secret %s: %w", o.secretName, err)
 	}
-	r.checks().forget(key)
-	logger.Info("Changed the encryption configuration to the form Encrypted.",
-		"writeKey", next.KeyNames()[0], "checkBegan", check.began)
+	r.checks().forget(client.ObjectKeyFromObject(obj))
+	log.FromContext(ctx).Info("Changed the encryption configuration to the form Encrypted.",
+		"secret", o.secretName, "writeKey", next.KeyNames()[0], "checkBegan", check.began)
 	return nil
 }
 
@@ -222,52 +237,4 @@ func (r *Reconciler) etcdTLSConfig(
 		Certificates: []tls.Certificate{certificate},
 		MinVersion:   tls.VersionTLS12,
 	}, nil
-}
-
-// everyReplicaLoaded reports whether every replica of the API server of a control plane has loaded the configuration
-// of a hash, and why not when it has not (CP-214). Every replica is every Pod that the EndpointSlices of the Service
-// <name>-apiserver list, a stopping one included, and they have to be as many as the Deployment counts, so that a Pod
-// without an address yet holds the step back too (decision 133). Each is asked at the address of its Pod.
-func (r *Reconciler) everyReplicaLoaded(
-	ctx context.Context,
-	obj client.Object,
-	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
-	hash string,
-) (bool, string, error) {
-	var deployment appsv1.Deployment
-	if err := r.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.GetName() + apiServerServiceSuffix},
-		&deployment); err != nil {
-		return false, "", fmt.Errorf("unable to get the Deployment of the API server: %w", err)
-	}
-	if deployment.Status.ObservedGeneration < deployment.Generation || deployment.Status.Replicas < 1 {
-		return false, "the Deployment of the API server counts no replica yet", nil
-	}
-	var slices discoveryv1.EndpointSliceList
-	if err := r.List(ctx, &slices, client.InNamespace(obj.GetNamespace()),
-		client.MatchingLabels{discoveryv1.LabelServiceName: obj.GetName() + apiServerServiceSuffix}); err != nil {
-		return false, "", fmt.Errorf("unable to list the EndpointSlices of the API server: %w", err)
-	}
-	replicas := k8s_endpointslice.Replicas(slices.Items)
-	if !k8s_endpointslice.AllListed(replicas, deployment.Status.Replicas) {
-		return false, fmt.Sprintf("the EndpointSlices list %d replicas, and the Deployment counts %d", len(replicas),
-			deployment.Status.Replicas), nil
-	}
-	if spec.ControlPlaneEndpoint == nil {
-		return false, "the control plane has no endpoint yet", nil
-	}
-	tlsConfig, err := r.adminTLSConfig(ctx, obj, spec.ControlPlaneEndpoint)
-	if err != nil {
-		return false, "", err
-	}
-	for _, replica := range replicas {
-		address := net.JoinHostPort(replica.Address, strconv.Itoa(apiServerPort))
-		got, err := r.APIServerClient.LoadedEncryptionConfig(ctx, address, spec.ControlPlaneEndpoint.Host, tlsConfig)
-		if err != nil {
-			return false, fmt.Sprintf("the replica %s does not answer: %v", replica.Pod, err), nil
-		}
-		if got != hash {
-			return false, fmt.Sprintf("the replica %s has loaded another configuration", replica.Pod), nil
-		}
-	}
-	return true, "", nil
 }

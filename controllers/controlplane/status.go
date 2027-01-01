@@ -52,8 +52,8 @@ import (
 const ReconcilerFieldManager = "kubernetesimal-controlplane-reconciler"
 
 // ownedStatus returns the fields of a status that the reconciler writes: the number of ready replicas, the version,
-// the initialization, the end of the etcd client certificate, and the conditions Available, NameConflict,
-// AddonsReady, TunnelReady, EtcdClientCertificateUpToDate, and VersionUpToDate. Every field that has been set once is sent again on
+// the initialization, the end of the etcd client certificate, status.encryption, and the conditions Available,
+// NameConflict, AddonsReady, TunnelReady, EtcdClientCertificateUpToDate, VersionUpToDate, and DataEncrypted. Every field that has been set once is sent again on
 // every write, so that a write never removes it (CP-063, CP-180), except the end of the etcd client certificate, which
 // is absent while the Secret holds no certificate (CP-251).
 func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlPlaneStatusApplyConfiguration {
@@ -74,8 +74,41 @@ func ownedStatus(status *kubernetesimalv1alpha1.ControlPlaneStatus) *ac.ControlP
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeTunnelReady,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeEtcdClientCertificateUpToDate,
 		kubernetesimalv1alpha1.ControlPlaneConditionTypeVersionUpToDate,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeDataEncrypted,
 	)...)
+	if e := status.Encryption; e != nil {
+		owned.WithEncryption(encryptionApplyConfiguration(e))
+	}
 	return owned
+}
+
+// encryptionApplyConfiguration returns the apply configuration of status.encryption (CP-242).
+func encryptionApplyConfiguration(
+	e *kubernetesimalv1alpha1.ControlPlaneEncryptionStatus,
+) *ac.ControlPlaneEncryptionStatusApplyConfiguration {
+	applied := ac.ControlPlaneEncryptionStatus()
+	if e.WriteKey != nil {
+		applied.WithWriteKey(*e.WriteKey)
+	}
+	if len(e.ReadKeys) > 0 {
+		applied.WithReadKeys(e.ReadKeys...)
+	}
+	if len(e.KeysInUse) > 0 {
+		applied.WithKeysInUse(e.KeysInUse...)
+	}
+	if e.NextRotationTime != nil {
+		applied.WithNextRotationTime(*e.NextRotationTime)
+	}
+	if e.PlainDataServed != nil {
+		applied.WithPlainDataServed(*e.PlainDataServed)
+	}
+	if e.LastCheckTime != nil {
+		applied.WithLastCheckTime(*e.LastCheckTime)
+	}
+	if e.StaleValues != nil {
+		applied.WithStaleValues(*e.StaleValues)
+	}
+	return applied
 }
 
 // withAvailable sets the condition Available of a status to False, with a reason and a message.

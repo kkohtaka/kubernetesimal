@@ -475,3 +475,16 @@ func TestStalledReplicas(t *testing.T) {
 		t.Errorf("[CP-243] stalled for a new configuration: %v, want [p1]", got)
 	}
 }
+
+func TestStalledReplicasAreForgottenWithTheControlPlane(t *testing.T) {
+	var checks encryptionChecks
+	key := types.NamespacedName{Namespace: "test", Name: "first"}
+	start := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	checks.stalled(key, "sha256:a", []string{"p1"}, start)
+	// The ControlPlane object is deleted, and one of the same name waits for a replica of the same name.
+	checks.forget(key)
+	if got := checks.stalled(key, "sha256:a", []string{"p1"}, start.Add(5*time.Minute)); len(got) != 0 {
+		t.Errorf("a replica of a forgotten control plane has waited since before: %v", got)
+	}
+}

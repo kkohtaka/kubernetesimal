@@ -397,6 +397,45 @@ func kubernetesVersionCondition(c children) metav1.Condition {
 	return notUpToDate(kubernetesimalv1alpha1.ClusterReasonNotReported, message)
 }
 
+// dataEncryptedCondition returns the condition DataEncrypted of a Cluster object, as CLUSTER-141 says, without the
+// observed generation: the status and the reason of the condition DataEncrypted of the ControlPlane object while
+// that condition is current, and otherwise False with the reason Deleting, ControlPlaneLost, or NotReported.
+func dataEncryptedCondition(c children) metav1.Condition {
+	notEncrypted := func(reason, message string) metav1.Condition {
+		return metav1.Condition{
+			Type:    kubernetesimalv1alpha1.ClusterConditionTypeDataEncrypted,
+			Status:  metav1.ConditionFalse,
+			Reason:  reason,
+			Message: message,
+		}
+	}
+	if c.deleting {
+		return notEncrypted(kubernetesimalv1alpha1.ClusterReasonDeleting, "The Cluster object is being deleted.")
+	}
+	cp := c.controlPlane
+	if message := lostMessage(cp, c.controlPlaneCreated, false); message != "" {
+		return notEncrypted(kubernetesimalv1alpha1.ClusterReasonControlPlaneLost, message)
+	}
+	conditionType := kubernetesimalv1alpha1.ControlPlaneConditionTypeDataEncrypted
+	if cp.state != childOwned || !cp.existing.GetDeletionTimestamp().IsZero() {
+		_, message, _ := check(cp, conditionType, true)
+		return notEncrypted(kubernetesimalv1alpha1.ClusterReasonNotReported, message)
+	}
+	controlPlane := cp.existing.(*kubernetesimalv1alpha1.ControlPlane)
+	condition := meta.FindStatusCondition(controlPlane.Status.Conditions, conditionType)
+	if condition == nil || condition.ObservedGeneration != controlPlane.Generation {
+		return notEncrypted(kubernetesimalv1alpha1.ClusterReasonNotReported,
+			fmt.Sprintf("The ControlPlane object %s has not reported on its latest spec yet.", controlPlane.Name))
+	}
+	return metav1.Condition{
+		Type:   kubernetesimalv1alpha1.ClusterConditionTypeDataEncrypted,
+		Status: condition.Status,
+		Reason: condition.Reason,
+		Message: fmt.Sprintf("The condition %s of the ControlPlane object %s is %s with the reason %s.",
+			conditionType, controlPlane.Name, condition.Status, condition.Reason),
+	}
+}
+
 // etcdVersionOf returns status.etcdVersion of a Cluster object, the status.version of its Etcd object, or nil while the
 // Etcd object does not exist, is not owned, or does not have the field (CLUSTER-150).
 func etcdVersionOf(etcd *expected) *string {
@@ -724,13 +763,14 @@ func etcdDatabaseSizeCondition(c children) metav1.Condition {
 }
 
 // setStatus sets the conditions Available, Ready, EtcdVersionUpToDate, CertificatesUpToDate, EtcdMembersHealthy,
-// EtcdDatabaseSizeWithinLimit, and KubernetesVersionUpToDate, status.controlPlaneEndpoint, status.version, status.etcdVersion, and
-// status.certificatesExpirationTime of the status of a Cluster object from its children.
+// EtcdDatabaseSizeWithinLimit, KubernetesVersionUpToDate, and DataEncrypted, status.controlPlaneEndpoint,
+// status.version, status.etcdVersion, and status.certificatesExpirationTime of the status of a Cluster object from its
+// children.
 // meta.SetStatusCondition keeps lastTransitionTime while the status of a condition stays the same (CLUSTER-074).
 func setStatus(status *kubernetesimalv1alpha1.ClusterStatus, generation int64, c children) {
 	for _, condition := range []metav1.Condition{
 		availableCondition(c), readyCondition(c), etcdVersionCondition(c), certificatesCondition(c),
-		etcdMembersCondition(c), etcdDatabaseSizeCondition(c), kubernetesVersionCondition(c),
+		etcdMembersCondition(c), etcdDatabaseSizeCondition(c), kubernetesVersionCondition(c), dataEncryptedCondition(c),
 	} {
 		condition.ObservedGeneration = generation
 		meta.SetStatusCondition(&status.Conditions, condition)

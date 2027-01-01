@@ -244,6 +244,9 @@ type ClusterStatus struct {
 	// UpdatingAPIServer, UpdatingControllerManagerAndScheduler, or UpdatingWorkloadCluster; the last four are the
 	// reason of the condition VersionUpToDate of the ControlPlane object. It says nothing about the nodes, and
 	// Available and Ready do not depend on it.
+	// DataEncrypted says what the condition DataEncrypted of the ControlPlane object says, with its status and its
+	// reason, while that condition is current; otherwise it is False with the reason Deleting, ControlPlaneLost, or
+	// NotReported. Available and Ready do not depend on it.
 	//+listType=map
 	//+listMapKey=type
 	//+optional
@@ -343,6 +346,14 @@ const (
 	ClusterReasonCertificatesNotReported = "NotReported"
 	// ClusterReasonCertificatesUpToDate is the reason of CertificatesUpToDate when it is True.
 	ClusterReasonCertificatesUpToDate = "UpToDate"
+)
+
+// The condition DataEncrypted of a cluster (CLUSTER-141). While the condition DataEncrypted of the ControlPlane object
+// is current, it has its status and its reason; otherwise it is False with the reason Deleting, ControlPlaneLost, or
+// NotReported, which it shares with the other conditions.
+const (
+	// ClusterConditionTypeDataEncrypted says what the condition DataEncrypted of the ControlPlane object says.
+	ClusterConditionTypeDataEncrypted = "DataEncrypted"
 )
 
 // The condition EtcdMembersHealthy of a cluster and the reason of its own (CLUSTER-163). It shares the reasons
