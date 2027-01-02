@@ -234,11 +234,22 @@ func (r *Reconciler) observeEncryption(
 	since := r.checks().observeLoaded(key, o.hash, loaded, r.now())
 	if check := r.checks().get(key); check != nil {
 		o.check = &checkSnapshot{
-			hash: check.hash, began: check.began, ended: check.ended, done: check.done, stale: check.result.stale(),
+			hash: check.hash, began: check.began, ended: check.ended, done: check.done, stale: staleOf(check, o.config),
 			counts: check.done && loaded && check.hash == o.hash && !check.began.Before(since),
 		}
 	}
 	return o, nil
+}
+
+// staleOf returns the number of values that a check found not written with the write key. A check of the keys has
+// no write key of its own, and is reported against the one of the configuration of the Secret (CP-242).
+func staleOf(check *encryptionCheck, config *encryptionconfig.Configuration) int64 {
+	if check.result.writeKey == "" && config != nil {
+		if writeKey, ok := config.WriteKey(); ok {
+			return check.result.staleAgainst(writeKey.Name())
+		}
+	}
+	return check.result.stale()
 }
 
 // replicaTLSConfig returns the TLS configuration with which the replicas of the API server are asked, or nil when
@@ -302,7 +313,8 @@ func reportEncryption(
 		encryption.KeysInUse = o.config.KeysInUse(o.retired)
 	}
 	if o.check != nil && o.check.done {
-		encryption.LastCheckTime = &metav1.Time{Time: o.check.ended}
+		// The API server keeps the time to the second, and the status is compared with what it keeps.
+		encryption.LastCheckTime = ptr.To(metav1.NewTime(o.check.ended).Rfc3339Copy())
 		encryption.StaleValues = ptr.To(o.check.stale)
 	}
 	report := func(status metav1.ConditionStatus, reason, message string) encryptionReport {
