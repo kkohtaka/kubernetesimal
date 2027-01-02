@@ -202,6 +202,71 @@ func TestReconcileWithStaleCache(t *testing.T) {
 	})
 }
 
+func TestReconcileWhileTheMachineIsDeleted(t *testing.T) {
+	t.Run("[NP-100] does not start the virtual machine of a node again when the cache shows that it is deleted in "+
+		"the middle of a reconciliation", func(t *testing.T) {
+		ctx := context.Background()
+		const message = "the node has not joined the workload cluster"
+		var vmiKey types.NamespacedName
+		// vmiReads counts the reads of the VirtualMachineInstance from the cache.
+		vmiReads := 0
+		s := newStaleCache(t, func(node *kubernetesimalv1alpha1.WorkerNode) client.Object {
+			// The API server holds the node as the reconciliation that created its virtual machine left it, and no
+			// VirtualMachineInstance any more: it has been deleted.
+			node.Status.UserDataRef = &corev1.LocalObjectReference{Name: userDataName(node)}
+			node.Status.VirtualMachineInstanceRef = &corev1.LocalObjectReference{Name: node.Name}
+			node.Status.WithReady(node.Generation, false, message).DeepCopyInto(&node.Status)
+			vmiKey = types.NamespacedName{Namespace: node.Namespace, Name: node.Name}
+			return node
+		})
+		// The cache still holds the VirtualMachineInstance when the reconciliation first reads it, and the event of
+		// its deletion reaches the cache right after that read.
+		vmi := &kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{
+			Namespace: vmiKey.Namespace, Name: vmiKey.Name,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: kubernetesimalv1alpha1.GroupVersion.String(), Kind: "WorkerNode", Name: vmiKey.Name,
+				UID: "node-uid", Controller: ptr.To(true),
+			}},
+		}}
+		s.r.Client = interceptor.NewClient(s.cache.(client.WithWatch), interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object,
+				opts ...client.GetOption) error {
+				if _, ok := obj.(*kubevirtv1.VirtualMachineInstance); ok && key == vmiKey {
+					vmiReads++
+					if vmiReads == 1 {
+						vmi.DeepCopyInto(obj.(*kubevirtv1.VirtualMachineInstance))
+						return nil
+					}
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		})
+
+		_, _ = s.r.Reconcile(ctx, ctrl.Request{NamespacedName: s.key})
+		if len(s.created) != 0 {
+			t.Fatalf("the virtual machine of the node was started again: the VirtualMachineInstance %v was created",
+				s.created)
+		}
+
+		// The watch of the VirtualMachineInstance wakes the reconciler again, and the node is found lost.
+		if _, err := s.r.Reconcile(ctx, ctrl.Request{NamespacedName: s.key}); err != nil {
+			t.Fatalf("Reconcile failed: %v", err)
+		}
+		if len(s.created) != 0 {
+			t.Fatalf("the virtual machine of the node was started again: the VirtualMachineInstance %v was created",
+				s.created)
+		}
+		// The status is written through the client of the reconciler.
+		var node kubernetesimalv1alpha1.WorkerNode
+		if err := s.cache.Get(ctx, s.key, &node); err != nil {
+			t.Fatal(err)
+		}
+		if !node.Status.IsVMLost() {
+			t.Errorf("the node is not marked lost to be removed; conditions: %+v", node.Status.Conditions)
+		}
+	})
+}
+
 // recordingRunner is a CommandRunner that runs nothing and records the scripts that it is given.
 type recordingRunner struct {
 	scripts []string
