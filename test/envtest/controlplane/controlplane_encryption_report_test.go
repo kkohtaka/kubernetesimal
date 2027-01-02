@@ -542,4 +542,69 @@ var _ = Describe("The condition DataEncrypted and status.encryption of a new con
 		Expect(err).NotTo(HaveOccurred())
 		Expect(exists).To(BeFalse())
 	})
+
+	// callsToFirst returns the requests of this test for the configuration that the replica at the address first has
+	// loaded. The control planes of the other tests list their replicas at the same addresses and go on being
+	// reconciled, so the requests are told apart by the name of the server, which holds the namespace.
+	callsToFirst := func() []harness.APIServerCall {
+		var calls []harness.APIServerCall
+		for _, call := range harness.APIServers.CallsTo(harness.APIServerMethodLoadedEncryptionConfig,
+			first+":6443") {
+			if call.TLSConfig != nil && strings.Contains(call.TLSConfig.ServerName, "."+namespace+".") {
+				calls = append(calls, call)
+			}
+		}
+		return calls
+	}
+	// askedFirst counts the requests of callsToFirst.
+	askedFirst := func() int { return len(callsToFirst()) }
+
+	It("[CP-244] asks no replica again while the condition is Encrypted and nothing changes, and counts a replica "+
+		"that is added within one minute, also after a restart", func() {
+		newControlPlane()
+		listReplicas(ctx, namespace, 1, stepReplica{pod: podA, address: first})
+		loaded.set(first, hash)
+		encryptedConfig := encryptedHash()
+		loaded.set(first, encryptedConfig)
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonEncrypted))
+
+		By("making no request over several passes of the reconciler, every ten seconds")
+		asked := askedFirst()
+		Consistently(askedFirst, 35*time.Second, harness.Interval).Should(Equal(asked))
+
+		By("asking the replica once after a restart of the operator, and then no more")
+		harness.RestartManager()
+		Eventually(askedFirst, reportWithin, harness.Interval).Should(BeNumerically(">", asked))
+		asked = askedFirst()
+		Consistently(askedFirst, 25*time.Second, harness.Interval).Should(Equal(asked))
+		Expect(dataEncryptedOf(ctx, namespace)()).To(
+			haveDataEncrypted(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonEncrypted))
+
+		By("counting a replica that is added, first as one that has not loaded the configuration")
+		listReplicas(ctx, namespace, 2,
+			stepReplica{pod: podA, address: first}, stepReplica{pod: podB, address: second})
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(SatisfyAll(
+			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonLoadingConfiguration),
+			HaveField("Message", SatisfyAll(ContainSubstring(podB), Not(ContainSubstring(podA)))),
+		))
+		loaded.set(second, encryptedConfig)
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonEncrypted))
+		Expect(askedFirst()).To(Equal(asked), "the replica that had loaded the configuration was asked again")
+	})
+
+	It("asks a replica that has not loaded the configuration at most every 15 seconds", func() {
+		newControlPlane()
+		listReplicas(ctx, namespace, 1, stepReplica{pod: podA, address: first})
+		Eventually(askedFirst, reportWithin, harness.Interval).Should(BeNumerically(">", 0))
+		time.Sleep(50 * time.Second)
+
+		calls := callsToFirst()
+		Expect(len(calls)).To(BeNumerically(">=", 3), "the replica was not asked again while it had not loaded it")
+		for i := 1; i < len(calls); i++ {
+			Expect(calls[i].At.Sub(calls[i-1].At)).To(BeNumerically(">=", 15*time.Second-100*time.Millisecond),
+				"request %d came %v after the one before", i, calls[i].At.Sub(calls[i-1].At))
+		}
+	})
 })
