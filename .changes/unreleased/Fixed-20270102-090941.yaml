@@ -1,0 +1,3 @@
+kind: Fixed
+body: An etcd member that was just set up, or that just came back in a new virtual machine, is no longer set up a second time. Before, when the operator's cache had not caught up with the member yet, it could run the setup again, and if that failed, show a member that ran with its data as not set up and not ready until a later attempt succeeded.
+time: 2027-01-02T09:09:41.941747631Z

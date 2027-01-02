@@ -140,8 +140,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "Reconcile")
 	defer span.End()
 
+	// The member is read from the API server, not from the cache. The cache may not show yet the status write of the
+	// last reconciliation, and the reconciler acts on its status: a member that was just set up, or that just came
+	// back in a new virtual machine, would be set up again, and when a step of that failed, its status would be
+	// written back to what the cached copy holds, with ForceOwnership. The reconciliations of one member do not
+	// overlap, so this read shows the last one. The prober writes the condition Ready and status.initialization
+	// with a field manager of its own. The reconciler applies neither, so it cannot take them back, and reads Ready
+	// only for the phase.
 	var en kubernetesimalv1alpha1.EtcdNode
-	if err := r.Get(ctx, req.NamespacedName, &en); err != nil {
+	if err := r.APIReader.Get(ctx, req.NamespacedName, &en); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
 		}
