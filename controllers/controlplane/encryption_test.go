@@ -113,8 +113,8 @@ func mountsEncryptionConfig(deployment *appsv1.Deployment) bool {
 }
 
 func TestReconcileCreatesTheEncryptionConfigOfANewControlPlane(t *testing.T) {
-	r := newReconciler(t, interceptor.Funcs{}, newControlPlane(), newOwnedReadyEtcd(), newEtcdAuthority(t))
-	if _, err := reconcile(t, r); err != nil {
+	r := newReconciler(t, interceptor.Funcs{}, newControlPlaneWithEndpoint(), newOwnedReadyEtcd(), newEtcdAuthority(t))
+	if _, err := reconcileAfterCheck(t, r); err != nil {
 		t.Fatal(err)
 	}
 	secret, err := getEncryptionSecret(t, r.Client)
@@ -147,7 +147,7 @@ func TestReconcileLeavesAnAPIServerWithoutEncryptionConfigAsItIs(t *testing.T) {
 	cp := newControlPlane()
 	cp.Spec.ControlPlaneEndpoint = &kubernetesimalv1alpha1.APIEndpoint{Host: endpointHost(cp), Port: apiServerPort}
 	r := newReconciler(t, interceptor.Funcs{}, cp, newOwnedReadyEtcd(), newEtcdAuthority(t))
-	if _, err := reconcile(t, r); err != nil {
+	if _, err := reconcileAfterCheck(t, r); err != nil {
 		t.Fatal(err)
 	}
 
@@ -203,8 +203,8 @@ func withoutEncryption(deployment *appsv1.Deployment) {
 func TestReconcileUsesTheEncryptionConfigThatExists(t *testing.T) {
 	e := newOwnedReadyEtcd()
 	existing := newEncryptionSecret(t, e)
-	r := newReconciler(t, interceptor.Funcs{}, newControlPlane(), e, newEtcdAuthority(t), existing)
-	if _, err := reconcile(t, r); err != nil {
+	r := newReconciler(t, interceptor.Funcs{}, newControlPlaneWithEndpoint(), e, newEtcdAuthority(t), existing)
+	if _, err := reconcileAfterCheck(t, r); err != nil {
 		t.Fatal(err)
 	}
 	secret, err := getEncryptionSecret(t, r.Client)
@@ -262,7 +262,7 @@ func TestReconcileWaitsForTheEncryptionConfigOfAnEncryptedAPIServer(t *testing.T
 	cp := newControlPlane()
 	cp.Spec.ControlPlaneEndpoint = &kubernetesimalv1alpha1.APIEndpoint{Host: endpointHost(cp), Port: apiServerPort}
 	r := newReconciler(t, interceptor.Funcs{}, cp, newOwnedReadyEtcd(), newEtcdAuthority(t))
-	if _, err := reconcile(t, r); err != nil {
+	if _, err := reconcileAfterCheck(t, r); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Delete(context.Background(), &corev1.Secret{
@@ -312,8 +312,8 @@ func TestReconcileFailsOnTheEncryptionConfig(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newReconciler(t, funcs, newControlPlane(), newOwnedReadyEtcd(), newEtcdAuthority(t))
-			if _, err := reconcile(t, r); !stderrors.Is(err, errInjected) {
+			r := newReconciler(t, funcs, newControlPlaneWithEndpoint(), newOwnedReadyEtcd(), newEtcdAuthority(t))
+			if _, err := reconcileAfterCheck(t, r); !stderrors.Is(err, errInjected) {
 				t.Errorf("the reconciliation returned %v, want the error of the API server", err)
 			}
 			if _, err := getDeployment(t, r.Client); !apierrors.IsNotFound(err) {

@@ -82,8 +82,8 @@ func available(t *testing.T, c client.Client) *metav1.Condition {
 }
 
 func TestReconcileIssuesTheEtcdClientCertificate(t *testing.T) {
-	r := newReconciler(t, interceptor.Funcs{}, newControlPlane(), newReadyEtcd(), newEtcdAuthority(t))
-	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
+	r := newReconciler(t, interceptor.Funcs{}, newControlPlaneWithEndpoint(), newReadyEtcd(), newEtcdAuthority(t))
+	if result, err := reconcileAfterCheck(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
 	if names := secretNames(t, r.Client); !slices.Contains(names, "cp"+etcdClientSuffix) {
