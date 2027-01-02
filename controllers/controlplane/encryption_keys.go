@@ -31,11 +31,15 @@ import (
 	"slices"
 	"strings"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/controller/errors"
+	"github.com/kkohtaka/kubernetesimal/encryptionconfig"
 	k8s_object "github.com/kkohtaka/kubernetesimal/k8s/object"
 )
 
@@ -230,4 +234,63 @@ func (r *Reconciler) encryptionConfigHeld(
 	o.hold = hold
 	*observed = o
 	return err
+}
+
+// takeOverEncryptionConfig takes over a Secret of CP-210 that the Etcd object does not own, when a user brought it
+// back from a copy (CP-238): only while the control plane needs a key, only a Secret without owner references, and
+// only one whose configuration can be used and holds every key that the control plane needs. It adds the owner
+// reference of CP-210, removes the annotation of the retired keys, and changes nothing else. It returns whether it
+// took the Secret over; a Secret that it leaves is in the way as CP-100 to CP-103 say. A control plane without
+// replicas learns what it needs from a check first, and is held while the check runs.
+func (r *Reconciler) takeOverEncryptionConfig(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	deployment *appsv1.Deployment,
+	etcdAuthority *corev1.SecretKeySelector,
+	previous *kubernetesimalv1alpha1.ControlPlaneEncryptionStatus,
+	secret *corev1.Secret,
+	e *kubernetesimalv1alpha1.Etcd,
+) (bool, error) {
+	if len(secret.OwnerReferences) > 0 {
+		return false, nil
+	}
+	held, usable := keysOfConfig(secret)
+	if !usable {
+		return false, nil
+	}
+	check := r.lastKeyCheck(obj, spec)
+	if deployment == nil {
+		if check = r.keyCheck(ctx, obj, spec, etcdAuthority, keyCheckBeforeReplicas); check == nil {
+			return false, holdEncryption(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForAPIServer,
+				"The control plane has no replica of the API server yet. The operator checks the values in etcd "+
+					"before it starts the first replica.")
+		}
+	}
+	needed := neededKeys(previous, check)
+	if len(needed) == 0 || len(missingKeys(needed, held)) > 0 {
+		return false, nil
+	}
+
+	base := secret.DeepCopy()
+	if err := ctrl.SetControllerReference(e, secret, r.Scheme); err != nil {
+		return false, fmt.Errorf("unable to set the owner of the Secret %s: %w", secret.Name, err)
+	}
+	delete(secret.Annotations, encryptionconfig.RetiredKeysAnnotation)
+	if err := r.Patch(ctx, secret, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return false, fmt.Errorf("unable to take over the Secret %s: %w", secret.Name, err)
+	}
+	log.FromContext(ctx).Info("Took over the Secret with the encryption keys that a user brought back.",
+		"secret", secret.Name, "keys", held)
+	return true, nil
+}
+
+// keysOfConfig returns the names of the keys of the configuration that a Secret of CP-210 holds, and whether the
+// configuration can be used: a configuration of CP-210 in a form of CP-213 whose keys have the names of CP-211.
+func keysOfConfig(secret *corev1.Secret) ([]string, bool) {
+	config, err := encryptionconfig.Parse(secret.Data[encryptionconfig.ConfigKey])
+	if err != nil {
+		return nil, false
+	}
+	return config.KeyNames(), true
 }

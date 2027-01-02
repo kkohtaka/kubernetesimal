@@ -1,0 +1,3 @@
+kind: Added
+body: 'Lost encryption keys can be brought back by creating the Secret encryption-config-<etcd> again from a copy, without owner references: while the control plane needs its keys, the operator takes over such a Secret when it holds every key that is needed, and goes on from it. Deleting a ControlPlane object keeps that Secret, so a ControlPlane object created again for the same Etcd object reads the data that is already in etcd.'
+time: 2027-01-02T09:26:24.585121762Z

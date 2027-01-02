@@ -430,3 +430,65 @@ func verifyDataEncryptedInTime(t *testing.T, c controlPlaneClients) {
 		t.Logf("the data was encrypted %s after the control plane became available", after.Round(time.Second))
 	}
 }
+
+// cp239Namespace is the namespace of the workload cluster of the objects of CP-239.
+const cp239Namespace = "e2e-cp239"
+
+// secretVersion reads metadata.resourceVersion of the Secret with the encryption keys of TestControlPlane.
+func secretVersion(t *testing.T) string {
+	t.Helper()
+	return strings.TrimSpace(mustOutput(t, kubectl("-n", etcdNamespace, "get", "secret",
+		"encryption-config-"+controlPlaneEtcd, "-o", "jsonpath={.metadata.resourceVersion}")))
+}
+
+// verifyKeysOutliveControlPlane verifies CP-239 for the control plane of TestControlPlane: a Secret and a ConfigMap
+// are created with a marker, the ControlPlane object is deleted and created again under the same name, and then the
+// Secret with the encryption keys is unchanged, the condition DataEncrypted comes to be True with the reason
+// Encrypted, and a client with the new administrator's kubeconfig reads both objects with their marker. It runs last,
+// because the control plane that it creates has new authorities, which the clients of the test do not trust.
+func verifyKeysOutliveControlPlane(t *testing.T, c controlPlaneClients) {
+	t.Helper()
+	marker := fmt.Sprintf("cp239-marker-%d", time.Now().UnixNano())
+	runWorkload(t, c.admin, fmt.Sprintf(`
+kubectl create namespace %[1]s
+kubectl -n %[1]s create secret generic kept --from-literal=marker=%[2]s
+kubectl -n %[1]s create configmap kept --from-literal=marker=%[2]s
+`, cp239Namespace, marker))
+	version := secretVersion(t)
+	writeKey := writeKeyName(t)
+
+	out, err := output(kubectl("-n", etcdNamespace, "delete", "controlplane", controlPlaneName, "--timeout=5m"))
+	if err != nil {
+		t.Fatalf("the ControlPlane object %s could not be deleted: %v\n%s", controlPlaneName, err, out)
+	}
+	if after := secretVersion(t); after != version {
+		t.Errorf("the Secret with the encryption keys changed when the ControlPlane object was deleted: its "+
+			"resourceVersion is %s, was %s", after, version)
+	}
+
+	createControlPlaneAt(t, "Cilium", controlPlaneVersion)
+	waitUntilAvailable(t, controlPlaneAvailableTimeout)
+	wait.Poll{What: "the condition DataEncrypted of the new ControlPlane object to be True with the reason Encrypted",
+		Within: encryptedFormTimeout, Every: 10 * time.Second}.Until(t, func() (bool, string) {
+		status, reason := readControlPlaneStatus(t).condition("DataEncrypted")
+		return status == "True" && reason == "Encrypted", fmt.Sprintf("it is %q with the reason %q", status, reason)
+	})
+	if after := secretVersion(t); after != version {
+		t.Errorf("the Secret with the encryption keys was changed for the new ControlPlane object: its "+
+			"resourceVersion is %s, was %s", after, version)
+	}
+	if after := writeKeyName(t); after != writeKey {
+		t.Errorf("the write key is %s for the new ControlPlane object, was %s", after, writeKey)
+	}
+
+	admin := startAdminClient(t)
+	out = runWorkload(t, admin, fmt.Sprintf(`
+echo "SECRET $(kubectl -n %[1]s get secret kept -o jsonpath='{.data.marker}' | base64 -d)"
+echo "CONFIGMAP $(kubectl -n %[1]s get configmap kept -o jsonpath='{.data.marker}')"
+`, cp239Namespace))
+	for _, want := range []string{"SECRET " + marker, "CONFIGMAP " + marker} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the new control plane did not serve the objects created before: want %q in\n%s", want, out)
+		}
+	}
+}

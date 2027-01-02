@@ -124,7 +124,13 @@ func (r *Reconciler) reconcileEncryptionConfig(
 		return "", fmt.Errorf("unable to get the Etcd object %s: %w", spec.EtcdRef.Name, err)
 	}
 	if !metav1.IsControlledBy(&secret, &e) {
-		return "", &k8s_object.NotOwnedError{Kind: "Secret", Namespace: secret.Namespace, Name: secret.Name}
+		taken, err := r.takeOverEncryptionConfig(ctx, obj, spec, deployment, etcdAuthority, previous, &secret, &e)
+		if err != nil {
+			return "", err
+		}
+		if !taken {
+			return "", &k8s_object.NotOwnedError{Kind: "Secret", Namespace: secret.Namespace, Name: secret.Name}
+		}
 	}
 	config, err := encryptionconfig.Parse(secret.Data[encryptionconfig.ConfigKey])
 	switch {
