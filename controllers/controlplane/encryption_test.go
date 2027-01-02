@@ -38,6 +38,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -320,5 +321,50 @@ func TestReconcileFailsOnTheEncryptionConfig(t *testing.T) {
 				t.Errorf("the API server was started without its encryption configuration: %v", err)
 			}
 		})
+	}
+}
+
+// TestReconcileAppliesNoStatusWhileNothingChanges checks that a pass after the check of the etcd cluster applies no
+// status when nothing changed since the last pass: the status that the last pass wrote reads back the same, the time
+// of the last check among it, so that a pass that reads an older status from the cache does not write it back over
+// what another writer wrote in between.
+func TestReconcileAppliesNoStatusWhileNothingChanges(t *testing.T) {
+	var applies int
+	r := newReconciler(t, interceptor.Funcs{
+		SubResourceApply: func(ctx context.Context, c client.Client, subResource string,
+			obj runtime.ApplyConfiguration, opts ...client.SubResourceApplyOption) error {
+			applies++
+			return c.SubResource(subResource).Apply(ctx, obj, opts...)
+		},
+	}, newControlPlaneWithEndpoint(), newOwnedReadyEtcd(), newEtcdAuthority(t))
+	if _, err := reconcileAfterCheck(t, r); err != nil {
+		t.Fatal(err)
+	}
+	// A replica that the Deployment counts, so that the status reports the check.
+	deployment, err := getDeployment(t, r.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment.Status.Replicas = 1
+	if err := r.Status().Update(context.Background(), deployment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconcile(t, r); err != nil {
+		t.Fatal(err)
+	}
+	var cp kubernetesimalv1alpha1.ControlPlane
+	if err := r.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "cp"}, &cp); err != nil {
+		t.Fatal(err)
+	}
+	if cp.Status.Encryption == nil || cp.Status.Encryption.LastCheckTime == nil {
+		t.Fatalf("the status does not record the check: %+v", cp.Status.Encryption)
+	}
+
+	applies = 0
+	if _, err := reconcile(t, r); err != nil {
+		t.Fatal(err)
+	}
+	if applies != 0 {
+		t.Errorf("a pass applied the status %d times while nothing changed, want none", applies)
 	}
 }

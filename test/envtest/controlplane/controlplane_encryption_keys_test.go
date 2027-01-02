@@ -518,4 +518,25 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 			Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
 				haveDataEncrypted(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonEncrypted))
 		})
+
+	It("[CP-242] reports the check before the first replica with the number of values that are not written with "+
+		"the write key of the Secret", func() {
+		kept := testKey(0x71, "20261201000000")
+		harness.EtcdCluster.PutValue(etcdAddress, configMapKey, sealedWith(kept.name))
+		harness.EtcdCluster.PutValue(etcdAddress, secretKey, []byte("k8s\x00plain"))
+		harness.EtcdCluster.PutValue(etcdAddress, "/registry/secrets/default/c", []byte("k8s\x00plain"))
+		createSecret(map[string][]byte{encryptionConfigKey: configYAML(true, kept)}, ownedBy())
+		newControlPlane()
+		cptest.APIServerDeployment(ctx, namespace)
+		// A replica that the Deployment counts and no EndpointSlice lists yet, so that no other check begins.
+		listReplicas(ctx, namespace, 1)
+		// The values are one written with the write key, and two plain.
+		Eventually(encryptionStatusOf(ctx, namespace), reportWithin, harness.Interval).Should(SatisfyAll(
+			Not(BeNil()),
+			HaveField("LastCheckTime", Not(BeNil())),
+			HaveField("StaleValues", HaveValue(BeEquivalentTo(2))),
+		))
+		Consistently(encryptionStatusOf(ctx, namespace), 3*time.Second, harness.Interval).Should(
+			HaveField("StaleValues", HaveValue(BeEquivalentTo(2))))
+	})
 })
