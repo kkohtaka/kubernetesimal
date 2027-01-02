@@ -109,6 +109,8 @@ type encryptionObservation struct {
 	replicas []replicaLoad
 	// check is the last check of the etcd cluster, or nil.
 	check *checkSnapshot
+	// hold says why the pass did not use or create the Secret, or is nil (CP-236, CP-237).
+	hold *encryptionHold
 }
 
 // notLoaded returns the Pods of the replicas that have not loaded the configuration of the Secret, and the number of
@@ -310,6 +312,9 @@ func reportEncryption(
 		return encryptionReport{status: status, reason: reason, message: message, encryption: encryption}
 	}
 
+	if o.hold != nil {
+		return report(metav1.ConditionFalse, o.hold.reason, o.hold.message)
+	}
 	if o.replicasCounted < 1 {
 		return report(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonWaitingForAPIServer,
 			"The control plane has no replica of the API server yet.")
@@ -461,6 +466,40 @@ func (r *Reconciler) reportEncryptionOf(
 			"The change of the encryption configuration has waited for %s for %s. %s", strings.Join(stalled, ", "),
 			stallDelay, report.message)
 	}
+}
+
+// recordEncryptionEvents records the events of a change of the condition DataEncrypted from the status before to the
+// status that was written: DataEncrypted when data comes to be encrypted (CP-243), and EncryptionStalled when the
+// operator comes to hold the encryption configuration because keys are missing or the configuration is invalid
+// (CP-243).
+func (r *Reconciler) recordEncryptionEvents(
+	obj client.Object,
+	previous, current *kubernetesimalv1alpha1.ControlPlaneStatus,
+) {
+	if r.Recorder == nil {
+		return
+	}
+	condition := meta.FindStatusCondition(current.Conditions,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeDataEncrypted)
+	if condition == nil {
+		return
+	}
+	if firstEncrypted(previous, current) {
+		r.Recorder.Eventf(obj, nil, corev1.EventTypeNormal, DataEncryptedEventReason, "Reconcile", "%s",
+			condition.Message)
+		return
+	}
+	if condition.Reason != kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing &&
+		condition.Reason != kubernetesimalv1alpha1.ControlPlaneReasonConfigurationInvalid {
+		return
+	}
+	before := meta.FindStatusCondition(previous.Conditions,
+		kubernetesimalv1alpha1.ControlPlaneConditionTypeDataEncrypted)
+	if before != nil && before.Reason == condition.Reason {
+		return
+	}
+	r.Recorder.Eventf(obj, nil, corev1.EventTypeWarning, EncryptionStalledEventReason, "Reconcile", "%s",
+		condition.Message)
 }
 
 // firstEncrypted reports whether the condition DataEncrypted of a status comes to have the reason Encrypted for the

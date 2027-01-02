@@ -1,0 +1,3 @@
+kind: Changed
+body: A new control plane starts its first replica and gets an encryption key only after the operator has checked the values in etcd. When those values need keys that the Secret encryption-config-<etcd> does not hold, or the Secret holds a configuration that cannot be used, the operator creates no key, starts or changes no replica, and says in the condition DataEncrypted (reason KeysMissing or ConfigurationInvalid) and the event EncryptionStalled which keys are missing or what is wrong, so that the Secret can be restored from a copy.
+time: 2027-01-02T04:47:04.44820422Z

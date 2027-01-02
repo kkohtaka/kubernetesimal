@@ -200,11 +200,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		r.Recorder.Eventf(&cp, nil, corev1.EventTypeWarning, VersionChangeNotProgressingEventReason, "Reconcile",
 			"%s", condition.Message)
 	}
-	if firstEncrypted(&cp.Status, status) && cp.DeletionTimestamp.IsZero() && statusErr == nil && r.Recorder != nil {
-		condition := meta.FindStatusCondition(status.Conditions,
-			kubernetesimalv1alpha1.ControlPlaneConditionTypeDataEncrypted)
-		r.Recorder.Eventf(&cp, nil, corev1.EventTypeNormal, DataEncryptedEventReason, "Reconcile", "%s",
-			condition.Message)
+	if cp.DeletionTimestamp.IsZero() && statusErr == nil {
+		r.recordEncryptionEvents(&cp, &cp.Status, status)
 	}
 	err = errors.WithStatusError(err, statusErr)
 	if err != nil {
@@ -463,10 +460,11 @@ func (r *Reconciler) reconcileParts(
 		return false, notOwnedAsRequeue(err)
 	}
 
-	// The encryption keys come before the first replica (CP-210).
-	encryptionConfig, err := r.reconcileEncryptionConfig(ctx, obj, spec, deployment)
+	// The encryption keys come before the first replica (CP-210), after a check of the etcd cluster (CP-235).
+	encryptionConfig, err := r.reconcileEncryptionConfig(ctx, obj, spec, deployment, etcdAuthority,
+		status.Encryption)
 	if err != nil {
-		return false, notOwnedAsRequeue(err)
+		return false, r.encryptionConfigHeld(ctx, obj, spec, status, observed, err)
 	}
 
 	if err := r.reconcileAPIServer(ctx, obj, withVersion(spec, plan.apiServer), etcdAuthority, encryptionConfig,

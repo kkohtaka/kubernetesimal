@@ -75,17 +75,20 @@ func encryptionConfigOfDeployment(deployment *appsv1.Deployment) string {
 // control plane that has the etcd cluster (CP-023) reads, or "" when it reads none. deployment is the Deployment of
 // the API server, or nil when there is none yet.
 //
-// For a control plane that has no replica yet, it creates the Secret in the form WriteKey, owned by the Etcd object,
-// unless one exists, which is used in the form that it holds (CP-210, CP-211, CP-213). An API server that runs
-// without an encryption configuration keeps running without one: turning the encryption on for it is a later step
-// of the plan (CP-215). It returns a RequeueError while the Secret cannot be used, so that no replica is started or
-// changed with it, and while the Secret of an API server that reads one is gone, because the data of the etcd
-// cluster may need the key that is lost.
+// Before the first replica of a control plane starts, a check of the etcd cluster has ended (CP-235). Without a
+// Secret, it creates one in the form WriteKey, owned by the Etcd object, only when status.encryption names no key and
+// the check found no encrypted value; a Secret that exists is used in the form that it holds (CP-210, CP-211,
+// CP-213). An API server that runs without an encryption configuration keeps running without one: turning the
+// encryption on for it is a later step of the plan (CP-215). It returns a RequeueError that wraps an encryptionHold
+// while the Secret is missing a key that the control plane needs or cannot be used, and while a check runs, so that
+// no key is created and no replica is started or changed (CP-236, CP-237).
 func (r *Reconciler) reconcileEncryptionConfig(
 	ctx context.Context,
 	obj client.Object,
 	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
 	deployment *appsv1.Deployment,
+	etcdAuthority *corev1.SecretKeySelector,
+	previous *kubernetesimalv1alpha1.ControlPlaneEncryptionStatus,
 ) (string, error) {
 	var span trace.Span
 	ctx, span = tracing.FromContext(ctx).Start(ctx, "reconcileEncryptionConfig")
@@ -103,11 +106,11 @@ func (r *Reconciler) reconcileEncryptionConfig(
 	var secret corev1.Secret
 	err := r.Get(ctx, types.NamespacedName{Namespace: obj.GetNamespace(), Name: name}, &secret)
 	switch {
-	case apierrors.IsNotFound(err) && mounted != "":
-		return "", errors.NewRequeueError(fmt.Sprintf(
-			"the Secret %s with the encryption keys of the API server does not exist", name)).WithDelay(waitDelay)
 	case apierrors.IsNotFound(err):
-		return name, r.createEncryptionConfig(ctx, obj, spec)
+		if err := r.decideWithoutSecret(ctx, obj, spec, etcdAuthority, previous, mounted != ""); err != nil {
+			return "", err
+		}
+		return name, nil
 	case err != nil:
 		return "", fmt.Errorf("unable to get the Secret %s: %w", name, err)
 	}
@@ -123,10 +126,35 @@ func (r *Reconciler) reconcileEncryptionConfig(
 	if !metav1.IsControlledBy(&secret, &e) {
 		return "", &k8s_object.NotOwnedError{Kind: "Secret", Namespace: secret.Namespace, Name: secret.Name}
 	}
-	if _, err := encryptionconfig.Parse(secret.Data[encryptionconfig.ConfigKey]); err != nil ||
-		len(secret.Data) != 1 {
-		return "", errors.NewRequeueError(fmt.Sprintf(
-			"the Secret %s holds no encryption configuration that the operator can use", name)).WithDelay(waitDelay)
+	config, err := encryptionconfig.Parse(secret.Data[encryptionconfig.ConfigKey])
+	switch {
+	case err != nil:
+		return "", holdEncryption(kubernetesimalv1alpha1.ControlPlaneReasonConfigurationInvalid, fmt.Sprintf(
+			"The Secret %s holds no encryption configuration that the operator can use: %v. The operator changes "+
+				"nothing of it and starts or changes no replica.", name, err))
+	case len(secret.Data) != 1:
+		return "", holdEncryption(kubernetesimalv1alpha1.ControlPlaneReasonConfigurationInvalid, fmt.Sprintf(
+			"The Secret %s has %d keys in its data, and an encryption configuration has config.yaml alone. The "+
+				"operator changes nothing of it and starts or changes no replica.", name, len(secret.Data)))
+	}
+
+	// The check of a Secret that was missing says nothing about a later loss, which is checked again.
+	check := r.lastKeyCheck(obj, spec)
+	if check != nil && check.hash == keyCheckWithoutSecret && check.done {
+		r.checks().forget(client.ObjectKeyFromObject(obj))
+		check = nil
+	}
+	if deployment == nil {
+		// A control plane without replicas learns what the values need from a check (CP-235).
+		if check = r.keyCheck(ctx, obj, spec, etcdAuthority, keyCheckBeforeReplicas); check == nil {
+			return "", holdEncryption(kubernetesimalv1alpha1.ControlPlaneReasonWaitingForAPIServer,
+				"The control plane has no replica of the API server yet. The operator checks the values in etcd "+
+					"before it starts the first replica.")
+		}
+	}
+	if missing := missingKeys(neededKeys(previous, check), config.KeyNames()); len(missing) > 0 {
+		return "", holdEncryption(kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing,
+			keysMissingMessage(name, true, missing, false))
 	}
 	return name, nil
 }
