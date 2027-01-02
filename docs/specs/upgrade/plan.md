@@ -4,9 +4,12 @@ This plan belongs to the [specification of upgrades](spec.md). It is step A2 of 
 ([#716](https://github.com/kkohtaka/kubernetesimal/issues/716)), part of M6a, and its issue is
 [#726](https://github.com/kkohtaka/kubernetesimal/issues/726).
 
-It has two parts. The first, up to "Risks", is about upgrades of the operator. The second,
+It has three parts. The first, up to "Risks", is about upgrades of the operator. The second,
 [Upgrades of the Kubernetes version](#upgrades-of-the-kubernetes-version-739), was added for
-[#739](https://github.com/kkohtaka/kubernetesimal/issues/739) and is about UPG-060 to UPG-069.
+[#739](https://github.com/kkohtaka/kubernetesimal/issues/739) and is about UPG-060 to UPG-069. The third,
+[A cluster with machines that the operator does not create](#a-cluster-with-machines-that-the-operator-does-not-create-919),
+was added for [#919](https://github.com/kkohtaka/kubernetesimal/issues/919) and is about UPG-070 to UPG-074 and the
+revised UPG-060 and UPG-062.
 
 The specification changes no code by itself. Its requirements are met by four later steps: the fixes of
 [#730](https://github.com/kkohtaka/kubernetesimal/issues/730), the test with the stored objects of the previous
@@ -592,12 +595,13 @@ there too. What follows is reasoned from the requirements; nothing was tried on 
 | The operator writes the status and the workload cluster | Its API server is the one being replaced | Yes: no request on a new connection fails (UPG-022), and a write that fails is tried again (CP-066). |
 | The operator is evicted when a node is drained | It is placed again, and carries the upgrade on | Yes: the scheduler works throughout (CP-270), and NP-036 and CP-272 continue after a restart. |
 | kube-proxy is replaced on the nodes that carry the control plane | The Service of the API server keeps working | One node at a time (CP-195). |
-| The nodes are replaced | The Pods of the control plane, of the operator, and of KubeVirt are on nodes | **Not settled here.** The virtual machines of a pool cannot be the nodes that run KubeVirt (#403), so those are the physical machines of M7, which the operator does not replace and which this specification leaves out. If Pods of the control plane run on the nodes of a pool, the drain evicts them, and they have no PodDisruptionBudget today. M8 has to say where they run. |
+| The nodes are replaced | The Pods of the control plane, of the operator, and of KubeVirt are on nodes | **Not settled here.** The virtual machines of a pool cannot be the nodes that run KubeVirt (#403), so those are the physical machines of M7, which the operator does not replace. Since the revision of #919 this specification says what an upgrade is for them (UPG-070 to UPG-074), and the [third part](#a-cluster-that-hosts-itself-and-the-way-back) of this plan checks it against such a cluster. If Pods of the control plane run on the nodes of a pool, the drain evicts them, and they have no PodDisruptionBudget today. M8 has to say where they run. |
 
 So the order inside the control plane is not only what Kubernetes supports: on a cluster that runs on itself it is
 what keeps the upgrade from locking itself. What M7 and M8 have to add is outside this revision: the upgrade of
 nodes that the operator does not create, within the three minor versions that Kubernetes allows them, and the
-placement of the control plane during a replacement of nodes.
+placement of the control plane during a replacement of nodes. The first of the two came with the revision of #919,
+in the third part of this plan.
 
 ### How each requirement is tested
 
@@ -688,3 +692,322 @@ plane as before.
 | `status.version` appears later on a new control plane than before, and something waits for it | CP-061 bounds it with one minute; node pools wait for it and say so (NP-140) |
 | A virtual machine waits for a control plane that never arrives | It is one per pool in a replacement; the conditions of the pool and of the `Cluster` name it |
 | The requests through the tunnel that fail while a node is removed make `TestClusterUpgrade` flaky | UPG-065 is about requests to the API server only, as UPG-022 is; the limitation is written down |
+
+## A cluster with machines that the operator does not create (#919)
+
+This part of the plan belongs to the requirements UPG-070 to UPG-074 and to the revision of UPG-060 and UPG-062. It
+is step S-E of the breakdown of M7 ([#907](https://github.com/kkohtaka/kubernetesimal/issues/907)), and its issue
+is [#919](https://github.com/kkohtaka/kubernetesimal/issues/919). It changes this specification and no other.
+
+Nothing was run for this revision, and no page of Kubernetes was read again. It was written on 2027-01-02 from the
+decisions of #907, [ADR 0026](../../adr/0026-machines-that-the-operator-does-not-create.md), the
+[specification of machines](../machine/spec.md) and its plan as merged with #946, the experiment of
+[#912](https://github.com/kkohtaka/kubernetesimal/issues/912#issuecomment-8295723293), the specifications of
+control planes, node pools, and clusters, and the table of the
+[version skew policy](#documented-seen-and-inferred) above, which was read on 2026-12-31.
+
+An **external machine** is what the specification of machines calls a machine. This specification has used
+"machines" for the virtual machines of the members of etcd and of the nodes of node pools since M6a (UPG-010 to
+UPG-016), so it needs another word (decision 53).
+
+### What the two specifications share
+
+The specification of machines says what the operator does with one machine. This one says what follows for the
+upgrade of a cluster. Each area that #919 names, with what was already required and what this revision adds:
+
+| Area of #919 | Already required elsewhere | Here |
+|---|---|---|
+| UPG-060 and UPG-062 speak of every node | | Both revised: they speak of the nodes of node pools, and of what the operator joins. |
+| "Upgrading nodes in place" and "Nodes that the operator does not create" in Out of scope | MACH-022: the operator installs and updates nothing | The first line is now about the operator only. The second is gone: such machines are in scope, and what stays out is named (the steps of the user, nodes without any object, #931, and the two new kinds in an upgrade of the operator). |
+| The control plane does not wait for machines | MACH-063, last sentence. CP-264 to CP-273 read no `Node` object | UPG-070: machines are not part of the upgrade, and what "complete" means with them. UPG-071: no change is rejected or held, and which conditions do not look at a machine. |
+| What the operator reports about a machine that falls behind | MACH-061: the version. MACH-062: the condition, by the three minor versions of Kubernetes | UPG-072: when the condition changes during an upgrade. The table of the specification says where a user looks. No new field, condition, or reason (decision 48). |
+| A machine that is to join during an upgrade | MACH-030, MACH-035, MACH-037: it waits when it is ahead, and fails when it is more than one minor version behind | UPG-062 points there. |
+| The steps that #912 tried | | Out of scope, with a pointer to the user documentation (#929). UPG-074 says what the operator does meanwhile. |
+| A machine that is not ready during an upgrade | CP-196: the replacement of kube-proxy stops at a node that is not `Ready`. MACH-065: no remediation | UPG-073: what that means for the upgrade, and how it ends. |
+
+### Where the two specifications do not fit at first sight
+
+None of these needs a change of the specification of machines.
+
+1. **The word "machine".** Two senses in two specifications. Settled here by a term of its own (decision 53).
+2. **One minor version at the join, three afterwards.** MACH-030 accepts a machine of the minor version of the
+   control plane or the one before, as NP-020 does, because a join needs kubeadm too (decision 20 of the
+   [plan of machines](../machine/plan.md#decisions)). MACH-062 allows three after the join. Both hold, and the
+   consequence is a known limitation here: a machine that is two or three behind runs, and cannot join again
+   before it is updated.
+3. **`Supported` is the word of Kubernetes, not a promise of this project.** The reason of MACH-062 says what the
+   version skew policy allows. The project tests a node that is one minor version behind, and nothing older
+   (decision 50). A known limitation says so.
+4. **MACH-062 compares with `status.version`, which is behind while the control plane rolls.** During the roll of
+   an upgrade from N to N+1 there are API servers of both versions, and the policy then narrows the kubelets to
+   those that both allow: N-2 to N. A machine at N-3 is outside that for the minutes of the roll, and reports
+   `Supported` until `status.version` changes, when it reports `TooOld`. A machine at N-2 or newer is inside
+   before, during, and after. So the report is late by the time of the roll for one case, and that case ends in
+   `TooOld`. Inferred from the policy, not tried.
+5. **"The control plane does not wait" and "the upgrade is not complete".** MACH-063 and UPG-071 say that nothing
+   waits for the version of a machine. UPG-073 says that a machine that is not ready keeps the upgrade from
+   becoming complete. Both hold: the first is about versions, the second about a node without a ready Pod of
+   kube-proxy, whatever kind of node it is.
+6. **The plan of machines leaves one sentence to this revision:** "In stage 2 a version that is too new is the
+   version of a machine that runs the control plane; what follows is for #919 and M8."
+   [Below](#a-cluster-that-hosts-itself-and-the-way-back): it is reported, and nothing else follows from it here.
+
+If the owner takes option (b) of decision 48, MACH-062 gets one more reason, and that is a revision of the
+specification of machines.
+
+### Decisions for external machines
+
+Numbered after those above.
+
+#### Decided by the owner, and not reopened
+
+With D6 of #907 and its table of differences, on 2027-01-02, and by merging ADR 0026 and the specification of
+machines.
+
+42. **The user installs and updates an external machine, also for a change of the Kubernetes version** (D6). The
+    operator does not (MACH-022). Out of scope says so, and UPG-074 says what the operator does meanwhile: nothing
+    but report.
+43. **The operator checks a machine before it joins, reports its version after the join, and names a version
+    outside what Kubernetes supports without acting on it** (D6; ADR 0026, decision 10; MACH-030, MACH-061 to
+    MACH-063). So the operator keeps "no kubelet newer than the API server" only for what it joins, and a user who
+    installs a newer kubelet on a joined machine is told and not stopped. UPG-062 is revised to say exactly that.
+44. **The control plane does not wait for external machines, and they are not part of the upgrade of a `Cluster`**
+    (D6, and the table of #907: "machines are not part of the upgrade of a `Cluster`"). UPG-070 and UPG-071. What
+    follows, in plain words: the upgrade of a cluster whose nodes are all external machines is complete when the
+    control plane is at the new version, with every kubelet still at the old one, and `KubernetesVersionUpToDate`
+    is `True` then.
+45. **An operator that upgrades machines itself is a later option** (#931). Nothing here needs it, and nothing here
+    is in its way: it would do the steps that the user does, and UPG-070 to UPG-073 would hold unchanged.
+46. **`hack/nodeimage/install.sh` is changed so that a second run with another version works** (#938). Until then
+    the user documentation carries one more step. A known limitation names it.
+
+#### For the owner to accept by merging this revision
+
+Six points are new. Each has a recommendation, which the specification follows, and the options that were not
+taken. The sixth, decision 59, is not about machines: it came up with the external endpoint of
+[#916](https://github.com/kkohtaka/kubernetesimal/issues/916) while this revision was open.
+
+47. **An upgrade of the control plane is never refused or held because of an external machine, also when it leaves
+    a machine more than three minor versions behind** (UPG-071). ADR 0026 left this to #919 (its decision 10).
+
+    | Option | What it means for a user |
+    |---|---|
+    | **(a) Never refused. Recommended.** | One change of `spec.version` can put a machine outside what Kubernetes supports. The machine reports `TooOld` afterwards and keeps running for as long as its kubelet does. The user documentation says to look at the machines first. |
+    | (b) Refused while a machine is three behind | A machine that is switched off, or forgotten, stops every upgrade of its cluster. The schema cannot read other objects, so this needs either an admission webhook, which the project avoids, or a field in the status of the `ControlPlane` object that a rule can read, which is an API change and is late by a minute. |
+    | (c) Accepted, and the control plane waits until the machine is updated | The same stop, later and less visible. Against D6. |
+
+    Why (a): D6 says that the control plane does not wait, decision 38 did not take (b) for node pools for the
+    same reason, and the user who owns the machine is the one who changes the version.
+48. **Nothing is added to what the operator reports about a machine that is behind** (UPG-072). The report is that
+    of the specification of machines: the version, and a condition that is `True` with `Supported` up to three
+    minor versions behind and `False` with `TooOld` beyond. So nothing warns before an upgrade that a machine is at
+    the last minor version that the next control plane allows, and nothing in the `Cluster` or the `ControlPlane`
+    object says that a machine is behind.
+
+    | Option | What it means for a user |
+    |---|---|
+    | **(a) Nothing added. Recommended.** | `kubectl get externalnodes` prints the version of every machine next to the others, and the message of the condition names both versions. The user compares them before an upgrade, and the user documentation says so. |
+    | (b) A second reason for `True`, for a machine that is exactly three behind | The list shows which machines the next upgrade would leave outside. A reason is part of the API, and MACH-062 is revised for it. |
+    | (c) A condition of the `Cluster` or the `ControlPlane` object that counts the machines that are behind | One place to look for the whole cluster. It makes the control plane read the `ExternalNode` objects, and whether a `Cluster` reports its machines at all is for #917. |
+    | (d) An event for the `ControlPlane` object when its version changes while a machine would be outside | It is gone after an hour, and tells a user who was not looking nothing. |
+
+    Why (a): a machine that is three minor versions behind has been left alone for three upgrades of its cluster,
+    and each of them showed its version. (b) is cheap and can be added later without breaking anything.
+49. **One external machine that is not ready keeps a Kubernetes upgrade from becoming complete, without a time
+    limit, and the operator does nothing about it** (UPG-073). The control plane is at the new version all the
+    same. What stops is the replacement of the Pods of kube-proxy, one node at a time (CP-195, CP-196), so the other
+    nodes keep the kube-proxy of the version before. A node pool replaces a virtual machine that is lost; nobody
+    replaces an external machine (MACH-065).
+
+    | Option | What it means for a user |
+    |---|---|
+    | **(a) As every node that is not `Ready`. Recommended.** | The conditions name the machine. The user brings it back or deletes its object, which removes its `Node` within minutes also when the machine does not answer (MACH-074, MACH-080). |
+    | (b) The replacement of kube-proxy goes on past a node that is not `Ready` | A revision of CP-195 and CP-196 for every add-on and every kind of node: two nodes can then be without a ready Pod at once. |
+    | (c) The operator removes a machine that has not been ready for some time | Remediation, which the specification of machines rules out (MACH-065), for a machine that may only be switched off for the night. |
+
+    Why (a): it is what holds for every node today, a kube-proxy of the version before is inside the policy, and
+    the way out is one the user already has.
+50. **The three minor versions are what Kubernetes allows, the project tests one, and no automated test updates a
+    machine in place.** A node one minor version behind is tested end to end, as a node of a node pool (UPG-066).
+    A kubelet two or three behind is never run. The steps of the user are shown by the experiment of #912, once,
+    and by the run by hand of the user documentation (#929).
+
+    | Option | What it costs |
+    |---|---|
+    | **(a) As above. Recommended for M7.** | A release can break the steps, such as by changing what `kubeadm upgrade node` reads (the ConfigMaps of CP-151 and CP-152), and nothing fails. The run by hand of #929 is repeated when the project moves to a new minor version. |
+    | (b) `TestExternalNode` (#926) updates its stand-in from the minor version before | The stand-in boots from the node image of the older version, the packages of the newer one are downloaded in the run, and the test gets longer on every pull request (D9 and the 30 minutes of #907). |
+    | (c) A weekly test with a machine two and three minor versions behind | Node images of two more minor versions, which the project does not build. |
+
+    Why (a): the operator does nothing in these steps, so a test of them tests Kubernetes and the installation
+    script more than the operator. An operator that upgrades machines (#931) would bring its own test.
+51. **`ExternalNode` and `NodeDenial` objects are not yet part of the supported upgrade of the operator**
+    (UPG-001 to UPG-050). No release has stored one, so the tests with the stored objects of the previous release
+    have nothing to load. Not taken: adding the two kinds to UPG-002 and UPG-011 to UPG-016 now, which would promise
+    what no test can show before the first release with the kinds is a previous release. What a newer operator does
+    to a machine is already required one by one (MACH-036, MACH-041, MACH-100). A revision adds them then; the
+    close of M7 (#930) is the place to open its issue.
+
+59. **With an external endpoint, UPG-022 is promised for a client in the management cluster at the internal
+    endpoint** (UPG-022, and UPG-065 through it). UPG-022 has a client in a Pod of the management cluster that
+    connects to the endpoint with the administrator's kubeconfig. The revision of the specification of control
+    planes for #916 (pull request [#954](https://github.com/kkohtaka/kubernetesimal/pull/954), not merged when this
+    was written) makes the endpoint of such a control plane a host outside the management cluster, which a Pod of
+    the management cluster may not resolve or reach, and adds CP-284 for a client in the workload cluster and one
+    outside the management cluster.
+
+    | Option | What it means |
+    |---|---|
+    | **(a) The same client, at the internal endpoint. Recommended.** | UPG-022 keeps a client that every management cluster can run, on the path that the operator itself uses (CP-281). A control plane without an external endpoint is as before: its endpoint is the internal one. The path from outside is CP-284's, which rests on an implementation of load balancers. |
+    | (b) UPG-022 does not hold for a control plane with an external endpoint | Nothing then promises that the operator's own path stays open during a roll of such a control plane. |
+    | (c) The client connects to the external endpoint from inside the management cluster | It works only where the management cluster reaches that endpoint, and repeats CP-284. |
+
+    **This sentence depends on #954:** it uses "external endpoint", "internal endpoint", CP-281, and CP-284 as that
+    pull request has them. If #954 is merged with other words or numbers, or not at all, the sentence is revised
+    with it. In a cluster that hosts itself the internal endpoint is a Service of the cluster itself; what takes its
+    place there is decided before M8 (D1 of #907). The tests that claim UPG-022 run control planes without an
+    external endpoint, where the requirement says what it said; a roll with the client at the internal endpoint of a
+    control plane that has one comes with the implementation of #916 (#920).
+
+#### Decided while drafting, for the owner to look at
+
+Each of these is a choice that the owner may overrule.
+
+52. **UPG-060 and UPG-062 are revised in place, and not retired.** What they say of a cluster without external
+    machines is what they said before, and the tests that claim them run such clusters, so every claim stays true.
+    UPG-062 now states what the operator guarantees (it joins nothing that is ahead) and what it does not (what a
+    user installs on a joined machine).
+53. **"External machine" is the word of this specification** for a machine of the specification of machines. The
+    word is not in the API, which has `ExternalNode`. Not taken: renaming "machines" in UPG-010 to UPG-016, which
+    changes the text of requirements that are implemented and claimed.
+54. **The new requirements are about the cluster, and point to the specification of machines for one machine.**
+    UPG-072 and UPG-074 state an order of events across the two layers, as UPG-062 does for NP-140. Where a
+    sentence would only repeat a requirement of machines, it names it instead.
+55. **A supported Kubernetes upgrade begins while no external machine is being joined, removed, or updated by its
+    user.** As for members and nodes. The requirements say what holds from the beginning of an upgrade to its
+    completion, and the update of the machines comes after it.
+56. **UPG-064 and UPG-066 are not changed.** UPG-064 speaks of the Pods of the workload cluster while the control
+    plane is upgraded, which covers the Pods on external machines, and of the drain of a node pool. UPG-070 says
+    that the first half holds for an external machine for the whole upgrade. UPG-066 is about a node pool one minor
+    version behind, which the project tests; the three minor versions of an external machine are not promised in
+    its words (decision 50).
+57. **A node that neither a node pool nor an `ExternalNode` object describes stays out of scope.** Someone can still
+    run `kubeadm join` by hand. Such a node takes part as an external machine does, in the Pods of the add-ons and
+    in CP-196, and nothing reports it.
+58. **No new decision record.** ADR 0026 decided who updates a machine and what the operator reports. What this
+    revision adds are rules that a later revision can change without breaking an object.
+
+### What a user sees when it fails, a restart in the middle, and a cluster that hosts itself
+
+Asked of every requirement of this revision. "Stage 2" is a cluster that hosts itself
+([#403](https://github.com/kkohtaka/kubernetesimal/issues/403), M8), and "the way back" the move to a management
+cluster again.
+
+| Requirement | What the user sees when it fails | When the operator restarts in the middle | Stage 2 and the way back |
+|---|---|---|---|
+| UPG-060, revised | The rows of the table of the specification: the conditions of the control plane, of the pools, and of the `Cluster` object. For a machine, `AddonsReady` names a node without a ready Pod of kube-proxy. | As before (UPG-069). | In stage 2 there is no node pool on the cluster (#907), so the upgrade is the control plane alone. |
+| UPG-062, revised | A machine that is ahead and is to join: `Checked` is `False` with `WaitingForControlPlaneVersion` and both versions. A joined machine that its user put ahead: `KubeletVersionSupported` is `False` with `NewerThanControlPlane`. | The check reads `status.version` again and changes nothing on the machine. A machine that waits is not joined because of the restart. | The same rule wherever the operator runs. In stage 2 a machine that is ahead runs the API server that it is ahead of; it is reported, and the user is the one who put it there. |
+| UPG-070 | Nothing fails for a machine that is left alone. A Pod of kube-proxy that does not become ready on it is named by `AddonsReady` (CP-181). | The replacement of kube-proxy does not need the operator once the write is made (CP-194). | The kube-proxy of the machines that carry the control plane is replaced one node at a time (CP-195), as the second part of this plan says. After a move the status of an `ExternalNode` object is rebuilt from the `Node` (MACH-058), so nothing of an upgrade is lost with it. |
+| UPG-071 | Nothing: the change is accepted. Afterwards the `ExternalNode` object of a machine that is outside says so. | The change of the control plane goes on (CP-272). | The rules are in the schema and read the `ControlPlane` object alone, so they are the same before and after a move, in both directions. |
+| UPG-072 | This is the report. When the operator cannot read the `Node`, the condition keeps its value (MACH-062), and `Ready` of the object says why. | Both versions are read again: the condition is right within a minute after the operator runs. | In stage 2 the operator runs on one of the machines that it reports. While the control plane is down, so is the operator, and the report continues when both are back. |
+| UPG-073 | `Ready` of the `ExternalNode` object with `NodeNotReady`, `AddonsReady` with `KubeProxyNotReady` and the node, and `Ready` of the `Cluster` object with `AddonsNotReady`. | Nothing is waiting in the operator: the DaemonSet goes on by itself when the node is ready. | In stage 2 a machine that is not ready may be one that carries a replica of the control plane or the operator. The upgrade of the control plane needs the other machines to have room for its new Pods; M8 has to say how many machines that takes. |
+| UPG-074 | While the machine is updated: `Ready` with `NodeNotReady`, and the version once the kubelet reports it. A mistake of the user on the machine shows as a `Node` that does not come back, or as a version that the condition names. | The operator did nothing before the restart and does nothing after it. | **In stage 2 the drain of the user evicts the Pods of the control plane and the operator from the machine.** The operator is not needed for the update, so its eviction does not stop it. The Pods of the control plane have no PodDisruptionBudget today. See below. |
+
+### A cluster that hosts itself, and the way back
+
+Reasoned from the requirements, as the [second part](#a-management-cluster-that-runs-on-itself-403) was. Nothing was
+tried on such a cluster, and the form of the control plane in stage 2 is decided before M8 (D1 of #907).
+
+In stage 2 every node is an external machine, and there is no node pool (#907). A Kubernetes upgrade is then two
+things that never overlap in one object: the control plane, which the operator changes in the order of CP-264, and
+the machines, which the user updates afterwards, one at a time.
+
+- **The order of the control plane still gives what the second part needs.** Its new Pods are placed and created by
+  the scheduler and the controller manager of the version before, on kubelets of the version before. A kubelet does
+  not need to be as new as the Pods that it runs.
+- **Nothing of UPG-070 to UPG-074 names a management cluster.** The operator reads the `ControlPlane` object and
+  the `Node` objects, from wherever it runs. After a move in either direction the status of every `ExternalNode`
+  object is rebuilt from the `Node` (MACH-058): the version and the condition are there within a minute, and no
+  machine is checked or joined for it.
+- **An update of a machine drains the control plane off it.** With the Pods of the control plane on the machines,
+  the drain of the user evicts a replica of the API server, of the controller manager, of the scheduler, or the
+  operator. UPG-021 to UPG-024 say what a roll does, and an eviction is not a roll: the Pod is deleted first and
+  created again afterwards. So a control plane of one replica is down for the time of an eviction, and one of more
+  replicas needs a PodDisruptionBudget to keep a user from draining two machines at once. The Pods have none today.
+  **M8 has to add them, or say that the user updates one machine at a time and waits.** ADR 0026 names the same for
+  the removal of a machine.
+- **The three minor versions are the room that stage 2 has.** The machines that carry the control plane can stay up
+  to three minor versions behind it. A machine that is outside is reported and still carries the control plane;
+  nothing moves the Pods away from it.
+- **A machine that is ahead of the control plane runs the API server that it is ahead of.** It is the user's doing
+  (UPG-062), it is reported (UPG-072), and the operator does not act (MACH-063). This answers the sentence that the
+  plan of machines left here.
+- **Whether M8 needs an operator that upgrades machines (#931)** is asked in the breakdown of M8 (#907). This
+  revision shows what it would have to add: the drain, with the PodDisruptionBudgets above, and the steps on the
+  machine. Everything else is here already.
+- **A move during a Kubernetes upgrade** is not a supported upgrade (the Terms: nothing else is being changed), and
+  the record before M8 says what a move needs to be settled.
+
+### How each requirement for external machines is tested
+
+"Layers with a machine" is the envtest "Layers" of the second part, in `test/envtest/clusters`, with the controller
+of `ExternalNode` objects running next to the others: the fake workload cluster holds the `Node` of the machine,
+the test writes its `kubeletVersion`, its condition `Ready`, and its `spec.unschedulable` as a kubelet and a user
+would, and the fake `CommandRunner` records every command that the operator sends to the machine. It needs the
+controllers of #922 and #923.
+
+| Requirement | Test | Notes |
+|---|---|---|
+| UPG-060, revised | Upgrade, as before; Layers with a machine | The end-to-end test runs a cluster without external machines, where the requirement says what it said. Layers with a machine: the upgrade is complete with the `Node` of the machine at the old version. |
+| UPG-062, revised | Layers and Upgrade, as before; Layers with a machine | A machine of the new minor version that is to join gets no `kubeadm join` before `status.version` is the new version, with the version changed first, with a machine created first, and across a restart. |
+| UPG-070 | Layers with a machine | From the update to completion the runner records no command for the machine, `spec.unschedulable` of its `Node` is not written, and no eviction is created on it. Once with node pools, once with no pool. That the Pod of kube-proxy on a real machine is replaced is not run: envtest has no DaemonSet controller. The test reads that the DaemonSet names `spec.version` and selects every node. |
+| UPG-071 | Layers with a machine | One case per version of the `Node`: three minor versions behind before the change, so `TooOld` after it; one behind; and one ahead. In each, the update is accepted, and `status.version` and the conditions of the `ControlPlane`, `Cluster`, and `NodePool` objects go through the same values as in the run without the `ExternalNode` object. |
+| UPG-072 | Layers with a machine | The condition of the three machines of the example, read while the control plane rolls and after `status.version` changes; then the test writes a new `kubeletVersion`. |
+| UPG-073 | Layers with a machine | The test makes the `Node` of the machine not `Ready`: `status.version` arrives, the three conditions say what the requirement says, and the runner records nothing. Then the `ExternalNode` object is deleted, and the conditions become `True`. That the replacement of kube-proxy stops at such a node is the test of CP-196. |
+| UPG-074 | Layers with a machine | The test plays the user: unschedulable, not `Ready`, a new version, `Ready`, schedulable, with a restart of the manager in the middle, and once with a version that is ahead. The runner records nothing, the operator writes nothing to the `Node` but the mark, and the conditions follow. |
+| UPG-069, for UPG-070 to UPG-074 | Layers with a machine | The restarts of the rows above. |
+
+Not verified automatically: an upgrade of a cluster with a real external machine, and the update of a machine in
+place (decision 50). The evidence for the second is the experiment of #912 and the run by hand of #929.
+
+### Order of work for external machines
+
+1. **This revision** is merged as `approved`. It changes no code, and the specification was `approved` before.
+2. **#938** changes the installation script so that a second run works. It does not depend on this revision.
+3. **#922 and #923** implement the specification of machines. They meet UPG-070 to UPG-074 without a change of the
+   controllers of the upgrade: nothing in `controllers/controlplane`, `controllers/cluster`, or the controllers of
+   node pools reads an `ExternalNode` object or the version of a `Node`, and that stays so.
+4. **The tests "Layers with a machine"** of the table above, after step 3, in a pull request of their own. They
+   claim UPG-070 to UPG-074. The breakdown of #907 has no issue for them yet. If one of them fails, the fix is part
+   of that pull request.
+5. **#929** writes the steps of an update into the user documentation, with what this specification says around
+   them: after the control plane, one machine at a time, within three minor versions, and where to look.
+
+The specification stays `approved` until step 4, and for UPG-045 as before.
+
+### Not verified for external machines
+
+- **Nothing was run, and nothing was read again.** The facts about Kubernetes are those of the table of the second
+  part and of #907.
+- **A real kubelet that is two or three minor versions behind,** with the control plane, with the kube-proxy of the
+  control plane's version, and with the Cilium and the agents of a release.
+- **A kubelet that is newer than the control plane,** and one that is more than three behind (#912 did not try
+  either).
+- **That the node pools go on replacing their nodes while the replacement of kube-proxy is stopped** at a machine
+  that is not ready (UPG-073). A new node gets its Pod of kube-proxy from the DaemonSet when it registers; whether
+  a stopped replacement keeps that Pod from being created was not tried.
+- **What the policy means for a kubelet while API servers of two versions serve** (point 4 of the fit above).
+- **`kubeadm upgrade node` against what the operator writes, for any pair of versions other than those of #912,**
+  and on a machine outside the Pod network of the management cluster.
+- **A change of the version of the control plane while a machine is being updated** (#912 did not try it). A
+  supported upgrade excludes it.
+- **Everything about a cluster that hosts itself.**
+
+### Risks for external machines
+
+| Risk | What is done about it |
+|---|---|
+| A user upgrades the control plane past a machine that nobody looks at | The machine reports `TooOld`, and the user documentation says to look first. Option (b) of decision 48 if that turns out too little. |
+| A release breaks the steps of an update, and no test fails | Decision 50: the run by hand is repeated for every new minor version. |
+| One machine that is switched off keeps every upgrade of its cluster from becoming complete | UPG-073 and the table of the specification name the machine and the two ways out. |
+| The revision of the specification of clusters (#917) makes a condition of a `Cluster` object depend on its machines | UPG-071 names the conditions that do not depend on them. A revision that wants otherwise revises UPG-071 too. |
+| In stage 2 a user drains two machines that carry the control plane | Named for M8 above. Nothing in M7 runs the control plane on a machine. |
