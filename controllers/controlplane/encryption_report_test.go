@@ -26,6 +26,7 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -34,12 +35,15 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace/noop"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	"github.com/kkohtaka/kubernetesimal/encryptionconfig"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
 )
 
 // These unit tests claim the rows of the table of CP-240 that a new control plane goes through, the messages of
@@ -486,5 +490,38 @@ func TestStalledReplicasAreForgottenWithTheControlPlane(t *testing.T) {
 	checks.forget(key)
 	if got := checks.stalled(key, "sha256:a", []string{"p1"}, start.Add(5*time.Minute)); len(got) != 0 {
 		t.Errorf("a replica of a forgotten control plane has waited since before: %v", got)
+	}
+}
+
+func TestTheFormEncryptedDoesNotTakeTheStepOfWriteKey(t *testing.T) {
+	keys := newReportKeys(t)
+	config, hash := configurationOf(t, encryptedOf(t, keys.write))
+	obj := &kubernetesimalv1alpha1.ControlPlane{ObjectMeta: metav1.ObjectMeta{
+		Namespace: "default", Name: "cp", UID: "uid-1",
+	}}
+	spec := &kubernetesimalv1alpha1.ControlPlaneSpec{EtcdRef: kubernetesimalv1alpha1.LocalEtcdReference{Name: "etcd"}}
+	r := &Reconciler{EtcdClient: struct{ etcdclient.Interface }{}, Tracer: noop.NewTracerProvider().Tracer("test")}
+	key := client.ObjectKeyFromObject(obj)
+
+	at := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	r.checks().observeLoaded(key, hash, true, at)
+	done := make(chan struct{})
+	r.checks().start(key, checkOf{uid: obj.UID, etcd: "etcd", hash: hash}, at.Add(time.Second),
+		func(context.Context) (checkResult, error) {
+			defer close(done)
+			return checkResult{writeKey: keys.write.Name(), values: map[string]int64{keys.write.Name(): 1}}, nil
+		}, func() time.Time { return at.Add(2 * time.Second) })
+	<-done
+	for r.checks().get(key) == nil || !r.checks().get(key).done {
+		time.Sleep(time.Millisecond)
+	}
+
+	// The pass observed the check before it ended, so its snapshot has none, and the check passed since.
+	o := &encryptionObservation{
+		secretName: "encryption-config-etcd", config: config, hash: hash, withConfiguration: true,
+		replicasCounted: 1, deploymentCurrent: true, replicas: loadedBy(hash, "cp-apiserver-1-a"),
+	}
+	if err := r.reconcileEncryptionStep(context.Background(), obj, spec, nil, o, nil); err != nil {
+		t.Errorf("the step in the form Encrypted failed: %v", err)
 	}
 }
