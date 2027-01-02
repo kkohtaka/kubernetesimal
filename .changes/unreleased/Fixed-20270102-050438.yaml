@@ -1,0 +1,3 @@
+kind: Fixed
+body: A worker node whose virtual machine is deleted while the operator is working on the node is now replaced, as for any lost virtual machine. Before, the operator could create the virtual machine again when its cache saw the deletion in the middle of that work.
+time: 2027-01-02T05:04:38.579846163Z

@@ -287,7 +287,7 @@ func (r *Reconciler) workloadClient(
 }
 
 // reconcileObjects creates the SSH host key, the cloud-init data, and the virtual machine of a node, in that order,
-// and records them in the status.
+// and records them in the status. The virtual machine is created only while the status names none.
 func (r *Reconciler) reconcileObjects(
 	ctx context.Context,
 	node *kubernetesimalv1alpha1.WorkerNode,
@@ -302,6 +302,12 @@ func (r *Reconciler) reconcileObjects(
 		return err
 	}
 	status.UserDataRef = &corev1.LocalObjectReference{Name: userData}
+	if status.VirtualMachineInstanceRef != nil {
+		// The virtual machine has been created, and lostMachine found it not lost. It is never created again
+		// (NP-100): if it is gone by now, its deletion reached the cache after lostMachine read it, and the watch of
+		// the VirtualMachineInstance wakes the reconciler, which then finds it lost.
+		return nil
+	}
 	vmi, err := reconcileVirtualMachineInstance(ctx, r.Client, node, userData)
 	if err != nil {
 		return err
