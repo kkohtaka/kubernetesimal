@@ -6,8 +6,10 @@ created from a single resource, and then to the final goal
 ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)): a cluster that hosts KubeVirt and kubernetesimal
 itself and manages its own etcd, control plane, and nodes.
 
-Milestones are worked on in order. Each one ends when its exit criteria hold, not when its list of work is done.
-Each milestone adds one new capability, and an end-to-end test shows it.
+Milestones are worked on in order, with one exception: the experiments, decision records, and specifications of M7 start
+while M6 is open, in slots that M6 leaves free, and M6 keeps priority
+([#907](https://github.com/kkohtaka/kubernetesimal/issues/907), D4). Each milestone ends when its exit criteria hold,
+not when its list of work is done. Each milestone adds one new capability, and an end-to-end test shows it.
 Work follows the specification workflow in [`docs/specs`](specs/README.md), and decisions that shape more than one
 milestone are recorded in [`docs/adr`](adr/README.md).
 
@@ -20,7 +22,7 @@ milestone are recorded in [`docs/adr`](adr/README.md).
 | [M4](#m4-a-conformant-cluster) | Worker nodes join, and the cluster passes Kubernetes conformance. | Done |
 | [M5](#m5-one-cluster-resource) | One resource creates a whole cluster, and it stays conformant in CI. | Done |
 | [M6](#m6-day-2-operations) | The operator and the clusters are upgraded in place, clusters are backed up and restored, and the API is promoted to `v1beta1`. In five parts, M6a to M6e. | In progress: M6a done, and the exit criteria of M6b and M6c hold |
-| [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Not started |
+| [M7](#m7-manage-an-existing-cluster) | Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster (self-hosting, stage 1). | Broken down in [#907](https://github.com/kkohtaka/kubernetesimal/issues/907); its experiments and decision records have started |
 | [M8](#m8-self-hosting) | A cluster hosts kubernetesimal and runs its own control plane, starts again after a full power loss, and can move back to a management cluster (self-hosting, stage 2). | Not started |
 
 ## M0. Revive the foundation
@@ -633,18 +635,93 @@ certificate replacement that keeps failing ([#723](https://github.com/kkohtaka/k
 **Goal:** Physical machines join a cluster whose control plane kubernetesimal runs, and KubeVirt runs on that cluster.
 This is stage 1 of self-hosting ([#403](https://github.com/kkohtaka/kubernetesimal/issues/403)).
 
-- Physical machines that kubernetesimal does not create join the cluster as worker nodes, next to node pools of
-  virtual machines.
-- The control plane runs where the management cluster can host it.
-- KubeVirt runs on the managed cluster.
-- The requirements on a physical machine, published from the contract of the node image, with the script that
-  installs what a node needs (ADR 0009).
+M7 starts from the breakdown of [#907](https://github.com/kkohtaka/kubernetesimal/issues/907), whose decisions D1 to D9
+below the owner made on 2027-01-02. The management cluster stays as it is: etcd runs in its virtual machines and the
+control plane in its Pods (ADR 0006). What changes is the workers. The one new thing that users can do:
+
+**A machine that the operator did not create joins a cluster of kubernetesimal as a worker, and is removed again, and
+KubeVirt runs on it.**
+
+Today nothing outside the management cluster reaches a control plane: its endpoint is the name of a Service of the
+management cluster. So the first work of M7 is an endpoint that is reached from outside and does not depend on where the
+control plane runs. That endpoint is also the one thing of M8 that M7 has to fix at its start, because every kubelet
+that joins remembers it.
+
+- **What is decided now about the move to M8 (D1):** only what has to stay the same across a move between the management
+  cluster and the self-hosted cluster. The endpoint of a cluster is the same before and after, and depends on neither
+  the DNS nor the Pod addresses of a management cluster. The status of a new kind holds only what can be rebuilt,
+  ownership is the owner reference alone, and keys are Secrets next to their objects. No key that signs is on a machine.
+  A machine is not assumed to reach the Pod network of the management cluster. How the control plane moves is decided
+  before M8 (see [Open decisions](#open-decisions)).
+- **The external endpoint (D2):** the user gives it when the object is created, and it cannot be changed later. Without
+  it nothing changes. The operator exposes the API server, adds the name to its serving certificate, and writes the
+  endpoint into the objects for joining and the add-ons; the virtual machines of node pools use the same endpoint. The
+  API server is exposed with a Service of the type `LoadBalancer` only, to begin with; `NodePort` is not built in M7 and
+  stays an option that was not taken for now (decided on 2027-01-02, after
+  [#909](https://github.com/kkohtaka/kubernetesimal/issues/909)).
+- **A machine is an object (D3):** one object per machine, of a new public kind that is not a child of `Cluster`. It
+  names the address of the machine, a Secret with an SSH key, the host key, and a `ControlPlane`, as a `NodePool` does.
+  The operator checks, joins, and removes the machine over SSH, so the SSH key with root rights on the machine lies in
+  the management cluster.
+- **The order with M6 (D4):** the experiments and [#852](https://github.com/kkohtaka/kubernetesimal/issues/852) start at
+  once, in slots that M6 leaves free, and M6 keeps priority. Everything that changes `api/` comes after the types of
+  `v1beta1` (M6e). A kind that is born after them starts with `v1alpha1` alone; additions to existing kinds are optional
+  fields and go into both versions at once.
+- **Credentials (D5):** a machine gets them as a node of a node pool does, a bootstrap token of at most 15 minutes and a
+  client certificate that its kubelet renews. When it leaves, the operator drains it, deletes its `Node`, resets the
+  machine over SSH, and keeps its identity from registering again or renewing. That its certificate still authenticates
+  until it expires is a known limitation. Replacing the certificate authorities stays
+  [#724](https://github.com/kkohtaka/kubernetesimal/issues/724), outside the exit criteria.
+- **Installing and updating a machine (D6):** the user does it, also when the Kubernetes version changes, with the
+  contract of the node image and the script that installs what a node needs as the published requirements (ADR 0009).
+  The operator checks a machine before it joins and reports its version. The control plane does not wait for machines.
+  An operator that upgrades machines itself is [#931](https://github.com/kkohtaka/kubernetesimal/issues/931), outside
+  the exit criteria.
+- **Machines and node pools of virtual machines in one cluster (D7):** M7 guarantees and tests a cluster whose nodes are
+  machines that the operator did not create. Such machines and the virtual machines of a node pool may join the same
+  control plane; that every node reaches every other node in both directions is then a precondition, which no test of M7
+  covers. The operator neither forbids such a mixed cluster nor reports one that breaks the precondition (decided on
+  2027-01-02, after [#909](https://github.com/kkohtaka/kubernetesimal/issues/909)); the user documentation names the
+  symptoms and how to fix them.
+- **KubeVirt on the managed cluster (D8):** the user installs it. Kubernetesimal documents what it needs and pins the
+  version that it is tested with, as it does for the management cluster. "Runs" means that a virtual machine is
+  `Running`, its guest answers, and the guest reaches the cluster DNS and a Service, with the bridge binding of etcd
+  members.
+- **The stand-in in CI (D9):** a virtual machine outside the network of the management cluster, booted from the
+  published node image. Its KubeVirt guest uses nested KVM if there is one, and software emulation otherwise. One run by
+  hand with KVM is part of the evidence. Where the test runs is decided after
+  [#910](https://github.com/kkohtaka/kubernetesimal/issues/910).
+
+Still open, on the owner's table in [#914](https://github.com/kkohtaka/kubernetesimal/issues/914): how a removed machine
+is kept out in detail, whether the name of a removed machine may be used again, and a change of
+`hack/nodeimage/install.sh` so that it can be run again to move a machine to another Kubernetes version.
 
 **Exit criteria:**
 
-- A node that the operator did not create joins the cluster in an end-to-end test. In CI, a virtual machine stands
-  in for the physical machine.
-- A KubeVirt virtual machine runs on the managed cluster.
+- A machine that the operator did not create, outside the network of the management cluster, joins the cluster, becomes
+  `Ready`, and runs a Pod that `kubectl logs` and `kubectl exec` reach. It is then removed again: drained, its `Node`
+  deleted, and its old credentials unable to register it again. In CI, a virtual machine stands in for the physical
+  machine.
+- A KubeVirt virtual machine is `Running` on that cluster, answers, and reaches the cluster DNS and a Service.
+
+**End-to-end tests:**
+
+- `TestExternalNode` ([#926](https://github.com/kkohtaka/kubernetesimal/issues/926); the name may change with the name
+  of the new kind) creates a `Cluster` with an external endpoint and no node pool, and joins and removes the stand-in.
+- [#927](https://github.com/kkohtaka/kubernetesimal/issues/927) runs a KubeVirt virtual machine in the same cluster.
+- The same steps once by hand where the guest runs with KVM, with the smoke subset of the conformance tests
+  ([#928](https://github.com/kkohtaka/kubernetesimal/issues/928)).
+
+### What M7 leaves to M8
+
+- How the control plane moves between the management cluster and the self-hosted cluster: its form in stage 2, the pause
+  during a move, where the keys live, the start after a power loss, and who moves the name or the address (D1).
+- The rotation of the certificate authorities ([#724](https://github.com/kkohtaka/kubernetesimal/issues/724)) stays
+  outside M7. It waits for the decision on where the keys live, and the owner places it in a milestone before M8.
+- Whether M8 needs an operator that upgrades machines itself
+  ([#931](https://github.com/kkohtaka/kubernetesimal/issues/931)), asked in the breakdown of M8.
+- What happens to the node pools of a cluster that is to host itself: their virtual machines run on the management
+  cluster and would lose their host when it is removed. M7 meets its exit criteria with a `Cluster` without node pools.
 
 ## M8. Self-hosting
 
@@ -665,7 +742,9 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| How the control plane moves between the management cluster and the self-hosted cluster | Start of M7 | An ADR |
+| What stays the same across a move between the management cluster and the self-hosted cluster, and the external endpoint of a control plane | Start of M7 | An ADR ([#913](https://github.com/kkohtaka/kubernetesimal/issues/913)) |
+| How the control plane moves between the management cluster and the self-hosted cluster | Start of M8 | An ADR |
+| How a removed machine is kept out in detail, whether its name may be used again, and a change of `hack/nodeimage/install.sh` | Before the specification of machines ([#918](https://github.com/kkohtaka/kubernetesimal/issues/918)) | An ADR ([#914](https://github.com/kkohtaka/kubernetesimal/issues/914)) |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
 release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
