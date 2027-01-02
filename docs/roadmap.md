@@ -695,13 +695,17 @@ that joins remembers it.
   `Running`, its guest answers, and the guest reaches the cluster DNS and a Service, with the bridge binding of etcd
   members.
 - **The stand-in in CI (D9):** a virtual machine outside the network of the management cluster, booted from the
-  published node image. Its KubeVirt guest uses nested KVM if there is one, and software emulation otherwise. One run by
-  hand with KVM is part of the evidence. Where the test runs is decided after
-  [#910](https://github.com/kkohtaka/kubernetesimal/issues/910).
+  published node image. In the end-to-end test, its KubeVirt guest always runs with software emulation, and is a
+  minimal guest; it does not use nested KVM when there is one (decided on 2027-01-02, after
+  [#910](https://github.com/kkohtaka/kubernetesimal/issues/910)). KVM is covered by the run by hand
+  ([#928](https://github.com/kkohtaka/kubernetesimal/issues/928)). The test runs for every pull request, next to the
+  other shards; if it takes longer than 30 minutes on a hosted runner or turns out to be unstable, the owner is asked
+  again whether it moves to once a week (decided on 2027-01-02, after the measurement of a GitHub-hosted runner).
 
 D3, D5, D6, and D7 are recorded with their details, the options that were not taken, and the measurements of the
 experiments in the decision record on machines that the operator does not create
-([#914](https://github.com/kkohtaka/kubernetesimal/issues/914)).
+([#914](https://github.com/kkohtaka/kubernetesimal/issues/914)). D8 and D9 are recorded in the same way in
+[ADR 0027](adr/0027-kubevirt-on-the-managed-cluster-and-the-stand-in-in-ci.md).
 
 **Exit criteria:**
 
@@ -784,6 +788,8 @@ cluster is restored into its own objects ([ADR 0020](adr/0020-backups-of-etcd-an
 the API server encrypts the data in etcd, with a wrapped copy of the keys in every backup
 ([ADR 0021](adr/0021-encryption-of-the-data-in-etcd.md)), that the endpoint of a cluster stays the same across a move
 and is an external endpoint that the user gives when a control plane is created
-([ADR 0025](adr/0025-what-stays-the-same-across-a-move-and-the-external-endpoint.md)), and that a machine that the
+([ADR 0025](adr/0025-what-stays-the-same-across-a-move-and-the-external-endpoint.md)), that a machine that the
 operator does not create is one object that the operator checks, joins, and removes over SSH, and that its user
-updates ([ADR 0026](adr/0026-machines-that-the-operator-does-not-create.md)).
+updates ([ADR 0026](adr/0026-machines-that-the-operator-does-not-create.md)), and that the user installs KubeVirt on a
+managed cluster, where the end-to-end test of M7 runs its guest with software emulation on a stand-in for a physical
+machine, for every pull request ([ADR 0027](adr/0027-kubevirt-on-the-managed-cluster-and-the-stand-in-in-ci.md)).
