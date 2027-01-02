@@ -669,8 +669,8 @@ that joins remembers it.
   fields and go into both versions at once.
 - **Credentials, and how a machine is removed (D5):** a machine gets its credentials as a node of a node pool does, a
   bootstrap token of at most 15 minutes and a client certificate that its kubelet renews. When it is removed, the
-  operator first writes a denial into the workload cluster that covers every write of the identity of the machine, then
-  drains the machine and deletes its `Node`, and then resets the machine over SSH. Because the denial comes before the
+  operator drains the machine, then writes a denial into the workload cluster that covers every write of the identity of
+  the machine, then deletes its `Node`, and then resets the machine over SSH. Because the denial comes before the
   deletion, a machine that cannot be reached is removed safely as well (decided on 2027-01-02, after
   [#911](https://github.com/kkohtaka/kubernetesimal/issues/911)). The validity of the certificates of kubelets does not
   change (CP-130). That a certificate authenticates until it expires, and reads what #911 lists, is a known limitation.
