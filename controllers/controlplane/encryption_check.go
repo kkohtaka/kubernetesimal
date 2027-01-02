@@ -76,9 +76,14 @@ type checkResult struct {
 
 // stale returns the number of values that were not written with the write key.
 func (r checkResult) stale() int64 {
+	return r.staleAgainst(r.writeKey)
+}
+
+// staleAgainst returns the number of values that were not written with the key of the name writeKey.
+func (r checkResult) staleAgainst(writeKey string) int64 {
 	var stale int64
 	for name, count := range r.values {
-		if name != r.writeKey {
+		if name != writeKey {
 			stale += count
 		}
 	}
