@@ -421,14 +421,14 @@ var _ = Describe("The condition DataEncrypted and status.encryption of a new con
 			Data: map[string][]byte{encryptionConfigKey: data},
 		}
 		Expect(harness.K8sClient.Create(ctx, secret)).To(Succeed())
-		harness.EtcdCluster.PutValue(etcdAddress, "/registry/configmaps/default/old",
-			writtenWith("20200101000000-0123456789abcdef"))
+		// A plain value is not written with the write key, and needs no key that the Secret lacks (CP-236).
+		harness.EtcdCluster.PutValue(etcdAddress, "/registry/configmaps/default/old", []byte("k8s\x00plain"))
 		harness.NewControlPlane(ctx, namespace, "first", e.Name, encryptionServiceCIDR)
 		cptest.APIServerDeployment(ctx, namespace)
 		listReplicas(ctx, namespace, 1, stepReplica{pod: podA, address: first})
 		loaded.set(first, configHash(data))
 
-		By("finding a value that was written with another key")
+		By("finding a value that was not written with the write key")
 		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(SatisfyAll(
 			haveDataEncrypted(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonRewritingOldKeys),
 			HaveField("Message", ContainSubstring("checks")),

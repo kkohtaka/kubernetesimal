@@ -179,6 +179,9 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		loaded       *loadedConfigs
 		writeKeyForm []string
 		encrypted    []string
+		// keyCheckReads is the number of reads of etcd by the check that ended before the Secret was created
+		// (CP-235), which is no check of the change to the form Encrypted.
+		keyCheckReads int
 	)
 
 	const (
@@ -188,6 +191,11 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 
 	writtenWith := func(key string) []byte {
 		return []byte("k8s:enc:secretbox:v1:" + key + ":" + "sealed bytes of the test")
+	}
+
+	// stepReads returns the reads of etcd after the check that ended before the Secret was created.
+	stepReads := func() []harness.EtcdCall {
+		return harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)[keyCheckReads:]
 	}
 
 	BeforeEach(func() {
@@ -204,6 +212,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		cptest.APIServerDeployment(ctx, namespace)
 		Eventually(secretKeysOf(ctx, namespace, e.Name), harness.Timeout, harness.Interval).
 			Should(ContainElement(encryptionConfigKey))
+		keyCheckReads = len(stepReads())
 		secret, err := encryptionSecretOf(ctx, namespace, e.Name)()
 		Expect(err).NotTo(HaveOccurred())
 		writeKey = keyOf(secret).name
@@ -237,8 +246,9 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		loaded.set(second, hash)
 		Eventually(formOf(ctx, namespace, etcdName), harness.Timeout, harness.Interval).Should(Equal(encrypted))
 
-		By("checking that etcd was read only after every replica had loaded WriteKey")
-		calls := harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)
+		By("checking that etcd was read only after every replica had loaded WriteKey, after the check before the " +
+			"Secret")
+		calls := stepReads()
 		Expect(calls).NotTo(BeEmpty())
 		for _, call := range calls {
 			Expect(call.At).To(BeTemporally(">=", since))
@@ -266,7 +276,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 			stepReplica{pod: "first-apiserver-1-b", address: second})
 		loaded.set(first, hash)
 		Consistently(formOf(ctx, namespace, etcdName), 5*time.Second, harness.Interval).Should(Equal(writeKeyForm))
-		Expect(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)).To(BeEmpty())
+		Expect(stepReads()).To(BeEmpty())
 
 		loaded.set(second, hash)
 		Eventually(formOf(ctx, namespace, etcdName), harness.Timeout, harness.Interval).Should(Equal(encrypted))
@@ -303,7 +313,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		harness.EtcdCluster.PutValue(etcdAddress, "/registry/configmaps/default/plain", []byte("k8s\x00plain"))
 		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 		loaded.set(first, hash)
-		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		Eventually(func() int { return len(stepReads()) },
 			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 		Consistently(formOf(ctx, namespace, etcdName), 5*time.Second, harness.Interval).Should(Equal(writeKeyForm))
 	})
@@ -313,7 +323,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 			writtenWith("20200101000000-0123456789abcdef"))
 		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 		loaded.set(first, hash)
-		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		Eventually(func() int { return len(stepReads()) },
 			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 		Consistently(formOf(ctx, namespace, etcdName), 5*time.Second, harness.Interval).Should(Equal(writeKeyForm))
 	})
@@ -342,7 +352,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		harness.EtcdCluster.PutValue(etcdAddress, "/registry/configmaps/default/plain", []byte("k8s\x00plain"))
 		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 		loaded.set(first, hash)
-		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		Eventually(func() int { return len(stepReads()) },
 			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 		Consistently(formOf(ctx, namespace, etcdName), 3*time.Second, harness.Interval).Should(Equal(writeKeyForm))
 
@@ -356,7 +366,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		harness.EtcdCluster.PutValue(etcdAddress, "/registry/configmaps/default/plain", []byte("k8s\x00plain"))
 		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 		loaded.set(first, hash)
-		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		Eventually(func() int { return len(stepReads()) },
 			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 
 		By("adding a replica that has not loaded the configuration, and restarting so that a check is due")
@@ -386,7 +396,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 			})
 			listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 			loaded.set(first, hash)
-			Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+			Eventually(func() int { return len(stepReads()) },
 				harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 
 			By("adding a replica that has not loaded the configuration, and letting the check pass")
@@ -418,15 +428,18 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		harness.EtcdCluster.PutValue(etcdAddress, "/registry/configmaps/default/plain", []byte("k8s\x00plain"))
 		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 		loaded.set(first, hash)
-		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		Eventually(func() int { return len(stepReads()) },
 			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 
+		// The fake records a read before it reads, so the test waits for the check to report the plain value.
+		Eventually(encryptionStatusOf(ctx, namespace), harness.Timeout, harness.Interval).Should(
+			HaveField("StaleValues", HaveValue(BeEquivalentTo(1))))
 		By("removing the plain value, which no check sees before ten minutes have passed")
 		harness.EtcdCluster.DeleteValue(etcdAddress, "/registry/configmaps/default/plain")
 		// The check of three values ends within a second.
 		time.Sleep(time.Second)
-		calls := len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress))
-		Consistently(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		calls := len(stepReads())
+		Consistently(func() int { return len(stepReads()) },
 			15*time.Second, harness.Interval).Should(Equal(calls))
 		Expect(formOf(ctx, namespace, etcdName)()).To(Equal(writeKeyForm))
 
@@ -444,7 +457,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		})
 		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 		loaded.set(first, hash)
-		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		Eventually(func() int { return len(stepReads()) },
 			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 
 		cptest.DeleteControlPlane(ctx, namespace)
@@ -452,8 +465,8 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 			Should(Equal(cptest.Absent))
 
 		By("checking that no page is asked for again, which a check does ten seconds after a failed page")
-		calls := len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress))
-		Consistently(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		calls := len(stepReads())
+		Consistently(func() int { return len(stepReads()) },
 			15*time.Second, harness.Interval).Should(Equal(calls))
 	})
 
@@ -475,7 +488,7 @@ var _ = Describe("The change of the encryption configuration of a new control pl
 		})
 		listReplicas(ctx, namespace, 1, stepReplica{pod: "first-apiserver-1-a", address: first})
 		loaded.set(first, hash)
-		Eventually(func() int { return len(harness.EtcdCluster.CallsTo(harness.EtcdMethodValues, etcdAddress)) },
+		Eventually(func() int { return len(stepReads()) },
 			harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
 
 		By("deleting the ControlPlane object, and creating it again under the same name")
