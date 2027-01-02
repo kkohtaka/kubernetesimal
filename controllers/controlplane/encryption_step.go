@@ -175,11 +175,25 @@ func (r *Reconciler) startCheck(
 	of checkOf,
 	config encryptionconfig.Configuration,
 ) {
-	logger := log.FromContext(ctx)
 	writeKey, ok := config.WriteKey()
 	if !ok {
 		return
 	}
+	r.beginCheck(ctx, obj, spec, etcdAuthority, key, of, writeKey.Name())
+}
+
+// beginCheck begins a check of the etcd cluster of a control plane in the background, for what of says, that passes
+// when every value was written with the key writeKey.
+func (r *Reconciler) beginCheck(
+	ctx context.Context,
+	obj client.Object,
+	spec *kubernetesimalv1alpha1.ControlPlaneSpec,
+	etcdAuthority *corev1.SecretKeySelector,
+	key types.NamespacedName,
+	of checkOf,
+	writeKey string,
+) {
+	logger := log.FromContext(ctx)
 	tlsConfig, err := r.etcdTLSConfig(ctx, obj, spec, etcdAuthority)
 	if err != nil {
 		logger.Error(err, "The etcd cluster cannot be checked.")
@@ -199,7 +213,7 @@ func (r *Reconciler) startCheck(
 	}
 	read := reloadingReader(values, load, tlsConfig)
 	if r.checks().start(key, of, r.now(), func(ctx context.Context) (checkResult, error) {
-		return runCheck(ctx, read, sleep, writeKey.Name())
+		return runCheck(ctx, read, sleep, writeKey)
 	}, r.now) {
 		logger.Info("Began a check of the values of the etcd cluster.", "address", address)
 	}
