@@ -17,9 +17,14 @@
 #     to discover the control plane, which is expected: the check passes when the checks report no error and no
 #     warning, and kubeadm got as far as the discovery.
 #
+# When the guest does not accept a login, when a check fails, or when the login took longer than 60 s, the script
+# prints a diagnosis of the boot to its standard error: the end of the serial console and, if the guest answers, the
+# journal of the network, cloud-init, and SSH units, networkctl status, and the critical chain of systemd. The
+# diagnosis has a time limit of its own and changes neither the result nor the exit status (#947).
+#
 # Usage: check.sh <disk> <Kubernetes version, for example v1.37.0>
 #
-# Needs qemu-system-x86_64, qemu-img, xorriso, jq, python3, ssh, ssh-keygen, and a usable /dev/kvm.
+# Needs qemu-system-x86_64, qemu-img, xorriso, jq, python3, ssh, ssh-keygen, timeout, and a usable /dev/kvm.
 set -euo pipefail
 
 disk=${1:?Usage: check.sh <disk> <Kubernetes version>}
@@ -31,7 +36,7 @@ user=kubernetesimal
 
 log() { echo "[check.sh $(date -u +%T)] $*"; }
 
-for tool in qemu-system-x86_64 qemu-img xorriso jq python3 ssh ssh-keygen; do
+for tool in qemu-system-x86_64 qemu-img xorriso jq python3 ssh ssh-keygen timeout; do
   if ! command -v "${tool}" >/dev/null; then
     echo "${tool} is missing." >&2
     exit 1
@@ -96,9 +101,48 @@ qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 2 -m 2048 -nographic -n
   -serial "file:${work}/console.log" -monitor none -display none 2>"${work}/qemu.log" &
 qemu_pid=$!
 
+ssh_command=(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes
+  -o UserKnownHostsFile="${work}/known_hosts" -o LogLevel=ERROR -i "${work}/user-key" -p "${port}" "${user}@127.0.0.1")
 ssh_guest() {
-  ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="${work}/known_hosts" \
-    -o LogLevel=ERROR -i "${work}/user-key" -p "${port}" "${user}@127.0.0.1" "$@"
+  "${ssh_command[@]}" "$@"
+}
+
+# A login that takes longer than this many seconds gets a diagnosis even when every check passes. A normal boot takes
+# about 15 s.
+slow_login=60
+# How long the diagnosis may take in the guest, so that a guest that hangs does not hold up the job.
+diagnosis_timeout=60
+
+# diagnose prints to the standard error what explains a slow or failed boot: the end of the serial console and, if the
+# guest accepts a login, the journal of the units that the network and the login wait for. It never fails, so that it
+# neither turns a pass into a failure nor hides the failure it explains.
+diagnose() {
+  {
+    echo "::group::Diagnosis: the end of the serial console"
+    tail -n 50 "${work}/console.log" 2>/dev/null || true
+    # The console usually ends in a login prompt without a newline, and a workflow command has to start a line.
+    echo
+    echo "::endgroup::"
+    if [ -n "${qemu_pid}" ] && kill -0 "${qemu_pid}" 2>/dev/null && timeout 10 "${ssh_command[@]}" true 2>/dev/null; then
+      echo "::group::Diagnosis: the guest"
+      local guest_status=0
+      timeout "${diagnosis_timeout}" "${ssh_command[@]}" sudo bash -s 2>&1 <<'EOF' || guest_status=$?
+echo "--- journalctl -b -o short-monotonic -u systemd-networkd -u systemd-networkd-wait-online -u cloud-init-network -u ssh"
+journalctl -b -o short-monotonic --no-pager -u systemd-networkd -u systemd-networkd-wait-online -u cloud-init-network -u ssh
+echo "--- networkctl status"
+networkctl status --no-pager
+echo "--- systemd-analyze critical-chain ssh.service network-online.target"
+systemd-analyze critical-chain --no-pager ssh.service network-online.target
+exit 0
+EOF
+      if [ "${guest_status}" -ne 0 ]; then
+        echo "The diagnosis in the guest failed or ran out of its ${diagnosis_timeout} s (exit status ${guest_status})."
+      fi
+      echo "::endgroup::"
+    else
+      echo "The guest does not accept a login, so the diagnosis has only the serial console."
+    fi
+  } >&2 || true
 }
 
 start=$(date +%s)
@@ -106,19 +150,29 @@ until ssh_guest true 2>/dev/null; do
   if ! kill -0 "${qemu_pid}" 2>/dev/null; then
     echo "QEMU exited. It said:" >&2
     cat "${work}/qemu.log" >&2
-    echo "The console said:" >&2
-    tail -n 50 "${work}/console.log" >&2
+    diagnose
     exit 1
   fi
   if [ $(($(date +%s) - start)) -gt 300 ]; then
-    echo "The guest did not accept an SSH login with its host key within 300 s. The console said:" >&2
-    tail -n 50 "${work}/console.log" >&2
+    echo "The guest did not accept an SSH login with its host key within 300 s." >&2
+    diagnose
     exit 1
   fi
   sleep 2
 done
-log "SSH answered after $(($(date +%s) - start)) s."
+waited=$(($(date +%s) - start))
+log "SSH answered after ${waited} s."
 
 log "Checking the guest."
-ssh_guest sudo bash -s -- "${version}" <"$(dirname "$0")/guest-check.sh"
+status=0
+ssh_guest sudo bash -s -- "${version}" <"$(dirname "$0")/guest-check.sh" || status=$?
+if [ "${status}" -ne 0 ]; then
+  log "The check failed with exit status ${status}. Diagnosing the boot."
+  diagnose
+  exit "${status}"
+fi
+if [ "${waited}" -gt "${slow_login}" ]; then
+  log "SSH answered only after ${waited} s, more than ${slow_login} s. Diagnosing the boot."
+  diagnose
+fi
 log "The image meets the contract as far as this check shows."
