@@ -197,22 +197,37 @@ func (r *Reconciler) observeEncryption(
 		return nil, fmt.Errorf("unable to list the EndpointSlices of the API server: %w", err)
 	}
 	replicas := k8s_endpointslice.Replicas(slices.Items)
+	key := client.ObjectKeyFromObject(obj)
+	// A replica is asked only when the pass needs its answer, so the TLS configuration is read once, on the first
+	// request of the pass.
 	ask := o.withConfiguration && o.config != nil && spec.ControlPlaneEndpoint != nil
-	tlsConfig := r.replicaTLSConfig(ctx, obj, spec, ask)
+	var tlsConfig *tls.Config
+	tlsConfigRead := false
+	listed := make(map[string]bool, len(replicas))
 	for _, replica := range replicas {
 		load := replicaLoad{pod: replica.Pod}
-		if tlsConfig != nil {
+		if ask {
 			address := net.JoinHostPort(replica.Address, strconv.Itoa(apiServerPort))
-			hash, err := r.APIServerClient.LoadedEncryptionConfig(ctx, address, spec.ControlPlaneEndpoint.Host,
-				tlsConfig)
-			if err == nil {
-				load.hash, load.answered = hash, true
-			}
+			listed[replica.Pod+"/"+address] = true
+			load.hash, load.answered = r.checks().answer(key, o.hash, replica.Pod+"/"+address, r.now(),
+				func() (string, bool) {
+					if !tlsConfigRead {
+						tlsConfig, tlsConfigRead = r.replicaTLSConfig(ctx, obj, spec, true), true
+					}
+					if tlsConfig == nil {
+						return "", false
+					}
+					hash, err := r.APIServerClient.LoadedEncryptionConfig(ctx, address,
+						spec.ControlPlaneEndpoint.Host, tlsConfig)
+					return hash, err == nil
+				})
 		}
 		o.replicas = append(o.replicas, load)
 	}
+	if ask {
+		r.checks().keepAnswers(key, listed)
+	}
 
-	key := client.ObjectKeyFromObject(obj)
 	loaded, _ := o.everyReplicaLoaded()
 	since := r.checks().observeLoaded(key, o.hash, loaded, r.now())
 	if check := r.checks().get(key); check != nil {
