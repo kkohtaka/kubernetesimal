@@ -667,16 +667,23 @@ that joins remembers it.
   once, in slots that M6 leaves free, and M6 keeps priority. Everything that changes `api/` comes after the types of
   `v1beta1` (M6e). A kind that is born after them starts with `v1alpha1` alone; additions to existing kinds are optional
   fields and go into both versions at once.
-- **Credentials (D5):** a machine gets them as a node of a node pool does, a bootstrap token of at most 15 minutes and a
-  client certificate that its kubelet renews. When it leaves, the operator drains it, deletes its `Node`, resets the
-  machine over SSH, and keeps its identity from registering again or renewing. That its certificate still authenticates
-  until it expires is a known limitation. Replacing the certificate authorities stays
-  [#724](https://github.com/kkohtaka/kubernetesimal/issues/724), outside the exit criteria.
+- **Credentials, and how a machine is removed (D5):** a machine gets its credentials as a node of a node pool does, a
+  bootstrap token of at most 15 minutes and a client certificate that its kubelet renews. When it is removed, the
+  operator first writes a denial into the workload cluster that covers every write of the identity of the machine, then
+  drains the machine and deletes its `Node`, and then resets the machine over SSH. Because the denial comes before the
+  deletion, a machine that cannot be reached is removed safely as well (decided on 2027-01-02, after
+  [#911](https://github.com/kkohtaka/kubernetesimal/issues/911)). The validity of the certificates of kubelets does not
+  change (CP-130). That a certificate authenticates until it expires, and reads what #911 lists, is a known limitation.
+  The name of a removed machine can be used again; the denial then ends, and a certificate of that name that has not
+  expired works again, which is a known limitation as well (decided on 2027-01-02). Replacing the certificate
+  authorities stays [#724](https://github.com/kkohtaka/kubernetesimal/issues/724), outside the exit criteria.
 - **Installing and updating a machine (D6):** the user does it, also when the Kubernetes version changes, with the
   contract of the node image and the script that installs what a node needs as the published requirements (ADR 0009).
-  The operator checks a machine before it joins and reports its version. The control plane does not wait for machines.
-  An operator that upgrades machines itself is [#931](https://github.com/kkohtaka/kubernetesimal/issues/931), outside
-  the exit criteria.
+  That script is changed so that a second run with another version works
+  ([#938](https://github.com/kkohtaka/kubernetesimal/issues/938), decided on 2027-01-02, after
+  [#912](https://github.com/kkohtaka/kubernetesimal/issues/912)). The operator checks a machine before it joins and
+  reports its version. The control plane does not wait for machines. An operator that upgrades machines itself is
+  [#931](https://github.com/kkohtaka/kubernetesimal/issues/931), outside the exit criteria.
 - **Machines and node pools of virtual machines in one cluster (D7):** M7 guarantees and tests a cluster whose nodes are
   machines that the operator did not create. Such machines and the virtual machines of a node pool may join the same
   control plane; that every node reaches every other node in both directions is then a precondition, which no test of M7
@@ -692,9 +699,9 @@ that joins remembers it.
   hand with KVM is part of the evidence. Where the test runs is decided after
   [#910](https://github.com/kkohtaka/kubernetesimal/issues/910).
 
-Still open, on the owner's table in [#914](https://github.com/kkohtaka/kubernetesimal/issues/914): how a removed machine
-is kept out in detail, whether the name of a removed machine may be used again, and a change of
-`hack/nodeimage/install.sh` so that it can be run again to move a machine to another Kubernetes version.
+D3, D5, D6, and D7 are recorded with their details, the options that were not taken, and the measurements of the
+experiments in the decision record on machines that the operator does not create
+([#914](https://github.com/kkohtaka/kubernetesimal/issues/914)).
 
 **Exit criteria:**
 
@@ -744,7 +751,6 @@ move back to a management cluster. This is stage 2 of self-hosting
 |---|---|---|
 | What stays the same across a move between the management cluster and the self-hosted cluster, and the external endpoint of a control plane | Start of M7 | An ADR ([#913](https://github.com/kkohtaka/kubernetesimal/issues/913)) |
 | How the control plane moves between the management cluster and the self-hosted cluster | Start of M8 | An ADR |
-| How a removed machine is kept out in detail, whether its name may be used again, and a change of `hack/nodeimage/install.sh` | Before the specification of machines ([#918](https://github.com/kkohtaka/kubernetesimal/issues/918)) | An ADR ([#914](https://github.com/kkohtaka/kubernetesimal/issues/914)) |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
 release is ([ADR 0002](adr/0002-releases.md)), where end-to-end tests run
