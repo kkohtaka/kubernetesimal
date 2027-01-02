@@ -455,8 +455,10 @@ that its `spec.controlPlaneRef` names, in the namespace of the `NodeDenial` obje
 - **MACH-091**: Within one minute after a `NodeDenial` object is created while its control plane is available, the
   workload cluster has the objects of the denial, and the ConfigMap `kubernetesimal-node-denials` has a key with the
   name. The ConfigMap has a key for the name of every `NodeDenial` object of that control plane that is not being
-  deleted, and the operator writes no other key. The policy and the binding are those of
-  [API changes](#the-objects-of-the-denial-in-the-workload-cluster).
+  deleted, and the operator writes no other key. Whenever the operator writes the ConfigMap, it removes every key
+  that the entry of its field manager (MACH-121) in `metadata.managedFields` lists and that is the name of no such
+  `NodeDenial` object, such as a key that it wrote for an earlier `ControlPlane` object on the same etcd cluster.
+  The policy and the binding are those of [API changes](#the-objects-of-the-denial-in-the-workload-cluster).
 - **MACH-092**: While the objects of the denial are as the operator writes them, the workload cluster denies every
   request that changes something and that the identity of a denied name makes: every create, update, patch, and
   delete, of every resource and subresource, its `Node`, its Lease, Events, CertificateSigningRequests, and the
@@ -492,8 +494,11 @@ that its `spec.controlPlaneRef` names, in the namespace of the `NodeDenial` obje
   that name is created, joins, or is deleted.
 - **MACH-097**: When a `NodeDenial` object is deleted while its control plane is available, the operator removes
   the key of the name from the ConfigMap within one minute, and the `NodeDenial` object is gone only after the key
-  is. The identity of the name can write again from then on. When no `NodeDenial` object of the control plane is
-  left, the operator deletes the three objects of the denial from the workload cluster within one minute.
+  is. The identity of the name can write again from then on. When the last `NodeDenial` object of a control plane
+  is deleted this way, the operator deletes the three objects of the denial from the workload cluster within one
+  minute, before that `NodeDenial` object is gone. The operator does not look into the workload cluster of a control
+  plane that has no `NodeDenial` object: objects of the denial that are there for another reason stay, see
+  [Known limitations](#known-limitations).
 - **MACH-098**: While the control plane of a `NodeDenial` object exists, is not being deleted, and is not available,
   the operator writes nothing into the workload cluster for it, and a `NodeDenial` object that is being deleted
   stays until the control plane is available. What was written before stays in force: the objects of the denial are
@@ -501,7 +506,8 @@ that its `spec.controlPlaneRef` names, in the namespace of the `NodeDenial` obje
 - **MACH-099**: When the `ControlPlane` object of a `NodeDenial` object does not exist or is being deleted, a
   `NodeDenial` object that is being deleted goes away without a request to the workload cluster. A denial of a
   removal goes away with its `ControlPlane` object, which owns it. A denial of the user stays until the user deletes
-  it.
+  it. The objects of the denial stay in the etcd cluster with the keys that they had, as CP-092 says of every object
+  of the workload cluster.
 - **MACH-100**: When the operator restarts, and while it is not running, every denial stays in force in the workload
   cluster, and no key is removed from the ConfigMap because of the restart.
 - **MACH-101**: Every `NodeDenial` object of a control plane is served by the same three objects of the denial: the
@@ -843,8 +849,28 @@ on them staying this way.
   that the control plane has an external endpoint. The join fails, and `JoinFailed` carries what `kubeadm join`
   said.
 - **A node of a node pool whose name is denied does not join.** The name of such a node ends in random characters,
-  so this takes a denial that was made for exactly that name. Its pool then reports `JoinFailed` with the message
-  of the policy.
+  so this takes a denial that was made for exactly that name. Such a node does not become a node of the cluster,
+  and the log of its kubelet carries the message of the policy. Which reason its pool reports was not tried.
+- **A `ControlPlane` object that is deleted while its `Etcd` object is kept leaves the denials in the etcd
+  cluster.** The denials of removals go away with the `ControlPlane` object, without a request to the workload
+  cluster (MACH-083, MACH-099), and the policy, the binding, and the ConfigMap stay in the etcd cluster with the
+  names that they had, as do the `Node` objects with their marks (CP-092). A new `ControlPlane` object that names
+  the same `Etcd` object serves them again. The identities of the earlier control plane are harmless there: the new
+  control plane has a new cluster authority, so their certificates no longer authenticate
+  ([specification of control planes](../controlplane/spec.md#known-limitations)). What the user sees:
+  - No `NodeDenial` object lists the names that are left in the ConfigMap, so a machine that is to join under such a
+    name finds no denial to lift (MACH-059), and its kubelet is denied: the machine does not become a node, the
+    condition `Ready` of its object stays `False`, with `JoinFailed` or `Joining`, and the log of its kubelet
+    carries the message of the policy. Until then the cluster carries a policy that fails closed without a
+    `NodeDenial` object.
+  - **How to end it:** create a `NodeDenial` object of that control plane, for any name, and delete it again. The
+    operator then writes the ConfigMap without the names that no `NodeDenial` object has (MACH-091), and deletes
+    the three objects when that `NodeDenial` object is deleted (MACH-097). The first removal of a machine under the
+    new control plane clears the names in the same way.
+  - A machine that had joined the earlier control plane does not come back by itself either: its kubelet is
+    rejected, and its `ExternalNode` object, old or created again, counts it as joined because its `Node` carries
+    the mark (MACH-058), and reports `NodeNotReady`. Delete the object, reset the machine when the operator could
+    not, and create the object again.
 - **A `Node` that a restore of etcd brings back** for a machine that was removed after the backup stays, not ready
   and denied, until the user deletes it. The operator writes the ConfigMap of the denials again from the
   `NodeDenial` objects of the management cluster (MACH-094).

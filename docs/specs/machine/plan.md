@@ -136,8 +136,16 @@ ADR 0026 decided that the list of denied names is kept in the management cluster
   `kubernetesimal-nodedenial-reconciler`. Not the controller of control planes: the list of CP-191 would have to
   change, in a specification that #916 is revising, and every cluster would get the policy. Not the controller of
   machines: a denial outlives the last `ExternalNode` object, and someone has to put the three objects back then.
-- **A cluster without a denial has none of the three objects** (MACH-097). So a cluster from which no machine was
-  ever removed, which is every cluster of today, never carries a policy that fails closed.
+- **The operator writes the three objects only while a control plane has a denial, and deletes them with the last
+  one** (MACH-097). So a cluster from which no machine was ever removed, which is every cluster of today, never
+  carries a policy that fails closed. One case keeps the objects without a `NodeDenial` object: a `ControlPlane`
+  object that is deleted while its `Etcd` object is kept, and a new one on the same etcd cluster (CP-092, CP-023).
+  The specification names it under its known limitations, with how the user ends it. The other answer is a
+  requirement: the operator looks into the workload cluster of every control plane that becomes available without
+  a `NodeDenial` object, and deletes objects of the denial that carry its field manager. It costs a request to every
+  workload cluster, and a controller of denials that also works for control planes that have none. It is not taken
+  here, because the old identities no longer authenticate under the new authority, and the first `NodeDenial` object
+  of the new control plane clears the names.
 
 **N5. Whether the operator waits for every replica of the API server: no. It sees the denial once, and looks for
 the `Node` again at the end** (MACH-077, MACH-081, MACH-093).
@@ -169,7 +177,7 @@ MACH-058). Node pools do not change.
   (rule 2 of ADR 0025), and lets a user select the machines with `kubectl get nodes -l`.
 - **The other direction needs nothing.** The name of a node of a pool is `<pool>-<hash>-<five random characters>`,
   so it meets a denied name only when a machine was given exactly such a name. Then the node does not join, and its
-  pool reports `JoinFailed` with the message of the policy (a known limitation).
+  kubelet is denied with the message of the policy (a known limitation).
 - (b) A rule in the schema on the name of an `ExternalNode`: a schema cannot see the objects of another kind.
 - (c) The `Node` of a machine gets another name than its object, such as with a prefix: against S4, and a user who
   looks for the machine in `kubectl get nodes` has to know the rule.
@@ -517,6 +525,10 @@ stays `approved` until the last one.
 - What `hack/crdcompat`, and the check of M6e that both versions have the same schema, do with a kind that has one
   version (#907 names this too).
 - That `isIP` is available in the CEL of every management cluster that the project supports.
+- What `kubeadm join` prints, and whether it fails, when the kubelet of the joining node is denied by the policy:
+  #911 saw the kubelet log the message and not register, on a node that had been joined before.
+- A `ControlPlane` object that is deleted and created again on the same etcd cluster, with objects of the denial
+  left in it. That the new authority rejects the old certificates is from the specification of control planes.
 - More than one replica of the API server, a machine outside the Pod network together with a removal, and the
   operator doing any of it: #911 made every step by hand with one replica.
 - `kubeadm reset --force` through `sudo` as another user than `kubernetesimal`, and on a distribution other than
