@@ -55,8 +55,8 @@ import (
 // These tests claim the requirements of docs/specs/controlplane/spec.md about encryption keys that are lost: CP-235
 // and the first clause of CP-216 for the check before the first replica and before a key is created, CP-236 and
 // CP-237 for a control plane that is held, and the rows KeysMissing and ConfigurationInvalid of CP-240 and CP-241 with
-// the event EncryptionStalled of CP-243 for them. CP-238, the Secret that the user brings back without an owner
-// reference, and CP-239 come with the next step.
+// the event EncryptionStalled of CP-243 for them, CP-238 for a Secret that the user brings back without owner
+// references, and CP-239 for the keys of a ControlPlane object that is deleted and created again.
 
 // testKey is an encryption key of CP-211 that a test makes: 32 bytes of one value, named after a time and the
 // fingerprint of the bytes.
@@ -541,4 +541,244 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 		Consistently(encryptionStatusOf(ctx, namespace), 3*time.Second, harness.Interval).Should(
 			HaveField("StaleValues", HaveValue(BeEquivalentTo(2))))
 	})
+
+	// nameConflictOf returns a function that reads the condition NameConflict of the ControlPlane object "first".
+	nameConflictOf := func() func() (*metav1.Condition, error) {
+		return func() (*metav1.Condition, error) {
+			status, err := cptest.StatusOf(ctx, namespace, "first")()
+			if err != nil || status == nil {
+				return nil, err
+			}
+			return meta.FindStatusCondition(status.Conditions,
+				kubernetesimalv1alpha1.ControlPlaneConditionTypeNameConflict), nil
+		}
+	}
+
+	// isTakenOver says whether a Secret has the owner reference of CP-210 and nothing else in its owner references.
+	isTakenOver := func(secret *corev1.Secret) bool {
+		return len(secret.OwnerReferences) == 1 && metav1.IsControlledBy(secret, etcd)
+	}
+
+	It("[CP-238] takes over a Secret without owner references that holds every key that the control plane needs "+
+		"within one minute, and changes nothing else of it", func() {
+		lost := testKey(0x61, "20261201000000")
+		other := testKey(0x62, "20261101000000")
+		harness.EtcdCluster.PutValue(etcdAddress, configMapKey, sealedWith(lost.name))
+		newControlPlane()
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing))
+
+		By("creating the Secret from a copy, without owner references, with the annotation of retired keys")
+		config := configYAML(false, lost, other)
+		copied := corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace, Name: encryptionConfigPrefix + etcd.Name,
+				Labels: map[string]string{"backup": "copy"},
+				Annotations: map[string]string{
+					retiredKeysAnnotation: other.name,
+					"note":                "restored from a copy",
+				},
+			},
+			Type: corev1.SecretTypeOpaque,
+			Data: map[string][]byte{encryptionConfigKey: config},
+		}
+		Expect(harness.K8sClient.Create(ctx, &copied)).To(Succeed())
+
+		Eventually(func() (bool, error) {
+			secret, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+			if err != nil {
+				return false, err
+			}
+			return isTakenOver(secret), nil
+		}, time.Minute, harness.Interval).Should(BeTrue(), "the Secret was not taken over within one minute")
+		secret, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+		Expect(err).NotTo(HaveOccurred())
+		owner := secret.OwnerReferences[0]
+		Expect(owner.UID).To(Equal(etcd.UID))
+		Expect(owner.Controller).To(HaveValue(BeTrue()))
+		Expect(secret.Annotations).NotTo(HaveKey(retiredKeysAnnotation))
+		Expect(secret.Annotations).To(HaveKeyWithValue("note", "restored from a copy"))
+		Expect(secret.Labels).To(Equal(map[string]string{"backup": "copy"}))
+		Expect(secret.Type).To(Equal(corev1.SecretTypeOpaque))
+		Expect(secret.Data).To(Equal(map[string][]byte{encryptionConfigKey: config}))
+
+		By("going on from the form that it holds")
+		deployment := cptest.APIServerDeployment(ctx, namespace)
+		container := cptest.APIServerContainer(&deployment.Spec.Template)
+		Expect(cptest.FileSource(&deployment.Spec.Template, container,
+			cptest.FlagsOf(container)["encryption-provider-config"])).To(Equal(
+			cptest.ProjectedKey{Secret: encryptionConfigPrefix + etcd.Name, Key: encryptionConfigKey}))
+		Consistently(formOf(ctx, namespace, etcd.Name), 3*time.Second, harness.Interval).Should(
+			Equal([]string{"secretbox", "key " + lost.name, "key " + other.name}))
+		Eventually(nameConflictOf(), reportWithin, harness.Interval).ShouldNot(
+			SatisfyAll(Not(BeNil()), HaveField("Status", metav1.ConditionTrue)))
+	})
+
+	It("[CP-238] leaves a Secret that the operator does not own and that does not meet every condition as it is, "+
+		"with NameConflict", func() {
+		lost := testKey(0x63, "20261201000000")
+		needed := testKey(0x65, "20261101000000")
+		misnamed := encryptionKey{name: "20261201000000-0000000000000000", bytes: lost.bytes}
+		harness.EtcdCluster.PutValue(etcdAddress, configMapKey, sealedWith(lost.name))
+		harness.EtcdCluster.PutValue(etcdAddress, secretKey, sealedWith(needed.name))
+		newControlPlane()
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing))
+
+		for _, tc := range []struct {
+			what   string
+			data   []byte
+			owners []metav1.OwnerReference
+		}{
+			{what: "a copy that lacks a key that the values need", data: configYAML(false, lost)},
+			{what: "a copy with a key whose name is not its fingerprint",
+				data: configYAML(false, lost, needed, misnamed)},
+			{what: "no configuration", data: []byte("kind: Secret\n")},
+			{what: "an owner reference to another object", data: configYAML(false, lost, needed), owners: []metav1.OwnerReference{{
+				APIVersion: "v1", Kind: "ConfigMap", Name: "someone", UID: types.UID("uid-of-someone"),
+			}}},
+		} {
+			By("creating the Secret from " + tc.what)
+			createSecret(map[string][]byte{encryptionConfigKey: tc.data}, tc.owners)
+			Eventually(nameConflictOf(), reportWithin, harness.Interval).Should(SatisfyAll(
+				Not(BeNil()), HaveField("Status", metav1.ConditionTrue),
+				HaveField("Message", ContainSubstring(encryptionConfigPrefix+etcd.Name))))
+			Consistently(func() ([]metav1.OwnerReference, error) {
+				secret, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+				if err != nil {
+					return nil, err
+				}
+				return secret.OwnerReferences, nil
+			}, 5*time.Second, harness.Interval).Should(Equal(tc.owners), "the Secret was taken over")
+			Expect(apiServerDeployment()()).To(BeNil(), "a replica was started past the Secret")
+			deleteSecret()
+		}
+	})
+
+	It("[CP-238] takes over no Secret while the control plane needs no key, whenever it was created", func() {
+		harness.EtcdCluster.PutValue(etcdAddress, configMapKey, []byte("k8s\x00plain"))
+		planted := testKey(0x64, "20261201000000")
+		By("creating a Secret without owner references before the control plane")
+		createSecret(map[string][]byte{encryptionConfigKey: configYAML(true, planted)}, nil)
+		newControlPlane()
+		Eventually(nameConflictOf(), reportWithin, harness.Interval).Should(SatisfyAll(
+			Not(BeNil()), HaveField("Status", metav1.ConditionTrue)))
+		Consistently(func() (int, error) {
+			secret, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+			if err != nil {
+				return 0, err
+			}
+			return len(secret.OwnerReferences), nil
+		}, 5*time.Second, harness.Interval).Should(BeZero(), "the Secret was taken over")
+		Expect(apiServerDeployment()()).To(BeNil())
+
+		By("creating it again after the control plane")
+		deleteSecret()
+		createSecret(map[string][]byte{encryptionConfigKey: configYAML(true, planted)}, nil)
+		Consistently(func() (int, error) {
+			secret, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+			if err != nil {
+				return 0, err
+			}
+			return len(secret.OwnerReferences), nil
+		}, 5*time.Second, harness.Interval).Should(BeZero(), "the Secret was taken over")
+		Expect(apiServerDeployment()()).To(BeNil())
+	})
+
+	It("[CP-238] takes over a Secret brought back with the same contents under running replicas, and reports "+
+		"them as they were", func() {
+		secret := runningReplica()
+		loaded.set(first, configHash(secret.Data[encryptionConfigKey]))
+		Eventually(formOf(ctx, namespace, etcd.Name), harness.Timeout, harness.Interval).Should(
+			HaveLen(2), "the form did not come to Encrypted")
+		encrypted, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+		Expect(err).NotTo(HaveOccurred())
+		loaded.set(first, configHash(encrypted.Data[encryptionConfigKey]))
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonEncrypted))
+		before, err := apiServerDeployment()()
+		Expect(err).NotTo(HaveOccurred())
+
+		deleteSecret()
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing))
+
+		By("creating it again from a copy without owner references")
+		createSecret(encrypted.Data, nil)
+		Eventually(func() (bool, error) {
+			secret, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+			if err != nil {
+				return false, err
+			}
+			return isTakenOver(secret), nil
+		}, time.Minute, harness.Interval).Should(BeTrue(), "the Secret was not taken over within one minute")
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionTrue, kubernetesimalv1alpha1.ControlPlaneReasonEncrypted))
+		after, err := apiServerDeployment()()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after.Generation).To(Equal(before.Generation), "the replicas that run were changed")
+	})
+
+	// deleteControlPlane deletes the ControlPlane object "first" and waits until it is gone.
+	deleteControlPlane := func() {
+		cptest.DeleteControlPlane(ctx, namespace)
+		EventuallyWithOffset(1, cptest.StateOf(ctx, cptest.FirstControlPlane(namespace)), harness.Timeout,
+			harness.Interval).Should(Equal(cptest.Absent))
+	}
+
+	// encryptedControlPlane runs the control plane "first" to the form Encrypted on an etcd cluster that holds a value
+	// written with its key, and returns the Secret and the name of the key.
+	encryptedControlPlane := func() (*corev1.Secret, string) {
+		secret := runningReplica()
+		key := keyOf(secret).name
+		loaded.set(first, configHash(secret.Data[encryptionConfigKey]))
+		EventuallyWithOffset(1, formOf(ctx, namespace, etcd.Name), harness.Timeout, harness.Interval).Should(
+			HaveLen(2), "the form did not come to Encrypted")
+		encrypted, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+		ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		harness.EtcdCluster.PutValue(etcdAddress, configMapKey, sealedWith(key))
+		return encrypted, key
+	}
+
+	for _, name := range []string{"first", "second"} {
+		It("[CP-239] keeps the Secret when the ControlPlane object is deleted, and a ControlPlane object named "+name+
+			" that comes to have the etcd cluster afterwards creates no key and goes on from its form", func() {
+			kept, key := encryptedControlPlane()
+
+			By("deleting the ControlPlane object")
+			deleteControlPlane()
+			current, err := encryptionSecretOf(ctx, namespace, etcd.Name)()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(current.ResourceVersion).To(Equal(kept.ResourceVersion), "the Secret was changed")
+			Expect(current.DeletionTimestamp).To(BeNil(), "the Secret is being deleted")
+
+			By("creating the ControlPlane object " + name)
+			harness.NewControlPlane(ctx, namespace, name, etcd.Name, encryptionServiceCIDR)
+			var deployment appsv1.Deployment
+			Eventually(func() error {
+				return harness.K8sClient.Get(ctx,
+					types.NamespacedName{Namespace: namespace, Name: name + cptest.APIServerSuffix}, &deployment)
+			}, harness.Timeout, harness.Interval).Should(Succeed())
+			container := cptest.APIServerContainer(&deployment.Spec.Template)
+			Expect(cptest.FileSource(&deployment.Spec.Template, container,
+				cptest.FlagsOf(container)["encryption-provider-config"])).To(Equal(
+				cptest.ProjectedKey{Secret: encryptionConfigPrefix + etcd.Name, Key: encryptionConfigKey}))
+			Consistently(secretVersionOf(ctx, namespace, etcd.Name), 5*time.Second, harness.Interval).Should(
+				Equal(kept.ResourceVersion), "a key was created or the Secret was changed")
+			Expect(formOf(ctx, namespace, etcd.Name)()).To(Equal([]string{"secretbox", "key " + key}))
+			Eventually(func() (string, error) {
+				status, err := cptest.StatusOf(ctx, namespace, name)()
+				if err != nil || status == nil {
+					return "", err
+				}
+				condition := meta.FindStatusCondition(status.Conditions,
+					kubernetesimalv1alpha1.ControlPlaneConditionTypeDataEncrypted)
+				if condition == nil {
+					return "", nil
+				}
+				return condition.Reason, nil
+			}, reportWithin, harness.Interval).Should(SatisfyAll(Not(BeEmpty()),
+				Not(Equal(kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing))))
+		})
+	}
 })
