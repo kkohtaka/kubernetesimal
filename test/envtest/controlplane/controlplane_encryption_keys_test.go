@@ -471,16 +471,18 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 	})
 
 	It("takes a Secret that the user creates again with the owner reference of the Etcd object into use, and "+
-		"holds one without it with NameConflict", func() {
+		"holds one with the owner reference of another object with NameConflict", func() {
 		lost := testKey(0x55, "20261201000000")
 		harness.EtcdCluster.PutValue(etcdAddress, configMapKey, sealedWith(lost.name))
 		newControlPlane()
 		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
 			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing))
 
-		By("creating the Secret from a copy without an owner reference")
+		By("creating the Secret from a copy with the owner reference of another object")
 		copied := map[string][]byte{encryptionConfigKey: configYAML(false, lost)}
-		createSecret(copied, nil)
+		createSecret(copied, []metav1.OwnerReference{{
+			APIVersion: "v1", Kind: "ConfigMap", Name: "someone", UID: types.UID("uid-of-someone"),
+		}})
 		Eventually(cptest.StatusOf(ctx, namespace, "first"), reportWithin, harness.Interval).Should(
 			WithTransform(func(s *kubernetesimalv1alpha1.ControlPlaneStatus) *metav1.Condition {
 				return meta.FindStatusCondition(s.Conditions, kubernetesimalv1alpha1.ControlPlaneConditionTypeNameConflict)
