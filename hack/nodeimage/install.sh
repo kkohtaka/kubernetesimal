@@ -29,6 +29,21 @@
 # The script needs the internet while it runs: the archive of Ubuntu, pkgs.k8s.io, and registry.k8s.io. It does
 # not make the machine an image: the Packer template removes the identity of the machine afterwards.
 #
+# Running it again to change the Kubernetes version of a machine that joined a cluster (D6 of issue #907): run it as
+# root with the new version, the next minor version or another patch version. Kubernetes supports one minor version at
+# a time, and a kubelet that is not newer than the API server. A second run
+#   - replaces kubelet, kubeadm, kubectl, and cri-tools with the packages of the new version, although they are held,
+#     and holds them again. The kubelet package restarts the kubelet at the new version right away, before
+#     kubeadm upgrade node has run; that order differs from the one that the Kubernetes documentation gives.
+#   - keeps /etc/containerd/config.toml, with the changes that a user made to it, and sets only the systemd cgroup
+#     driver and the sandbox image of the new version in it. Only a file that is missing, or that is the one the
+#     containerd package brings unchanged, is written from the defaults of containerd. The script says which.
+#   - restarts containerd when that file changed. The containers keep running across the restart.
+#   - pulls the sandbox image and kube-proxy of the new version. The images of the old version stay.
+# So drain the node first (kubectl drain <node> --ignore-daemonsets --delete-emptydir-data), and afterwards run
+# kubeadm upgrade node, then systemctl daemon-reload and systemctl restart kubelet, then kubectl uncordon <node>.
+# A run that fails in the middle leaves the packages held, at the old or at the new version, and can be repeated.
+#
 # Usage: install.sh <Kubernetes version, for example v1.37.0>
 set -euo pipefail
 
@@ -75,8 +90,9 @@ echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.
   >/etc/apt/sources.list.d/kubernetes.list
 apt-get update -q -o APT::Update::Error-Mode=any
 # cri-tools has its own versions, one per minor version of Kubernetes. The repository of a minor version has only
-# matching ones, so the newest is taken.
-apt-get install -y -q --no-install-recommends \
+# matching ones, so the newest is taken. A run after the first finds the packages held at the earlier version, and
+# changes them without releasing the hold, so that a run that fails here leaves them held.
+apt-get install -y -q --no-install-recommends --allow-change-held-packages \
   "kubelet=${version#v}-*" "kubeadm=${version#v}-*" "kubectl=${version#v}-*" cri-tools
 apt-mark hold kubelet kubeadm kubectl cri-tools
 
@@ -87,17 +103,39 @@ sandbox_image=$(kubeadm config images list --kubernetes-version "${version}" | g
 kube_proxy_image=$(kubeadm config images list --kubernetes-version "${version}" | grep '/kube-proxy:')
 
 log "Configuring containerd with the systemd cgroup driver and the sandbox image ${sandbox_image}."
+config=/etc/containerd/config.toml
 mkdir -p /etc/containerd
-containerd config default >/etc/containerd/config.toml
-sed -i -E 's/^(\s*)SystemdCgroup = false/\1SystemdCgroup = true/' /etc/containerd/config.toml
-sed -i -E "s#^(\s*)sandbox = .*#\1sandbox = '${sandbox_image}'#" /etc/containerd/config.toml
-if ! grep -qE '^\s*SystemdCgroup = true' /etc/containerd/config.toml; then
-  echo "The default configuration of containerd has no SystemdCgroup setting to turn on." >&2
+# The file is written from the defaults when it is missing, or when it is the one that the containerd package brings,
+# unchanged, as on the first run. Otherwise an earlier run wrote it, or a user, maybe with changes of their own: it is
+# kept, and only the two settings below are set in it.
+packaged=$(dpkg-query -W -f='${Conffiles}\n' containerd | awk -v path="${config}" '$1 == path { print $2 }')
+current=
+if [ -e "${config}" ]; then
+  current=$(md5sum <"${config}" | cut -d' ' -f1)
+fi
+if [ -z "${current}" ] || [ "${current}" = "${packaged}" ]; then
+  log "Writing ${config} from the defaults of containerd."
+  containerd config default >"${config}"
+  kept=false
+else
+  log "Keeping ${config}, which an earlier run or a user wrote, and setting only SystemdCgroup and the sandbox image."
+  kept=true
+fi
+before=$(md5sum <"${config}")
+sed -i -E 's/^(\s*)SystemdCgroup = false/\1SystemdCgroup = true/' "${config}"
+sed -i -E "s#^(\s*)sandbox = .*#\1sandbox = '${sandbox_image}'#" "${config}"
+if ! grep -qE '^\s*SystemdCgroup = true' "${config}"; then
+  echo "${config} has no SystemdCgroup setting to turn on." >&2
   exit 1
 fi
-if ! grep -qE "^\s*sandbox = '${sandbox_image}'" /etc/containerd/config.toml; then
-  echo "The default configuration of containerd has no sandbox setting to change." >&2
+if ! grep -qE "^\s*sandbox = '${sandbox_image}'" "${config}"; then
+  echo "${config} has no sandbox setting to change." >&2
   exit 1
+fi
+changed=true
+if [ "${kept}" = true ] && [ "$(md5sum <"${config}")" = "${before}" ]; then
+  log "${config} already had both settings."
+  changed=false
 fi
 
 cat >/etc/crictl.yaml <<'EOF'
@@ -106,7 +144,9 @@ image-endpoint: unix:///run/containerd/containerd.sock
 EOF
 
 systemctl enable containerd kubelet
-systemctl restart containerd
+if [ "${changed}" = true ] || ! systemctl is-active --quiet containerd; then
+  systemctl restart containerd
+fi
 
 # ---------------------------------------------------------------------------------------------------------------------
 log "Pulling ${sandbox_image} and ${kube_proxy_image} into containerd."
