@@ -925,6 +925,13 @@ func TestControlPlane(t *testing.T) {
 		"served after every replica of every component was replaced", func(t *testing.T) {
 		verifyStateInEtcd(t, c)
 	})
+
+	// Last: the control plane that this creates has new authorities, which the clients above do not trust.
+	t.Run("[CP-239] after the ControlPlane object is deleted and created again, the Secret with the encryption keys "+
+		"is unchanged, the data comes to be Encrypted, and the API server serves a Secret and a ConfigMap created "+
+		"before", func(t *testing.T) {
+		verifyKeysOutliveControlPlane(t, c)
+	})
 }
 
 // verifyAdminClient verifies CP-053.
