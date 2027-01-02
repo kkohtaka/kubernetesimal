@@ -60,6 +60,18 @@ host ports and the smoke subset with each. Its decisions are 169 to 174, its des
 [The revision of issue #850](#the-revision-of-issue-850), and its tests, what it did not verify, its risks, and its
 steps are the last sections. The owner decided its three questions on 2026-12-30 (decisions 169, 171, and 173).
 
+The revision of M7 ([issue #916](https://github.com/kkohtaka/kubernetesimal/issues/916)), which gives a control plane
+an external endpoint, is based on the decisions D1, D2, D4, and D7 of the breakdown of M7 in
+[#907](https://github.com/kkohtaka/kubernetesimal/issues/907) and its comments, on
+[ADR 0025](../../adr/0025-what-stays-the-same-across-a-move-and-the-external-endpoint.md), on the experiment of
+[#909](https://github.com/kkohtaka/kubernetesimal/issues/909#issuecomment-8295046324), in which a machine outside the
+management cluster joined a control plane once the changes of this revision were made by environment variables on a
+throwaway branch and by hand, on the [specification of machines](../machine/spec.md), and on a reading of
+`controllers/controlplane`, `workloadclient`, and `k8s/service` on 2027-01-02. Nothing was run for it. Its decisions
+are 191 to 214, its design is in [The revision of issue #916](#the-revision-of-issue-916), and its tests, what holds
+across a move, what the other specifications need, what it did not verify, its risks, and its steps are the last
+sections.
+
 ## Decisions
 
 Each one is a choice between behaviors that a user can observe, so each one is the owner's to overrule before the
@@ -1506,6 +1518,163 @@ Each of these is a choice that the owner may overrule.
 190. **The release that brings the revision replaces no replica** (CP-274). It writes the Pod templates of the
      components as before, so UPG-020 holds, and it keeps the `status.version` that it finds.
 
+### Decided by the owner for the revision of issue #916
+
+The owner decided these on 2027-01-02, in the breakdown of M7
+([#907](https://github.com/kkohtaka/kubernetesimal/issues/907)), in its
+[comment](https://github.com/kkohtaka/kubernetesimal/issues/907#issuecomment-8295519406) after the result of #909,
+and by accepting [ADR 0025](../../adr/0025-what-stays-the-same-across-a-move-and-the-external-endpoint.md), which has
+the options that were not taken and what was measured. The revision records them as requirements and does not open
+them again.
+
+191. **Four things stay the same when a cluster moves into itself, and on the way back** (D1, decision 1 of ADR
+     0025): the endpoint, which depends on neither the DNS nor the Pod addresses of a management cluster; a status
+     that can be rebuilt, ownership by the owner reference alone, and keys as Secrets next to their objects; no key
+     that signs on a machine; and a machine that is not assumed to reach the Pod network, the Services, or the DNS of
+     the management cluster. How the control plane moves is decided before M8.
+     [What holds across a move](#what-holds-across-a-move-and-on-the-way-back) checks each requirement against it.
+192. **The user gives the external endpoint when the object is created, and it cannot be changed later. Without the
+     field nothing changes** (D2; CP-277, CP-279), also across an upgrade of the operator (ADR 0019).
+193. **The API server is exposed with a Service of the type `LoadBalancer` only** (CP-280). `NodePort` is not built
+     in M7.
+194. **The operator writes where the Service `kubernetes` points:** the API server runs with
+     `--endpoint-reconciler-type=none`, and the operator writes one EndpointSlice with the address and the port of
+     the endpoint, which is the endpoint when it is an address and the address in the status of the Service when it
+     is a name (decision 5 of ADR 0025; CP-282, CP-283).
+195. **The serving certificate gets the endpoint as the user gave it, and nothing else** (decision 6; CP-013). CP-019
+     stays as it is, because the endpoint never changes.
+196. **The operator keeps reaching a control plane by the internal name,** for the check that sets `Available` and
+     for every write into the workload cluster (decision 7; CP-062, CP-281).
+197. **An endpoint is not added to a control plane that was created without one** (decision 8; CP-277).
+198. **The field that the user writes is a new optional field, and `spec.controlPlaneEndpoint` stays the
+     operator's,** which writes the external endpoint into it (decision 9; CP-051). The name and the form of the new
+     field were left to this revision (decision 201).
+199. **A cluster of machines and virtual machines of node pools keeps the precondition that every node reaches every
+     other node, which the operator neither forbids, checks, nor reports** (D7; the Background and the known
+     limitations).
+200. **Everything that changes `api/` comes after the types of `v1beta1`, and an addition to an existing kind goes
+     into both versions at once** (D4). The specification can be approved before that.
+
+### Proposed for the revision of issue #916
+
+ADR 0025 leaves these to this revision. Each has a recommendation, which the specification is written with, the
+options that were not recommended, and the cost. They are the open questions of the specification, and the owner
+decides each.
+
+201. **The name and the form of the field: `spec.externalEndpoint`, an object with the one field `host`, a DNS name or
+     an IPv4 address** (CP-275). The ports are 6443 and 8132 on that host.
+     - *Why:* ADR 0025 and #907 call it the external endpoint throughout. An object can get a field later, such as a
+       port, without changing what exists; a bare string cannot. #909 tried no external port other than 6443 on a
+       load balancer, so a port would be a promise that nothing measured.
+     - *Not recommended:* (a) `spec.externalEndpoint` of the type of `spec.controlPlaneEndpoint`, with `host` and
+       `port`: a second value to validate, to put into the certificate's users, and to test, for a port that the
+       load balancer would have to map and that was not tried; the tunnel would need its own. (b) A string,
+       `spec.externalHost`: the shortest, and closed to any later setting. (c) Another name, such as
+       `spec.endpoint` or `spec.apiServer.externalHost`: `endpoint` next to `controlPlaneEndpoint` does not say
+       which the user writes.
+     - *Cost:* the name and the form are promised with `v1beta1`. The same field comes to the `Cluster` kind (#917).
+202. **How the operator asks for the address: it sets `spec.loadBalancerIP` of the Service when the host is an
+     address, and the API gets no field for annotations or for a class** (CP-280).
+     - *Why:* it needs no API, and MetalLB documents that it "respects the `spec.loadBalancerIP` parameter" and that
+       the assignment fails with a warning event when it does not own the address or another Service has it (read in
+       its usage page at `v0.15.2` on 2027-01-02). A user whose implementation wants an annotation sets it on the
+       Service, which the operator leaves (CP-280).
+     - *Not recommended:* (a) a field of the API whose annotations, and class, the operator copies to the Service:
+       it fits every implementation and also a name (a pool, a record of external-dns), at the cost of two free-form
+       fields on `ControlPlane` and on `Cluster` that the operator cannot check, and of an address that the user
+       writes twice. MetalLB refuses a Service that has both the field and its annotation, so the operator could
+       not do both. It can be added later without changing what exists. (b) Nothing: the user annotates the Service
+       after the operator created it, and meanwhile the implementation has given it another address.
+     - *Cost:* Kubernetes marks `spec.loadBalancerIP` as deprecated since 1.24: "its meaning varies across
+       implementations", and it "will be ignored if the cloud-provider does not support the feature" (read in
+       `k8s.io/api` on 2027-01-02). With an implementation that ignores it, the control plane reports
+       `AddressMismatch`, and the user annotates the Service or uses a name as the host.
+203. **The administrator's kubeconfig names the external endpoint, and there is one** (CP-052, CP-053).
+     - *Why:* CP-052 already says that its server is the endpoint, which is what the contract of Cluster API means
+       by the kubeconfig of a cluster, and a user of a cluster that is reached from outside wants a kubeconfig that
+       works from outside. Nothing that a user is given then names the management cluster (CP-285), which is what
+       lets it stay valid after a move.
+     - *Not recommended:* (a) the internal endpoint: CP-053 stays as it is, and every user outside edits the server
+       by hand; after a move the name means nothing. (b) Two kubeconfigs, in two Secrets or two keys: each is an
+       object or a key to renew (CP-054), to keep compatible, and to explain.
+     - *Cost:* CP-053 holds inside the management cluster only where it reaches the endpoint. Every controller of the
+       operator that builds a client from this Secret has to take the credentials from it and the server from the
+       internal name (decision 196), which is a change of `workloadclient` for all of them, in #920.
+204. **A fault of the load balancer is shown by a condition of its own, `ExternalEndpointReady`, only on objects with
+     an external endpoint, and nothing waits for it** (CP-286, CP-287).
+     - *Why:* decision 196 takes the path from outside out of `Available`, so without another signal a control
+       plane without a load balancer looks healthy. An object without the field gets no condition, which keeps it
+       as it is (decision 192).
+     - *Not recommended:* (a) a reason of `Available`: against decision 196, and it would stop what waits for
+       `Available`. (b) An event alone: gone after an hour. (c) A field of the status with the address: the message
+       of the condition names it, and the Service shows it.
+     - *Cost:* one more condition type and five reasons to keep compatible. It reports what the Service says and
+       nothing of the network, so `True` does not mean that a machine reaches the endpoint. The `Cluster` kind has to
+       say what it does with it (#917).
+205. **The operator never follows the load balancer** (CP-283, CP-287). With an address as the host, it writes that
+     address into the certificate, the endpoint, and the EndpointSlice at once, whatever the Service reports, and
+     reports a load balancer with another address as `AddressMismatch`. With a name as the host, only the
+     EndpointSlice waits for the address of the load balancer, because a name gives no address to write.
+     - *Why:* the endpoint is what the user gave and what every kubelet remembers (decision 192). An operator that
+       wrote the address that the load balancer happened to get would put an address into the workload cluster
+       that no certificate names.
+     - *Not recommended:* (a) holding back the replicas or `Available` until the load balancer is ready: a control
+       plane would then depend on the user's network (against decision 196). (b) For a name, resolving it: the
+       management cluster need not resolve it (decision 196).
+     - *Cost:* with a name as the host and no address of the load balancer, the Service `kubernetes` has no
+       destination, so a node that joins does not become ready, and only `ExternalEndpointReady` says why.
+206. **The node ports of the Service are left as the management cluster allocates them** (CP-280).
+     - *Why:* #909 ran this way, and an implementation of load balancers that forwards to node ports works only
+       with them.
+     - *Not recommended:* `allocateLoadBalancerNodePorts: false`: the API server would not answer on the nodes of
+       the management cluster, and an implementation that needs node ports would not work; which one the
+       end-to-end tests use is decided in #925.
+     - *Cost:* the API server and the tunnel answer on a port of every node of the management cluster. Nothing
+       promises these ports, so they are not the `NodePort` of decision 193, but they are an exposure that the owner
+       should know of.
+207. **A new promise: no request through the Service `kubernetes`, or from outside at the endpoint, fails while the
+     API server is rolled** (CP-284).
+     - *Why:* ADR 0025 names it: UPG-022 looks at a client at the endpoint, and #909 found the failures in the
+       clients of the Service `kubernetes`, 36 of 401 and 58 of 405 with the advertised address and none of 980 with
+       the EndpointSlice. Without a requirement nothing keeps a later change from bringing them back.
+     - *Not recommended:* leaving it to UPG-022: it has a client in a Pod of the management cluster, which with an
+       external endpoint may not reach the endpoint at all (decision 203).
+     - *Cost:* the promise rests on the implementation of load balancers too, so it is made for the one that the
+       operator is tested with. It was measured with two replicas, not with one.
+208. **The precondition that Pods of the management cluster reach the kubelet port of the nodes is removed, for
+     every control plane.**
+     - *Why:* CP-171 sends every connection to a kubelet through the tunnel, and #909 ran `logs`, `exec`,
+       `port-forward`, a webhook, and an aggregated API server with every new connection from the management
+       cluster dropped on the machine, and counted no packet to the kubelet port.
+     - *Not recommended:* keeping it for control planes without an external endpoint: it would state a need that
+       the code does not have.
+     - *Cost:* none known. It was measured on a machine, not on a virtual machine of a node pool, where the path is
+       the same tunnel.
+
+### Decided while drafting the revision of issue #916
+
+Each of these is a choice that the owner may overrule.
+
+209. **What a host may be** (CP-275, CP-276). An IPv4 address or a lower-case DNS name, checked in the schema. An
+     address inside the ranges of the workload cluster is rejected, because the nodes would route it to themselves.
+     Not checked: that a name is not one of the management cluster, such as the internal name. A rule of the schema
+     cannot read the namespace of the object, and a user who gives such a name gets an endpoint that works only
+     inside, which the preconditions exclude.
+210. **The EndpointSlice is named `kubernetes`, and is written with the objects for joining** (CP-282, CP-283). It is
+     the name under which an API server writes its own, so one that an earlier API server or a restore left is
+     written over and not doubled. It is not an add-on object: CP-163 does not hold it back, since nothing on a node
+     works without it.
+211. **The Service has `externalTrafficPolicy` `Cluster`, no class, and no source ranges, and the operator leaves the
+     labels and the annotations of others** (CP-280). `Cluster` is what #909 ran with, and the source address of a
+     client is of no use to the API server. Leaving what others set is what the operator does today.
+212. **The kubeconfigs of the controller manager, the scheduler, and the konnectivity server keep the internal
+     endpoint** (CP-285). They are used in the management cluster only, and CP-016, CP-017, and CP-170 name that
+     server.
+213. **No field of the status and no printer column.** The address of the load balancer is in the Service and in the
+     message of the condition (CP-287). `kubectl get controlplanes` has six columns already.
+214. **An event for `NoIPv4Address` and `AddressMismatch` only** (CP-287). `LoadBalancerPending` is what every new
+     object shows for a moment, and the implementation of load balancers records its own events on the Service.
+
 ## Design
 
 ### The API (CP-001 to CP-008)
@@ -2337,6 +2506,56 @@ of the Service of the API server already (CP-214).
 - **The upgrade of the operator.** The plan gives every component the version that its Pod template has when
   nothing changes, so the first pass of the new operator writes what the release before wrote (CP-274, UPG-020).
 
+### The revision of issue #916
+
+In `api/v1alpha1` and `api/v1beta1` (`controlplane_types.go`), `controllers/controlplane`, `k8s/service`, and
+`workloadclient`. No new package, no new permission, and no new watch: the controller owns the Service already, so a
+change of its status by an implementation of load balancers starts a pass.
+
+- **The types.** `ControlPlaneSpec` gets `ExternalEndpoint *ExternalEndpoint`, and `ExternalEndpoint` has the one
+  field `Host string`. The condition type, its reasons, and the reason of the event are constants.
+- **The rules.** On `host`, one `XValidation` marker that accepts an IPv4 address that `isIP` and `ip(...).family()`
+  accept and that is not unspecified, loopback, link-local, or multicast, or a name that
+  `format.dns1123Subdomain()` accepts and whose last label is not made of digits. On the `spec`, a rule that
+  compares `has(self.externalEndpoint)` with `has(oldSelf.externalEndpoint)`, and on the field `self == oldSelf`,
+  both with `fieldPath=".spec.externalEndpoint"` and the message of CP-277. On the `spec`, a rule with
+  `cidr(...).containsIP(...)` for CP-276, guarded so that a range that CP-005 or CP-110 rejects does not make it
+  fail with another error.
+- **The Service** (`reconcileEndpoint`, `k8s/service`). The type comes from the `spec`, and `k8s/service` gets an
+  option for `spec.loadBalancerIP`. The helper updates only what its options set, so the labels, the annotations,
+  the cluster address, and the node ports of the Service stay. Since the field never changes, the type never
+  changes.
+- **The endpoint.** `reconcileEndpoint` takes the host from the external endpoint when there is one, in the same
+  pass that creates the Service, so the internal name is never written for such an object (CP-285).
+- **The certificate** (`secrets.go`). The names and the addresses of the serving certificate get the host. The
+  Secret is created once, after the field exists, so no certificate without the host is ever issued for such an
+  object.
+- **The administrator's kubeconfig** (`kubeconfig.go`) is built from `spec.controlPlaneEndpoint` as today.
+- **The operator's own clients** (CP-281). A function returns the internal endpoint of a `ControlPlane` object from
+  its name and its namespace. The check of `/readyz` and `/version` (`status.go`), the requests to the Pods of the
+  API server (`encryption_report.go`), and the TLS configuration use it in the place of
+  `spec.controlPlaneEndpoint`. `workloadclient` gets the server as an argument next to the Secret, sets it as the
+  host of the configuration that it reads from the kubeconfig, and keeps its clients by Secret and server. Every
+  caller passes the internal endpoint: the controller of control planes, and the controllers of `Cluster`,
+  `WorkerNode`, and `ExternalNode`, which is what ADR 0025 decides for all of them
+  ([what the other specifications need](#what-the-other-specifications-need-for-the-revision-of-issue-916)).
+- **The API server** (`apiserver.go`). With an external endpoint the command gets
+  `--endpoint-reconciler-type=none`. Without one the Pod template is byte for byte what it is today, so the first
+  pass of the new operator rolls nothing (CP-279, UPG-020).
+- **The EndpointSlice** (CP-282, CP-283). The writer of the objects for joining (`joining.go`) applies it with the
+  field manager `kubernetesimal-controlplane-reconciler`, when there is an external endpoint and an address of the
+  endpoint. The address is the host, or the first IPv4 address of `status.loadBalancer.ingress` of the Service,
+  which the pass has read already. A pass that finds no address skips the object and deletes nothing.
+- **The condition** (CP-286, CP-287) is computed in the status function from the `spec`, the Service that the pass
+  read, and `Available`, and is applied with the other conditions of the reconciler. It is not computed at all for
+  an object without an external endpoint, so such an object gets no entry. The event is recorded when the reason
+  changes to one of the two, as the event of CP-103 is.
+- **The add-ons and the objects for joining** take the endpoint from `spec.controlPlaneEndpoint` today
+  (`joining.go`, `addons.go`, `tunnel.go`), so they name the external endpoint without a change.
+- **A restart.** Every step reads the `spec`, which holds the external endpoint from the first moment, and every
+  object is created in its final form. There is no step between two forms, so a new process has nothing to finish
+  or to undo (CP-285).
+
 ## How each requirement is tested
 
 "envtest" is a test that runs the reconciler against the API server of envtest with the seams above. "end-to-end" is
@@ -3148,3 +3367,134 @@ the operator would carry out without an order.
    pull request as step 2 when D5 is decided by then, otherwise after it.
 
 The rows of the table of the differences go with steps 1 and 2.
+
+## How each requirement of the revision of issue #916 is tested
+
+"Schema" is a test in `api/v1alpha1`, and the same in `api/v1beta1`, against the API server of envtest, with no
+manager running. "envtest" runs the reconciler with its seams: the test plays the implementation of load balancers
+by writing `status.loadBalancer` of the Service, and reads the workload cluster from the fake of `workloadclient`.
+"Upgrade" is `test/envtest/upgrade`, with the stored objects of the release before. "External node" is the
+end-to-end test of [#926](https://github.com/kkohtaka/kubernetesimal/issues/926), `TestExternalNode`, with a
+`Cluster` with an external endpoint, the implementation of load balancers of
+[#925](https://github.com/kkohtaka/kubernetesimal/issues/925), and a stand-in outside the network of the management
+cluster. The end-to-end tests that exist create control planes without an external endpoint, and stay as they are.
+
+| Requirements | Test | Notes |
+|---|---|---|
+| CP-275, CP-276, CP-278 | Schema | One table of hosts, accepted and rejected, with the field and the text of each error, and of addresses inside each range. No manager runs, which is CP-278. |
+| CP-277, CP-278 | Schema | Adding, removing, and changing the field; an update that leaves it, and a write of the status, with and without the field. |
+| CP-279 | envtest, Upgrade, and the end-to-end tests that exist | envtest: an object without the field has a Service of the type `ClusterIP`, the internal endpoint, the certificate of before, no condition `ExternalEndpointReady`, and no EndpointSlice from the operator, and the command of its API server has no new argument. Upgrade: the stored objects of the release before keep the `metadata.generation` of the objects that run the components, the `resourceVersion` of the Service and the Secrets, and their conditions, across the first passes of the new operator. |
+| CP-050, CP-280 | envtest, External node | envtest: the type on creation and after the Service is deleted, the two ports, `spec.loadBalancerIP` for an address and none for a name, and an annotation of the test that stays. External node: the Service gets an address. |
+| CP-013, CP-031 | unit, envtest, External node | Unit and envtest: the names and the addresses of the certificate for a name, for an address, and without the field. External node: a client outside accepts the certificate under the host. |
+| CP-051, CP-055 | envtest | The endpoint of an object with the field, before the Service has an address, after the field was changed by another field manager, and in no sample the internal name. |
+| CP-052, CP-053 | envtest, External node | envtest: the server of the kubeconfig. External node: the test itself, which runs outside the management cluster, lists the Namespaces with nothing but the kubeconfig. |
+| CP-062, CP-281 | envtest | The fake of the API server answers only at the internal endpoint, and the external name does not resolve in the test: `Available` becomes `True`, and the objects of the control plane in the workload cluster are written. The fake of `workloadclient` records the server that it is asked for. |
+| CP-282, CP-283 | envtest, External node | envtest: the EndpointSlice for an address and for a name; none while the Service has no address, and the earlier one left; a new address within a pass; one that is deleted, changed, or there before; not held back by CP-163; nothing requested on deletion. That the API server writes none itself is the argument of its command in envtest, and in External node the list of the EndpointSlices of the Service, which has one entry. |
+| CP-284 | External node | A roll of the API server during the test, with one client in a Pod on the machine and one on the runner, as the probe of UPG-022. It is the one requirement that no smaller test can show. |
+| CP-285 | envtest, External node | envtest: every object that the operator writes into the workload cluster, and the kubeconfig, is searched for the internal name and for the cluster address of the Service, in every pass from the first, also with the manager stopped and started between the passes. External node: the stand-in has no route to the management cluster but the endpoint, and joins. |
+| CP-286, CP-287 | unit, envtest, External node | Unit: every row, its order, and its message. envtest: each reason by what the test writes into the status of the Service, the event, that `Available` and the replicas do not follow, and that an object without the field never has the condition. External node: `Ready`. |
+
+Every requirement can be verified automatically. Verified end to end by #926 only: CP-284. Verified by #926 in
+addition to a smaller test: CP-013, CP-031, CP-052, CP-053, CP-280, CP-282, CP-285, and CP-286. Not verified by any
+test: a second implementation of load balancers, and the rows of the table of what a user sees that the operator
+cannot see.
+
+## What holds across a move, and on the way back
+
+The move is the step of M8 that takes a cluster from a management cluster into itself, and the way back
+(decision 191). This revision does not specify it. For each requirement it asked whether the requirement stands in
+the way.
+
+| What | Across a move, in both directions |
+|---|---|
+| The endpoint, the certificate, and the administrator's kubeconfig (CP-013, CP-051, CP-052) | The same. They name the host that the user owns and no management cluster. |
+| What a node holds (CP-150, CP-151, CP-160, CP-173, CP-285) | The same. No node has to be changed or to join again. |
+| The cluster address of the Service `kubernetes` (CP-035) | The same. |
+| The destination of the Service `kubernetes` (CP-282, CP-283) | Written by the operator from wherever it runs, so a move can point it elsewhere without touching a node. In stage 2 the load balancer belongs to the cluster itself; that it is reachable after a power loss before the Pods that depend on it is left to the record before M8. |
+| The Service of the type `LoadBalancer` (CP-280) | A Service of whichever cluster runs the control plane. With an address as the host, the Service of the new place asks for the same address, so the move is tied to moving that address between two implementations of load balancers; with a name, to pointing the name at the new address. Who does it, and when, is left to the record before M8. |
+| The operator's own path (CP-281) | Nothing on a node depends on it. Which name it is in stage 2 follows from the form of the control plane there; the certificate names the Service `<name>-apiserver` and the Service `kubernetes`. |
+| The immutable field (CP-277) | It is part of the `spec`, so a move carries it over. A cluster that is to host itself is created with it. |
+| The condition (CP-286) | Rebuilt from the Service and the `spec` wherever the operator runs. Nothing is stored in it. |
+| An object without the field (CP-279) | Cannot move: it is reached only inside its management cluster. |
+| Keys (CP-132) | No requirement of this revision puts a key that signs anywhere new. |
+
+## What the other specifications need for the revision of issue #916
+
+This revision changes no other specification. These follow from it:
+
+- **Clusters** ([#917](https://github.com/kkohtaka/kubernetesimal/issues/917)). The `Cluster` kind gets the same
+  field, with the same name, form, and rules, and a row in the table of CLUSTER-021. CLUSTER-041 stays: the `Cluster`
+  controller still never writes `spec.controlPlaneEndpoint`. It has to say whether the `Cluster` object shows the
+  condition `ExternalEndpointReady`, and that its own writes into the workload cluster use the internal endpoint.
+- **Node pools.** Its Background says that the virtual machines of the nodes resolve the names of the Services of
+  the management cluster and reach the Service of the API server (CP-050). For a control plane with an external
+  endpoint they resolve and reach the external endpoint instead. No issue of the breakdown of M7 revises that
+  specification for it. The controller of worker nodes reads `spec.controlPlaneEndpoint` for the join, so it needs
+  no change there, and its client of the workload cluster gets the internal endpoint with #920.
+- **Machines** (merged with #946). It fits: a machine joins with the host and the port of the endpoint of CP-051,
+  reaches it on the ports of the API server and of the tunnel, and is not assumed to reach anything else of the
+  management cluster. It says that the operator acts with the administrator's kubeconfig as its only credential;
+  with decision 203 that kubeconfig names the external endpoint, so the controller of machines has to take the
+  credentials from it and the server from the internal name, as every other controller does (CP-281 says so for
+  control planes only). That is a sentence for its implementation (#922), not a contradiction of its text.
+- **Upgrades** ([#919](https://github.com/kkohtaka/kubernetesimal/issues/919)). UPG-022 has a client in a Pod of
+  the management cluster at the endpoint. With an external endpoint that client works only where the management
+  cluster reaches the endpoint; CP-284 has the two clients that do not need that. UPG-020 is kept: the revision
+  rolls nothing for an object without the field.
+- **Backups.** A restore keeps the endpoint: it changes neither the `ControlPlane` object nor its Secrets, and the
+  EndpointSlice that it brings back is written again within a minute (CP-283). Nothing of the specification of
+  backups changes.
+
+## Not verified by the revision of issue #916
+
+- **The operator doing any of it.** In #909 the Service, the certificate, and the arguments came from environment
+  variables on a throwaway branch, and the EndpointSlice was written with `kubectl`.
+- **An implementation of load balancers other than MetalLB in layer 2 mode,** one that ignores
+  `spec.loadBalancerIP`, one that reports only a host name, and `externalTrafficPolicy` `Local`. That MetalLB
+  refuses a Service with both `spec.loadBalancerIP` and its annotation is from memory, not read.
+- **That the API server with `--endpoint-reconciler-type=none` leaves an EndpointSlice named `kubernetes` alone.**
+  #909 wrote one with that label and saw nothing change it in three rolls; its name there is not recorded.
+- **CP-284 with one replica,** and CP-070 for a client at an external endpoint. #909 rolled two replicas.
+- **The functions of CEL for addresses and ranges in the API server of the management cluster.** The
+  documentation of Kubernetes lists them; which version of Kubernetes a management cluster needs for them was not
+  looked up, and no rule was tried.
+- **A virtual machine of a node pool that reaches the address of the load balancer from the Pod network of the
+  management cluster** with an address as the host. #909 saw it with a name.
+- **A restore, and a change of the Kubernetes version, with an external endpoint.** #909 tried neither.
+- **That a Service keeps its address when it is deleted and created again** with `spec.loadBalancerIP`.
+- **Anything of M8.** The table of the move is reasoning from ADR 0025.
+
+## Risks of the revision of issue #916
+
+- **`spec.loadBalancerIP` is deprecated.** Kubernetes keeps the field in `v1`. If an implementation that the owner
+  uses ignores it, decision 202 (a) is the way out, as an addition.
+- **The operator's path and the nodes' path differ.** A control plane can be `Available` and unreachable from
+  outside. `ExternalEndpointReady` covers what the Service reports and nothing more; the end-to-end test of #926
+  is the only check of the whole path.
+- **`workloadclient` changes for every controller at once.** A caller that is missed keeps using the server of the
+  kubeconfig, which works in the tests wherever the management cluster reaches the endpoint, and fails for a user
+  whose management cluster does not. The envtest of CP-281 makes the external name unresolvable for this reason,
+  and the same is needed for the other kinds.
+- **The node ports** expose the API server on the nodes of the management cluster without anyone asking for it
+  (decision 206).
+- **The implementation waits for M6.** #920 comes after #827 and the types of `v1beta1`, and changes the same
+  files as M6d. Until then this revision is approved text with a row in the table of the differences.
+
+## Order of work for issue #920
+
+After #827 and the types of `v1beta1`. Each step is one pull request, writes its tests first, and leaves the tests
+passing. Until the last step no user can set the field, so no step leaves a half-built endpoint within reach.
+
+1. **The operator's own path:** the internal endpoint as a function, `workloadclient` with the server as an
+   argument, and every caller (CP-062, CP-281 for objects without the field, for which nothing changes). No change
+   for users, so no change file.
+2. **Everything behind the field, without the field:** the Service, the certificate, the argument of the API server,
+   the EndpointSlice, and the condition, driven by a value that only the tests can set, with the envtest of CP-280
+   to CP-287 and the upgrade test of CP-279.
+3. **The field:** the types in both versions, the rules with their schema tests (CP-275 to CP-278), the generated
+   manifests, and a change file: a control plane can be given an external endpoint when it is created. Changes
+   under `api/` and `config/crd/`.
+4. **End to end:** #926 claims CP-284 and the end-to-end halves of the table above, once #925 gives kind an
+   implementation of load balancers.
+
+The row of the table of the differences goes with step 3, except CP-284, which goes with #926.
