@@ -119,6 +119,10 @@ func (r *Reconciler) reconcileEncryptionStep(
 		}
 		return nil
 	}
+	if form == encryptionconfig.FormEncrypted {
+		// A check that passed after this pass observed it is recorded by the next pass, which goes by it.
+		return nil
+	}
 	return r.changeToEncrypted(ctx, obj, o, config, check)
 }
 

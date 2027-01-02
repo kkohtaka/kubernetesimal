@@ -50,6 +50,9 @@ const (
 	checkRetryDelay = 10 * time.Second
 	// checkAgainDelay is how long after a check that did not pass the next one begins.
 	checkAgainDelay = 10 * time.Minute
+	// askAgainDelay is how long the answer of a replica that has not loaded the configuration of the Secret is used
+	// before the replica is asked again (decision 133, "The Secret and the steps" of the plan).
+	askAgainDelay = 15 * time.Second
 
 	// plainValues is the name under which a check counts the values that are plain.
 	plainValues = ""
@@ -237,6 +240,88 @@ type encryptionChecks struct {
 	// waiting is, for each control plane, since when the configuration of a hash has waited for each replica, and
 	// for which replicas the event EncryptionStalled was recorded (CP-243).
 	waiting map[types.NamespacedName]*waitingReplicas
+	// answers is, for each control plane, what its replicas answered about the configuration of a hash.
+	answers map[types.NamespacedName]*replicaAnswers
+}
+
+// replicaAnswers is what the replicas of a control plane answered about the configuration of a hash, by the name and
+// the address of their Pods. A replica that has loaded it keeps it until the Secret changes, because it loads only
+// what the Secret holds, so it is not asked again: no request is made while every replica has loaded the
+// configuration of the Secret. Another replica is asked again once its answer is askAgainDelay old.
+type replicaAnswers struct {
+	hash   string
+	loaded map[string]bool
+	asked  map[string]askedReplica
+}
+
+// askedReplica is what a replica that had not loaded the configuration answered, and when it was asked.
+type askedReplica struct {
+	at       time.Time
+	hash     string
+	answered bool
+}
+
+// answer returns what the replica of a Pod at an address has loaded for a control plane whose Secret holds the
+// configuration of a hash, at now: from what it answered before while that holds, or from ask.
+func (c *encryptionChecks) answer(
+	key types.NamespacedName,
+	hash, replica string,
+	now time.Time,
+	ask func() (string, bool),
+) (string, bool) {
+	c.mu.Lock()
+	a := c.answers[key]
+	if a == nil || a.hash != hash {
+		a = &replicaAnswers{hash: hash, loaded: map[string]bool{}, asked: map[string]askedReplica{}}
+		if c.answers == nil {
+			c.answers = map[types.NamespacedName]*replicaAnswers{}
+		}
+		c.answers[key] = a
+	}
+	if a.loaded[replica] {
+		c.mu.Unlock()
+		return hash, true
+	}
+	if before, ok := a.asked[replica]; ok && now.Sub(before.at) < askAgainDelay {
+		c.mu.Unlock()
+		return before.hash, before.answered
+	}
+	c.mu.Unlock()
+
+	loaded, answered := ask()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.answers[key] != a {
+		return loaded, answered
+	}
+	if answered && loaded == hash {
+		a.loaded[replica] = true
+		delete(a.asked, replica)
+	} else {
+		a.asked[replica] = askedReplica{at: now, hash: loaded, answered: answered}
+	}
+	return loaded, answered
+}
+
+// keepAnswers forgets what the replicas of a control plane that are not in replicas answered.
+func (c *encryptionChecks) keepAnswers(key types.NamespacedName, replicas map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a := c.answers[key]
+	if a == nil {
+		return
+	}
+	for replica := range a.loaded {
+		if !replicas[replica] {
+			delete(a.loaded, replica)
+		}
+	}
+	for replica := range a.asked {
+		if !replicas[replica] {
+			delete(a.asked, replica)
+		}
+	}
 }
 
 // waitingReplicas is since when the configuration of a hash has waited for each replica that has not loaded it.
@@ -368,6 +453,7 @@ func (c *encryptionChecks) forgetLocked(key types.NamespacedName) {
 	}
 	delete(c.loaded, key)
 	delete(c.waiting, key)
+	delete(c.answers, key)
 }
 
 // stalled records that the configuration of a hash waits at now for the replicas of a control plane whose Pods are
