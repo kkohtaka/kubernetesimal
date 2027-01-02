@@ -36,9 +36,10 @@
 #     and holds them again. The kubelet package restarts the kubelet at the new version right away, before
 #     kubeadm upgrade node has run; that order differs from the one that the Kubernetes documentation gives.
 #   - keeps /etc/containerd/config.toml, with the changes that a user made to it, and sets only the systemd cgroup
-#     driver and the sandbox image of the new version in it. Only a file that is missing, or that is the one the
-#     containerd package brings unchanged, is written from the defaults of containerd. The script says which.
-#   - restarts containerd when that file changed. The containers keep running across the restart.
+#     driver and the sandbox image of the new version in it. Only a file that is missing or empty, or that is the one
+#     the containerd package brings unchanged, is written from the defaults of containerd. The script says which. A
+#     file in which a setting cannot be found stops the run and is left as it is: correct it, and run the script again.
+#   - restarts containerd, on every run. The containers keep running across the restart.
 #   - pulls the sandbox image and kube-proxy of the new version. The images of the old version stay.
 # So drain the node first (kubectl drain <node> --ignore-daemonsets --delete-emptydir-data), and afterwards run
 # kubeadm upgrade node, then systemctl daemon-reload and systemctl restart kubelet, then kubectl uncordon <node>.
@@ -105,37 +106,44 @@ kube_proxy_image=$(kubeadm config images list --kubernetes-version "${version}" 
 log "Configuring containerd with the systemd cgroup driver and the sandbox image ${sandbox_image}."
 config=/etc/containerd/config.toml
 mkdir -p /etc/containerd
-# The file is written from the defaults when it is missing, or when it is the one that the containerd package brings,
-# unchanged, as on the first run. Otherwise an earlier run wrote it, or a user, maybe with changes of their own: it is
-# kept, and only the two settings below are set in it.
+# The file is written from the defaults when it is missing or empty, or when it is the one that the containerd package
+# brings, unchanged, as on the first run. Otherwise an earlier run wrote it, or a user, maybe with changes of their
+# own: it is kept, and only the two settings below are set in it. Either way the new file is made next to it and
+# moved into place only once both settings are in it, so that a run that fails or is cut off here leaves the file as
+# it was.
 packaged=$(dpkg-query -W -f='${Conffiles}\n' containerd | awk -v path="${config}" '$1 == path { print $2 }')
 current=
-if [ -e "${config}" ]; then
+if [ -s "${config}" ]; then
   current=$(md5sum <"${config}" | cut -d' ' -f1)
 fi
+next=$(mktemp "${config}.XXXXXX")
+trap 'rm -f "${next}"' EXIT
 if [ -z "${current}" ] || [ "${current}" = "${packaged}" ]; then
   log "Writing ${config} from the defaults of containerd."
-  containerd config default >"${config}"
+  containerd config default >"${next}"
+  chmod 644 "${next}"
   kept=false
 else
   log "Keeping ${config}, which an earlier run or a user wrote, and setting only SystemdCgroup and the sandbox image."
+  # With its owner and its mode.
+  cp -p "${config}" "${next}"
   kept=true
 fi
-before=$(md5sum <"${config}")
-sed -i -E 's/^(\s*)SystemdCgroup = false/\1SystemdCgroup = true/' "${config}"
-sed -i -E "s#^(\s*)sandbox = .*#\1sandbox = '${sandbox_image}'#" "${config}"
-if ! grep -qE '^\s*SystemdCgroup = true' "${config}"; then
-  echo "${config} has no SystemdCgroup setting to turn on." >&2
+sed -i -E 's/^(\s*)SystemdCgroup = false/\1SystemdCgroup = true/' "${next}"
+sed -i -E "s#^(\s*)sandbox = .*#\1sandbox = '${sandbox_image}'#" "${next}"
+if ! grep -qE '^\s*SystemdCgroup = true' "${next}"; then
+  echo "${config} has no SystemdCgroup setting to turn on. It was not changed." >&2
   exit 1
 fi
-if ! grep -qE "^\s*sandbox = '${sandbox_image}'" "${config}"; then
-  echo "${config} has no sandbox setting to change." >&2
+if ! grep -qE "^\s*sandbox = '${sandbox_image}'" "${next}"; then
+  echo "${config} has no sandbox setting to change. It was not changed." >&2
   exit 1
 fi
-changed=true
-if [ "${kept}" = true ] && [ "$(md5sum <"${config}")" = "${before}" ]; then
+if [ "${kept}" = true ] && cmp -s "${next}" "${config}"; then
   log "${config} already had both settings."
-  changed=false
+  rm -f "${next}"
+else
+  mv -f "${next}" "${config}"
 fi
 
 cat >/etc/crictl.yaml <<'EOF'
@@ -144,9 +152,9 @@ image-endpoint: unix:///run/containerd/containerd.sock
 EOF
 
 systemctl enable containerd kubelet
-if [ "${changed}" = true ] || ! systemctl is-active --quiet containerd; then
-  systemctl restart containerd
-fi
+# Also when the file did not change in this run: an earlier run may have stopped before the restart, or a user may have
+# corrected the file after a run that stopped at a missing setting, and containerd still runs with what it read then.
+systemctl restart containerd
 
 # ---------------------------------------------------------------------------------------------------------------------
 log "Pulling ${sandbox_image} and ${kube_proxy_image} into containerd."
