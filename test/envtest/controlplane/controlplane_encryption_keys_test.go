@@ -199,14 +199,19 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 	It("[CP-216] [CP-235] starts no replica and creates no key before a check of the etcd cluster has ended, "+
 		"also across a restart of the operator", func() {
 		var mu sync.Mutex
-		answering := false
+		answering, timingOut := false, false
 		harness.EtcdCluster.FailValues(func(address, _ string, _ *tls.Config) error {
 			mu.Lock()
 			defer mu.Unlock()
-			if !answering && address == etcdAddress {
+			switch {
+			case answering || address != etcdAddress:
+				return nil
+			case timingOut:
+				// What the etcd client returns when a read of a page takes longer than its deadline.
+				return fmt.Errorf("etcd answers too slowly: %w", context.DeadlineExceeded)
+			default:
 				return errors.New("etcd does not answer")
 			}
-			return nil
 		})
 		newControlPlane()
 		Eventually(valuesRead, harness.Timeout, harness.Interval).Should(BeNumerically(">", 0))
@@ -217,8 +222,13 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 			HaveField("Message", ContainSubstring("checks")),
 		))
 
-		By("restarting the operator while etcd does not answer")
+		By("restarting the operator while etcd does not answer, which stops the check, and having etcd time out")
+		mu.Lock()
+		timingOut = true
+		mu.Unlock()
+		readBefore := valuesRead()
 		harness.RestartManager()
+		Eventually(valuesRead, harness.Timeout, harness.Interval).Should(BeNumerically(">", readBefore))
 		secretIsAbsent()
 		Expect(apiServerDeployment()()).To(BeNil(), "the API server was started after a restart without a check")
 
@@ -385,6 +395,11 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 			encryptionConfigKey: configYAML(true, key),
 			"extra":             []byte("x"),
 		}, ownedBy())
+		// Only the new Secret has two keys in its data, so the message shows that the operator has read it.
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(SatisfyAll(
+			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonConfigurationInvalid),
+			HaveField("Message", ContainSubstring("has 2 keys in its data")),
+		))
 		Consistently(dataEncryptedOf(ctx, namespace), 5*time.Second, harness.Interval).Should(
 			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonConfigurationInvalid))
 		Expect(apiServerDeployment()()).To(BeNil())
