@@ -21,7 +21,8 @@ and cannot be replaced.
 
 This record decides how such a machine is shown in the API, how it joins, how it gets its credentials and loses them,
 who installs and updates what it needs, and what the network has to carry. How the API server is reached from outside
-the management cluster is the subject of ADR 0025 ([#939](https://github.com/kkohtaka/kubernetesimal/pull/939)).
+the management cluster is the subject of
+[ADR 0025](0025-what-stays-the-same-across-a-move-and-the-external-endpoint.md).
 
 ### What the owner decided
 

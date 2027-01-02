@@ -749,7 +749,6 @@ move back to a management cluster. This is stage 2 of self-hosting
 
 | Decision | Needed by | Recorded in |
 |---|---|---|
-| What stays the same across a move between the management cluster and the self-hosted cluster, and the external endpoint of a control plane | Start of M7 | An ADR ([#913](https://github.com/kkohtaka/kubernetesimal/issues/913)) |
 | How the control plane moves between the management cluster and the self-hosted cluster | Start of M8 | An ADR |
 
 Decided so far: how the project is developed ([ADR 0001](adr/0001-specification-driven-development.md)), what a
@@ -781,6 +780,10 @@ serves host ports with the chained `portmap` plugin
 ([ADR 0022](adr/0022-host-ports-with-cilium-through-the-portmap-plugin.md)), that upgrades of the operator are
 guaranteed from the release that closes M5 to the next minor release, one at a time, and create no virtual machine
 again ([ADR 0019](adr/0019-in-place-upgrades-of-the-operator.md)), that backups of etcd go to object storage and a
-cluster is restored into its own objects ([ADR 0020](adr/0020-backups-of-etcd-and-restoring-a-cluster.md)), and that
+cluster is restored into its own objects ([ADR 0020](adr/0020-backups-of-etcd-and-restoring-a-cluster.md)), that
 the API server encrypts the data in etcd, with a wrapped copy of the keys in every backup
-([ADR 0021](adr/0021-encryption-of-the-data-in-etcd.md)).
+([ADR 0021](adr/0021-encryption-of-the-data-in-etcd.md)), that the endpoint of a cluster stays the same across a move
+and is an external endpoint that the user gives when a control plane is created
+([ADR 0025](adr/0025-what-stays-the-same-across-a-move-and-the-external-endpoint.md)), and that a machine that the
+operator does not create is one object that the operator checks, joins, and removes over SSH, and that its user
+updates ([ADR 0026](adr/0026-machines-that-the-operator-does-not-create.md)).
