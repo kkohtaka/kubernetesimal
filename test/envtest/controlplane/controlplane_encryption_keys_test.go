@@ -392,8 +392,17 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 
 	It("[CP-240] reports a control plane of an earlier release without a Secret and without status.encryption as "+
 		"before, not as KeysMissing", func() {
-		runningReplica()
-		By("taking the encryption configuration out of the Deployment first, and then deleting the Secret")
+		secret := runningReplica()
+		loaded.set(first, configHash(secret.Data[encryptionConfigKey]))
+		// The Secret goes first: while it exists, the operator gives the Deployment its configuration back. Once
+		// status.encryption names the write key, the operator holds the control plane without the Secret, and does
+		// not create another one while the configuration is taken out.
+		By("deleting the Secret, and then taking the encryption configuration out of the Deployment")
+		Eventually(encryptionStatusOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			HaveField("WriteKey", Not(BeNil())))
+		deleteSecret()
+		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(
+			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonKeysMissing))
 		Eventually(func() error {
 			deployment, err := apiServerDeployment()()
 			if err != nil {
@@ -426,7 +435,16 @@ var _ = Describe("A control plane whose encryption keys are lost", func() {
 			return harness.K8sClient.Update(ctx, deployment)
 		}, harness.Timeout, harness.Interval).Should(Succeed())
 		observeDeployment(ctx, namespace)
-		deleteSecret()
+		By("clearing status.encryption, which an earlier release did not write")
+		Eventually(func() error {
+			var cp kubernetesimalv1alpha1.ControlPlane
+			if err := harness.K8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "first"},
+				&cp); err != nil {
+				return err
+			}
+			cp.Status.Encryption = nil
+			return harness.K8sClient.Status().Update(ctx, &cp)
+		}, harness.Timeout, harness.Interval).Should(Succeed())
 
 		Eventually(dataEncryptedOf(ctx, namespace), reportWithin, harness.Interval).Should(SatisfyAll(
 			haveDataEncrypted(metav1.ConditionFalse, kubernetesimalv1alpha1.ControlPlaneReasonLoadingConfiguration),
