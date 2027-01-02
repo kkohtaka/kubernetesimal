@@ -29,6 +29,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -52,6 +53,7 @@ import (
 
 	kubernetesimalv1alpha1 "github.com/kkohtaka/kubernetesimal/api/v1alpha1"
 	ac "github.com/kkohtaka/kubernetesimal/api/v1alpha1/applyconfiguration/api/v1alpha1"
+	"github.com/kkohtaka/kubernetesimal/etcdclient"
 	"github.com/kkohtaka/kubernetesimal/workloadclient"
 )
 
@@ -92,6 +94,15 @@ func newControlPlane() *kubernetesimalv1alpha1.ControlPlane {
 	}
 }
 
+// newControlPlaneWithEndpoint returns a ControlPlane object whose endpoint is written already. The fake API server
+// applies a part of the specification of a ControlPlane object as the whole of it, which the real one does not, so a
+// test that reconciles more than once past the endpoint starts with it.
+func newControlPlaneWithEndpoint() *kubernetesimalv1alpha1.ControlPlane {
+	cp := newControlPlane()
+	cp.Spec.ControlPlaneEndpoint = &kubernetesimalv1alpha1.APIEndpoint{Host: endpointHost(cp), Port: apiServerPort}
+	return cp
+}
+
 // fakeWorkloadClients has no workload cluster: every client that it is asked for fails.
 type fakeWorkloadClients struct {
 	calls int
@@ -128,7 +139,34 @@ func newReconciler(t *testing.T, funcs interceptor.Funcs, objs ...client.Object)
 		KeySize:         testKeySize,
 		APIServerClient: &fakeAPIServer{},
 		WorkloadClients: &fakeWorkloadClients{},
+		EtcdClient:      emptyEtcd{},
 	}
+}
+
+// emptyEtcd is an etcd cluster that holds no value, which the check of CP-235 finds before a key is created.
+type emptyEtcd struct{ etcdclient.Interface }
+
+func (emptyEtcd) Values(context.Context, string, *tls.Config, string, string, int64) (etcdclient.ValuesPage, error) {
+	return etcdclient.ValuesPage{}, nil
+}
+
+// reconcileAfterCheck reconciles a control plane that has no replica yet: a first pass begins the check of its etcd
+// cluster, which must end before a key is created or a replica started (CP-235), and a second pass goes on after it.
+// An error of the first pass is returned as it is.
+func reconcileAfterCheck(t *testing.T, r *Reconciler) (ctrl.Result, error) {
+	t.Helper()
+	if result, err := reconcile(t, r); err != nil {
+		return result, err
+	}
+	key := types.NamespacedName{Namespace: "default", Name: "cp"}
+	deadline := time.Now().Add(10 * time.Second)
+	for check := r.checks().get(key); check == nil || !check.done; check = r.checks().get(key) {
+		if time.Now().After(deadline) {
+			t.Fatal("the check of the etcd cluster did not end")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return reconcile(t, r)
 }
 
 func reconcile(t *testing.T, r *Reconciler) (ctrl.Result, error) {

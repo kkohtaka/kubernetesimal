@@ -53,8 +53,8 @@ func getDeployment(t *testing.T, c client.Client) (*appsv1.Deployment, error) {
 }
 
 func TestReconcileStartsTheAPIServer(t *testing.T) {
-	r := newReconciler(t, interceptor.Funcs{}, newControlPlane(), newReadyEtcd(), newEtcdAuthority(t))
-	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
+	r := newReconciler(t, interceptor.Funcs{}, newControlPlaneWithEndpoint(), newReadyEtcd(), newEtcdAuthority(t))
+	if result, err := reconcileAfterCheck(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
 	deployment, err := getDeployment(t, r.Client)
@@ -78,7 +78,7 @@ func TestReconcileKeepsTheAPIServerWithoutTheEtcdObject(t *testing.T) {
 	cp := newControlPlane()
 	cp.Spec.ControlPlaneEndpoint = &kubernetesimalv1alpha1.APIEndpoint{Host: endpointHost(cp), Port: apiServerPort}
 	r := newReconciler(t, interceptor.Funcs{}, cp, newReadyEtcd(), newEtcdAuthority(t))
-	if _, err := reconcile(t, r); err != nil {
+	if _, err := reconcileAfterCheck(t, r); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -195,8 +195,13 @@ func TestReconcileFailsOnTheAPIServer(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newReconciler(t, funcs, newControlPlane(), newReadyEtcd(), newEtcdAuthority(t))
-			if _, err := reconcile(t, r); !stderrors.Is(err, errInjected) {
+			// The endpoint is written in the first pass, before the check of CP-235, and the other objects after it.
+			cp := newControlPlaneWithEndpoint()
+			if name == "writing the endpoint" {
+				cp = newControlPlane()
+			}
+			r := newReconciler(t, funcs, cp, newReadyEtcd(), newEtcdAuthority(t))
+			if _, err := reconcileAfterCheck(t, r); !stderrors.Is(err, errInjected) {
 				t.Errorf("the reconciliation returned %v, want the error of the API server", err)
 			}
 		})

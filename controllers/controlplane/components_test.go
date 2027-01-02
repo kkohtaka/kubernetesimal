@@ -43,8 +43,8 @@ import (
 // suite in test/envtest/controlplane.
 
 func TestReconcileStartsTheControllerManagerAndTheScheduler(t *testing.T) {
-	r := newReconciler(t, interceptor.Funcs{}, newControlPlane(), newReadyEtcd(), newEtcdAuthority(t))
-	if result, err := reconcile(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
+	r := newReconciler(t, interceptor.Funcs{}, newControlPlaneWithEndpoint(), newReadyEtcd(), newEtcdAuthority(t))
+	if result, err := reconcileAfterCheck(t, r); err != nil || result != (ctrl.Result{RequeueAfter: observeInterval}) {
 		t.Fatalf("the reconciliation returned %v, %v", result, err)
 	}
 	for _, name := range []string{"cp-controller-manager", "cp-scheduler"} {
@@ -83,8 +83,8 @@ func TestReconcileFailsOnTheControllerManagerAndTheScheduler(t *testing.T) {
 					return c.Apply(ctx, obj, opts...)
 				},
 			}
-			r := newReconciler(t, funcs, newControlPlane(), newReadyEtcd(), newEtcdAuthority(t))
-			if _, err := reconcile(t, r); !stderrors.Is(err, errInjected) {
+			r := newReconciler(t, funcs, newControlPlaneWithEndpoint(), newReadyEtcd(), newEtcdAuthority(t))
+			if _, err := reconcileAfterCheck(t, r); !stderrors.Is(err, errInjected) {
 				t.Errorf("the reconciliation returned %v, want the error of the API server", err)
 			}
 		})
